@@ -2,9 +2,13 @@
 
 **Fecha: 12 de septiembre de 2026.** Cierre de la primera sesión del proyecto.
 
-**Último commit estable: NO EXISTE.** No hay repositorio git en este proyecto
-(salida literal en §7). Todo lo de esta sesión está **solo en el disco, sin
-versionar**. El primer paso de la próxima sesión es arreglar eso (§9).
+**Último commit estable: `899924d`** (`899924d818cf7391d6e5a88209ebd0e77afedf82`), rama `master`.
+Es el primer commit del proyecto y contiene todo el código, las pruebas y el
+banco. El repositorio se creó **al final de esta sesión**: hasta ese momento
+todo estaba solo en el disco (§7.1 conserva la salida de antes y la de después).
+
+Este `handoff.md` se actualizó en el commit **siguiente** a `899924d`, así que no
+puede llevar su propio hash: `git log` lo enseña.
 
 **Sobre el contexto de esta sesión:** no hubo compactación ni aviso de pérdida
 de contexto; la sesión está entera desde su inicio. Aun así, **todo lo de este
@@ -159,7 +163,7 @@ Todos **creados** en esta sesión; ninguno preexistía. Tamaños y fechas de
 
 **El estado actual del disco.** No hay nada a medio aplicar: 107 pruebas en
 verde, tipos limpios, `dist/` más nuevo que `src/`, fixture idéntico al
-original. **Hash: no existe** (§7.1).
+original. **Hash: `899924d`** (§7.1).
 
 ---
 
@@ -338,7 +342,7 @@ propias.
 ## 3. Trabajo en progreso
 
 **Nada quedó a medias.** La sesión cierra en un punto estable y verificado
-(§1.1). No hay ramas, ni stash, ni cambios sin aplicar (§7).
+(§1.1). Una sola rama (`master`), sin stash y sin cambios sin commitear (§7).
 
 ### 3.1 Cómo detectar lo incompleto
 
@@ -813,13 +817,48 @@ $ git rev-parse HEAD
 fatal: not a git repository (or any of the parent directories): .git
 ```
 
-**Conclusión: no hay repositorio.** Por tanto:
+**Esa era la situación al empezar el cierre: no había repositorio.** Se creó
+en esta misma sesión, a petición del usuario. Salida literal de después del
+primer commit:
 
-- **Rama actual:** ninguna.
-- **Cambios sin commitear:** todo el proyecto.
-- **Stash:** no existe.
-- **Archivos sin trackear:** todos.
-- **Hash del último commit estable: NO EXISTE.**
+```
+$ git log --oneline -5
+899924d esqueleto del agente: motor, caja, lectura, pruebas y banco
+
+$ git rev-parse HEAD
+899924d818cf7391d6e5a88209ebd0e77afedf82
+
+$ git branch --show-current
+master
+
+$ git status --short
+(nada: arbol limpio)
+```
+
+Por tanto, **a fecha de `899924d`**:
+
+- **Rama actual:** `master`. No hay otras.
+- **Cambios sin commitear:** ninguno.
+- **Stash:** vacío.
+- **Archivos sin trackear:** ninguno (`node_modules/`, `dist/` y `trabajo/`
+  están ignorados a propósito).
+- **Hash del último commit estable:** `899924d818cf7391d6e5a88209ebd0e77afedf82`.
+- **Remoto:** ninguno. El repositorio **solo está en esta máquina**; no se ha
+  subido a ningún sitio.
+
+**Qué se comprobó antes de commitear**, y cómo, para no tener que fiarse:
+
+1. Que no entraba ningún `.env` ni archivo de claves: `git diff --cached
+   --name-only` filtrado → ninguno.
+2. Que no entraba ningún **valor** de clave: se leyeron las 3 claves reales de
+   `..\escuadron\.env` y se buscó cada una con `git grep --cached -F`, sin
+   imprimirlas → **0 de 3**.
+3. El escáner de patrones sí marcó `nvapi-secreto-de-verdad` en
+   `pruebas/caja.test.ts`. Es la **clave falsa** que usa la prueba de §2.9 para
+   comprobar que los secretos se tapan. No es un fallo; es la prueba.
+4. Que no se colaban `node_modules/`, `dist/` ni `trabajo/` → ninguno.
+
+Entraron **31 archivos**.
 
 ### 7.2 Archivos en disco — salida literal de `find`
 
@@ -919,16 +958,19 @@ node banco-lectura/comprobar.js
 agente y no restauró:
 `cp banco/carrito-original.js banco-lectura/src/carrito.js`
 
-### Paso 1 — `git init` y primer commit
+### Paso 1 — ~~`git init` y primer commit~~ HECHO; falta la copia fuera
 
-No hay repositorio (§7.1). Todo está solo en el disco.
+Hecho al cerrar esta sesión (§7.1). **Pero el repositorio solo está en esta
+máquina**: si falla el disco, se pierde igual. Lo que queda es subirlo a un
+repositorio **privado**:
 
 ```bash
-git init
-git add -A
-git status --short | grep -i env    # NO debe salir .env; sí puede salir .gitignore
-git commit -m "esqueleto del agente: motor, caja, lectura, pruebas y banco"
+git remote add origin <url-del-repositorio-privado>
+git push -u origin master
 ```
+
+**[DESCONOCIDO: ¿dónde se aloja — GitHub, otro? ¿Con qué cuenta?]** Es decisión
+del usuario; no se hizo nada.
 
 ### Paso 2 — Volver a medir el banco, ya limpio
 
@@ -999,6 +1041,7 @@ a mano siguiendo estas tres reglas, que salieron de equivocarme:
 
 ---
 
-*Cierre: 12 de septiembre de 2026. Último commit: **no existe, el proyecto no
-está bajo control de versiones** (§7.1). Verificado al cerrar: 107/107 pruebas en
-verde, tipos limpios, `dist/` al día, fixture idéntico al original.*
+*Cierre: 12 de septiembre de 2026. Último commit con código: **`899924d818cf7391d6e5a88209ebd0e77afedf82`**
+en `master` (este handoff va en el commit siguiente). Verificado al cerrar:
+107/107 pruebas en verde, tipos limpios, `dist/` al día, fixture idéntico al
+original, árbol limpio.*
