@@ -1,0 +1,157 @@
+/**
+ * La invariante del historial. Es lo primero que se escribe en un proyecto asi.
+ *
+ * Un `tool_call` sin su mensaje `tool` detras hace que la API devuelva 400 y se
+ * pierda el turno entero. En el v1 esta comprobacion cazo un fallo que jamas se
+ * vio en produccion, y esa es exactamente su utilidad.
+ */
+
+import { describe, expect, it } from "vitest";
+
+import {
+  LIMITE_HISTORIAL, encogerResultadosViejos, historialRoto, podar, tamano,
+} from "../src/historial.js";
+import type { Mensaje } from "../src/historial.js";
+import { eventosRotos } from "../src/eventos.js";
+import type { Evento } from "../src/eventos.js";
+
+const sistema: Mensaje = { role: "system", content: "eres un agente" };
+const usuario = (t: string): Mensaje => ({ role: "user", content: t });
+const pide = (...ids: string[]): Mensaje => ({
+  role: "assistant",
+  content: null,
+  tool_calls: ids.map((id) => ({ id, type: "function", function: { name: "leer", arguments: "{}" } })),
+});
+const responde = (id: string, contenido = "ok"): Mensaje => ({
+  role: "tool",
+  tool_call_id: id,
+  content: contenido,
+});
+
+describe("historialRoto", () => {
+  it("acepta un turno bien formado", () => {
+    expect(historialRoto([sistema, usuario("hola"), pide("a"), responde("a")])).toBe("");
+  });
+
+  it("acepta varias herramientas en la misma respuesta", () => {
+    expect(
+      historialRoto([sistema, usuario("x"), pide("a", "b", "c"), responde("a"), responde("b"), responde("c")]),
+    ).toBe("");
+  });
+
+  it("caza un tool_call sin respuesta", () => {
+    expect(historialRoto([sistema, usuario("x"), pide("a")])).toContain("sin responder");
+  });
+
+  it("caza un mensaje colado en medio: es el 400 de la API", () => {
+    const roto = historialRoto([sistema, usuario("x"), pide("a"), usuario("AVISO"), responde("a")]);
+    expect(roto).toContain("se colo");
+  });
+
+  it("caza un tool huerfano", () => {
+    expect(historialRoto([sistema, usuario("x"), responde("fantasma")])).toContain("sin su llamada");
+  });
+
+  it("caza una tanda abierta sobre otra sin cerrar", () => {
+    expect(historialRoto([sistema, usuario("x"), pide("a"), pide("b"), responde("b")])).toContain(
+      "sin responder",
+    );
+  });
+});
+
+describe("eventosRotos", () => {
+  it("un resultado sin su herramienta delante deja a la interfaz sin donde pintarlo", () => {
+    const eventos: Evento[] = [
+      { tipo: "paso", n: 1, de: 8 },
+      { tipo: "resultado", paso: 1, nombre: "correr", texto: "ok", fallo: false },
+    ];
+    expect(eventosRotos(eventos)).toContain("sin su `herramienta`");
+  });
+
+  it("con su herramienta delante, la traza es pintable", () => {
+    const eventos: Evento[] = [
+      { tipo: "herramienta", paso: 1, nombre: "correr", pista: "node x.js" },
+      { tipo: "resultado", paso: 1, nombre: "correr", texto: "ok", fallo: false },
+    ];
+    expect(eventosRotos(eventos)).toBe("");
+  });
+});
+
+describe("podar", () => {
+  it("tira turnos viejos enteros y corta siempre en un mensaje de usuario", () => {
+    const mensajes: Mensaje[] = [
+      sistema,
+      usuario("turno viejo " + "x".repeat(5_000)),
+      pide("a"),
+      responde("a", "y".repeat(5_000)),
+      usuario("turno nuevo"),
+      pide("b"),
+      responde("b"),
+    ];
+    podar(mensajes, 2_000);
+    expect(mensajes[0]!.role).toBe("system");
+    expect(mensajes[1]).toEqual(usuario("turno nuevo"));
+    expect(historialRoto(mensajes)).toBe("");
+  });
+
+  it("no se lleva el unico turno que queda, aunque se pase", () => {
+    const mensajes: Mensaje[] = [sistema, usuario("z".repeat(9_000))];
+    podar(mensajes, 100);
+    expect(mensajes).toHaveLength(2);
+  });
+});
+
+describe("encogerResultadosViejos", () => {
+  /**
+   * Hace falta porque `podar` solo corre entre turnos. Dentro de uno, leer un
+   * archivo de 2.000 lineas son ~116.000 caracteres --casi la mitad del
+   * presupuesto-- en tres llamadas: dos asi y la peticion se pasa del contexto,
+   * el error no es transitorio, y el turno muere con lo escrito a medias.
+   */
+  const conCuatroLecturas = (): Mensaje[] => [
+    sistema,
+    usuario("mira ese archivo"),
+    pide("a"), responde("a", "L".repeat(24_000)),
+    pide("b"), responde("b", "L".repeat(24_000)),
+    pide("c"), responde("c", "L".repeat(24_000)),
+    pide("d"), responde("d", "L".repeat(24_000)),
+  ];
+
+  it("baja del presupuesto sin borrar ningun mensaje", () => {
+    const mensajes = conCuatroLecturas();
+    expect(tamano(mensajes)).toBeGreaterThan(40_000);
+
+    encogerResultadosViejos(mensajes, 40_000);
+
+    expect(tamano(mensajes)).toBeLessThanOrEqual(40_000 * 1.1);
+    expect(mensajes.filter((m) => m.role === "tool")).toHaveLength(4);
+    expect(historialRoto(mensajes)).toBe("");
+  });
+
+  it("no se lleva el encargo del usuario", () => {
+    const mensajes = conCuatroLecturas();
+    encogerResultadosViejos(mensajes, 40_000);
+    expect(mensajes.some((m) => m.role === "user" && m.content.includes("mira ese archivo"))).toBe(true);
+  });
+
+  it("deja entera la ultima lectura, que es la que el modelo esta usando", () => {
+    const mensajes = conCuatroLecturas();
+    encogerResultadosViejos(mensajes, 40_000);
+    const ultimo = mensajes.filter((m) => m.role === "tool").at(-1)!;
+    expect(ultimo.content).not.toContain("recortado para hacer sitio");
+  });
+
+  it("dice que recorto, y cuanto", () => {
+    const mensajes = conCuatroLecturas();
+    encogerResultadosViejos(mensajes, 40_000);
+    const encogido = mensajes.find((m) => m.role === "tool" && m.content.includes("recortado"));
+    expect(encogido?.content).toContain("eran 24000 caracteres");
+  });
+
+  it("un historial que cabe no se toca", () => {
+    const mensajes: Mensaje[] = [sistema, usuario("hola"), pide("a"), responde("a", "una linea")];
+    const antes = JSON.stringify(mensajes);
+    encogerResultadosViejos(mensajes, LIMITE_HISTORIAL);
+    expect(JSON.stringify(mensajes)).toBe(antes);
+  });
+});

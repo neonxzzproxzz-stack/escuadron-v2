@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+
+    "strict": true,
+    // Un `lineas[i]` puede no existir, y el compilador tiene que decirlo. Es
+    // la comprobacion que de verdad paga en un lector de archivos: sin ella,
+    // un rango mal calculado se descubre en produccion como `undefined`.
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+
+    "outDir": "dist",
+    "rootDir": "src",
+    "sourceMap": true,
+    "skipLibCheck": true,
+    "verbatimModuleSyntax": true
+  },
+  // Solo `src`: lo que se publica en npm no lleva las pruebas dentro, y con
+  // ellas incluidas `tsc` emitia en `dist/src/` y el `bin` apuntaba a un sitio
+  // que no era. Las pruebas se comprueban con `tsconfig.pruebas.json`.
+  "include": ["src"]
+}

@@ -1,0 +1,12 @@
+# Las claves nunca entran al repositorio. Este archivo va primero, a proposito:
+# si .env llega antes que .gitignore, git ya lo esta rastreando.
+.env
+.env.*
+!.env.example
+
+node_modules/
+dist/
+
+# La carpeta donde trabaja el agente. Lo que escribe ahi es del usuario,
+# no del proyecto.
+trabajo/

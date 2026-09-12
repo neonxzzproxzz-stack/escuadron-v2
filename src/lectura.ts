@@ -1,0 +1,452 @@
+/**
+ * Leer y buscar dentro de un proyecto. Es donde un agente de codigo gana o
+ * pierde: con un presupuesto de pasos, quien lee mal se los gasta buscando en
+ * vez de trabajando.
+ *
+ * Las decisiones que separan esto de un `for` sobre `readdir`, todas con la
+ * medida que las justifica (salen del v1 en Python y de su auditoria):
+ *
+ * 1. **Topes en TRES ejes, no en uno.** Total, por archivo y largo de linea.
+ *    Un `.min.js` de 480 KB en UNA linea devolvia 480.037 caracteres --unos
+ *    120.000 tokens-- de una sentada. Un tope de lineas no es un tope.
+ *
+ * 2. **Se ignora la basura, y no es configurable.** Sin la lista, la primera
+ *    busqueda en un proyecto de verdad devuelve miles de coincidencias de
+ *    dependencias ajenas. Es la diferencia entre una herramienta y un juguete.
+ *
+ * 3. **Literal por defecto, regex si se pide.** El modelo va a buscar
+ *    `saludar(` muchisimas veces, y eso es una regex invalida.
+ *
+ * 4. **Rutas con barra normal, tambien en Windows.** `web\pagina.html` viaja
+ *    por JSON escapado y el modelo lo mangla.
+ *
+ * 5. **Sin parametro de contexto.** Componer sale mejor: la busqueda da
+ *    `app.ts:45` y `leer(desde:40, hasta:55)` ensena los alrededores. Un mando
+ *    menos donde equivocarse.
+ */
+
+import { readFileSync, readdirSync, statSync, openSync, readSync, closeSync } from "node:fs";
+import path from "node:path";
+
+// ── Topes ────────────────────────────────────────────────────────────────────
+
+export const TOPE_LINEAS_LECTURA = 800;
+/** Un `.min.js` de 480 KB en 1 linea devolvia 480.037 caracteres de golpe. */
+export const TOPE_CARACTERES_LECTURA = 60_000;
+/**
+ * 2.000 y no menos: en un proyecto real de 24.521 lineas, la mas larga tenia
+ * 650 caracteres y solo 3 pasaban de 400. Asi este tope JAMAS toca codigo
+ * escrito por una persona -- que importa, porque editar necesita el texto
+ * EXACTO y una linea recortada quedaria ineditable.
+ */
+export const TOPE_LINEA_LECTURA = 2_000;
+
+export const TOPE_ARCHIVO = 2 * 1024 * 1024; // mas que esto es un bundle
+export const TOPE_COINCIDENCIAS = 60;
+export const TOPE_POR_ARCHIVO = 6;
+export const TOPE_LINEA_BUSQUEDA = 200;
+export const TOPE_ARCHIVOS = 4_000;
+export const TOPE_LISTADO = 250;
+
+// ── Que no se mira ───────────────────────────────────────────────────────────
+
+export const CARPETAS_IGNORADAS = new Set([
+  ".git", ".svn", ".hg",
+  "node_modules", "bower_components", "vendor",
+  ".venv", "venv", "env", "__pycache__",
+  ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox",
+  "dist", "build", "out", "target", ".next", ".nuxt", ".output",
+  ".idea", ".vscode", ".gradle",
+  "coverage", ".nyc_output",
+]);
+
+export const EXTENSIONES_BINARIAS = new Set([
+  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".tiff",
+  ".pdf", ".zip", ".gz", ".bz2", ".xz", ".tar", ".7z", ".rar",
+  ".exe", ".dll", ".so", ".dylib", ".bin", ".dat",
+  ".pyc", ".pyo", ".class", ".jar", ".wasm",
+  ".woff", ".woff2", ".ttf", ".eot", ".otf",
+  ".mp3", ".mp4", ".avi", ".mov", ".mkv", ".wav", ".ogg", ".webm",
+  ".db", ".sqlite", ".sqlite3", ".mdb",
+]);
+
+// ── Secretos ─────────────────────────────────────────────────────────────────
+
+/**
+ * Archivos que suelen guardar claves. Lo que salga de aqui va con el VALOR
+ * tapado: el nombre de la variable es informacion legitima --el agente tiene
+ * que poder ver que hay que configurar-- y el valor viaja en la siguiente
+ * llamada al API, donde ya no se recoge.
+ *
+ * [medido en el v1] Con la carpeta de trabajo en un proyecto con `.env`, leer
+ * devolvia las tres claves enteras y buscar las encontraba. Una clave que sale
+ * hay que rotarla; no hay otra reparacion.
+ *
+ * Se decide por el NOMBRE y no por el contenido: adivinar por contenido falla
+ * en los dos sentidos --se come un `token = "x"` de un test y se salta una
+ * clave sin formato reconocible-- y aqui equivocarse hacia el lado malo cuesta
+ * una clave rotada.
+ */
+const ARCHIVOS_SECRETOS = [
+  /^\.env$/i, /^\.env\..+$/i, /\.env$/i,
+  /\.(pem|key|p12|pfx|keystore|jks|ppk)$/i,
+  /^id_(rsa|dsa|ecdsa|ed25519)$/i,
+  /^\.(npmrc|pypirc|netrc|htpasswd)$/i, /^_netrc$/i,
+  /^credentials(\.json)?$/i, /^secrets\.json$/i, /\.secrets$/i,
+  /^service-account.*\.json$/i,
+];
+
+/** Lleva nombre de secreto pero es la plantilla vacia: taparlo no protege nada. */
+const SECRETOS_DE_MENTIRA = [/\.(example|sample|template|dist|md)$/i];
+
+export function esSecreto(ruta: string): boolean {
+  const nombre = ruta.replace(/\\/g, "/").split("/").pop() ?? "";
+  if (SECRETOS_DE_MENTIRA.some((p) => p.test(nombre))) return false;
+  return ARCHIVOS_SECRETOS.some((p) => p.test(nombre));
+}
+
+/**
+ * Deja el nombre de la variable y tapa su valor.
+ * `API_KEY=nvapi-abc` -> `API_KEY=<oculto: 10 caracteres>`.
+ *
+ * Se dice cuantos caracteres tenia porque a veces eso es justo lo que hay que
+ * saber: si la variable esta puesta, o esta vacia.
+ */
+export function ocultar(linea: string): string {
+  if (!linea.trim() || linea.trimStart().startsWith("#")) return linea;
+  for (const separador of ["=", ":"]) {
+    const donde = linea.indexOf(separador);
+    if (donde !== -1) {
+      const valor = linea.slice(donde + 1).trim();
+      if (valor) {
+        return `${linea.slice(0, donde)}${separador}<oculto: ${valor.length} caracteres>`;
+      }
+    }
+  }
+  return `<oculto: ${linea.trim().length} caracteres>`;
+}
+
+// ── Es texto, o no ───────────────────────────────────────────────────────────
+
+/**
+ * Por que ese archivo no se puede leer como texto, dicho, o null si si se puede.
+ *
+ * Devuelve el motivo en texto y no un booleano porque quien pregunta se lo esta
+ * devolviendo a un modelo: "no puedo leerlo" le cuesta un paso entero
+ * adivinando, y "es un binario" le hace cambiar de herramienta a la primera.
+ *
+ * Se pregunta ANTES de leer, y por eso solo mira los primeros 8 KB: cargar
+ * 3 MB de binario en memoria para luego decidir que no servian es el gasto que
+ * se esta evitando. [medido en el v1] un `.png` de 102 KB devolvia 34.074
+ * caracteres de mojibake sin ninguna marca.
+ */
+export function motivoNoTexto(destino: string): string | null {
+  if (EXTENSIONES_BINARIAS.has(path.extname(destino).toLowerCase())) {
+    return `es un binario por su extension (${path.extname(destino)})`;
+  }
+  let descriptor: number | undefined;
+  try {
+    const tamanoArchivo = statSync(destino).size;
+    if (tamanoArchivo > TOPE_ARCHIVO) {
+      return `es demasiado grande (${(tamanoArchivo / 1024 / 1024).toFixed(1)} MB; ` +
+        `el tope son ${Math.floor(TOPE_ARCHIVO / 1024 / 1024)} MB)`;
+    }
+    descriptor = openSync(destino, "r");
+    const cabeza = Buffer.alloc(8192);
+    const leidos = readSync(descriptor, cabeza, 0, 8192, 0);
+    // Un byte nulo en la cabecera es la senal barata de que no es texto.
+    if (cabeza.subarray(0, leidos).includes(0)) return "es binario (tiene bytes nulos dentro)";
+  } catch (error) {
+    return `no se puede abrir (${(error as Error).message})`;
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor);
+  }
+  return null;
+}
+
+// ── Recorrer ─────────────────────────────────────────────────────────────────
+
+function casa(rutaRelativa: string, patron: string): boolean {
+  const nombre = rutaRelativa.split("/").pop() ?? rutaRelativa;
+  return glob(patron).test(rutaRelativa) || glob(patron).test(nombre);
+}
+
+/** Un glob de andar por casa: `*` y `?`. Suficiente para `*.ts` y `web/*`. */
+function glob(patron: string): RegExp {
+  const escapado = patron
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*/g, "[^/]*")
+    .replace(/\?/g, ".");
+  return new RegExp(`^${escapado}$`);
+}
+
+/**
+ * Los archivos de texto del arbol, saltando la basura. Ordenados.
+ *
+ * Se ordena a proposito: dos busquedas iguales tienen que devolver lo mismo en
+ * el mismo orden, o el modelo cree que el proyecto cambio entre pasos.
+ */
+export function recorrer(raiz: string, patronArchivo?: string): string[] {
+  const encontrados: string[] = [];
+
+  const bajar = (carpeta: string): boolean => {
+    let entradas;
+    try {
+      entradas = readdirSync(carpeta, { withFileTypes: true });
+    } catch {
+      return true;
+    }
+    const nombres = entradas.map((e) => e.name).sort();
+    for (const nombre of nombres) {
+      const entrada = entradas.find((e) => e.name === nombre)!;
+      const completa = path.join(carpeta, nombre);
+      if (entrada.isDirectory()) {
+        if (CARPETAS_IGNORADAS.has(nombre) || nombre.endsWith(".egg-info")) continue;
+        if (!bajar(completa)) return false;
+        continue;
+      }
+      if (!entrada.isFile()) continue;
+      if (EXTENSIONES_BINARIAS.has(path.extname(nombre).toLowerCase())) continue;
+      const relativa = path.relative(raiz, completa).split(path.sep).join("/");
+      if (patronArchivo && !casa(relativa, patronArchivo)) continue;
+      encontrados.push(completa);
+      if (encontrados.length >= TOPE_ARCHIVOS) return false;
+    }
+    return true;
+  };
+
+  bajar(raiz);
+  return encontrados;
+}
+
+// ── Buscar ───────────────────────────────────────────────────────────────────
+
+export interface Coincidencia {
+  ruta: string;
+  linea: number;
+  texto: string;
+}
+
+export interface Resultado {
+  coincidencias: Coincidencia[];
+  archivosMirados: number;
+  cortado: boolean;
+  filtroSinArchivos: boolean;
+  arbolRecortado: boolean;
+}
+
+function lineasDe(destino: string): string[] | null {
+  if (motivoNoTexto(destino) !== null) return null;
+  try {
+    return readFileSync(destino, "utf8").split(/\r?\n/);
+  } catch {
+    return null;
+  }
+}
+
+export function buscar(
+  raiz: string,
+  patron: string,
+  opciones: { en?: string; regex?: boolean; ignorarMayusculas?: boolean } = {},
+): Resultado {
+  if (!patron) throw new Error("El patron esta vacio.");
+
+  const banderas = opciones.ignorarMayusculas ? "gi" : "g";
+  let aguja: RegExp;
+  try {
+    const cuerpo = opciones.regex ? patron : patron.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    aguja = new RegExp(cuerpo, banderas);
+  } catch (error) {
+    throw new Error(
+      `Esa expresion regular no es valida: ${(error as Error).message}. ` +
+      `Si querias buscar el texto tal cual, quita \`regex\`.`,
+    );
+  }
+
+  const archivos = recorrer(raiz, opciones.en);
+  const resultado: Resultado = {
+    coincidencias: [],
+    archivosMirados: archivos.length,
+    cortado: false,
+    filtroSinArchivos: Boolean(opciones.en) && archivos.length === 0,
+    arbolRecortado: archivos.length >= TOPE_ARCHIVOS,
+  };
+
+  for (const destino of archivos) {
+    const lineas = lineasDe(destino);
+    if (lineas === null) continue;
+    const relativa = path.relative(raiz, destino).split(path.sep).join("/");
+    const tapar = esSecreto(relativa);
+    let enEste = 0;
+
+    for (let numero = 1; numero <= lineas.length; numero++) {
+      aguja.lastIndex = 0;
+      if (!aguja.test(lineas[numero - 1]!)) continue;
+
+      // Se tapa ANTES de recortar: recortar primero podria dejar media clave a
+      // la vista, que es media clave de mas.
+      let texto = lineas[numero - 1]!.trim();
+      if (tapar) texto = ocultar(texto);
+      if (texto.length > TOPE_LINEA_BUSQUEDA) texto = texto.slice(0, TOPE_LINEA_BUSQUEDA) + " …";
+      resultado.coincidencias.push({ ruta: relativa, linea: numero, texto });
+
+      enEste++;
+      // El tope total se mira ANTES que el del archivo: si caen los dos a la
+      // vez, mirar primero el del archivo salia del bucle sin marcar `cortado`
+      // y el modelo se creia que eso era todo lo que habia.
+      if (resultado.coincidencias.length >= TOPE_COINCIDENCIAS) {
+        resultado.cortado = true;
+        return resultado;
+      }
+      if (enEste >= TOPE_POR_ARCHIVO) break;
+    }
+  }
+
+  return resultado;
+}
+
+function plural(cuantos: number, singular: string, muchos: string): string {
+  return `${cuantos} ${cuantos === 1 ? singular : muchos}`;
+}
+
+/** El texto que se le devuelve al modelo, con diagnostico si no hay nada. */
+export function formatear(
+  resultado: Resultado,
+  patron: string,
+  raiz: string,
+  opciones: { en?: string; ignorarMayusculas?: boolean } = {},
+): string {
+  if (!resultado.coincidencias.length) return porQueNoHayNada(resultado, patron, raiz, opciones);
+
+  const porArchivo = new Map<string, Coincidencia[]>();
+  for (const c of resultado.coincidencias) {
+    if (!porArchivo.has(c.ruta)) porArchivo.set(c.ruta, []);
+    porArchivo.get(c.ruta)!.push(c);
+  }
+
+  const partes = [
+    `"${patron}": ${plural(resultado.coincidencias.length, "coincidencia", "coincidencias")}` +
+    ` en ${plural(porArchivo.size, "archivo", "archivos")}`,
+  ];
+  for (const [ruta, lineas] of porArchivo) {
+    partes.push(`\n${ruta}`);
+    for (const c of lineas) partes.push(`${String(c.linea).padStart(6)}  ${c.texto}`);
+    if (lineas.length >= TOPE_POR_ARCHIVO) {
+      partes.push(`       (solo las primeras ${TOPE_POR_ARCHIVO} de este archivo)`);
+    }
+  }
+  if (resultado.cortado) {
+    partes.push(
+      `\nCortado en ${TOPE_COINCIDENCIAS} coincidencias. Acota con \`en\` ` +
+      `(ej: "*.ts") o busca algo mas concreto.`,
+    );
+  }
+  return partes.join("\n");
+}
+
+/** Sin esto, un cero le cuesta al modelo un paso entero adivinando. */
+function porQueNoHayNada(
+  resultado: Resultado,
+  patron: string,
+  raiz: string,
+  opciones: { en?: string; ignorarMayusculas?: boolean },
+): string {
+  if (resultado.filtroSinArchivos) {
+    return `Ningun archivo casa con \`en: "${opciones.en}"\`, asi que no se miro nada. ` +
+      `Prueba con \`listar\` para ver que hay.`;
+  }
+  if (resultado.archivosMirados === 0) return "No hay archivos de texto donde buscar.";
+
+  const donde = opciones.en ? ` (en ${opciones.en})` : "";
+  const base = `"${patron}" no aparece en ${plural(resultado.archivosMirados, "archivo", "archivos")}${donde}.`;
+
+  // El fallo mas comun despues de escribirlo mal: la caja de las mayusculas.
+  if (!opciones.ignorarMayusculas) {
+    const otra = buscar(raiz, patron, { ...opciones, ignorarMayusculas: true });
+    if (otra.coincidencias.length) {
+      const ejemplos = [...new Set(otra.coincidencias.slice(0, 3).map((c) => c.ruta))].join(", ");
+      return `${base}\nPero SI aparece ${otra.coincidencias.length} veces ignorando ` +
+        `mayusculas y minusculas (${ejemplos}). Repite con \`ignorarMayusculas: true\`.`;
+    }
+  }
+  if (opciones.en) {
+    const sinFiltro = buscar(raiz, patron, { ignorarMayusculas: opciones.ignorarMayusculas });
+    if (sinFiltro.coincidencias.length) {
+      const ejemplos = [...new Set(sinFiltro.coincidencias.slice(0, 3).map((c) => c.ruta))].join(", ");
+      return `${base}\nFuera de ese filtro si aparece: ${ejemplos}. Quita \`en\` o amplialo.`;
+    }
+  }
+  return base + "\nPuede que se llame de otra forma; prueba con un trozo mas corto.";
+}
+
+/**
+ * Las rutas de los archivos bajo `carpeta`, relativas a `raiz`.
+ *
+ * Lista plana y no arbol dibujado a proposito: el modelo tiene que poder
+ * copiar una ruta tal cual y pasarsela a `leer`. Un arbol con sangrias le
+ * obliga a reconstruir la ruta juntando trozos, y ahi se equivoca.
+ */
+export function arbol(raiz: string, carpeta: string, patron?: string): string {
+  const archivos = recorrer(carpeta, patron);
+  if (!archivos.length) {
+    return patron ? `Ningun archivo casa con "${patron}".` : "(vacia, o solo tiene carpetas ignoradas)";
+  }
+  const rutas = archivos.map((a) => path.relative(raiz, a).split(path.sep).join("/"));
+  let cabecera = plural(rutas.length, "archivo", "archivos");
+  if (patron) cabecera += ` que ${rutas.length === 1 ? "casa" : "casan"} con "${patron}"`;
+
+  if (rutas.length > TOPE_LISTADO) {
+    const cola = `\n... y ${rutas.length - TOPE_LISTADO} mas. Acota con \`carpeta\` ` +
+      `o con \`patron\` (ej: "*.ts").`;
+    return `${cabecera}:\n${rutas.slice(0, TOPE_LISTADO).join("\n")}${cola}`;
+  }
+  return `${cabecera}:\n${rutas.join("\n")}`;
+}
+
+// ── Esquema: el esqueleto de un archivo ──────────────────────────────────────
+
+/**
+ * Lo que cuenta como "definicion". No es un parser --eso costaria una
+ * dependencia por lenguaje-- sino patrones que aciertan en lo que hay en un
+ * proyecto de verdad.
+ *
+ * Por que existe: [medido en el v1] el esquema de un archivo de 2.028 lineas
+ * son 4.396 caracteres frente a los 115.914 de leerlo entero. 26 veces menos
+ * para saber donde esta todo, y sin gastar tres pasos en llegar al final.
+ *
+ * Acertar lo suficiente basta porque el esquema NO se usa para editar: se usa
+ * para saber a que linea ir, y ahi vuelve a mandar `leer` con su rango.
+ *
+ * *Que lo haria cambiar:* `web-tree-sitter` es UNA dependencia wasm que parsea
+ * 40+ lenguajes de verdad. Cuando entre, esto se sustituye y ademas se abre
+ * `leer(ruta, {simbolo})` -- la funcion entera sin leer el archivo, que es lo
+ * que separa leer bien de leer mucho.
+ */
+const DEF_PYTHON = /^(\s*)(class\s+\w+|(async\s+)?def\s+\w+|[A-Z][A-Z0-9_]*\s*[:=])/;
+const DEF_MARKDOWN = /^#{1,6}\s+\S/;
+const DEF_LLAVES = new RegExp(
+  "^\\s*(export\\s+)?(default\\s+)?(" +
+  "(async\\s+)?function\\s*\\*?\\s*\\w*" +
+  "|class\\s+\\w+" +
+  "|(interface|type|enum|struct|trait|impl|namespace|module)\\s+\\w+" +
+  "|(const|let|var)\\s+\\w+\\s*[:=]\\s*(async\\s*)?(\\(|function|<|[\\w$]+\\s*=>)" +
+  "|(func|fn)\\s+\\w+" +
+  "|(public|private|protected|internal|static|final|abstract)[\\w\\s<>,\\[\\]]*\\s\\w+\\s*\\(" +
+  ")",
+);
+
+export function esquema(lineas: string[], ruta: string): Array<[number, string]> {
+  const extension = path.extname(ruta).toLowerCase();
+  const patron =
+    extension === ".py" || extension === ".pyi" ? DEF_PYTHON
+    : extension === ".md" || extension === ".markdown" ? DEF_MARKDOWN
+    : DEF_LLAVES;
+
+  const encontradas: Array<[number, string]> = [];
+  for (let numero = 1; numero <= lineas.length; numero++) {
+    const linea = lineas[numero - 1]!;
+    if (linea.length > TOPE_LINEA_BUSQUEDA * 4) continue; // minificada: no declara nada legible
+    if (patron.test(linea)) encontradas.push([numero, linea.trimEnd()]);
+  }
+  return encontradas;
+}

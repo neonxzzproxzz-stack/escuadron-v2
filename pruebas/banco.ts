@@ -1,0 +1,140 @@
+/**
+ * El arnes de pruebas. Se monta ANTES que el bucle, no despues.
+ *
+ * Es lo que permite probar el agente entero sin gastar una sola llamada al
+ * API. En el v1 esto llego tarde y se pago: cada comprobacion del bucle
+ * costaba minutos de espera y dinero, asi que se comprobaba poco.
+ */
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { Caja } from "../src/caja.js";
+import { Conversacion } from "../src/bucle.js";
+import type { Pedir, Respuesta } from "../src/bucle.js";
+import type { Evento } from "../src/eventos.js";
+import type { LlamadaDeHerramienta, Mensaje } from "../src/historial.js";
+
+/**
+ * Los eventos de un tipo, ya estrechados.
+ *
+ * Existe porque `eventos.find(e => e.tipo === "resultado")` NO estrecha la
+ * union: devuelve `Evento` y el compilador se niega a dejarte tocar `.texto`.
+ * Eso es el contrato tipado haciendo su trabajo, y esta es la forma corta de
+ * darle la razon en vez de silenciarlo con un `as`.
+ */
+export function deTipo<T extends Evento["tipo"]>(
+  eventos: Evento[],
+  tipo: T,
+): Array<Extract<Evento, { tipo: T }>> {
+  return eventos.filter((e): e is Extract<Evento, { tipo: T }> => e.tipo === tipo);
+}
+
+/** Una llamada a herramienta como la mandaria el modelo. */
+export function llamada(nombre: string, args: unknown = {}, id?: string): LlamadaDeHerramienta {
+  return {
+    id: id ?? `call_${nombre}_${Math.random().toString(36).slice(2, 8)}`,
+    type: "function",
+    function: { name: nombre, arguments: JSON.stringify(args) },
+  };
+}
+
+/** Una respuesta del modelo: texto suelto, herramientas, o las dos cosas. */
+export function contesta(texto = "", llamadas: LlamadaDeHerramienta[] = []): Respuesta {
+  return { texto, llamadas };
+}
+
+/**
+ * Devuelve el guion, en orden, y guarda lo que se le mando cada vez.
+ *
+ * Lo segundo importa tanto como lo primero: casi todas las propiedades del
+ * prompt y del historial se comprueban mirando `vistos`, no la salida.
+ */
+export class ModeloDeMentira {
+  readonly vistos: Mensaje[][] = [];
+  private readonly guion: Respuesta[];
+
+  constructor(...respuestas: Respuesta[]) {
+    this.guion = [...respuestas];
+  }
+
+  get llamadas(): number {
+    return this.vistos.length;
+  }
+
+  /** El ultimo prompt de sistema que vio el modelo. */
+  get sistema(): string {
+    const ultimo = this.vistos.at(-1);
+    return ultimo?.[0]?.role === "system" ? ultimo[0].content : "";
+  }
+
+  readonly pedir: Pedir = async (mensajes) => {
+    // Copia profunda: si se guardara la referencia, el bucle seguiria mutando
+    // lo que la prueba cree que vio en ese momento.
+    this.vistos.push(JSON.parse(JSON.stringify(mensajes)) as Mensaje[]);
+    const siguiente = this.guion.shift();
+    if (!siguiente) throw new Error("el bucle pidio mas vueltas de las previstas");
+    return siguiente;
+  };
+}
+
+/**
+ * Una conversacion sobre una carpeta de usar y tirar, sin API y sin dejar nada.
+ *
+ * Se cierra con `cerrar()` en un `finally`. Nada de `using`: pediria
+ * `Symbol.dispose` en la libreria de TypeScript y no vale la pena la
+ * configuracion extra por ahorrar dos lineas en las pruebas.
+ */
+export class Banco {
+  readonly carpeta: string;
+  readonly caja: Caja;
+  readonly eventos: Evento[] = [];
+
+  constructor() {
+    this.carpeta = mkdtempSync(path.join(tmpdir(), "escuadron-"));
+    this.caja = new Caja(this.carpeta);
+  }
+
+  conversacion(modelo: ModeloDeMentira): Conversacion {
+    return new Conversacion(this.caja, modelo.pedir, "(de mentira)");
+  }
+
+  async turno(texto: string, modelo: ModeloDeMentira, maxPasos = 8): Promise<string | null> {
+    return this.conversacion(modelo).turno(texto, {
+      maxPasos,
+      alEvento: (evento) => this.eventos.push(evento),
+    });
+  }
+
+  tipos(): string[] {
+    return this.eventos.map((e) => e.tipo);
+  }
+
+  cerrar(): void {
+    rmSync(this.carpeta, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Una caja sola, con un canario FUERA de ella.
+ *
+ * Si el canario aparece tocado, la contencion no contiene.
+ */
+export class CajaDePrueba {
+  readonly base: string;
+  readonly caja: Caja;
+
+  constructor() {
+    this.base = mkdtempSync(path.join(tmpdir(), "escuadron-caja-"));
+    this.caja = new Caja(path.join(this.base, "trabajo"));
+  }
+
+  get canario(): string {
+    return path.join(this.base, "fuera.txt");
+  }
+
+  cerrar(): void {
+    rmSync(this.base, { recursive: true, force: true });
+  }
+}

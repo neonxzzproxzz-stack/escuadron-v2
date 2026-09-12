@@ -1,0 +1,31 @@
+{
+  "name": "escuadron",
+  "version": "0.1.0",
+  "description": "Agente de codigo: el modelo pide herramientas, tu maquina las ejecuta.",
+  "type": "module",
+  "bin": {
+    "escuadron": "./dist/cli.js"
+  },
+  "//engines": "20.12 y no 20: `src/cli.ts` usa process.loadEnvFile(), anadido en v20.12.0 y v21.7.0. Con un Node 20.0 la CLI revienta al leer el .env. Verificado contra la documentacion de Node el 12-09-2026; probado solo en v24.15.0.",
+  "engines": {
+    "node": ">=20.12.0"
+  },
+  "scripts": {
+    "comprobar": "vitest run",
+    "test": "vitest run",
+    "vigilar": "vitest",
+    "tipos": "tsc -p tsconfig.pruebas.json",
+    "construir": "tsc",
+    "todo": "npm run tipos && npm test"
+  },
+  "//deps": "Dos, y se cuentan a proposito. El v1 presumia de tener UNA sola, y tenia razon: cada dependencia de produccion es superficie de ataque en un agente que ejecuta codigo en la maquina de otro. `openai@7` es el unico que acepta `zod@4` sin conflicto de peers.",
+  "dependencies": {
+    "openai": "^7.15.0",
+    "zod": "^4.6.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.7.0",
+    "vitest": "^5.0.0"
+  }
+}

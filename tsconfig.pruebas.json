@@ -1,0 +1,11 @@
+{
+  // Las pruebas se comprueban igual de estrictas que el codigo, pero no se
+  // emiten: `vitest` las ejecuta desde el fuente. Si esto no existiera, un
+  // error de tipos en una prueba solo se veria al correrla.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "."
+  },
+  "include": ["src", "pruebas"]
+}

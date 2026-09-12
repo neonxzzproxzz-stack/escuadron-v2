@@ -1,0 +1,322 @@
+/**
+ * Las herramientas: UNA declaracion por cada una, no dos.
+ *
+ * En el v1 cada herramienta se declaraba dos veces --el JSON que ve el modelo
+ * y el `if nombre == "..."` del despachador-- y eran dos sitios para
+ * desincronizarse. Aqui el esquema que ve el modelo, el tipo de los argumentos
+ * y el codigo que los ejecuta salen del mismo objeto.
+ *
+ * El cliente de estas descripciones es un MODELO, no una persona. De ahi:
+ *
+ *  - Lo que el modelo necesita saber de si mismo va en el ESQUEMA, no en el
+ *    prompt: el esquema lo lee justo antes de llamar, el prompt lo leyo hace
+ *    veinte mensajes. Y lo que se le oculte de sus limites se lo inventa,
+ *    siempre hacia arriba.
+ *  - Ningun parametro "por completitud". Cada mando es una superficie mas
+ *    donde equivocarse. Si compone con otra herramienta, no se anade: `buscar`
+ *    no tiene lineas de contexto porque `buscar` da `app.ts:45` y
+ *    `leer_archivo(desde:40, hasta:55)` ensena los alrededores.
+ */
+
+import { z } from "zod";
+
+import { Caja, PERMITIDOS } from "./caja.js";
+import { TOPE_CARACTERES_LECTURA, TOPE_LINEAS_LECTURA } from "./lectura.js";
+
+export interface Herramienta {
+  descripcion: string;
+  args: z.ZodType;
+  /**
+   * Si NO toca el disco. Es obligatorio a proposito: en el v1 esta lista se
+   * declaraba "al reves" (enumerando las inofensivas) para que el olvido
+   * costara una proteccion de mas y nunca una de menos. Aqui el compilador
+   * hace algo mejor: no te deja anadir una herramienta sin decidirlo.
+   *
+   * Ojo con la que no lo parece: **ejecutar un comando escribe**.
+   * `node guion.js` crea archivos.
+   */
+  soloLee: boolean;
+  /** Las que maneja el bucle (`plan`, `terminar`) no traen esto. */
+  ejecutar?: (caja: Caja, args: never) => string;
+}
+
+const cualquiera = (f: (caja: Caja, args: never) => string) => f;
+
+export const HERRAMIENTAS = {
+  plan: {
+    descripcion:
+      "Declara o actualiza la lista de pasos del trabajo. Llamala ANTES de empezar y " +
+      "cada vez que un paso cambie de estado. Manda siempre la lista ENTERA, no solo el " +
+      "paso que cambio. NO gasta paso del presupuesto, asi que mantenerla al dia sale " +
+      "gratis; lo unico que cuesta es mandar dos veces la MISMA lista sin haber hecho " +
+      "nada en medio.",
+    args: z.object({
+      pasos: z
+        .array(
+          z.object({
+            texto: z.string().describe("la accion, en una linea corta"),
+            estado: z.enum(["pendiente", "haciendo", "hecho"]),
+          }),
+        )
+        .describe("los pasos en orden"),
+    }),
+    soloLee: true,
+  },
+
+  leer_archivo: {
+    descripcion:
+      `Lee un archivo de texto con numeros de linea. Devuelve como mucho ` +
+      `${TOPE_LINEAS_LECTURA} lineas y ${TOPE_CARACTERES_LECTURA.toLocaleString("es")} ` +
+      `caracteres de golpe; si queda mas te dice cuanto y desde donde seguir.\n` +
+      "Si el archivo es grande pide primero `esquema: true`: te da el indice de lo que " +
+      "declara y en que linea, y vas directo al trozo que te interesa en vez de leerte " +
+      "800 lineas para encontrarlo.\n" +
+      "Puedes pedir VARIOS archivos en la misma respuesta: todas las herramientas que " +
+      "llames a la vez cuestan UN solo paso.",
+    args: z.object({
+      ruta: z.string().describe("ruta relativa a la carpeta de trabajo"),
+      desde: z.number().int().optional().describe("primera linea a leer (por defecto 1)"),
+      hasta: z.number().int().optional().describe("ultima linea a leer (opcional)"),
+      esquema: z
+        .boolean()
+        .optional()
+        .describe(
+          "true para ver solo el indice (clases, funciones, titulos) con su numero de " +
+          "linea, en vez del contenido. NO cuenta como haber leido el archivo: para " +
+          "editarlo hay que leerlo de verdad. Por defecto false",
+        ),
+    }),
+    soloLee: true,
+    ejecutar: cualquiera((caja, a: { ruta: string; desde?: number; hasta?: number; esquema?: boolean }) =>
+      caja.leerArchivo(a.ruta, { desde: a.desde, hasta: a.hasta, esquema: a.esquema }),
+    ),
+  },
+
+  escribir_archivo: {
+    descripcion:
+      "Crea un archivo con el contenido dado. Crea por el camino las carpetas que no " +
+      "existan. Si el archivo YA existe, esto no lo pisa a menos que lo hayas leido " +
+      "ENTERO antes: para cambiar uno que ya esta, usa editar_archivo.",
+    args: z.object({
+      ruta: z.string(),
+      contenido: z.string().describe("el archivo ENTERO, no un fragmento"),
+    }),
+    soloLee: false,
+    ejecutar: cualquiera((caja, a: { ruta: string; contenido: string }) =>
+      caja.escribirArchivo(a.ruta, a.contenido),
+    ),
+  },
+
+  editar_archivo: {
+    descripcion:
+      "Cambia trozos concretos de un archivo que YA existe, sin reescribirlo entero. Es " +
+      "la forma normal de modificar codigo: reescribir el archivo completo es lento y en " +
+      "archivos grandes no cabe en tu respuesta. `viejo` debe ser el texto EXACTO del " +
+      "archivo, con su indentacion. Si aparece mas de una vez no se cambia nada y te lo " +
+      "dice: anade lineas de alrededor hasta que sea unico. Si algo falla, no se toca el " +
+      "archivo.",
+    args: z.object({
+      ruta: z.string().describe("ruta relativa a la carpeta de trabajo"),
+      ediciones: z
+        .array(
+          z.object({
+            viejo: z.string().describe(
+              "el texto exacto a sustituir. En la salida de leer_archivo es todo lo " +
+              "que va DESPUES del `|`, con sus espacios: el `|` separa el numero de " +
+              "linea del contenido, y el numero NO forma parte del archivo",
+            ),
+            nuevo: z.string().describe("lo que va en su lugar"),
+            todas: z.boolean().optional().describe("true para cambiar TODAS las apariciones"),
+          }),
+        )
+        .describe("los cambios, en orden. Puedes mandar varios de golpe."),
+    }),
+    soloLee: false,
+    ejecutar: cualquiera(
+      (caja, a: { ruta: string; ediciones: Array<{ viejo: string; nuevo: string; todas?: boolean }> }) =>
+        caja.editarArchivo(a.ruta, a.ediciones),
+    ),
+  },
+
+  mover: {
+    descripcion:
+      "Renombra o mueve un archivo o una carpeta dentro del proyecto. Crea las carpetas " +
+      "del destino si no existen. Si el destino YA existe no se toca nada y te lo dice: " +
+      "es para que no pises un archivo sin querer. Para renombrar usa esto, no copiar y " +
+      "borrar.",
+    args: z.object({
+      origen: z.string().describe("lo que se mueve, ruta relativa"),
+      destino: z.string().describe("donde queda, ruta relativa"),
+    }),
+    soloLee: false,
+    ejecutar: cualquiera((caja, a: { origen: string; destino: string }) =>
+      caja.mover(a.origen, a.destino),
+    ),
+  },
+
+  borrar: {
+    descripcion:
+      "Borra un archivo, o una carpeta vacia. Una carpeta con cosas dentro solo se borra " +
+      "si pasas recursivo=true, y entonces se va todo lo que hay: mira antes con listar " +
+      "que hay dentro. Esto no se deshace.",
+    args: z.object({
+      ruta: z.string().describe("lo que se borra, ruta relativa"),
+      recursivo: z
+        .boolean()
+        .optional()
+        .describe("true para borrar una carpeta CON todo su contenido (por defecto false)"),
+    }),
+    soloLee: false,
+    ejecutar: cualquiera((caja, a: { ruta: string; recursivo?: boolean }) =>
+      caja.borrar(a.ruta, a.recursivo ?? false),
+    ),
+  },
+
+  buscar: {
+    descripcion:
+      "Busca un texto dentro de los archivos del proyecto y te dice en que archivo y en " +
+      "que linea esta. Es la forma de orientarte: no abras archivos uno a uno a ver si " +
+      "aciertas. El texto se busca TAL CUAL, asi que `saludar(` funciona sin escapar " +
+      "nada. Salta node_modules, .venv, .git, dist y los binarios.",
+    args: z.object({
+      patron: z.string().describe("el texto a encontrar"),
+      en: z
+        .string()
+        .optional()
+        .describe('solo en los archivos que casen con esto, ej: "*.ts", "src/*"'),
+      regex: z
+        .boolean()
+        .optional()
+        .describe("true si `patron` es una expresion regular (por defecto false: literal)"),
+      ignorarMayusculas: z.boolean().optional().describe("por defecto false"),
+    }),
+    soloLee: true,
+    ejecutar: cualquiera(
+      (caja, a: { patron: string; en?: string; regex?: boolean; ignorarMayusculas?: boolean }) =>
+        caja.buscar(a.patron, { en: a.en, regex: a.regex, ignorarMayusculas: a.ignorarMayusculas }),
+    ),
+  },
+
+  listar: {
+    descripcion:
+      "El mapa del proyecto: las rutas de todos los archivos, tambien los de las " +
+      "subcarpetas. Salta node_modules, .venv, .git y demas. Las rutas que devuelve se " +
+      "pueden pasar tal cual a leer_archivo.",
+    args: z.object({
+      carpeta: z.string().optional().describe("por defecto la raiz del trabajo"),
+      patron: z.string().optional().describe('solo los archivos que casen, ej: "*.ts"'),
+    }),
+    soloLee: true,
+    ejecutar: cualquiera((caja, a: { carpeta?: string; patron?: string }) =>
+      caja.listar(a.carpeta ?? ".", a.patron),
+    ),
+  },
+
+  correr: {
+    descripcion:
+      "Ejecuta UN programa y devuelve su salida y su codigo de salida. Usalo para probar " +
+      "el codigo que escribes.\n" +
+      "NO hay shell: `|`, `>` y `&&` NO funcionan -- se le pasan al programa como texto " +
+      "y el comando parece ir bien sin hacer nada. Encadena llamando dos veces; y como " +
+      "tampoco hay `cd`, para otra carpeta usa `carpeta`.\n" +
+      `Solo estos programas: ${[...PERMITIDOS].sort().join(", ")}. Si necesitas otro, no ` +
+      "lo intentes: diselo al usuario.",
+    args: z.object({
+      comando: z.string().describe("ej: node guion.js"),
+      carpeta: z
+        .string()
+        .optional()
+        .describe(
+          "subcarpeta donde ejecutarlo, relativa a la carpeta de trabajo. Es la unica " +
+          "forma de correr algo dentro de una subcarpeta",
+        ),
+    }),
+    soloLee: false,
+    ejecutar: cualquiera((caja, a: { comando: string; carpeta?: string }) =>
+      caja.correr(a.comando, a.carpeta),
+    ),
+  },
+
+  terminar: {
+    descripcion:
+      "Llama a esto cuando el trabajo este hecho y VERIFICADO corriendo. Si escribiste " +
+      "codigo y no lo has ejecutado, esto te lo devuelve en vez de cerrar: correlo antes.",
+    args: z.object({
+      resumen: z
+        .string()
+        .describe(
+          "que hiciste, que comando corriste y con que codigo de salida, y que quedo pendiente",
+        ),
+    }),
+    soloLee: true,
+  },
+} as const satisfies Record<string, Herramienta>;
+
+export type NombreDeHerramienta = keyof typeof HERRAMIENTAS;
+
+/**
+ * Los nombres tal y como los ve el modelo. Se sacan del objeto para que no se
+ * puedan desincronizar: el error de "esa herramienta no existe" enumera esto, y
+ * una lista escrita a mano acabaria mintiendo el dia que se anada una.
+ */
+export const NOMBRES = Object.keys(HERRAMIENTAS) as NombreDeHerramienta[];
+
+export function soloLee(nombre: string): boolean {
+  const herramienta = HERRAMIENTAS[nombre as NombreDeHerramienta] as Herramienta | undefined;
+  // Lo que no se conoce se trata como si escribiera. Equivocarse hacia este
+  // lado cuesta un punto de retorno de mas, que es gratis.
+  return herramienta?.soloLee ?? false;
+}
+
+/** El array de `tools` que se le manda a la API, generado del objeto de arriba. */
+export function esquemaParaElModelo(): Array<{
+  type: "function";
+  function: { name: string; description: string; parameters: Record<string, unknown> };
+}> {
+  return NOMBRES.map((nombre) => {
+    const herramienta = HERRAMIENTAS[nombre] as Herramienta;
+    const parametros = z.toJSONSchema(herramienta.args) as Record<string, unknown>;
+    delete parametros["$schema"]; // la API no lo quiere y ocupa en cada llamada
+    return {
+      type: "function" as const,
+      function: { name: nombre, description: herramienta.descripcion, parameters: parametros },
+    };
+  });
+}
+
+/**
+ * Ejecuta la herramienta, validando los argumentos primero.
+ *
+ * Un error de validacion NO es una excepcion: es un resultado que el modelo
+ * lee y con el que corrige. Contra un modelo a minutos por paso, "argumentos
+ * invalidos" a secas quema un paso entero; hay que decirle QUE campo y COMO.
+ */
+export function ejecutarHerramienta(caja: Caja, nombre: string, argsCrudos: unknown): string {
+  const herramienta = HERRAMIENTAS[nombre as NombreDeHerramienta] as Herramienta | undefined;
+  if (!herramienta) {
+    // Inventarse un nombre plausible (`crear_carpeta`, `renombrar`) es de los
+    // errores mas baratos de corregir si el error trae la lista, y de los mas
+    // caros si solo dice que no existe.
+    return `ERROR: no existe la herramienta '${nombre}'. Las que tienes: ${NOMBRES.join(", ")}.`;
+  }
+  if (!herramienta.ejecutar) {
+    return `ERROR: '${nombre}' la maneja el bucle, no deberia llegar aqui.`;
+  }
+
+  const revisado = herramienta.args.safeParse(argsCrudos);
+  if (!revisado.success) {
+    const fallos = revisado.error.issues
+      .map((i) => `${i.path.join(".") || "(raiz)"}: ${i.message}`)
+      .join("; ");
+    return `ERROR: los argumentos de '${nombre}' no valen -- ${fallos}. Vuelve a llamarla ` +
+      `con el formato que dice su descripcion.`;
+  }
+
+  try {
+    return herramienta.ejecutar(caja, revisado.data as never);
+  } catch (error) {
+    // Una herramienta que revienta no puede tumbar el turno: se le devuelve
+    // como resultado y el agente decide.
+    return `ERROR del sistema: ${(error as Error).message}`;
+  }
+}

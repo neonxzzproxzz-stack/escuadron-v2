@@ -1,0 +1,600 @@
+/**
+ * La caja es la superficie donde el agente toca el disco de OTRA persona.
+ * Cualquier cambio ahi lleva prueba antes que codigo.
+ *
+ * Cada bloque de aqui sale de un agujero real encontrado en el v1 (Python) al
+ * auditarlo. Las medidas que se citan son de esa auditoria.
+ */
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { CajaDePrueba } from "./banco.js";
+import { Caja, PERMITIDOS } from "../src/caja.js";
+import { comoLanzar, partirComando, resolverEjecutable } from "../src/comando.js";
+import { verificaAlgo } from "../src/bucle.js";
+import { TOPE_CARACTERES_LECTURA, TOPE_LINEA_LECTURA } from "../src/lectura.js";
+
+let prueba: CajaDePrueba;
+beforeEach(() => {
+  prueba = new CajaDePrueba();
+  writeFileSync(prueba.canario, "intacto", "utf8");
+});
+afterEach(() => prueba.cerrar());
+
+const caja = () => prueba.caja;
+const dentro = (nombre: string) => path.join(caja().raiz, nombre);
+
+describe("contencion de rutas", () => {
+  it("una ruta con .. no sale de la caja", () => {
+    expect(() => caja().resolver("../fuera.txt")).toThrow(/fuera de/);
+  });
+
+  it("ni una ruta absoluta", () => {
+    expect(() => caja().resolver(prueba.canario)).toThrow(/fuera de/);
+  });
+
+  it("y el canario de fuera sigue intacto", () => {
+    caja().escribirArchivo("dentro.txt", "hola");
+    expect(readFileSync(prueba.canario, "utf8")).toBe("intacto");
+  });
+
+  it("`.git` no se borra ni se mueve: es el unico deshacer que hay", () => {
+    caja().escribirArchivo(".git/HEAD", "ref: refs/heads/main");
+    expect(caja().borrar(".git/HEAD")).toMatch(/ERROR.*no se toca/);
+    expect(caja().mover(".git", "otro")).toMatch(/ERROR.*no se toca/);
+    expect(existsSync(dentro(".git/HEAD"))).toBe(true);
+  });
+});
+
+describe("lista blanca de comandos", () => {
+  it("lo que no esta, no corre", () => {
+    const salida = caja().correr("rm -rf .");
+    expect(salida).toMatch(/^ERROR/);
+    expect(salida).toContain("node"); // el error enumera lo que SI se puede
+  });
+
+  it("una ruta y las mayusculas no la esquivan", () => {
+    expect(caja().correr(String.raw`"C:\Falso\RM.EXE" -rf .`)).toMatch(/no esta permitido/);
+  });
+
+  it("no se puede correr fuera de la caja", () => {
+    expect(() => caja().correr("node x.js", "../..")).toThrow(/fuera de/);
+  });
+
+  it("`type` no esta: es un builtin del shell, no un ejecutable", () => {
+    /**
+     * [medido] Al probar los 17 nombres uno a uno, `type` era el unico que
+     * fallaba por no existir en disco -- no por no estar instalado. Es un
+     * builtin de `cmd.exe`, asi que SOLO correria con shell, y aqui no hay
+     * shell a proposito (§2.10 del handoff). Un nombre en la lista blanca que
+     * nunca puede funcionar solo sirve para que el modelo gaste un paso
+     * intentandolo; `cat` hace lo mismo y si funciona.
+     */
+    expect(PERMITIDOS.has("type")).toBe(false);
+    const salida = caja().correr("type package.json");
+    expect(salida).toMatch(/^ERROR/);
+    expect(salida).toContain("cat");     // el error le ofrece el que si vale
+  });
+
+  it("pero sigue sin contar como verificar, por si alguien lo devuelve", () => {
+    // La lista de "esto no demuestra nada" se queda AL REVES: quitar `type` de
+    // ahi solo se ganaria un agujero el dia que alguien lo readmita.
+    expect(verificaAlgo("type package.json")).toBe(false);
+  });
+});
+
+describe("las comillas no viajan al programa", () => {
+  /**
+   * [medido en el v1] `python ver.py "mi archivo.txt"` llegaba como argv
+   * `['"mi archivo.txt"']`, y el programa devolvia 0 igual: el agente daba por
+   * hecho que lo habia hecho.
+   */
+  it("un argumento con espacios llega limpio", () => {
+    expect(partirComando('node ver.js "mi archivo.txt"')).toEqual(["node", "ver.js", "mi archivo.txt"]);
+  });
+
+  it("tambien la forma --clave=\"valor\", que shlex partia en dos", () => {
+    expect(partirComando('node ver.js --msg="hola mundo"')).toEqual(["node", "ver.js", "--msg=hola mundo"]);
+  });
+
+  it("la comilla simple agrupa solo si ABRE el argumento", () => {
+    expect(partirComando("node ver.js 'con simples'")).toEqual(["node", "ver.js", "con simples"]);
+    // A mitad de token es una cadena de un lenguaje: comersela romperia el comando.
+    expect(partirComando("node -e console.log('hola')")).toEqual(["node", "-e", "console.log('hola')"]);
+  });
+
+  it("la barra invertida es un caracter normal, que en Windows es casi toda ruta", () => {
+    expect(partirComando(String.raw`node C:\ruta\x.js`)).toEqual(["node", String.raw`C:\ruta\x.js`]);
+  });
+
+  it("una comilla sin cerrar se dice, no se adivina", () => {
+    expect(caja().correr('node ver.js "sin cerrar')).toMatch(/ERROR.*comilla/);
+  });
+
+  it("y llega de verdad al programa", () => {
+    caja().escribirArchivo("ver.js", "console.log('ARGV', JSON.stringify(process.argv.slice(2)))");
+    const salida = caja().correr('node ver.js "mi archivo.txt"');
+    expect(salida).toContain('ARGV ["mi archivo.txt"]');
+  });
+});
+
+describe("el agente alcanza las herramientas del proyecto", () => {
+  /**
+   * [medido] Antes de esto, de los 17 nombres de `PERMITIDOS`, en un proyecto
+   * de Node solo funcionaban DOS: `node` y `git`.
+   *
+   *   npm --version    -> ERROR: es un .cmd, y esos necesitan un shell...
+   *   tsc --version    -> ERROR: 'tsc' esta permitido pero no esta instalado
+   *   vitest --version -> ERROR: 'vitest' esta permitido pero no esta instalado
+   *
+   * `tsc` y `vitest` SÍ estaban instalados: en `node_modules/.bin`, que
+   * `resolverEjecutable` no miraba. Y los `.cmd` se rechazaban en vez de
+   * resolverse. El agente no podia correr las pruebas del proyecto en el que
+   * trabajaba, que es lo que rompe el ciclo escribir -> ejecutar -> comprobar.
+   *
+   * Las pruebas de aqui son de dos clases a proposito: las sinteticas no
+   * dependen de la maquina, y las dos ultimas comprueban que en ESTA maquina
+   * funciona de verdad.
+   */
+
+  it("un ejecutable normal se lanza tal cual", () => {
+    const lanzamiento = comoLanzar("C:/x/node.exe");
+    expect(lanzamiento).toEqual({ programa: "C:/x/node.exe", previos: [] });
+  });
+
+  it("un .cmd se resuelve a su .js y se lanza con node, sin shell", () => {
+    // Montaje sintetico: no depende de que haya nada instalado.
+    const raiz = path.join(prueba.base, "proyecto");
+    const paquete = path.join(raiz, "node_modules", "paquete-falso");
+    mkdirSync(paquete, { recursive: true });
+    mkdirSync(path.join(raiz, "node_modules", ".bin"), { recursive: true });
+    writeFileSync(path.join(paquete, "package.json"),
+      JSON.stringify({ name: "paquete-falso", bin: { falsete: "./corre.js" } }), "utf8");
+    writeFileSync(path.join(paquete, "corre.js"), "console.log('va')", "utf8");
+    const shim = path.join(raiz, "node_modules", ".bin", "falsete.cmd");
+    writeFileSync(shim, "@ECHO off\r\n", "utf8");
+
+    const lanzamiento = comoLanzar(shim);
+    expect(lanzamiento?.programa).toBe(process.execPath);
+    expect(lanzamiento?.previos).toEqual([path.join(paquete, "corre.js")]);
+  });
+
+  it("un .cmd cuyo .js no aparece devuelve null, no una adivinanza", () => {
+    const huerfano = path.join(prueba.base, "huerfano.cmd");
+    writeFileSync(huerfano, "@ECHO off\r\n", "utf8");
+    expect(comoLanzar(huerfano)).toBeNull();
+  });
+
+  it("`bin` como cadena suelta tambien vale", () => {
+    // `"bin": "./cli.js"` es la forma corta cuando el paquete tiene uno solo.
+    const raiz = path.join(prueba.base, "corto");
+    const paquete = path.join(raiz, "node_modules", "unico");
+    mkdirSync(paquete, { recursive: true });
+    mkdirSync(path.join(raiz, "node_modules", ".bin"), { recursive: true });
+    writeFileSync(path.join(paquete, "package.json"),
+      JSON.stringify({ name: "unico", bin: "./cli.js" }), "utf8");
+    writeFileSync(path.join(paquete, "cli.js"), "", "utf8");
+    const shim = path.join(raiz, "node_modules", ".bin", "unico.cmd");
+    writeFileSync(shim, "@ECHO off\r\n", "utf8");
+
+    expect(comoLanzar(shim)?.previos).toEqual([path.join(paquete, "cli.js")]);
+  });
+
+  it("pero `bin` como cadena solo vale si el paquete SE LLAMA asi", () => {
+    /**
+     * [medido] Esto no era hipotetico: `tsc` se resolvia al ejecutable de
+     * **nanoid**, que declara `"bin": "bin/nanoid.cjs"`. Como la forma corta
+     * es una cadena sin nombre, la aceptaba para CUALQUIER ejecutable pedido y
+     * el primero del listado ganaba. Resultado:
+     *   tsc --version -> codigo de salida: 1 / Unknown argument --version
+     * Un ejecutable que corre OTRO programa y devuelve un error plausible es
+     * de lo peor que puede pasarle a un agente: parece que fallo su comando.
+     */
+    const raiz = path.join(prueba.base, "impostor");
+    const otro = path.join(raiz, "node_modules", "nanoid-de-mentira");
+    mkdirSync(otro, { recursive: true });
+    mkdirSync(path.join(raiz, "node_modules", ".bin"), { recursive: true });
+    writeFileSync(path.join(otro, "package.json"),
+      JSON.stringify({ name: "nanoid-de-mentira", bin: "./bin/nanoid.cjs" }), "utf8");
+    mkdirSync(path.join(otro, "bin"), { recursive: true });
+    writeFileSync(path.join(otro, "bin", "nanoid.cjs"), "", "utf8");
+
+    const shim = path.join(raiz, "node_modules", ".bin", "otracosa.cmd");
+    writeFileSync(shim, "@ECHO off\r\n", "utf8");
+    expect(comoLanzar(shim)).toBeNull();
+  });
+
+  it("las carpetas que se le pasan ganan al PATH", () => {
+    const propia = path.join(prueba.base, "bin-propio");
+    mkdirSync(propia, { recursive: true });
+    const mio = path.join(propia, "node.cmd");
+    writeFileSync(mio, "@ECHO off\r\n", "utf8");
+    // `node` esta en el PATH seguro, y aun asi tiene que ganar el local.
+    expect(resolverEjecutable("node", [propia])).toBe(mio);
+    expect(resolverEjecutable("node", [])).not.toBe(mio);
+  });
+
+  // Las dos de verdad. Dependen de esta maquina a proposito: son las que
+  // dicen si el agente puede trabajar aqui.
+  it("corre `npm`, que es un .cmd del sistema", () => {
+    const suyo = new Caja(process.cwd());
+    const salida = suyo.correr("npm --version");
+    expect(salida).toContain("codigo de salida: 0");
+    expect(salida).toMatch(/\d+\.\d+\.\d+/);
+  });
+
+  it("corre `tsc`, que es un .cmd de node_modules/.bin del proyecto", () => {
+    const suyo = new Caja(process.cwd());
+    const salida = suyo.correr("tsc --version");
+    expect(salida).toContain("codigo de salida: 0");
+    expect(salida).toContain("Version");
+  });
+});
+
+describe("la salida de un comando conserva el final", () => {
+  /**
+   * [medido en el v1] Un guion que imprime 400 lineas y luego revienta devolvia
+   * 6.043 caracteres de log y ni la palabra `Error`: se cortaba con
+   * `salida.slice(0, tope)` y la causa esta al final.
+   */
+  it("se ve la causa del fallo aunque stdout sea largo", () => {
+    caja().escribirArchivo(
+      "ruidoso.js",
+      "for (let i = 0; i < 400; i++) console.log('linea de log', i, 'x'.repeat(40));\n" +
+      "throw new Error('LA CAUSA REAL DEL FALLO');\n",
+    );
+    const salida = caja().correr("node ruidoso.js");
+    expect(salida).toContain("codigo de salida: 1");
+    expect(salida).toContain("LA CAUSA REAL DEL FALLO");
+    expect(salida).toContain("recortados del medio");
+    expect(salida).toContain("linea de log 0"); // y queda algo del principio
+    expect(salida.length).toBeLessThan(9_000);
+  });
+
+  it("una salida corta no lleva aviso de recorte", () => {
+    caja().escribirArchivo("corto.js", "console.log('hola')");
+    const salida = caja().correr("node corto.js");
+    expect(salida).toContain("codigo de salida: 0");
+    expect(salida).not.toContain("recortados");
+  });
+});
+
+describe("leer tiene tope en los TRES ejes", () => {
+  it("una linea enorme no entra entera", () => {
+    // [medido en el v1] 480 KB en 1 linea devolvian 480.037 caracteres.
+    caja().escribirArchivo("bundle.min.js", "var a=1;".repeat(60_000));
+    const salida = caja().leerArchivo("bundle.min.js");
+    expect(salida.length).toBeLessThan(10_000);
+    expect(salida).toContain("linea recortada");
+  });
+
+  it("pero una linea larga de codigo REAL llega entera", () => {
+    // La mas larga de un proyecto real tenia 650 caracteres: este tope jamas
+    // toca codigo escrito por una persona, y eso importa porque editar
+    // necesita el texto EXACTO.
+    const real = "const x = " + "a".repeat(640);
+    caja().escribirArchivo("normal.ts", real + "\n");
+    expect(caja().leerArchivo("normal.ts")).toContain(real);
+    expect(real.length).toBeLessThan(TOPE_LINEA_LECTURA);
+  });
+
+  it("el total tambien topa, y corta en linea entera diciendo por donde seguir", () => {
+    caja().escribirArchivo("gordo.txt", Array.from({ length: 600 }, () => "y".repeat(500)).join("\n"));
+    const salida = caja().leerArchivo("gordo.txt");
+    expect(salida.length).toBeLessThan(TOPE_CARACTERES_LECTURA + 2_000);
+    expect(salida).toMatch(/desde=\d+/);
+    // Ninguna linea partida: el modelo copiaria media linea como `viejo`.
+    for (const linea of salida.split("\n").slice(1, -2)) {
+      expect(linea.length).toBeLessThan(520);
+    }
+  });
+});
+
+describe("leer no vomita binarios", () => {
+  it("un .png se rechaza con un error que ensena", () => {
+    writeFileSync(dentro("icono.png"), Buffer.alloc(1024, 7));
+    const salida = caja().leerArchivo("icono.png");
+    expect(salida).toMatch(/^ERROR/);
+    expect(salida).toContain("binario");
+    expect(salida).toContain("buscar"); // le dice a que herramienta ir
+  });
+
+  it("un byte nulo lo delata aunque no tenga extension", () => {
+    writeFileSync(dentro("datos"), Buffer.from("texto\u0000\u0000binario", "utf8"));
+    expect(caja().leerArchivo("datos")).toMatch(/ERROR.*binario/);
+  });
+});
+
+describe("haber leido una linea no es haber visto el archivo", () => {
+  /**
+   * [medido en el v1] Leidas 1 de 5.000 lineas, escribir se llevo el archivo
+   * entero: de 163.892 caracteres a 10, sin protestar.
+   */
+  const largo = Array.from({ length: 3_000 }, (_, i) => `linea ${i + 1} con codigo de alguien`).join("\n");
+
+  it("ver una linea no autoriza a pisar las 3.000", () => {
+    writeFileSync(dentro("motor.ts"), largo, "utf8");
+    caja().leerArchivo("motor.ts", { desde: 1, hasta: 1 });
+
+    const salida = caja().escribirArchivo("motor.ts", "// vaciado\n");
+    expect(salida).toMatch(/^ERROR/);
+    expect(salida).toContain("3000");
+    expect(readFileSync(dentro("motor.ts"), "utf8").length).toBeGreaterThan(50_000);
+  });
+
+  it("pero editar por texto exacto sigue permitido: eso ya lo sujeta el texto", () => {
+    writeFileSync(dentro("motor.ts"), largo, "utf8");
+    caja().leerArchivo("motor.ts", { desde: 1, hasta: 1 });
+    const salida = caja().editarArchivo("motor.ts", [
+      { viejo: "linea 1 con codigo de alguien", nuevo: "linea 1 cambiada" },
+    ]);
+    expect(salida).not.toMatch(/^ERROR/);
+  });
+
+  it("leerlo entero a trozos si autoriza", () => {
+    writeFileSync(dentro("medio.ts"), Array.from({ length: 1_200 }, (_, i) => `l${i}`).join("\n"), "utf8");
+    caja().leerArchivo("medio.ts", { desde: 1, hasta: 800 });
+    expect(caja().escribirArchivo("medio.ts", "// a medias\n")).toMatch(/^ERROR/);
+
+    caja().leerArchivo("medio.ts", { desde: 801 });
+    expect(caja().escribirArchivo("medio.ts", "// entero\n")).not.toMatch(/^ERROR/);
+  });
+
+  it("si el archivo crecio por fuera, deja de estar visto entero", () => {
+    caja().escribirArchivo("crece.ts", "uno\n");
+    writeFileSync(dentro("crece.ts"), "uno\n" + "x\n".repeat(50), "utf8");
+    expect(caja().escribirArchivo("crece.ts", "pisado\n")).toMatch(/^ERROR/);
+  });
+});
+
+describe("las claves de la carpeta no salen", () => {
+  /**
+   * [medido en el v1] Con la carpeta en un proyecto con `.env`, leer devolvia
+   * las tres claves y buscar las encontraba. Una clave que sale hay que
+   * rotarla; no hay otra reparacion.
+   */
+  beforeEach(() => {
+    writeFileSync(dentro(".env"), "# claves\nAPI_KEY=nvapi-secreto-de-verdad\nVACIA=\n", "utf8");
+  });
+
+  it("el valor va tapado y el nombre se queda", () => {
+    const salida = caja().leerArchivo(".env");
+    expect(salida).not.toContain("nvapi-secreto-de-verdad");
+    expect(salida).toContain("API_KEY");
+    expect(salida).toContain("TAPADOS");
+    expect(salida).toContain("# claves"); // los comentarios se quedan
+  });
+
+  it("buscar tampoco la ensena", () => {
+    expect(caja().buscar("nvapi-")).not.toContain("nvapi-secreto-de-verdad");
+  });
+
+  it("y no se puede reescribir con lo que no ha visto", () => {
+    caja().leerArchivo(".env");
+    expect(caja().escribirArchivo(".env", "API_KEY=<oculto: 24 caracteres>\n")).toMatch(/^ERROR/);
+    expect(readFileSync(dentro(".env"), "utf8")).toContain("nvapi-secreto-de-verdad");
+  });
+
+  it("un archivo normal se lee tal cual", () => {
+    caja().escribirArchivo("config.json", '{"puerto": 8010}\n');
+    expect(caja().leerArchivo("config.json")).toContain('"puerto": 8010');
+  });
+});
+
+describe("un archivo que no cabe devuelve el INDICE, no 800 lineas de relleno", () => {
+  /**
+   * [medido, corriendo de verdad] Ante un archivo de 1.132 lineas el modelo
+   * pidio leerlo sin rango, se trago 800 lineas, pidio las 333 restantes, y
+   * SOLO entonces uso `buscar`: 4 pasos y 47.172 caracteres de contexto para
+   * localizar una funcion. Con el indice habrian sido 2 pasos y 8.702.
+   *
+   * `esquema: true` existia, estaba probado y declarado en el esquema de la
+   * herramienta -- y el modelo no lo alcanzo. Eso no se arregla repitiendolo
+   * en el prompt: el prompt se lee veinte mensajes antes de la decision. Se
+   * arregla en la herramienta, que es lo que se lee justo al decidir.
+   *
+   * Pedir un archivo que no has visto y que no cabe ES pedir su indice,
+   * lo supieras o no. Y no se cierra ninguna puerta: `desde=1` da el contenido.
+   */
+  const largo = () => {
+    const lineas = Array.from({ length: 1_200 }, (_, i) => `export function f${i}() { return ${i} }`);
+    // El cuerpo en su propia linea, como el codigo de verdad: asi el indice
+    // ensena la declaracion y NO el cuerpo, que es justo lo que se prueba.
+    lineas[600] = "export function elGrano() {";
+    lineas[601] = "  return 'AQUI ESTA'";
+    lineas[602] = "}";
+    caja().escribirArchivo("gordo.ts", lineas.join("\n"));
+    caja().leidos.clear();
+  };
+
+  it("sin rango y sin caber, contesta con el indice", () => {
+    largo();
+    const salida = caja().leerArchivo("gordo.ts");
+    expect(salida).toContain("no cabe en una llamada");
+    expect(salida).toContain("elGrano");
+    expect(salida).not.toContain("AQUI ESTA"); // el indice, no el cuerpo
+    expect(salida).toContain("desde");
+  });
+
+  it("y NO cuenta como leido: ver el indice no es ver el codigo", () => {
+    largo();
+    caja().leerArchivo("gordo.ts");
+    expect(caja().editarArchivo("gordo.ts", [{ viejo: "AQUI ESTA", nuevo: "X" }])).toMatch(
+      /ERROR.*no has leido/,
+    );
+  });
+
+  it("con rango si da el contenido: no se cierra ninguna puerta", () => {
+    largo();
+    const salida = caja().leerArchivo("gordo.ts", { desde: 601, hasta: 603 });
+    expect(salida).toContain("AQUI ESTA");
+    expect(salida).not.toContain("no cabe en una llamada");
+  });
+
+  it("un archivo que SI cabe se lee entero como siempre", () => {
+    caja().escribirArchivo("corto.ts", "export function a() {}\nconst x = 1\n");
+    caja().leidos.clear();
+    const salida = caja().leerArchivo("corto.ts");
+    expect(salida).toContain("const x = 1");
+    expect(salida).not.toContain("no cabe");
+  });
+
+  it("si no tiene estructura, el indice no sirve: se cae al contenido", () => {
+    // Un log de 2.000 lineas no tiene funciones que indexar. Devolver un
+    // indice vacio seria cambiar un gasto por una llamada inutil.
+    caja().escribirArchivo("registro.log", Array.from({ length: 1_000 }, (_, i) => `2026-01-01 evento ${i}`).join("\n"));
+    caja().leidos.clear();
+    const salida = caja().leerArchivo("registro.log");
+    expect(salida).toContain("evento 0");
+    expect(salida).toMatch(/desde=\d+/);
+  });
+});
+
+describe("esquema: el esqueleto antes que el cuerpo", () => {
+  /**
+   * [medido en el v1] El esquema de un archivo de 2.028 lineas son 4.396
+   * caracteres frente a 115.914 de leerlo entero: 26 veces menos.
+   */
+  beforeEach(() => {
+    caja().escribirArchivo(
+      "motor.ts",
+      "import fs from 'node:fs'\n\nexport class Motor {\n  arranca() {\n    return 42\n  }\n}\n\n" +
+      "export function suelta() {}\n",
+    );
+    caja().leidos.clear();
+  });
+
+  it("saca las definiciones con su linea, no el cuerpo", () => {
+    const salida = caja().leerArchivo("motor.ts", { esquema: true });
+    expect(salida).toContain("class Motor");
+    expect(salida).toContain("function suelta");
+    expect(salida).not.toContain("return 42");
+    expect(salida).toContain("desde");
+  });
+
+  it("mirar el indice NO cuenta como haber leido el archivo", () => {
+    caja().leerArchivo("motor.ts", { esquema: true });
+    expect(caja().editarArchivo("motor.ts", [{ viejo: "return 42", nuevo: "return 7" }])).toMatch(
+      /ERROR.*no has leido/,
+    );
+  });
+
+  it("un archivo sin estructura lo dice en vez de salir vacio", () => {
+    caja().escribirArchivo("plano.txt", "hola\nque tal\n");
+    caja().leidos.clear();
+    const salida = caja().leerArchivo("plano.txt", { esquema: true });
+    expect(salida).toContain("no se le ve estructura");
+  });
+});
+
+describe("editar: todo o nada, y por texto exacto", () => {
+  beforeEach(() => {
+    caja().escribirArchivo("app.ts", "const a = 1\nconst b = 2\nconst a2 = 1\n");
+  });
+
+  it("si el texto aparece dos veces, NO se toca nada", () => {
+    const salida = caja().editarArchivo("app.ts", [{ viejo: "const a", nuevo: "let a" }]);
+    expect(salida).toMatch(/^ERROR/);
+    expect(salida).toContain("2 veces");
+    expect(readFileSync(dentro("app.ts"), "utf8")).toContain("const a = 1");
+  });
+
+  it("si una edicion falla, ninguna se aplica", () => {
+    const salida = caja().editarArchivo("app.ts", [
+      { viejo: "const b = 2", nuevo: "const b = 3" },
+      { viejo: "no existe esto", nuevo: "x" },
+    ]);
+    expect(salida).toMatch(/^ERROR/);
+    expect(readFileSync(dentro("app.ts"), "utf8")).toContain("const b = 2");
+  });
+
+  it("el numero de linea no se confunde con la indentacion del codigo", () => {
+    /**
+     * [medido, corriendo de verdad] El agente fallo `editar_archivo` TRES
+     * veces seguidas y agoto el turno. El formato era `  570   const x`, y ahi
+     * no hay forma de saber cuantos de esos espacios son el margen y cuantos
+     * son la sangria del codigo. Con un separador, se sabe: todo lo que va
+     * despues del `|` es el archivo, tal cual.
+     */
+    caja().escribirArchivo("sangria.ts", "function f() {\n    return 1\n}\n");
+    caja().leidos.clear();
+    const salida = caja().leerArchivo("sangria.ts");
+    expect(salida).toContain("|    return 1");
+  });
+
+  it("cuando la indentacion no casa, el error DA el texto exacto", () => {
+    /**
+     * Un error que dice "esta pero con otra indentacion" y no ensena cual es
+     * deja al modelo adivinando -- y adivino tres veces seguidas hasta agotar
+     * el turno. Devolverle el texto exacto convierte un callejon sin salida en
+     * una correccion de un paso.
+     */
+    caja().escribirArchivo("sangrado2.ts", "function f() {\n    return 1\n}\n");
+    const salida = caja().editarArchivo("sangrado2.ts", [
+      { viejo: "        return 1\n}", nuevo: "        return 2\n}" },
+    ]);
+    expect(salida).toMatch(/^ERROR/);
+    expect(salida).toContain("texto exacto");
+    // El texto del archivo, con SUS espacios, listo para copiar.
+    expect(salida).toContain("    return 1\n}");
+  });
+
+  it("el error de indentacion ensena a arreglarlo", () => {
+    // El fallo mas comun con diferencia: el modelo manda el bloque con OTRA
+    // sangria. Un "no encontrado" a secas le costaria un paso entero.
+    caja().escribirArchivo("sangrado.ts", "function f() {\n    return 1\n}\n");
+    const salida = caja().editarArchivo("sangrado.ts", [
+      // Ocho espacios donde el archivo tiene cuatro. Con MENOS espacios si
+      // casaria por subcadena, que es correcto: el filo es tener de mas.
+      { viejo: "        return 1\n}", nuevo: "        return 2\n}" },
+    ]);
+    expect(salida).toMatch(/^ERROR/);
+    expect(salida).toContain("indentacion");
+    expect(readFileSync(dentro("sangrado.ts"), "utf8")).toContain("return 1");
+  });
+
+  it("conserva CRLF: sin esto el diff sale de mil lineas", () => {
+    writeFileSync(dentro("windows.ts"), "uno\r\ndos\r\ntres\r\n", "utf8");
+    caja().leerArchivo("windows.ts");
+    caja().editarArchivo("windows.ts", [{ viejo: "dos", nuevo: "DOS" }]);
+    const despues = readFileSync(dentro("windows.ts"), "utf8");
+    expect(despues).toBe("uno\r\nDOS\r\ntres\r\n");
+  });
+});
+
+describe("mover y borrar no destruyen en silencio", () => {
+  it("mover nunca sobrescribe", () => {
+    caja().escribirArchivo("a.txt", "A");
+    caja().escribirArchivo("b.txt", "B");
+    expect(caja().mover("a.txt", "b.txt")).toMatch(/ERROR.*ya existe/);
+    expect(readFileSync(dentro("b.txt"), "utf8")).toBe("B");
+  });
+
+  it("borrar una carpeta con cosas pide confirmacion y dice que hay dentro", () => {
+    caja().escribirArchivo("sub/uno.txt", "1");
+    caja().escribirArchivo("sub/dos.txt", "2");
+    const salida = caja().borrar("sub");
+    expect(salida).toMatch(/ERROR.*no esta vacia/);
+    expect(salida).toContain("uno.txt");
+    expect(salida).toContain("recursivo=true");
+    expect(existsSync(dentro("sub/uno.txt"))).toBe(true);
+  });
+
+  it("con recursivo=true si se va, y lo dice", () => {
+    caja().escribirArchivo("sub/uno.txt", "1");
+    expect(caja().borrar("sub", true)).toContain("1 archivo(s)");
+    expect(existsSync(dentro("sub"))).toBe(false);
+  });
+
+  it("la marca de leido viaja con el archivo al moverlo", () => {
+    caja().escribirArchivo("viejo.ts", "const x = 1\n");
+    caja().mover("viejo.ts", "nuevo.ts");
+    // Si la marca no viajara, esto seria un "no lo has leido": un paso perdido
+    // por contabilidad nuestra, no por un error suyo.
+    expect(caja().editarArchivo("nuevo.ts", [{ viejo: "const x = 1", nuevo: "const x = 2" }])).not.toMatch(
+      /^ERROR/,
+    );
+  });
+});
