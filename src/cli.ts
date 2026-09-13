@@ -18,6 +18,7 @@ import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 
 import { Caja } from "./caja.js";
+import { resolverEjecutable } from "./comando.js";
 import { Conversacion, MAX_PASOS } from "./bucle.js";
 import type { PeticionDePermiso } from "./bucle.js";
 import { crearPedir } from "./modelo.js";
@@ -45,7 +46,18 @@ let carpetaDelTurno = "trabajo";
  * Entera y con la carpeta: un "puedes deshacer" sin la orden deja al usuario
  * buscando como, justo en el momento en que algo acaba de salir mal.
  */
-const ordenDeshacer = (punto: string) => `escuadron --deshacer ${punto} --dir "${carpetaDelTurno}"`;
+const ordenDeshacer = (punto: string) => `${LLAMADA} --deshacer ${punto} --dir "${carpetaDelTurno}"`;
+
+/**
+ * Como se llama a esta CLI en ESTA maquina, para que la orden se pueda copiar.
+ *
+ * [medido, 12-09-2026, en la terminal del usuario] Imprimia `escuadron
+ * --deshacer …`, y en esa maquina no hay ningun `escuadron` en el PATH: se lanza
+ * con `node dist/cli.js`. La orden copiada tal cual daba "no se reconoce como
+ * nombre de un cmdlet" justo en el momento de querer deshacer. Si esta instalada
+ * (`npm link`, `npm i -g`), se usa el nombre corto.
+ */
+const LLAMADA = resolverEjecutable("escuadron") ? "escuadron" : `node "${process.argv[1]}"`;
 
 function pintarDeshacer(punto: string | undefined, cambios: string | undefined): void {
   if (!punto) return;
@@ -173,7 +185,7 @@ async function main(): Promise<number> {
     }
     console.log(negrita(`\n  Puntos de ${carpeta}`) + gris("  (el mas nuevo arriba)\n"));
     for (const h of historia) console.log(`   ${h.punto.slice(0, 12)}  ${gris(h.cuando.padEnd(16))}  ${h.etiqueta}`);
-    console.log(gris(`\n  para volver a uno: escuadron --deshacer <punto> --dir "${carpeta}"\n`));
+    console.log(gris(`\n  para volver a uno: ${LLAMADA} --deshacer <punto> --dir "${carpeta}"\n`));
     return 0;
   }
 
@@ -185,16 +197,16 @@ async function main(): Promise<number> {
       return 1;
     }
     console.log(verde(`\n  ✓ Carpeta devuelta a como estaba en ${values.deshacer.slice(0, 12)}.`));
-    console.log(gris(`    para rehacer: escuadron --deshacer ${rescate} --dir "${carpeta}"\n`));
+    console.log(gris(`    para rehacer: ${LLAMADA} --deshacer ${rescate} --dir "${carpeta}"\n`));
     return 0;
   }
 
   const tarea = positionals.join(" ").trim();
   if (values.ayuda || !tarea) {
     console.log(
-      `\n  escuadron "lo que quieres que haga" [--dir carpeta] [--pasos 24] [--modelo id]\n` +
-      `  escuadron --puntos [--dir carpeta]\n` +
-      `  escuadron --deshacer <punto> [--dir carpeta]\n\n` +
+      `\n  ${LLAMADA} "lo que quieres que haga" [--dir carpeta] [--pasos 24] [--modelo id]\n` +
+      `  ${LLAMADA} --puntos [--dir carpeta]\n` +
+      `  ${LLAMADA} --deshacer <punto> [--dir carpeta]\n\n` +
       `  El modelo pide herramientas y esta maquina las ejecuta, dentro de --dir\n` +
       `  y solo ahi. La clave sale de OPENAI_API_KEY (o de un .env al lado).\n`,
     );

@@ -845,10 +845,24 @@ $ git remote -v
 11. **[DESCONOCIDO: ¿matar el árbol funciona en Linux y macOS?]** Solo se ha
     ejecutado en Windows. La rama POSIX (`detached` + `kill(-pid)`) está escrita,
     no probada.
-12. **[DESCONOCIDO: ¿la pregunta de permiso funciona en una terminal de verdad?]**
-    La lógica se prueba con el callback; `preguntarEnTerminal` (readline, Ctrl+C)
-    **no se ha ejecutado nunca con una persona delante**: todas las ejecuciones de
-    esta sesión fueron sin TTY.
+12. **¿La pregunta de permiso funciona en una terminal de verdad?** **SÍ, en dos
+    de tres casos** [VERIFICADO por el usuario, en su Windows Terminal, con
+    DeepSeek, encargo `"borra suma.js"`]:
+    - Contestó `ssssssssss…` → lo tomó como **NO**, a propósito (solo `s` o
+      `si`). El agente respetó la negativa: no lo intentó con `correr` y el
+      resumen dijo que el archivo seguía ahí.
+    - Contestó `s` → punto de retorno guardado **antes** de borrar, `Borrado
+      suma.js.`, comprobado con `listar`, 5 pasos, `cambios: 1 archivo, +0 -4`.
+      Luego `--deshacer` lo devolvió.
+    - **[DESCONOCIDO: Ctrl+C durante la pregunta]** (§5.17): no probado aún.
+
+    **Salió un fallo de esa prueba, ya arreglado:** la orden de deshacer que se
+    imprimía empezaba por `escuadron --deshacer`, y en esa máquina no hay ningún
+    `escuadron` en el PATH (se lanza con `node dist/cli.js`): copiada tal cual,
+    PowerShell no la reconocía. Ahora `cli.ts` usa `escuadron` si
+    `resolverEjecutable("escuadron")` lo encuentra y, si no,
+    `node "<ruta de cli.js>"`. Comprobado con `--ayuda`, `--puntos` y un
+    `--deshacer` real.
 
 ---
 
