@@ -656,7 +656,7 @@ por cada 5 corridas. **No lances dos a la vez**: las dos escriben en
 `banco-lectura/`. Y mientras corre, no hagas `git add -A`: `carrito.js` puede
 estar a medio arreglar.
 
-### 6.3 Configuración usada en TODAS las medidas
+### 6.3 Modelos medidos: NVIDIA (el de siempre) y DeepSeek por Token Harbor
 
 ```
 proveedor:  NVIDIA NIM (compatible con la API de OpenAI)
@@ -664,29 +664,68 @@ base-url:   https://integrate.api.nvidia.com/v1
 modelo:     nvidia/nemotron-3-super-120b-a12b
 ```
 
-**Ningún otro modelo ni proveedor se ha probado nunca.**
+Las tablas de §1.1 son todas con este modelo.
 
-**Token Harbor + DeepSeek V4.1 Flash — configurado, SIN PROBAR.** El usuario
-quiere añadirlo. Es compatible con la API de OpenAI, así que **no hace falta
-código**: solo configuración.
+**Segundo modelo: DeepSeek V4.1 Flash por Token Harbor — MEDIDO.** Compatible
+con la API de OpenAI: **no hizo falta código**, solo configuración.
 
 ```
 base-url:   https://tokenharbor.ai/v1
 modelo:     deepseek-v4.1-flash:free
-clave:      thk_live_…   (en OPENAI_API_KEY; NUNCA en un archivo del repo)
+clave:      thk_live_…   (en OPENAI_API_KEY o en el .env de la CLI; NUNCA en un archivo del repo)
 ```
 
-[VERIFICADO, 12-09-2026] Con la clave de prueba que dio el usuario, toda llamada
-devuelve `403 Verify your email address to use the API`. **No se ha visto ni
-una respuesta del modelo.** Eso destapó §5.18 y §5.19.
+Mientras la cuenta no tenía el correo verificado, toda llamada devolvía
+`403 email_verification_required` en todos los endpoints, también
+`/v1/models`. Eso destapó §5.18 y §5.19.
 
-**[DESCONOCIDO, y es lo primero que hay que medir cuando la cuenta esté
-verificada]:** si devuelve `tool_calls` en streaming; si manda
-`reasoning_content` (el `Ensamblador` lo ignora hoy, y con un modelo que razona
-la pantalla se quedaría quieta mientras piensa); y qué cuota tiene el nivel
-`:free`, porque un `node medir.js 5` son ~55 llamadas. Orden: la sonda de una
-llamada con dos herramientas, luego la tarea de `suma.js` con la CLI, y solo
-entonces el banco:
+[VERIFICADO, 12-09-2026, con la cuenta ya verificada]
+
+- **Sonda de una llamada** (dos herramientas, "lee a.txt y b.txt a la vez"):
+  2,4 s, `finish_reason: tool_calls`, **las DOS `leer_archivo` en la misma
+  respuesta**. Es la primera vez que se ve agrupar herramientas (§8.3). Manda
+  `reasoning_content` (8 trozos) y un `content` de `"\n\n"`: el `Ensamblador`
+  ignora lo primero sin romperse, y lo segundo solo deja líneas en blanco en la
+  terminal.
+- **Tarea de `suma.js` por la CLI:** 3 pasos (NVIDIA: 4), código 0, 49 s. Lo
+  verificó con `node suma.js 2 3` → 5. El archivo lee los números de `argv`, así
+  que `node suma.js` a secas imprime `NaN`: funciona, pero no pensó en que
+  falten.
+- **Cuota del plan gratis:** cabeceras `X-Th-Plan: free`,
+  `X-Th-Free-Used-Pct: 1` antes del banco, `X-Th-Free-Resets:
+  2026-09-20T04:11:03Z` (semanal). `/v1/models` no las devuelve; el chat sí.
+
+**El banco, N=5, mismo código (`0eea341`), con índice:**
+
+```
+  modelo: deepseek-v4.1-flash:free  ·  https://tokenharbor.ai/v1
+  #   acerto  cerro   pasos  toco   seg
+  1   si      si      6      1      97
+  2   si      si      7      1      40
+  3   si      si      8      1      47
+  4   si      si      6      1      26
+  5   si      si      8      1      66
+  acierta: 5/5   cierra: 5/5
+  pasos: 6, 6, 7, 8, 8  (mediana 7, media 7.0)
+  herramientas: leer_archivo×30  correr×13  listar×5  editar_archivo×5  buscar×1
+```
+
+| | NVIDIA nemotron-3-super-120b (§1.1 B) | DeepSeek V4.1 Flash `:free` |
+|---|---|---|
+| Acierta / cierra | 5/5, 5/5 | 5/5, 5/5 |
+| Pasos | 10, 10, 11, 12, 12 — **mediana 11** | 6, 6, 7, 8, 8 — **mediana 7** |
+| Segundos | 35–45, mediana 38 | 26–97, mediana 47 |
+| `leer_archivo` en 5 corridas | 24 | 30 |
+
+**Lectura:** con N=5 y sin solaparse (el peor de DeepSeek, 8, es mejor que el
+mejor de NVIDIA, 10), **DeepSeek gasta 4 pasos menos por tarea**. Lee MÁS
+(`leer_archivo` 30 frente a 24) en menos pasos: es lo que se espera de un modelo
+que agrupa lecturas en una respuesta, **[SUPUESTO]** — el banco no guarda las
+tandas, solo el total. En tiempo **no gana**: mediana 47 s frente a 38 s y mucha
+más dispersión (26–97 s). Cada llamada responde en ~2 s, así que el tiempo se
+va en la cola del plan gratis o en razonar. **[DESCONOCIDO: cuál de las dos.]**
+
+Una tarea, un fixture y N=5: **no dice nada de tareas distintas** (§8.4).
 
 ```bash
 OPENAI_API_KEY=… OPENAI_BASE_URL=https://tokenharbor.ai/v1 ESCUADRON_MODELO=deepseek-v4.1-flash:free node medir.js 5
@@ -765,11 +804,16 @@ $ git remote -v
    haría falta medir antes de volver a tocarlo.
 2. ~~¿Se mantiene el 5/5 con el banco limpio?~~ **RESUELTO: sí**, antes y después
    de la auditoría (§1.1 A y B).
-3. **[DESCONOCIDO: ¿agrupa el modelo varias herramientas en una respuesta?]** El
-   banco no puede decirlo: su tarea es casi toda secuencial.
+3. **¿Agrupa el modelo varias herramientas en una respuesta?** DeepSeek V4.1
+   Flash **sí**: dos `leer_archivo` en la misma respuesta en la sonda (§6.3).
+   **[DESCONOCIDO: si NVIDIA lo hace]**, y cuántas tandas hubo en el banco: la
+   tabla solo cuenta totales. Guardar el número de llamadas por respuesta en
+   `medir.js` lo contestaría.
 4. **[DESCONOCIDO: ¿cuántas veces acierta en tareas distintas?]** El banco tiene
    una tarea.
-5. **[DESCONOCIDO: ¿cómo se comporta con otro modelo o proveedor?]**
+5. ~~¿Cómo se comporta con otro modelo o proveedor?~~ **RESPONDIDO para un
+   segundo modelo:** DeepSeek V4.1 Flash por Token Harbor, 5/5 y mediana 7 pasos
+   frente a 11 de NVIDIA, pero no más rápido en segundos (§6.3).
 6. ~~versión mínima de Node~~ — resuelto en la sesión anterior (`>=20.12.0`).
 7. ~~¿desde qué Node falla un `.cmd` sin shell?~~ — ya no importa: se lanza su `.js`.
 8. **[DESCONOCIDO: cuánto cuesta un turno en tokens.]** El endpoint no devolvía
