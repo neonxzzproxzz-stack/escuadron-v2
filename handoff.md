@@ -26,6 +26,103 @@ v1 que este proyecto implementa, con su porqué largo) y `..\escuadron\handoff.m
 
 ---
 
+## 0.1 Segunda pasada (13-09-2026): el usuario lo prueba, segunda auditoría y score
+
+**Lo de esta sección manda sobre los números viejos del resto del documento**:
+hoy son **185 pruebas en 7 archivos**, no 179 en 6.
+
+Commits de esta pasada: `ceec829` (la orden de deshacer se puede copiar),
+`212c378` (`buscar` con regex acotado) y el de `modelo.ts` (reintentos y
+vigilante de silencio). `git log` los enseña.
+
+### Lo que probó el usuario en su terminal — VERIFICADO por el usuario
+
+- **Permiso de borrar:** negar y conceder, los dos bien (§8.12). Ctrl+C en la
+  pregunta: **sin probar**.
+- **Una tarea suya**, `"crea un generado de tarjetas en py"`, con DeepSeek:
+  `trabajo/tarjetas.py` lee un JSON y escribe un HTML de tarjetas. **Revisado a
+  mano:** valida que sea lista y que cada tarjeta tenga `titulo`, **escapa el
+  HTML** (`Con <caracteres> & raros` sale como `&lt;…&gt; &amp;`), cubre la
+  lista vacía, el JSON roto y el archivo que no existe, y el agente lo corrió con
+  tres entradas (`datos.json`, `vacio.json`, `malo.json`). No son tarjetas de
+  crédito: son tarjetas visuales.
+
+### Segunda auditoría: lo que la primera no sondeó
+
+| Sonda (contra `dist/`) | Resultado |
+|---|---|
+| Carpeta con espacios y acentos (`Mis Proyectos\año 2026`): `correr`, punto, deshacer | Bien |
+| Editar un archivo con BOM + CRLF | Bien, pero **ninguna prueba lo sujetaba** → prueba añadida |
+| Índice de 900 líneas patológicas de 790 caracteres | 27 ms, bien |
+| `buscar(".*function.*export", {regex})` sobre UNA línea de 10.000 / 20.000 / 40.000 | **810 / 3.330 / 12.361 ms** → §4.30 |
+| `buscar("(a+)+b", {regex})` sobre 20 / 22 / 24 / 26 `a` | 505 / 346 / 1.345 / 5.337 ms → exponencial, **residual** |
+| El SDK `openai` 7.15.0, sus valores por defecto | `maxRetries` 2 y `timeout` 10 min, que solo cubre hasta las cabeceras → §4.31 |
+
+### 4.30 `buscar` con regex era cuadrático y colgaba el agente — ARREGLADO
+
+Una línea minificada de 2 MB (`TOPE_ARCHIVO` la deja pasar) son horas, síncronas:
+ni un Ctrl+C se atiende. La regex ya no mira líneas de más de 2.000 caracteres,
+la búsqueda tiene 5 s de presupuesto, y **las dos cosas se dicen** en el
+resultado para que un "no aparece" no mienta. En modo literal nada cambia (5 ms
+con la misma línea). **Pruebas** (`pruebas/lectura.test.ts`): dos en rojo contra
+el código anterior, la de la línea larga tardando 11,7 s.
+
+**Residual:** una regex exponencial sobre una línea corta sigue colgando;
+haría falta otro motor (RE2) o un hilo aparte. **[SUPUESTO]** que el modelo casi
+nunca la escribe.
+
+### 4.31 Reintentos escondidos del SDK y streams callados sin vigilar — ARREGLADO
+
+- `new OpenAI({...})` sin opciones heredaba `maxRetries: 2`: reintentos
+  **callados** debajo de los 6 nuestros, hasta 21 intentos por paso sin un aviso.
+- El `timeout` de 10 min lo pone `fetchWithTimeout`, que hace `clearTimeout` en
+  el `finally` del `fetch`: **solo vigila hasta las cabeceras**. Un proveedor que
+  las manda y se calla dejaba el agente colgado para siempre.
+
+**Arreglo:** `maxRetries: 0`, y un vigilante que corta la petición tras
+`SILENCIO_MAX` (180 s) **sin ningún trozo**, rearmado con cada uno, también los
+de razonamiento. **Pruebas** (`modelo.test.ts`) con un proveedor de mentira en
+`127.0.0.1`: las dos en rojo contra el código anterior (agotan sus 20 s).
+
+### 4.32 Abortar el stream del SDK no lanza: devolvía una respuesta vacía — ARREGLADO
+
+Salió al poner en verde §4.31: abortado a mitad, el iterador del SDK **termina
+como si el modelo hubiera acabado**, y `pedir` devolvía
+`{ texto: '', llamadas: [] }`. El bucle lo habría cobrado como un paso vacío y
+seguido gastando presupuesto sin avisar. Ahora, si cortó el vigilante, lanza.
+
+### Score del esqueleto: **78 / 100**
+
+Sobre **lo que es: un esqueleto** de agente de código, no un producto terminado.
+Cada nota sale de algo medido en estas dos sesiones; lo que no se midió resta.
+
+| Eje | Peso | Nota | Por qué lo tiene | Por qué no tiene más |
+|---|---|---|---|---|
+| Seguridad y contención | 20 | **15** | Rutas reales (uniones), lista blanca sin shell, secretos tapados y no borrables, entorno sin claves, árbol muerto al cortar, permiso de borrar probado por una persona, aviso de inyección | `correr` no está aislado: `node -e` escribe fuera (§4.3). Regex exponencial residual. La rama POSIX de matar procesos, sin probar |
+| Bucle e historial | 15 | **13** | Techo duro, freno de cierre, `tool` para toda llamada, `terminar` último, JSON cortado, encoger sin borrar; todo con pruebas | El razonamiento no se enseña (pantalla quieta), un `content` de `"\n\n"` deja líneas en blanco, la CLI es de un turno |
+| Herramientas (leer, editar, buscar) | 15 | **13** | Tres ejes, edición exacta atómica con CRLF y BOM, errores que dan el texto bueno, `buscar` acotado | El índice no baja pasos (A/B), el esquema es heurístico, `buscar` bloquea el hilo hasta 5 s |
+| Deshacer | 10 | **9** | Git en la sombra, verificado de punta a punta dos veces (una por el usuario), `.env` ignorado vuelve, historia | Secretos solo de la raíz; Ctrl+C a mitad sin probar |
+| Pruebas y verificabilidad | 15 | **12** | 185 deterministas, cada una nueva vista en rojo, modelo de mentira, proveedor de mentira, sondas | Sin CI; `cli.ts` sin pruebas automáticas; nada corrido en Linux/macOS |
+| Medición con modelos reales | 10 | **5** | Banco con juez programa, N=5, A/B del índice, dos modelos comparados, motivo del error en la fila | **Una sola tarea**: 5/5 ahí no dice nada de la siguiente. Sin tokens ni coste |
+| Operación con proveedores | 10 | **7** | Reintentos solo nuestros y visibles, vigilante de silencio, `exitCode` en Windows, 403/429/503 legibles, cualquier API compatible | `Retry-After` no se respeta; sin contador de tokens; GLM gratis inutilizable hoy |
+| CLI y documentación | 5 | **4** | Plan en vivo, orden de deshacer copiable, `--puntos`, handoff y `CLAUDE.md` al día | Un turno por ejecución, sin interfaz web ni hilos guardados |
+| **Total** | **100** | **78** | | |
+
+### Qué lo sube, por orden de retorno
+
+1. **Un banco de 3 tareas** (+3 a +5): un cambio de una línea en un archivo de
+   40 KB (el veredicto es el diff) y un encargo en dos turnos. Es el eje más
+   flojo, y sin él cualquier mejora futura es opinión.
+2. **Aislamiento de `correr`** (+3 a +4): un contenedor o un usuario aparte. Es
+   lo único que convierte "protege de accidentes" en "protege".
+3. **CI y pruebas de la CLI** (+2): que la batería corra sola en cada commit, y
+   `cli.ts` probado con un proceso hijo.
+4. **Enseñar el razonamiento y contar tokens** (+2): DeepSeek manda
+   `reasoning_content` y hoy se tira.
+5. **Ctrl+C a mitad y Linux** (+1): las dos ramas escritas y nunca ejecutadas.
+
+---
+
 ## 0. Lo que hizo esta sesión
 
 | Commit | Qué |
