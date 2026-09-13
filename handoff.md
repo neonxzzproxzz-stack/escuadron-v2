@@ -727,6 +727,26 @@ va en la cola del plan gratis o en razonar. **[DESCONOCIDO: cuál de las dos.]**
 
 Una tarea, un fixture y N=5: **no dice nada de tareas distintas** (§8.4).
 
+**Tercer intento: GLM por UnoRouter — NO SE PUDO MEDIR** [VERIFICADO, 12-09-2026].
+`https://api.unorouter.com/v1`, modelo pedido `glm-5.3-flash:free`.
+
+- Primero, `503 get_channel_failed`: la clave estaba anclada a un grupo de
+  facturación sin proveedor para ese modelo (el modelo sí aparecía entre los 254
+  de `/v1/models`). Se arregla en los ajustes de la clave, grupo "auto"; el
+  usuario lo cambió.
+- Después, el modelo **no llegó a contestar**: `glm-5.3-flash:free` falló a los
+  217 s y `glm-5.3:free` a los 300 s, los dos con *"the upstream provider is
+  saturated and did not respond in time"*. `glm-4.7-flash:free`: respuesta vacía
+  del proveedor.
+- `glm-5.3-flash-thinking:free` sí respondió a un "di hola", pero su plan gratis
+  permite **1 petición por minuto por cuenta** (lo dice el propio 429). Con eso
+  una tarea de 7-11 pasos son ~10 minutos y el banco, ~1 hora.
+
+No se lanzaron ni la tarea de `suma.js` ni el banco: con cada paso colgado
+minutos, medirían la saturación del proveedor, no el agente. **[DESCONOCIDO: si
+GLM devuelve bien `tool_calls`.]** Reintentar la sonda en otro momento antes de
+nada.
+
 ```bash
 OPENAI_API_KEY=… OPENAI_BASE_URL=https://tokenharbor.ai/v1 ESCUADRON_MODELO=deepseek-v4.1-flash:free node medir.js 5
 ```
