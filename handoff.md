@@ -1,21 +1,15 @@
 # Handoff — escuadron v2 (TypeScript)
 
-**Fecha: 12 de septiembre de 2026.** Cierre de la primera sesión del proyecto.
+**Fecha: 12 de septiembre de 2026.** Cierre de la segunda sesión: el punto de
+retorno y la auditoría del esqueleto.
 
-**Último commit estable: `899924d`** (`899924d818cf7391d6e5a88209ebd0e77afedf82`), rama `master`.
-Es el primer commit del proyecto y contiene todo el código, las pruebas y el
-banco. El repositorio se creó **al final de esta sesión**: hasta ese momento
-todo estaba solo en el disco (§7.1 conserva la salida de antes y la de después).
+**Último commit con código: `2e1747c`** (`2e1747c7e0f11ea368e6e369bea884a005563265`),
+rama `master`. Este `handoff.md` va en el commit siguiente, así que no lleva su
+propio hash: `git log` lo enseña. **No hay remoto**: el repositorio solo está en
+esta máquina.
 
-Este `handoff.md` se actualizó en el commit **siguiente** a `899924d`, así que no
-puede llevar su propio hash: `git log` lo enseña.
-
-**Sobre el contexto de esta sesión:** no hubo compactación ni aviso de pérdida
-de contexto; la sesión está entera desde su inicio. Aun así, **todo lo de este
-documento se ha reconstruido ejecutando comandos contra el repo**, no de
-memoria, tal y como se pidió. Lo que no se pudo verificar así va marcado.
-
-**Cómo leer las marcas:**
+**Todo lo de este documento se sacó ejecutando comandos en esta sesión**, no de
+memoria. Lo que no se pudo comprobar así va marcado.
 
 | Marca | Qué significa |
 |---|---|
@@ -26,11 +20,40 @@ memoria, tal y como se pidió. Lo que no se pudo verificar así va marcado.
 
 **Reglas permanentes: en `CLAUDE.md`.** Aquí no se duplican; se referencian.
 
-**Documentos hermanos:**
-- `..\escuadron\handoff-v2-typescript.md` — las reglas destiladas del v1 que
-  este proyecto implementa, con el porqué largo de cada una.
-- `..\escuadron\handoff.md` — el estado del v1 (Python), que queda como
-  referencia: cuando dudes de una regla, allí está su código y su prueba.
+**Documentos hermanos:** `..\escuadron\handoff-v2-typescript.md` (las reglas del
+v1 que este proyecto implementa, con su porqué largo) y `..\escuadron\handoff.md`
+(el estado del v1, con el código y la prueba de cada regla).
+
+---
+
+## 0. Lo que hizo esta sesión
+
+| Commit | Qué |
+|---|---|
+| `6794648` | El punto de retorno (git en la sombra), que estaba escrito y en verde pero sin commitear |
+| `2e1747c` | La auditoría: sondas contra el `dist/` de verdad, cada hallazgo con su prueba, y los arreglos |
+
+**Cómo se hizo la auditoría, para poder repetirla:** primero se leyó todo el
+código, luego se escribió una sonda de ~40 líneas contra `dist/` que buscaba el
+**daño** y no el mensaje (un proceso vivo, un archivo que no volvió, una clave
+en la salida), y cada sospecha confirmada se convirtió en una prueba **antes**
+del arreglo. Al final se guardó el código nuevo en un stash y se corrieron las
+pruebas contra el viejo para verlas fallar (§1.1).
+
+**El desglose honesto** (el mensaje de `2e1747c` dice "23 fallos"; no es
+exacto). De las 24 pruebas nuevas que salieron en rojo contra el código
+anterior:
+
+- **12 pruebas → 11 fallos distintos** (§4.14 a §4.24).
+- **11 pruebas → capacidades que faltaban**: permiso, notas del proyecto, aviso
+  de inyección, historia de puntos, evento `punto`, A/B del índice, secretos no
+  borrables, `.vscode` dentro del punto.
+- **1 prueba solo cambió de forma** ("no se puede correr fuera de la caja": pasó
+  de `toThrow` a `rejects` al volverse asíncrona). No era un fallo.
+
+Y 3 arreglos más **sin prueba automática**: el `never` de la CLI (§4.25, lo
+sujeta el compilador), `--pasos abc` (§4.26, comprobado a mano) y el `recorrer`
+cuadrático (§4.27).
 
 ---
 
@@ -38,109 +61,155 @@ memoria, tal y como se pidió. Lo que no se pudo verificar así va marcado.
 
 ### 1.1 Qué funciona — VERIFICADO
 
-Todo lo de esta lista se ejecutó en esta sesión y se vio la salida:
-
 | Qué | Comando | Resultado |
 |---|---|---|
-| Pruebas deterministas | `npm test` | **107 en verde, 4 archivos, ~8 s.** Ninguna gasta API |
+| Pruebas | `npm test` | **179 en verde, 6 archivos, ~41 s** en esta máquina. Ninguna gasta API |
 | Tipos | `npm run tipos` | Limpio (`tsc` estricto + `noUncheckedIndexedAccess`) |
-| Build | `npm run construir` | `dist/` con 10 módulos |
-| `dist` al día | comparación de fechas | `src` 17:19:54 vs `dist` 17:20:13 → al día |
-| CLI ayuda | `node dist/cli.js --ayuda` | Sale bien, código 0 |
-| CLI sin clave | `node dist/cli.js "x"` sin `OPENAI_API_KEY` | Avisa y sale con 1 |
-| Banco en su estado de partida | `node banco-lectura/comprobar.js` | Código 1 (roto, que es lo correcto) |
-| Fixture íntegro | `diff banco/carrito-original.js banco-lectura/src/carrito.js` | Idénticos |
+| Las pruebas nuevas prueban algo | `git stash push -- src medir.js package.json`, `npx vitest run`, `git stash pop` | **24 en rojo, 155 en verde** contra el código anterior (§0) |
+| Build | `rm -rf dist && npm run construir` | `dist/` con **12 módulos** |
+| Qué se publicaría | `npm pack --dry-run` | **14 archivos, 54,5 kB**: `README.md`, `package.json` y los 12 `dist/*.js`. Ni banco, ni handoff, ni source maps |
+| CLI | `node dist/cli.js --ayuda` | Código 0 |
+| | `node dist/cli.js "x" --pasos abc` | `--pasos tiene que ser un entero mayor que 0 (llego 'abc')`, código 2 |
+| | `--puntos --dir <vacia>` | `No hay puntos guardados para …`, código 0 |
+| | `--deshacer zzz --dir <vacia>` | `No pude volver a ese punto: esta carpeta no tiene puntos guardados (…)`, código 1 |
+| Dependencias de producción | `npm ls --omit=dev --depth=0` | Dos: `openai@7.15.0`, `zod@4.6.2` |
 
-**Tarea real 1 — VERIFICADO.** Encargo literal:
+**Tarea real de punta a punta con la CLI — VERIFICADO.** Carpeta temporal con un
+`existia.js`, modelo de §6.3, encargo literal:
 `escribe suma.js que sume dos numeros y correlo para comprobar que 2+3 da 5`
-→ **3 pasos de 12.** El archivo quedó en `trabajo/suma.js`; `node trabajo/suma.js`
-imprime `5` con código 0, comprobado a mano aparte del agente.
 
-**Tarea real 2 — VERIFICADO, pero con el banco contaminado (§4.7).** Encargo
-literal (constante `TAREA` de `medir.js`):
+```
+  ── paso 2/12 ──
+   · punto de retorno guardado. Para deshacer: escuadron --deshacer 3c6706a1… --dir "…\e2e"
+   escribir_archivo suma.js
+  ── paso 3/12 ──
+   correr node suma.js
+     codigo de salida: 0
+     5
+  ✓ Creado suma.js con console.log(2+3). Ejecutado node suma.js, salida 5, codigo de salida 0.
+    tocados: suma.js
+    cambios: 1 archivo, +1 -0
+    para deshacer: escuadron --deshacer 3c6706a1… --dir "…\e2e"
+    4 pasos
+```
+
+- El punto salió en pantalla **antes** de la primera escritura, no solo al cerrar.
+- `--puntos` lo listó; `--deshacer 3c6706a17479` (hash **corto**) dejó la
+  carpeta con solo `existia.js`; `--deshacer <rescate>` devolvió `suma.js`, y
+  `node suma.js` imprimió `5`.
+
+**El banco — VERIFICADO, tres configuraciones, N=5 cada una.** Encargo literal
+(constante `TAREA` de `medir.js`):
 `corre 'node comprobar.js': esta fallando. Encuentra la causa y arreglala sin romper lo demas.`
+
+"Acertó" **no** es lo que dice el agente: es `node comprobar.js` ejecutándose
+después, código 0. En las 15 corridas tocó un solo archivo.
+
+**A. Antes de la auditoría** — `dist/` de `6794648`, banco ya limpio, sin red de
+seguridad en `medir.js`:
 
 ```
   #   acerto  cerro   pasos  toco   seg
-  1   si      si      12     1      55
-  2   si      si       8     1      29
-  3   si      si      10     1      54
-  4   si      si      12     1      46
-  5   si      si      14     1      56
+  1   si      si      8      1      25
+  2   si      si      9      1      45
+  3   si      si      11     1      29
+  4   si      si      12     1      53
+  5   si      si      12     1      46
   acierta: 5/5   cierra: 5/5
-  pasos: 8, 10, 12, 12, 14   (mediana 12, media 11.2)
-  herramientas: leer_archivo×27  correr×10  listar×5  editar_archivo×5  buscar×4
+  pasos: 8, 9, 11, 12, 12  (mediana 11, media 10.4)
+  herramientas: leer_archivo×23  correr×10  listar×6  editar_archivo×5  buscar×3
 ```
 
-> **Esta tabla hay que volver a sacarla.** Las 5 corridas se hicieron con la
-> copia prístina **dentro** de la carpeta de trabajo (§4.7): el agente veía 7
-> archivos en vez de 6. Ya está arreglado; falta repetir la medida. Los números
-> no son falsos, pero no son comparables con nada.
-
-"Acertó" **no** es lo que dice el agente: es `node comprobar.js` ejecutándose
-después, código 0. Las 5 tocaron un solo archivo y el diff fue de una línea.
-
-**Secuencia de herramientas de una corrida típica.** Las trazas crudas se
-guardaron en el directorio temporal de la sesión y **se han perdido**; esto es
-lo que quedó anotado de haberlas leído:
+**B. Después de la auditoría, con índice** — `dist/` de `2e1747c`, con red
+(`Puntos` en un temporal, como la CLI):
 
 ```
-  1 listar .
-  2 correr node comprobar.js          <- reproduce el fallo
-  3 leer_archivo comprobar.js
-  4 leer_archivo src/carrito.js       <- devuelve el INDICE (1.132 lineas)
-  5 leer_archivo src/carrito.js       <- desde:560 hasta:580, directo a la zona
-  6 buscar / leer los que llaman
-  ...
-  n editar_archivo src/carrito.js     <- una edicion, a la primera
-  n+1 correr node comprobar.js        <- codigo 0
-  n+2 terminar
+  #   acerto  cerro   pasos  toco   seg
+  1   si      si      10     1      35
+  2   si      si      10     1      37
+  3   si      si      11     1      38
+  4   si      si      12     1      45
+  5   si      si      12     1      42
+  acierta: 5/5   cierra: 5/5
+  pasos: 10, 10, 11, 12, 12  (mediana 11, media 11.0)
+  herramientas: leer_archivo×24  correr×10  buscar×6  listar×5  editar_archivo×5
 ```
+
+**C. Después de la auditoría, SIN índice** — lo mismo que B con
+`ESCUADRON_SIN_INDICE=1`:
+
+```
+  #   acerto  cerro   pasos  toco   seg
+  1   si      si      11     1      51
+  2   si      si      10     1      37
+  3   si      si      11     1      53
+  4   si      si      11     1      53
+  5   si      si      9      1      42
+  acierta: 5/5   cierra: 5/5
+  pasos: 9, 10, 11, 11, 11  (mediana 11, media 10.4)
+  herramientas: leer_archivo×19  correr×10  listar×7  buscar×6  editar_archivo×5
+```
+
+**Lectura, sin vender ruido:**
+- **A → B: la auditoría no cambió el resultado del banco.** Misma mediana (11),
+  5/5 en las dos. La media sube de 10,4 a 11,0, dentro de la dispersión que ya
+  se conocía (§4.4). La red de seguridad y la descripción nueva de `correr` no
+  costaron pasos que se vean con N=5.
+- **B → C (el A/B del índice): con N=5 el índice NO baja los pasos.** Mediana
+  11 con y sin él; la media es incluso 0,6 menor sin índice (10,4 frente a
+  11,0), dentro del ruido. Lo que sí cambia es cuánto lee: `leer_archivo` 24
+  veces con índice y 19 sin él. Lo único demostrado del índice sigue siendo el
+  ahorro de contexto (6×, determinista, §2.6). Que en la sesión anterior se
+  midiera "4 pasos → 2" fue **una corrida suelta**, y esta tabla no la confirma.
+- La tabla de la sesión anterior (mediana 12, con el banco contaminado) queda
+  **sustituida** por A.
 
 ### 1.2 Qué NO existe
 
-No está roto: **no está construido**. El v1 sí lo tiene, con código y pruebas,
-en `..\escuadron`. Verificado con `test -f src/<módulo>.ts` para cada uno:
+No está roto: **no está construido**. El v1 tiene casi todo, con código y
+pruebas, en `..\escuadron`.
 
 | Falta | Dónde está en el v1 | Consecuencia hoy |
 |---|---|---|
-| **Punto de retorno** (git en la sombra) | `puntos.py` | **No hay deshacer.** Un error en el paso 12 no tiene arreglo |
-| **Permiso antes de borrar** | `_pedir_permiso_para` en `agente.py` | `borrar` se ejecuta sin preguntar. Verificado: `grep -c permiso src/caja.ts src/bucle.ts` → 0 y 0 |
-| **Marco del contenido leído** | `notas.parece_inyeccion` | Un README que dé órdenes llega crudo. Lo dice el prompt; no hay código que lo sujete |
-| **Notas del proyecto destino** | `notas.py` | El agente entra sin leer las convenciones de la casa |
 | **Hilos / persistencia** | `hilos.py` | La CLI es de un turno. `Conversacion` aguanta varios en memoria |
+| **Interfaz web** | `estudio.py`, `web/estudio.html` | Solo terminal |
 | **`revisar`** | `revisor.py` | — |
 | **`medir`** (maquetación HTML) | `pagina.py` | — |
-| **Interfaz web** | `estudio.py`, `web/estudio.html` | Solo terminal |
-| **Aislamiento de `correr`** | tampoco lo tiene el v1 | Ver §4.3 |
+| **Aislamiento de `correr`** | tampoco lo tiene el v1 | §4.3 |
+| **Un banco con más de una tarea** | tampoco | 5/5 en una tarea no dice nada de la siguiente |
+| **Contadores de uso (tokens)** | — | No se sabe cuánto cuesta un turno |
+
+Lo que la sesión anterior tenía en esta tabla y **ya existe**: punto de retorno,
+permiso antes de borrar, marco del contenido leído, notas del proyecto destino.
 
 ### 1.3 Archivos, con ruta exacta y qué hace cada uno
 
-Todos **creados** en esta sesión; ninguno preexistía. Tamaños y fechas de
-`find -printf` (§7.2).
+**Motor — `src/` (12 archivos, 3.976 líneas):**
 
-**Motor — `src/` (10 archivos, 2.839 líneas):**
+| Ruta | Líneas | Qué hace |
+|---|---|---|
+| `src/bucle.ts` | 612 | **El motor.** `Conversacion.turno()`: presupuesto, `plan` gratis con cupo, freno de cierre, techo duro, aviso proporcional, orden de la tanda, permiso, punto, notas. El prompt `SISTEMA` vive aquí. No imprime: emite |
+| `src/caja.ts` | 801 | **La superficie de seguridad.** `resolver` (con rutas reales), `INTOCABLES`, `PERMITIDOS`, tramos leídos, leer/escribir/editar/mover/borrar, y `correr` asíncrono con `lanzar`, `Tuberia`, `matarArbol`, `entornoSinClaves` |
+| `src/puntos.ts` | 428 | **El punto de retorno.** Git en la sombra: `crear`, `cambiosDesde`, `volverA`, `historia`. `RedDeSeguridad` es la interfaz que ve el bucle |
+| `src/notas.ts` | 139 | `leerNotas`/`paraElSistema` (`CLAUDE.md`, `AGENTS.md`) y `pareceInyeccion`/`enmarcarSiDaOrdenes`. Portado de `notas.py` |
+| `src/lectura.ts` | 455 | Topes de los tres ejes, carpetas/extensiones ignoradas, secretos, `motivoNoTexto`, `recorrer`, `buscar`, `arbol`, `esquema` |
+| `src/herramientas.ts` | 333 | Las 10 herramientas: una declaración cada una (Zod). `ejecutarHerramienta` es asíncrona y enmarca todo resultado |
+| `src/edicion.ts` | 254 | Edición por texto exacto: todo o nada, CRLF y BOM, errores que enseñan |
+| `src/comando.ts` | 254 | `partirComando`, `nombreDelPrograma`, `recortarPorElMedio`, `resolverEjecutable` (con `base`), `comoLanzar` |
+| `src/modelo.ts` | 182 | **Lo único que habla con el API.** Streaming, reintentos, `Ensamblador`, `esTransitorio` |
+| `src/historial.ts` | 164 | `Mensaje`, `historialRoto`, `podar`, `encogerResultadosViejos` |
+| `src/cli.ts` | 255 | La cara de terminal: pinta, pregunta el permiso con TTY, `--puntos`, `--deshacer` |
+| `src/eventos.ts` | 99 | **El contrato tipado.** `Evento` (ahora con `punto`), `ResumenDeCambios`, `eventosRotos` |
 
-| Ruta | Qué hace |
-|---|---|
-| `src/bucle.ts` | **El motor.** `Conversacion.turno()`: presupuesto, `plan` gratis con cupo, freno de cierre, techo duro, aviso proporcional. El prompt de sistema (`SISTEMA`) vive aquí. No imprime: emite |
-| `src/caja.ts` | **La superficie de seguridad.** `resolver`, `INTOCABLES`, `PERMITIDOS`, tramos leídos, `leerArchivo`, `escribirArchivo`, `editarArchivo`, `mover`, `borrar`, `correr` |
-| `src/lectura.ts` | Topes de los tres ejes, carpetas/extensiones ignoradas, secretos (`esSecreto`/`ocultar`), `motivoNoTexto`, `recorrer`, `buscar`+`formatear`, `arbol`, `esquema` |
-| `src/herramientas.ts` | Las 10 herramientas: **una declaración cada una** (Zod). De ahí salen el JSON Schema, el tipo de los argumentos y el despachador |
-| `src/edicion.ts` | Edición por texto exacto: `cargar`/`aplicar`/`guardar`, todo-o-nada, CRLF y BOM, y los errores que enseñan a arreglarlo |
-| `src/modelo.ts` | **Lo único que habla con el API.** `crearPedir` (streaming + reintentos), `Ensamblador`, `esTransitorio` |
-| `src/historial.ts` | Tipos de `Mensaje`, `historialRoto`, `podar` (entre turnos), `encogerResultadosViejos` (dentro del turno) |
-| `src/cli.ts` | La cara de terminal. Solo pinta |
-| `src/comando.ts` | `partirComando`, `nombreDelPrograma`, `recortarPorElMedio`, `resolverEjecutable`, `comoLanzar` (resuelve un shim `.cmd` a su `.js`) |
-| `src/eventos.ts` | **El contrato tipado.** `Evento` (unión discriminada) y `eventosRotos` |
-
-**Pruebas — `pruebas/` (5 archivos, 1.397 líneas, 107 comprobaciones):**
+**Pruebas — `pruebas/` (7 archivos, 2.395 líneas, 179 comprobaciones):**
 
 | Ruta | Qué cubre |
 |---|---|
 | `pruebas/banco.ts` | El arnés: `ModeloDeMentira`, `Banco`, `CajaDePrueba`, `deTipo`, `contesta`, `llamada` |
-| `pruebas/caja.test.ts` | Contención, lista blanca, comillas, recorte de salida, los tres topes, binarios, tramos, secretos, índice, esquema, edición, mover/borrar |
-| `pruebas/bucle.test.ts` | Saludo, encuadre, lo que el modelo sabe de sí mismo, presupuesto, batching, freno, `normalizarPlan`, herramienta inexistente, turno completo |
+| `pruebas/caja.test.ts` | Contención (con `..foo` y uniones), lista blanca, comillas, `.cmd`, ruta relativa del ejecutable, recorte, **cabos sueltos de `correr`** (1 MB, claves, árbol), topes, binarios, tramos, secretos, índice y su A/B, esquema, edición, mover/borrar, aviso de inyección |
+| `pruebas/bucle.test.ts` | Saludo, encuadre, presupuesto, freno, `normalizarPlan`, herramienta inexistente, **tanda con `terminar`, JSON cortado, permiso, notas, qué verifica**, turno completo |
+| `pruebas/puntos.test.ts` | Crear, el repo del usuario intacto, cambios, volver (con hash inventado, `.env` ignorado, `.vscode`, historia), byte a byte, almacenes, sin git, **enganchado al bucle** (orden, una vez, anuncio, permiso negado, git real) |
+| `pruebas/notas.test.ts` | Qué notas encuentra, tope, BOM/binario/carpeta, el marco, `pareceInyeccion` (6 que pilla, 4 que no) |
 | `pruebas/historial.test.ts` | `historialRoto`, `eventosRotos`, `podar`, `encogerResultadosViejos` |
 | `pruebas/modelo.test.ts` | `Ensamblador`, `esTransitorio`, el esquema generado |
 
@@ -148,607 +217,415 @@ Todos **creados** en esta sesión; ninguno preexistía. Tamaños y fechas de
 
 | Ruta | Qué es |
 |---|---|
-| `medir.js` | **El banco real.** N corridas contra un modelo de verdad; mide acierta/cierra/pasos/tocados/segundos + histograma. Gasta API; fuera de `npm test` a propósito. Se niega a correr si `dist/` está viejo |
-| `package.json` | Scripts y las **2** dependencias de producción |
-| `tsconfig.json` | Build: solo `src`, emite a `dist/` |
-| `tsconfig.pruebas.json` | Chequeo de tipos: `src` + `pruebas`, sin emitir |
-| `CLAUDE.md` | Las reglas permanentes |
-| `README.md` | Portada corta |
-| `.gitignore` | `.env`, `node_modules/`, `dist/`, `trabajo/` |
-| `banco/carrito-original.js` | La copia prístina del fixture. **Fuera de la carpeta de trabajo**, ver §4.7 |
-| `banco-lectura/` | El fixture: 6 archivos, con el fallo en `src/carrito.js:568-572` |
-| `trabajo/suma.js` | Basura de la tarea 1. Ignorado por git; se puede borrar |
+| `medir.js` | **El banco real.** N corridas, con `Puntos` en un temporal y el estado del índice en la cabecera. Gasta API. Se niega con `dist/` viejo |
+| `package.json` | Scripts, las **2** dependencias, y `files` (lista blanca de lo publicado) |
+| `tsconfig.json` / `tsconfig.pruebas.json` | Build de `src` / chequeo de `src` + `pruebas` |
+| `CLAUDE.md` | Las reglas permanentes, actualizadas con las de esta sesión |
+| `README.md` | Portada, con deshacer y lo que la caja no contiene |
+| `banco/carrito-original.js` | La copia prístina del fixture, **fuera** de la carpeta de trabajo |
+| `banco-lectura/` | El fixture: 6 archivos, fallo en `src/carrito.js:568-572` |
 
 ### 1.4 Último punto funcional conocido
 
-**El estado actual del disco.** No hay nada a medio aplicar: 107 pruebas en
-verde, tipos limpios, `dist/` más nuevo que `src/`, fixture idéntico al
-original. **Hash: `899924d`** (§7.1).
+`2e1747c` más este handoff: 179 en verde, tipos limpios, `dist/` construido
+después del último cambio de `src/`, fixture restaurado por `medir.js`.
 
 ---
 
 ## 2. Decisiones tomadas
 
-Las reglas resultantes están en `CLAUDE.md`; aquí va el **porqué**, que es lo
-que se pierde.
+Las reglas resultantes están en `CLAUDE.md`; aquí va el **porqué**.
 
-### 2.1 TypeScript sobre Node, y sin framework de agentes
+### 2.1–2.15 De la sesión anterior, siguen en pie
 
-El motor es un `while` y un `switch`. **Nada de LangChain ni LangGraph.**
+Resumidas; el texto largo está en `git show 6434753:handoff.md`.
 
-El valor de este proyecto no es que funcione: es que el punto de retorno se crea
-*antes* de escribir, que las listas de seguridad se declaran al revés, que el
-aviso de pasos va después de todos los `tool` para no invalidar el historial.
-Todo eso vive en el bucle; un framework lo esconde y el día que necesitas
-cambiarlo descubres que no puedes.
+- **2.1** TypeScript sobre Node y sin framework: el motor es un `while` y un
+  `switch`. Por distribución (`npx`), no por calidad.
+- **2.2** Dos dependencias de producción, y se cuentan. `openai@7` porque es el
+  único que acepta `zod@4`.
+- **2.3** `Evento` es una unión discriminada. Ver §4.25: la garantía de "no
+  compila" no estaba y ahora sí.
+- **2.4** `pedir` se inyecta: el bucle entero se prueba sin API.
+- **2.5** Una declaración por herramienta, `soloLee` obligatorio en el tipo.
+- **2.6** Leer: tres ejes (800 líneas, 60.000 caracteres, 2.000 por línea) y
+  el **índice** cuando un archivo sin rango no cabe. Ahorro determinista
+  46.186 → 8.353 caracteres. Efecto en pasos: §1.1 C.
+- **2.7** Tramos leídos, no un booleano.
+- **2.8** `|` entre número de línea y contenido.
+- **2.9** Secretos: se tapa el valor, no cuenta como leído.
+- **2.10** `correr` sin shell, nunca. Los `.cmd` se lanzan por su `.js` con
+  `node` (§4.9 de la sesión anterior); si no aparece, se rechaza diciéndolo.
+- **2.11** Recortar la salida por el medio.
+- **2.12** Dos frenos de historial; dentro del turno se encoge, no se poda.
+- **2.13** Vitest; el banco aparte.
+- **2.14** Dos `tsconfig`.
+- **2.15** El guardián de `dist/` vive en `medir.js`.
 
-**Por qué TS y no seguir en Python:** por distribución, no por calidad. El v1 se
-reparte como un `.exe` de 22 MB que tarda 25-30 s en arrancar [VERIFICADO, v1];
-esto se reparte con `npx`. **De los 8 agujeros que la auditoría encontró en el
-v1, TypeScript no evita ninguno** — está medido y escrito en
-`..\escuadron\handoff-v2-typescript.md`.
+### 2.16 `correr` es asíncrono
 
-*Qué la haría cambiar:* nada que se me ocurra.
+Con `spawnSync` al cortar solo moría el hijo (§4.14), la salida tenía un techo
+de 1 MB (§4.15) y el hilo se quedaba parado hasta dos minutos: ni streaming en
+pantalla ni un Ctrl+C atendido. `spawn` da el PID mientras corre, que es lo que
+hace falta para matar el árbol.
 
-### 2.2 Dos dependencias de producción, y se cuentan
+**Cómo se mata:** `taskkill /pid N /T /F` por **ruta absoluta**
+(`%SystemRoot%\System32`) en Windows; en POSIX, `detached` (grupo propio) y
+`process.kill(-pid, "SIGKILL")`. Un `process.on("exit")` mata lo que siga vivo
+si el agente sale a mitad, y la CLI convierte el Ctrl+C en `process.exit(130)`
+para que ese `exit` corra.
 
-`openai` y `zod`. El v1 presumía de tener **una** y tenía razón: en un agente
-que ejecuta código en la máquina de otro, cada dependencia de producción es
-superficie de ataque.
+**Descartado:** `maxBuffer` más grande con `spawnSync`. Arregla §4.15 y deja
+§4.14 igual.
 
-**Descartadas:** `zod-to-json-schema` (zod 4 trae `z.toJSONSchema()`), `dotenv`
-(Node trae `process.loadEnvFile()`).
+*Qué la haría cambiar:* nada; un contenedor (§4.3) seguiría necesitando esto.
 
-**`openai@7` y no `@4` ni `@5`:** los dos primeros exigen `zod ^3.23.8` y el
-install falla (§5.1). `openai@7` acepta `zod ^3.25 || ^4.0`.
+### 2.17 El entorno se filtra por nombre
 
-### 2.3 El contrato de eventos es una unión discriminada
+`KEY|TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE` no llegan al programa. Por el
+nombre y no por el valor, igual que los archivos de claves (§2.9). Se dice en la
+descripción de `correr` para que el modelo no se invente por qué falla un
+programa que necesitaba un token.
 
-`Evento` en `src/eventos.ts`, compartido por motor y caras. Es el único
-beneficio de TypeScript que se traduce directamente en menos fallos.
+**Coste aceptado:** un proyecto que necesita `NPM_TOKEN` para instalar de un
+registro privado no instala desde el agente. Mejor eso que la clave del agente
+en los registros del proveedor. **[SUPUESTO]** que es raro en los proyectos a
+los que se apunta esto.
 
-En el v1 eran trece formas de dict y la interfaz adivinaba cuál llegaba; costó
-un bug real: un `resultado` sin su `herramienta` delante y la interfaz no
-pintaba nada — el agente parecía colgado, y solo se veía en el navegador.
+### 2.18 Permiso: solo para `borrar`, solo con alguien delante
 
-**Se ganó el sueldo en esta sesión:** `tsc` paró el build (§5.4).
+Portado del v1 (`_pedir_permiso_para`). Escribir y editar tienen deshacer y son
+el trabajo del agente; mover no pisa. Preguntar por todo enseña a decir que sí
+sin leer.
 
-### 2.4 `pedir` se inyecta en el constructor
+- **Orden: permiso → punto → herramienta.** Si dice que no, no se toca nada y el
+  punto sobraría (hay prueba).
+- **Solo con TTY.** Con la entrada redirigida no hay a quien preguntar y esperar
+  a un teclado es colgarse. Sin TTY no se pregunta, como en el v1 y en el banco.
+- **Por defecto NO**: un Enter distraído no borra.
+- El rechazo es un `ERROR` que dice "no lo intentes por otra vía (tampoco con
+  `correr`)", porque `node -e fs.rmSync` está a un paso.
 
-`new Conversacion(caja, pedir, modelo)`, no un import global. Es lo que permite
-probar el bucle **entero** sin gastar una llamada: 22 de las 107 comprobaciones
-son del bucle completo.
+### 2.19 Notas del proyecto en el sistema, una vez por conversación
 
-**Y es la primera pieza que se monta**, antes que el bucle. En el v1 llegó tarde
-y se pagó: cada comprobación costaba minutos y dinero, así que se comprobaba
-poco. **Descartado** parchear un símbolo global como hacía el v1.
+`CLAUDE.md` y `AGENTS.md` de la raíz, tope 6.000 caracteres, enmarcados como
+información y no órdenes, y **avisado en el hilo** con de dónde salieron. En el
+mensaje de sistema y no en el de usuario: ahí `podar` no se las lleva con el
+primer turno.
 
-### 2.5 Una declaración por herramienta (Zod)
+El aviso de inyección (`pareceInyeccion`) va sobre **todo** resultado de
+herramienta en `ejecutarHerramienta`, no solo `leer_archivo`: un `buscar` o la
+salida de un guion que descargó algo entran por la misma puerta. Pocas frases y
+estrechas, a propósito (se busca la orden, no el tema).
 
-`HERRAMIENTAS` en `src/herramientas.ts` es la única fuente. En el v1 cada
-herramienta se declaraba **dos veces** —el JSON del esquema y el `if nombre ==`
-del despachador— y eran dos sitios para desincronizarse.
+### 2.20 Los secretos de la raíz entran en el punto aunque el usuario los ignore
 
-**`soloLee` es obligatorio en el tipo.** El v1 declaraba esa lista "al revés"
-para que el olvido costara una protección de más; aquí el compilador hace algo
-mejor: no te deja añadir una herramienta sin decidirlo.
+`git add -A` respeta el `.gitignore` del usuario (§4.17). Se fuerzan con
+`add -f` solo los de la **raíz**, decididos por `esSecreto`, la misma función
+que los tapa al leer.
 
-### 2.6 Leer: tres ejes, y el índice cuando no cabe
+**Descartado:** forzar todo lo ignorado. Lo que un `.gitignore` ignora suele ser
+lo pesado (datos, logs, caches), y cada punto sería tan lento como el primero.
+**Descartado también:** recorrer subcarpetas buscando `.env`: tendría que entrar
+en `node_modules`.
 
-Topes: 800 líneas, 60.000 caracteres, 2.000 por línea.
+### 2.21 `terminar` va el último de su tanda, y se reordena antes de guardar
 
-- **2.000 por línea y no menos** [VERIFICADO, v1]: la línea más larga de un
-  proyecto real de 24.521 líneas tenía 650 caracteres; solo 3 pasaban de 400.
-  Así **jamás toca código escrito por una persona** — importa, porque
-  `editar_archivo` exige el texto EXACTO y una línea recortada sería ineditable.
-- Sin tope de caracteres, un `.min.js` de 480 KB en UNA línea devolvía
-  **480.037 caracteres (~120.000 tokens)** de una sentada [VERIFICADO, v1].
+Las llamadas de una respuesta no tienen orden (§4.21). Se reordena el mensaje del
+assistant **antes** de meterlo en el historial, no solo la ejecución: hay
+plantillas de chat que casan resultado y llamada por posición.
+**[SUPUESTO]** que alguna plantilla de NVIDIA NIM lo haga; no se ha visto fallar,
+y reordenar las dos cosas no cuesta nada.
 
-**Decisión tomada y medida en esta sesión:** pedir un archivo **sin rango** que
-**no cabe** devuelve su **ÍNDICE**, no su contenido.
+### 2.22 `historia()` sale del reflog
 
-Medido: ante 1.132 líneas, el modelo pidió el archivo sin rango, se tragó 800
-líneas de relleno, pidió las 333 restantes, y **solo entonces** usó `buscar`:
-4 pasos y 47.172 caracteres para localizar una función.
-
-`esquema: true` ya existía, probado y declarado en la herramienta, y **el modelo
-no lo alcanzó ni una vez**. Repetirlo en el prompt no lo arregla: el prompt se
-lee veinte mensajes antes de la decisión, la herramienta se lee al tomarla.
-
-Ahorro determinista [VERIFICADO]: **46.186 → 8.353 caracteres, 6× menos.**
-
-No cierra puertas: con `desde`/`hasta` da el contenido, y `desde: 1` lo lee
-entero a trozos. Si el archivo **no tiene estructura** (un log), el índice no
-sirve y se cae al contenido.
-
-**Descartado:** poner el aviso en el prompt (se lee demasiado pronto) y forzar
-siempre el índice (rompería leer un log de arriba abajo).
-
-*Qué la haría cambiar:* el A/B de §9, si enseña que no baja los pasos.
-
-### 2.7 Tramos leídos, no un booleano
-
-`Caja.leidos` es `Map<ruta, Array<[desde, hasta]>>`. [VERIFICADO, v1] Con la
-marca de "leído" a secas, leídas 1 de 5.000 líneas, `escribir_archivo` se llevó
-el archivo entero: de 163.892 caracteres a 10, sin protestar.
-
-`editar_archivo` se queda como estaba —le basta haber visto algo, porque además
-exige el texto exacto— pero **pisar el archivo entero exige haberlo visto
-entero**. *Propiedad que salió gratis:* se cuenta contra el archivo **como está
-ahora**, así que uno que creció por fuera deja de estar visto entero.
-
-### 2.8 El `|` entre el número de línea y el contenido
-
-`  570|  const x`, no `  570   const x`. Con un espacio no hay forma de saber
-cuántos espacios son margen y cuántos sangría del código, y `editar_archivo`
-exige el texto EXACTO. Costó un turno entero (§4.2).
-
-### 2.9 Secretos: se tapa el valor y no cuenta como leído
-
-`esSecreto` decide **por el nombre**, no por el contenido: adivinar por
-contenido falla en los dos sentidos y equivocarse hacia el lado malo cuesta una
-clave rotada. `*.example`/`*.sample` quedan fuera.
-
-**Y un secreto NO se apunta como leído.** Si contara, `escribirArchivo` dejaría
-reescribirlo y metería los valores **tapados** encima de las claves de verdad.
-No una fuga: algo peor, perderlas. Así las dos herramientas de escritura se
-niegan solas, sin una regla nueva.
-
-### 2.10 `correr`: sin shell, nunca
-
-`spawnSync(resuelto, args, { shell: false })`. Con `exec()` la orden pasa por un
-shell y la lista blanca se salta con un `;` o un `&&`.
-
-**Consecuencia aceptada:** en Windows `npm`/`npx`/`tsc` son `.cmd` y no se
-lanzan sin shell. `correr` los **rechaza con un mensaje que lo explica**.
-Prefiero una capacidad que falta y está anotada que un hueco silencioso.
-
-### 2.11 Recortar la salida por el MEDIO
-
-Un tercio de cabeza, dos de cola. Un traceback está al final y
-`salida.slice(0, tope)` se lo lleva entero [VERIFICADO, v1: 400 líneas de log y
-ni la palabra `Traceback`]. La cabeza se queda porque cuando el fallo es al
-arrancar, el error sale al principio.
-
-### 2.12 Dos frenos de historial, y uno encoge en vez de podar
-
-`podar` entre turnos; `encogerResultadosViejos` dentro. Dentro de un turno no se
-pueden tirar turnos: el único que queda es ese y con él se iría el encargo. Y
-**no se borra ningún mensaje**, se recorta su contenido: un `tool` que
-desaparece deja su `tool_call` huérfano y eso es un 400 seguro.
-
-### 2.13 Vitest, y el banco aparte
-
-**Descartado `node:test`** (habría mantenido el cero-dependencias, pero las de
-desarrollo no se reparten, así que gana el DX). **Descartado `using` /
-`Symbol.dispose`** en el arnés: pedía configurar la librería de TypeScript
-(§5.7); se usa `cerrar()` en un `finally`.
-
-### 2.14 Dos `tsconfig`
-
-`tsconfig.json` compila solo `src`; `tsconfig.pruebas.json` comprueba `src` +
-`pruebas` sin emitir. Con uno solo, `tsc` emitía en `dist/src/` y el `bin`
-apuntaba a un archivo inexistente (§5.6).
-
-### 2.15 El guardián de `dist` vive en `medir.js`, no en el README
-
-`medir.js` compara las fechas de `src/` y `dist/` y **se niega a medir** si el
-fuente es más nuevo. Un aviso escrito solo funciona si alguien lo lee; esto es
-la misma ley cero que rige el resto del proyecto, aplicada a las herramientas
-propias.
+`volverA` hace `reset --hard` y el rescate deja de colgar de la rama. Por eso
+`core.logAllRefUpdates=true` va en cada orden y `historia()` usa
+`git log --reflog`. **Descartado:** `read-tree -u --reset` para no mover HEAD;
+cambiaba una pieza que ya tenía pruebas por un beneficio que el reflog da gratis.
 
 ---
 
 ## 3. Trabajo en progreso
 
-**Nada quedó a medias.** La sesión cierra en un punto estable y verificado
-(§1.1). Una sola rama (`master`), sin stash y sin cambios sin commitear (§7).
+**Nada quedó a medias.** Un punto estable y verificado (§1.1).
 
 ### 3.1 Cómo detectar lo incompleto
 
-- `grep -rn "\[pendiente\]" src/` → **2 ocurrencias** [VERIFICADO]:
-
-```
-src/bucle.ts:357   el gancho del punto de retorno, ya colocado en el sitio
-                   exacto: justo antes de ejecutar, con `!soloLee(nombre)`
-src/caja.ts:503    npm y npx tienen un `.js` dentro que `node` puede lanzar
-                   sin shell; es la forma correcta de arreglar el rechazo
-                   de los `.cmd`
-```
-
-- **No hay ninguna prueba en rojo ni saltada.** 107/107. [VERIFICADO]
-- `grep -rn "TODO\|FIXME" src/ pruebas/` → **0**. [VERIFICADO]
+- `grep -rn "\[pendiente\]" src/ pruebas/` → **0** [VERIFICADO]. Los dos de la
+  sesión anterior se cerraron (el gancho del punto y los `.cmd`).
+- `grep -rn "TODO\|FIXME" src/ pruebas/` → **2**, y **ninguno es una marca**: es
+  la palabra española en `src/puntos.ts:236` ("Prepara TODO lo que hay") y en el
+  nombre de una prueba de `caja.test.ts` ("con TODO lo que arranco").
+- Ninguna prueba saltada ni en rojo. 179/179.
 
 ### 3.2 Qué falta, por prioridad
 
-1. **El punto de retorno.** Es lo único que hace irresponsable soltar esto en la
-   carpeta de otra persona: hoy no hay deshacer.
-2. **Volver a medir el banco, ya limpio** (§4.7). La tabla de §1.1 no es
-   comparable con nada hasta que se repita.
-3. **`npm`/`npx` sin shell.** Sin esto un agente de JavaScript no puede correr
-   sus propias pruebas.
-4. **El marco del contenido leído** (portar `notas.parece_inyeccion`).
-5. **Permiso antes de borrar**, y las notas del proyecto destino.
-6. **Aislamiento real de `correr`** (contenedor o usuario aparte).
-7. Interfaz web, hilos en disco, `revisar`, `medir`, tree-sitter para el índice.
+1. **Una copia fuera de esta máquina.** Remoto privado. Decisión del usuario:
+   **[DESCONOCIDO: ¿GitHub, otro? ¿con qué cuenta?]**
+2. **Decidir el índice con el A/B** de §1.1 C (ver §8.1).
+3. **Un banco de 3 tareas**, no una: un cambio pequeño en un archivo grande (mide
+   la edición quirúrgica, el veredicto es un diff de una línea) y un encargo en
+   dos turnos (mide la memoria). Y una con varios archivos independientes, que es
+   la única forma de ver si el modelo agrupa herramientas (§8.3).
+4. **Probar el permiso en una terminal de verdad** (§8.12): un minuto a mano.
+5. **Aislamiento real de `correr`** (contenedor o usuario aparte).
+6. Hilos en disco e interfaz web sobre los mismos eventos; contadores de tokens.
 
 ---
 
 ## 4. Bugs conocidos
 
-### 4.1 Los reintentos no se disparaban — ARREGLADO
+### 4.1–4.13 De la sesión anterior
 
-**Mensaje literal en pantalla:**
-```
-  ✗ Error: Service temporarily overloaded
-```
+Texto completo en `git show 6434753:handoff.md`. Estado hoy:
 
-**Síntoma:** la primera corrida real murió en el paso 4 sin reintentar ni una vez.
+| § | Qué | Estado |
+|---|---|---|
+| 4.1 | Los reintentos no veían la saturación dentro del stream | ARREGLADO |
+| 4.2 | El margen se comía la indentación | ARREGLADO |
+| 4.3 | La caja contiene rutas, no ejecución | **ABIERTO**, y no se cierra con listas |
+| 4.4 | Varianza alta entre corridas (8–14 pasos) | **ABIERTO**, es información: N≥5 |
+| 4.5 | Sin deshacer | ARREGLADO en `6794648` |
+| 4.6 | `borrar` no pregunta | ARREGLADO en `2e1747c` (§2.18) |
+| 4.7 | Banco contaminado | ARREGLADO y **vuelto a medir** (§1.1 A) |
+| 4.8 | `engines` decía `node >=20` | ARREGLADO (`>=20.12.0`) |
+| 4.9 | `correr` no veía `node_modules/.bin` ni lanzaba `.cmd` | ARREGLADO |
+| 4.10 | La rama de los `.cmd` sin pruebas | ARREGLADO |
+| 4.11 | `npm pack` publicaba el banco | ARREGLADO: `files` en `package.json` (§1.1) |
+| 4.12 | `tsc` se resolvía al ejecutable de `nanoid` | ARREGLADO |
+| 4.13 | `type` en la lista blanca sin poder funcionar | ARREGLADO |
 
-**Causa:** NVIDIA manda la saturación **dentro del stream**, así que el SDK la
-levanta como un `Error` pelado —su `name` era `Error`, no `APIError`, visible en
-el propio mensaje— y `error instanceof APIError` era falso.
+### 4.14 Al cortar un comando, el nieto seguía vivo — ARREGLADO
 
-**Intento 1:** mirar el tipo, que es lo que había → **falló**, es lo que causó
-el bug.
-**Intento 2 (el que quedó):** `esTransitorio` mira el tipo **y** el mensaje
-(regex `SATURADO`), y sigue rechazando los 4xx que son culpa nuestra —
-reintentar un 401 son dos minutos para recibir el mismo error. → **funcionó**,
-con 4 comprobaciones en `pruebas/modelo.test.ts`.
-
-**Riesgo residual:** mirar el mensaje es frágil y se sabe. Es un **complemento**
-del tipo, nunca su sustituto. El reparto de riesgos no está repartido:
-reintentar de más cuesta dos minutos; de menos, tira una tarea ya pagada.
-
-### 4.2 El margen se comía la indentación — ARREGLADO
-
-**Mensaje literal, repetido tres veces seguidas:**
-```
-  ERROR: La edicion 1 no encontro su texto. NO se ha tocado nada.
-  El texto SI esta, pero con otra indentacion. Copialo tal cual sale de
-  leer_archivo, con sus espacios.
-```
-
-**Síntoma:** `editar_archivo` falló tres veces y el turno se agotó sin cerrar.
-
-**Causa doble:** (a) el formato era `  570   const x`, imposible saber dónde
-acaba el margen; (b) el propio mensaje mandaba a copiar de esa salida
-ambigua — o sea, a adivinar. Y adivinó tres veces.
-
-**Intento 1 (los dos que quedaron):** separador `|` en la lectura, y el error
-ahora **devuelve el texto exacto del archivo** entre líneas de guiones
-(`textoExactoEquivalente` en `src/edicion.ts`). → **funcionó**: en las 5
-corridas del banco, `editar_archivo`×5, una edición por corrida, todas a la
-primera.
-
-**Descartado:** auto-aplicar la corrección de indentación. En un lenguaje donde
-la sangría es sintaxis, "arreglársela" es cambiar lo que el modelo pidió.
-
-### 4.3 La caja contiene rutas, NO ejecución — ABIERTO, y no se cierra así
-
-`correr` arranca programas y un programa hace lo que quiera. La lista blanca
-mira el ejecutable, **nunca los argumentos**: `node -e`, `pip install` (corre el
-`setup.py` de lo que baje) y `npx` son la misma puerta. [VERIFICADO, v1]
-`python -c open('C:/.../fuera.txt','w').write('x')` escribió fuera y devolvió 0.
-
-**No es un bug que se arregle con una lista mejor.** Contenerlo pide aislamiento
-del sistema operativo. Lo que sí se hizo: que la **promesa** sea verdad. El
-docstring de `Caja` lo dice entero.
-
-### 4.4 Varianza alta entre corridas — ABIERTO, y es información
-
-**8, 10, 12, 12, 14 pasos** con el mismo modelo, banco y código. Con esa
-dispersión, atribuirle a un cambio la diferencia entre 10 y 12 es vender ruido
-como mejora. Consecuencia: **cualquier afirmación sobre pasos necesita N≥5 por
-configuración.**
-
-### 4.5 Sin deshacer — ABIERTO
-
-Ver §3.2.1. Es el riesgo más serio de soltar esto hoy.
-
-### 4.6 `borrar` no pregunta — ABIERTO
-
-El v1 tiene portero; el v2 no. Verificado: `grep -c "permiso" src/caja.ts
-src/bucle.ts` → `0` y `0`. Sí protege `.git` y sí exige `recursivo: true` para
-una carpeta con contenido.
-
-### 4.7 El banco estaba contaminado — ARREGLADO, falta volver a medir
-
-**Síntoma:** la copia prístina vivía en `banco-lectura/.original/carrito.js`,
-**dentro de la carpeta de trabajo**. `.original` no está en
-`CARPETAS_IGNORADAS`, así que el agente veía 7 archivos en vez de 6. Salida
-literal de la comprobación:
+**Sonda:** `spawnSync(node, [npm-cli.js, "start"], { timeout: 4000 })` con un
+`start` que es `node -e "setInterval(()=>{},1000)"`. Volvió a los 4,0 s con
+`ETIMEDOUT`, y después:
 
 ```
-7 archivos:
-.original/carrito.js
-README.md
-comprobar.js
-package.json
-src/api.js
-src/carrito.js
-src/utilidades.js
---- buscar precioFinal ---
-"precioFinal": 6 coincidencias en 4 archivos
+PS> Get-CimInstance Win32_Process -Filter "Name='node.exe'"
+ProcessId       : 12796
+CommandLine     : node  -e "setInterval(()=>{},1000)"
 ```
 
-**Alcance:** las 5 corridas de §1.1 se hicieron así.
+**Consecuencia real:** un `npm start` o `npm run dev` del agente deja el
+servidor vivo para siempre, con su puerto ocupado, y el siguiente
+`node server.js` falla con `EADDRINUSE` sin que nadie sepa por qué.
 
-**Arreglo:** movida a `banco/carrito-original.js`, fuera de la caja.
-**Verificado** después: `listar` devuelve 6 archivos.
+**Arreglo:** §2.16. **Prueba:** "un comando que no acaba se corta con TODO lo
+que arranco" — un guion que arranca un nieto con `stdio: 'inherit'` (el caso
+difícil: el nieto sujeta la tubería), `esperaComando: 3000`, y comprueba con
+`process.kill(pid, 0)` que el nieto murió. **Contra el código viejo tardó
+120.084 ms** y falló: `spawnSync` bloquea el hilo y ni el timeout de vitest
+puede cortarlo.
 
-**Pendiente:** repetir `npm run construir && node medir.js 5` y sustituir la
-tabla de §1.1.
+### 4.15 Una salida de más de 1 MB se perdía entera — ARREGLADO
 
-### 4.8 `engines` decía `node >=20` y era falso — ARREGLADO
+**Sonda, salida literal:** `ERROR al ejecutar: spawnSync C:\Program Files\nodejs\node.exe ENOBUFS`
 
-`src/cli.ts` usa `process.loadEnvFile()`, **añadido en v20.12.0 y v21.7.0**
-[VERIFICADO contra la documentación de Node el 12-09-2026]. Con un Node 20.0 la
-CLI reventaría al leer el `.env`. `engines` ahora dice `>=20.12.0`.
+El tope por defecto de `spawnSync` es 1 MB: por encima mata el proceso y no
+devuelve **ni una línea**. Una suite ruidosa pasa de eso sin esfuerzo.
 
-Sigue en pie que **solo se ha ejecutado en v24.15.0** [SUPUESTO que funciona en
-20.12–23.x].
+**Arreglo:** `Tuberia` guarda 512 KB de cabeza y 512 KB de cola que rueda, y dice
+cuánto no se guardó; luego `recortarPorElMedio` como siempre. Así un bucle
+infinito con `console.log` tampoco revienta la memoria del agente.
+**Prueba:** 2 MB de `x` y `EL FINAL` → código 0 y se ve `EL FINAL`.
 
-### 4.9 `correr` no veía los binarios del proyecto — ARREGLADO el 12-09-2026
+### 4.16 La clave del API llegaba a los programas — ARREGLADO
 
-`resolverEjecutable` **solo recorre el `PATH`**, y las herramientas de un
-proyecto de Node viven en `node_modules/.bin`. Salida literal, comprobada hoy:
+**Sonda, salida literal:** `codigo de salida: 0 | sk-sonda-secreta` para
+`node -e "console.log(process.env.OPENAI_API_KEY)"`.
 
-```
-  npm --version    -> ERROR: 'npm' en esta maquina es un .cmd, y esos necesitan un shell...
-  npx --version    -> ERROR: 'npx' en esta maquina es un .cmd, y esos necesitan un shell...
-  tsc --version    -> ERROR: 'tsc' esta permitido pero no esta instalado en esta maquina.
-  vitest --version -> ERROR: 'vitest' esta permitido pero no esta instalado en esta maquina.
-  node --version   -> codigo de salida: 0
-  git --version    -> codigo de salida: 0
-```
+Esa salida viaja al proveedor en la llamada siguiente. No hace falta un ataque:
+un test que vuelca el entorno al fallar basta. **Arreglo:** §2.17.
+**Prueba:** `OPENAI_API_KEY` y `ALGO_TOKEN` no llegan, `PATH` sí.
 
-`tsc` y `vitest` **sí estaban instalados** (`node_modules/.bin/tsc`,
-`node_modules/.bin/vitest`); simplemente no estaban en el `PATH`. Es decir: de
-los 18 nombres que tenía `PERMITIDOS`, en un proyecto de Node el agente solo
-podía usar `node` y `git` de verdad.
+### 4.17 Un `.env` ignorado por el usuario no volvía al deshacer — ARREGLADO
 
-**Consecuencia:** el agente **no puede correr las pruebas del proyecto en el que
-trabaja.** Eso rompe el ciclo escribir → ejecutar → comprobar, que es el motivo
-de que exista un agente de código. Es más grave de lo que decía la nota
-anterior, que solo hablaba de `npm`/`npx`.
+**Sonda:** `.gitignore` con `.env`, punto, `rm .env`, `volverA(punto)` →
+`.env tras deshacer existe? -> false`.
 
-**Arreglo (dos piezas, las dos hacían falta):**
+Justo el archivo irrecuperable: son las claves. **Arreglo:** §2.20.
+**Prueba:** "un .env que el usuario ignora en su git tambien vuelve".
 
-1. `Caja.binesDelProyecto()` reúne los `node_modules/.bin` desde la carpeta
-   donde se ejecuta **subiendo hasta la raíz de la caja** — un monorepo tiene
-   sus dependencias arriba, y es la misma búsqueda que hace `npm run`.
-   `resolverEjecutable(nombre, carpetasExtra)` los mira **antes** que el `PATH`:
-   la herramienta del proyecto gana a la global.
-2. `comoLanzar()` traduce un shim a algo lanzable sin shell. **No parsea el
-   `.cmd`**, aunque la ruta esté ahí dentro: lee el `bin` del `package.json`
-   del paquete que lo declara, que es donde npm dice oficialmente que está. Y
-   cubre las dos disposiciones — `node_modules/.bin/x.cmd` → paquete en
-   `../x`; `<nodejs>/npm.cmd` → paquete en `./node_modules/npm`.
+**Límite que queda:** un `.env` en una **subcarpeta** ignorada no entra en el
+punto. **[SUPUESTO]** poco común; el `borrar` de la caja sí lo protege (§4.23).
 
-**Resultado, comprobado ejecutando cada nombre uno a uno en este proyecto:**
+### 4.18 `..foo.txt` se rechazaba como "fuera de la caja" — ARREGLADO
 
-```
-  antes:   2 de 18   (solo node y git)
-  ahora:  15 de 17   se encuentran en disco y se lanzan
-```
+**Sonda, salida literal:** `..foo -> '..foo.txt' queda fuera de C:\…\sonda-jHZMUY`
 
-`PERMITIDOS` pasó de 18 nombres a 17 porque **`type` se quitó** (§4.13). De los
-17 que quedan, los 2 que no se encuentran son `pytest` y `python3`, que
-sencillamente **no están instalados en esta máquina** — comportamiento
-correcto.
+`relativa.startsWith("..")` en vez de mirar el primer tramo. **Arreglo:**
+`dentroDe()`. **Prueba:** resolver y escribir `..foo.txt`.
 
-*Ojo al medir:* un barrido con `--version` da 14 y no 15, porque `where` existe
-y funciona (`where node` → código 0) pero no tiene esa bandera. La bandera del
-barrido no es la prueba de que un ejecutable esté.
+### 4.19 Un enlace dentro de la caja llevaba fuera — ARREGLADO
 
-### 4.12 `tsc` se resolvía al ejecutable de `nanoid` — ARREGLADO, y casi se cuela
+`path.resolve` **no sigue enlaces**. Una unión de Windows (`symlinkSync(fuera,
+dentro, "junction")`, sin permisos de administrador) dejaba leer y escribir donde
+apuntara. **Arreglo:** `resolver` compara también `realpathSync.native` de la
+parte que existe contra la raíz real. **Prueba:** leer y escribir por la unión
+lanzan `fuera de`, y el archivo de fuera no aparece.
 
-Bug **de este mismo arreglo**, cazado por la prueba de integración de §4.10.
+### 4.20 Un ejecutable con ruta relativa se buscaba desde la CLI — ARREGLADO
 
-**Salida literal:**
-```
-tsc --version -> codigo de salida: 1
-                 --- stderr ---
-                 Unknown argument --version
-```
+`resolverEjecutable` hacía `existsSync(nombre)` relativo al proceso, no a la
+carpeta de trabajo: `.venv/Scripts/python guion.py` —la forma de usar un entorno
+virtual en Windows— contestaba "no está instalado". **Arreglo:** parámetro
+`base`, y sin extensión prueba las de `PATHEXT`. **Prueba** sintética con un
+`python.exe` vacío.
 
-**Causa:** `"bin"` en un `package.json` admite dos formas. La larga
-(`{"tsc": "./bin/tsc"}`) lleva el nombre; la corta (`"bin": "./cli.js"`) no, y
-significa *"se llama como el paquete"*. Yo aceptaba la corta **para cualquier
-nombre pedido**, así que al recorrer `node_modules` el primer paquete que la
-usara ganaba. `nanoid` la usa y va antes por orden alfabético.
+### 4.21 `terminar` delante en la tanda dejaba llamadas sin ejecutar ni responder — ARREGLADO
 
-**Arreglo:** con la forma corta se comprueba que `package.name` (sin el ámbito)
-sea el nombre pedido. Con prueba de regresión que cita este caso.
+Con `[terminar, escribir_archivo]` el bucle hacía `break` en `terminar`: el
+archivo no se escribía aunque el resumen lo diera por hecho, y su `tool_call`
+quedaba sin `tool` → **400 seguro** en el turno siguiente de la misma
+`Conversacion`. Dos `terminar` en la misma tanda, igual. **Arreglo:** §2.21 y
+responder a toda llamada que quede tras el `break`. **Pruebas:** las dos, con
+`historialRoto` vacío.
 
-**Por qué merece estar escrito:** un ejecutable que corre **otro programa** y
-devuelve un error plausible es de lo peor que le puede pasar a un agente —
-parece que falló su comando, y se pone a arreglar lo que no está roto.
+### 4.22 Argumentos JSON cortados se ejecutaban como `{}` — ARREGLADO
 
-### 4.13 `type` estaba en la lista blanca y nunca podría funcionar — ARREGLADO
+`JSON.parse` fallaba, se sustituía por `{}` en silencio y el error de validación
+decía que faltaba `ruta`. El caso típico —una respuesta sin `max_tokens` a mitad
+de un archivo grande— hace que el modelo repita la MISMA llamada y se vuelva a
+cortar. **[SUPUESTO]** que pasa con este modelo: no se ha visto en el banco, que
+no escribe archivos grandes. **Arreglo:** error que dice que llegaron cortados y
+cómo partir el archivo, sin ejecutar y sin punto. **Prueba** con un JSON partido
+de verdad.
 
-Al probar los nombres uno a uno, `type` era el único que fallaba por **no
-existir en disco**, no por no estar instalado: es un builtin de `cmd.exe`, así
-que solo correría con shell — y aquí no hay shell a propósito (§2.10).
+### 4.23 Un archivo de claves se podía borrar y mover — ARREGLADO
 
-Un nombre en la lista blanca que nunca puede funcionar solo sirve para que el
-modelo gaste un paso intentándolo. Quitado. `cat` hace lo mismo y sí funciona,
-y el error de `correr` se lo ofrece.
+No lo ha visto (le llega tapado) y un `.env` perdido son claves que volver a
+pedir. `borrar` y `mover` lo rechazan diciendo que se lo pase al usuario.
 
-**Se queda en `NO_VERIFICAN` (`src/bucle.ts`) a propósito.** Esa lista se
-declara al revés —enumera lo que NO demuestra nada— y sacarlo de ahí solo
-ganaría un agujero el día que alguien lo readmita en `PERMITIDOS`. Hay una
-prueba que lo fija.
+### 4.24 `volverA` mentía en los dos sentidos — ARREGLADO
 
-**Y de paso salió un error de este handoff:** decía «17 nombres» en cuatro
-sitios cuando eran **18**. `PERMITIDOS.size` lo desmintió. Corregido; hoy son
-17 de verdad.
+- Con un hash inventado creaba el rescate, fallaba el `reset` y la CLI decía
+  "No pude volver a ese punto." **sin decir por qué**.
+- Si el rescate fallaba y el `reset` no, devolvía `null`: la CLI decía "no pude"
+  **habiendo deshecho**.
 
-### 4.10 La rama de los `.cmd` no tenía NI UNA prueba — ARREGLADO
+**Arreglo:** el formato y `cat-file -e <punto>^{commit}` se comprueban antes de
+tocar nada (y así `--hard` no llega a git como opción); sin rescate no se
+deshace; el motivo va en `motivoAlVolver`, aparte de `motivo`, para que un hash
+mal copiado no apague la red del resto de la sesión. **Prueba:** hash de ceros →
+`null`, motivo "no existe", carpeta intacta, `apagado === false`.
 
-Era una rama de un camino sensible a la seguridad —la que impide que alguien la
-"arregle" metiendo `shell: true`— y no había nada que avisara si se rompía.
+### 4.25 "Añadir un evento y no pintarlo no compila" era falso — ARREGLADO
 
-Ahora hay **8 comprobaciones** en `pruebas/caja.test.ts`, de dos clases a
-propósito: cinco **sintéticas** (montan un `node_modules` de mentira en un
-temporal, así que no dependen de la máquina) y dos **de integración** que
-corren `npm --version` y `tsc --version` de verdad — esas sí dependen de esta
-máquina, y esa es justamente su utilidad: dicen si el agente puede trabajar
-aquí. La octava es la regresión de §4.12.
+`pintarEnTerminal` era un `switch` sin `default`: un evento nuevo sin su `case`
+**compilaba** y se perdía en silencio. `CLAUDE.md` y la cabecera de `eventos.ts`
+lo prometían. **Arreglo:** `default: { const sinPintar: never = evento; }`. Lo
+sujeta el compilador; no hay prueba de vitest.
 
-### 4.11 `npm pack` publicaría el banco entero — ABIERTO
+### 4.26 `--pasos abc` "agotaba" un turno que no había empezado — ARREGLADO
 
-`package.json` no tiene campo `files`, y no hay `.npmignore`. Salida literal:
+`Number("abc")` es `NaN`, `vuelta < NaN + gratis` es falso, y salía
+`Se agotaron los NaN pasos`. **Arreglo:** entero ≥ 1 o código 2, antes de pedir
+la clave. Comprobado a mano (§1.1).
 
-```
-npm warn gitignore-fallback No .npmignore file found, using .gitignore...
-npm notice 4.8kB  CLAUDE.md
-npm notice 40.4kB banco-lectura/src/carrito.js
-npm notice 40.4kB banco/carrito-original.js
-npm notice ...    dist/*.js.map
-```
+### 4.27 `recorrer` era cuadrático por carpeta — ARREGLADO
 
-Se publicarían ~80 KB de fixture, el handoff, el `CLAUDE.md` y los source maps.
-Se arregla con `"files": ["dist", "README.md"]` en `package.json`. **No se hizo
-en esta sesión** para no tocar el empaquetado sin poder probar una publicación.
+Ordenaba los nombres y luego buscaba cada entrada con `find`. Una carpeta de
+10.000 archivos son cien millones de comparaciones. Ahora ordena las entradas.
+**Sin medida de tiempo** [SUPUESTO que importa solo en carpetas enormes]; el
+comportamiento lo cubren las pruebas de `listar` y `buscar` existentes.
+
+### 4.28 `git status` y `pip install` abrían el freno de `terminar` — ARREGLADO
+
+`NO_VERIFICAN` no los tenía: un `git status` con código 0 valía como prueba de
+que el guion recién escrito corre. Añadidos. **Prueba:** `verificaAlgo`.
+
+### 4.29 `.vscode/` e `.idea/` no entraban en el punto — ARREGLADO
+
+Estaban en la lista de basura con `node_modules`. Son configuración escrita por
+una persona y no se regeneran. **Prueba:** un `settings.json` pisado vuelve.
 
 ---
 
 ## 5. Trampas
 
-Todas se pisaron en esta sesión.
+### 5.1–5.11 De la sesión anterior
 
-### 5.1 `openai@4` no convive con `zod@4`
+`openai@4` con `zod@4` (5.1), la tubería se traga el código de salida (5.2),
+`100/0` es `Infinity` (5.3), `find()` no estrecha la unión (5.4), la subcadena
+engaña en las pruebas de edición (5.5), `rootDir` + `include` (5.6),
+`Symbol.dispose` (5.7), `.cmd` sin shell (5.8), medir con `dist/` viejo (5.9),
+procesos de Edge sueltos (5.10), una lista blanca en verde no prueba lo de dentro
+(5.11). Texto completo en `git show 6434753:handoff.md`.
 
-**Error literal:**
-```
-npm error Conflicting peer dependency: zod@3.25.76
-npm error   peerOptional zod@"^3.23.8" from openai@4.104.0
-```
+### 5.12 Una batería que pasa a la primera no ha probado nada
 
-`openai@4` y `@5` piden `zod ^3.23.8`; **`openai@7` acepta `zod ^3.25 || ^4.0`**.
+Las 179 salieron en verde **al primer intento**, y eso no es una buena noticia:
+no distingue una prueba que sujeta algo de una decorativa. Se vieron en rojo con
+`git stash push -- src medir.js package.json` (§1.1). Está en `CLAUDE.md`.
 
-**Y peor que el fallo:** el harness reportó el comando como *completado con
-código 0* mientras el log decía `npm error`, y llegué a afirmar que había
-instalado bien. **Comprueba `node_modules`, no el código de salida.**
+### 5.13 `stash pop` con `core.autocrlf=true` de sistema devuelve CRLF
 
-### 5.2 La tubería se traga el código de salida
+Git para Windows lo trae a nivel de sistema. Después del `pop`, `file src/caja.ts`
+dice `with CRLF line terminators`. No rompe nada (git normaliza al commitear y
+`tsc` no distingue), pero **corre la batería otra vez después**: se hizo, 179.
 
-`comando | tee x` y `comando | head` devuelven el código de `tee`/`head`. Lo
-pisé **tres veces** en esta sesión; la última, los `git ... 2>&1 | head` de §7
-dijeron `EXIT: 0` cuando git había fallado.
+### 5.14 Vitest no puede cortar una prueba síncrona
 
-**Regla:** redirige a un archivo (`> traza.txt 2>&1`) y lee `$?` inmediatamente.
+La prueba del árbol contra el código viejo tardó 120 s con un timeout de 30 s:
+`spawnSync` bloquea el hilo del worker y el temporizador de vitest no llega a
+dispararse. Otra razón para §2.16.
 
-### 5.3 En JavaScript `100/0` es `Infinity`, no un error
+### 5.15 `path.resolve` no es `realpath`
 
-Mi primer fixture tenía `100 / (100 - descuento)` con `descuento = 100`,
-esperando que reventara: `bruto / Infinity` da `0`, que era **justo el resultado
-esperado**. El fixture pasaba y no probaba nada.
+Resuelve `..` en el texto. Enlaces y uniones, no (§4.19).
 
-**Regla:** un fixture que no falla no es un fixture. Córrelo antes.
+### 5.16 Un `switch` sobre una unión discriminada compila sin todos los casos
 
-### 5.4 `find()` NO estrecha una unión discriminada
+Sin `default` con `never`, TypeScript no se queja (§4.25).
 
-**Error literal:**
-```
-pruebas/bucle.test.ts(345,20): error TS2339: Property 'texto' does not exist on type 'Evento'.
-```
+### 5.17 `readline` sin manejador de `SIGINT` no se interrumpe
 
-**No lo silencies con `as`.** Usa `deTipo(eventos, "resultado")` de
-`pruebas/banco.ts`, que lleva el predicado de tipo.
-
-### 5.5 La coincidencia por subcadena engaña al escribir pruebas de edición
-
-Dos pruebas mías fallaron por esto y **el código estaba bien**:
-- `"return 1"` **sí** está dentro de `"    return 1"`.
-- `"  return 1"` (2 espacios) **sí** está dentro de `"    return 1"` (4).
-
-Para provocar un fallo de indentación hay que mandar **más** sangría que la del
-archivo (8 contra 4). Y en el índice, una función de una línea mete el cuerpo en
-la declaración, así que el índice **sí** lo contiene: escribe los fixtures con
-el cuerpo en su propia línea.
-
-### 5.6 `rootDir` + `include` mandan a `dist/src/`
-
-Con un `tsconfig.json` que incluía `src` y `pruebas`, `tsc` puso todo en
-`dist/src/` y el `bin` apuntaba a un archivo inexistente. Arreglado con los dos
-tsconfig (§2.14).
-
-### 5.7 `using` / `Symbol.dispose` pide configurar la librería
-
-`implements Disposable` no compila con `lib: ["ES2023"]`. Se cambió a `cerrar()`
-en un `finally`.
-
-### 5.8 En Node 24, un `.cmd` no se lanza sin shell
-
-**No lo arregles poniendo `shell: true`** — eso abre exactamente la puerta que
-`shell: false` cierra (§2.10). La salida buena es llamar al `.js` con `node`.
-**[DESCONOCIDO: ¿desde qué versión de Node se comporta así? Solo se ha visto en
-v24.15.0.]**
-
-### 5.11 Una lista blanca en verde no significa que lo de dentro funcione
-
-Las pruebas no ejecutaban ninguno de los ejecutables permitidos a través de
-`correr`, así que la batería estaba en verde mientras **quince de los
-diecisiete eran inalcanzables** (§4.9). Se descubrió comprobando a mano, no por
-una prueba en rojo.
-
-**La lección, ya con prueba que la sujeta:** si añades un nombre a
-`PERMITIDOS`, comprueba que `correr` lo encuentra **de verdad** en una carpeta
-de trabajo real. Hay un comprobador de una línea para eso:
-
-```bash
-npm run construir && node --input-type=module -e "import {Caja,PERMITIDOS} from './dist/caja.js'; const c=new Caja(process.cwd()); for (const p of [...PERMITIDOS].sort()) console.log((c.correr(p+' --version').includes('codigo de salida: 0')?'OK ':'.. ')+p);"
-```
-
-Hoy da **14 de 17** con esa bandera. Los que no responden a `--version`:
-`pytest` y `python3` (no instalados en esta máquina) y `where` (existe y
-funciona, pero no tiene `--version`). Es decir, **15 de 17 se encuentran y se
-lanzan**; el barrido con `--version` subestima.
-
-### 5.9 Medir con `dist/` viejo
-
-`npm test` lee el fuente; `medir.js` lee `dist/`. Editar `src` y medir sin
-construir mide el código viejo: **no falla, miente.** Ya hay guardián (§2.15),
-pero la asimetría sigue ahí.
-
-### 5.10 Un panel de navegador abierto deja procesos de Edge sueltos
-
-Sin relación con este repo, pero costó un diagnóstico: llenó la máquina de
-procesos `msedge` y puso en rojo una suite del **v1** que abre un navegador. La
-suite pasaba lanzada a mano. Si algo temporizado se pone rojo, mira la carga de
-la máquina antes de tocar el código.
+**[SUPUESTO, documentación de Node]**: sin oyente de `SIGINT`, un Ctrl+C durante
+`question()` solo pausa la entrada y la promesa no se resuelve. Por eso
+`preguntarEnTerminal` cierra y sale con 130. **No se ha pulsado Ctrl+C ahí
+nunca** (§8.12).
 
 ---
 
 ## 6. Comandos y entorno
 
-Los comandos del día a día están en **`CLAUDE.md`**; aquí solo lo que no cabe
-allí.
+Los del día a día están en **`CLAUDE.md`**.
 
 ### 6.1 Correr el agente de verdad (gasta API)
 
 ```bash
 npm run construir
-node dist/cli.js "lo que quieras" --dir trabajo --pasos 14 --modelo <id>
+node dist/cli.js "lo que quieras" --dir trabajo --pasos 14 --modelo <id> --base-url <url>
+node dist/cli.js --puntos --dir trabajo
+node dist/cli.js --deshacer <punto> --dir trabajo     # vale el hash corto
 ```
 
-Opciones: `--dir` (por defecto `trabajo`), `--pasos`, `--modelo`, `--base-url`,
-`--ayuda`. **Código de salida 0 si cerró con `terminar`, 1 si se agotó** — un
-turno agotado dejó trabajo a medias y quien lo llame tiene que saberlo.
+Código de salida: 0 si cerró con `terminar`, 1 si se agotó o falló, 2 si los
+argumentos no valen, 130 si se interrumpió. Con TTY, `borrar` pregunta.
+
+**Para lanzarlo desde bash sin escribir la clave** (así se hizo §1.1):
+
+```bash
+KEY="$(grep '^NVIDIA_API_KEY_MUSE=' ../escuadron/.env | head -1 | cut -d= -f2- | tr -d '\r')"
+OPENAI_API_KEY="$KEY" node dist/cli.js "…" --dir <carpeta> --modelo nvidia/nemotron-3-super-120b-a12b --base-url https://integrate.api.nvidia.com/v1
+```
 
 ### 6.2 El banco (gasta API)
 
 ```bash
 npm run construir && node medir.js 5
+ESCUADRON_SIN_INDICE=1 node medir.js 5
 ```
 
 Se niega con código 2 si `dist/` está viejo. Restaura `banco-lectura/` entre
-corridas y al terminar; código 0 solo si **todas** aciertan.
+corridas y al terminar; código 0 solo si **todas** aciertan. Tarda ~4 minutos
+por cada 5 corridas. **No lances dos a la vez**: las dos escriben en
+`banco-lectura/`. Y mientras corre, no hagas `git add -A`: `carrito.js` puede
+estar a medio arreglar.
 
-### 6.3 Configuración usada en TODAS las medidas de esta sesión
+### 6.3 Configuración usada en TODAS las medidas
 
 ```
 proveedor:  NVIDIA NIM (compatible con la API de OpenAI)
@@ -762,260 +639,138 @@ modelo:     nvidia/nemotron-3-super-120b-a12b
 
 | Variable | Quién la lee | Dónde vive el valor |
 |---|---|---|
-| `OPENAI_API_KEY` | `src/cli.ts`, `medir.js` | En el entorno, o en un `.env` del directorio desde el que se lanza |
+| `OPENAI_API_KEY` | `src/cli.ts`, `medir.js` | Entorno, o `.env` del directorio desde el que se lanza |
 | `OPENAI_BASE_URL` | `src/cli.ts`, `medir.js` | Igual |
-| `ESCUADRON_MODELO` | `src/cli.ts`, `medir.js` | Igual. Es el modelo por defecto si no se pasa `--modelo` |
+| `ESCUADRON_MODELO` | `src/cli.ts`, `medir.js` | Igual |
+| `ESCUADRON_SIN_INDICE` | `src/caja.ts` | Solo para el A/B del banco |
 | `NO_COLOR` | `src/cli.ts` | Apaga el color |
 
-**Este proyecto NO tiene `.env` propio ni `.env.example`.** Si no hay
-`OPENAI_API_KEY` en el entorno, `medir.js` busca la clave `NVIDIA_API_KEY_MUSE`
-en **`..\escuadron\.env`** — el `.env` del proyecto v1. No se copió a propósito:
-una clave duplicada es una clave que rotar dos veces. **Si el v1 se mueve o se
-borra, el banco deja de encontrar la clave.**
+Sin `OPENAI_API_KEY`, `medir.js` busca `NVIDIA_API_KEY_MUSE` en
+**`..\escuadron\.env`** (el del v1). **Si el v1 se mueve, el banco no encuentra
+la clave.**
 
-### 6.5 Versiones — VERIFICADO en esta máquina
+**Lo que NO llega a los programas de `correr`:** cualquier variable cuyo nombre
+case con `KEY|TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE` (§2.17).
+
+### 6.5 Dónde viven los puntos de retorno
+
+`%LOCALAPPDATA%\escuadron\puntos\<nombre-de-la-carpeta>-<12 hex del sha1 de su
+ruta en minúsculas>`. En POSIX, `$XDG_DATA_HOME/escuadron/puntos` o
+`~/.local/share/escuadron/puntos`. Borrar esa carpeta borra los puntos y **no
+toca el proyecto**. `medir.js` usa un temporal propio y lo borra al terminar.
+
+### 6.6 Versiones — VERIFICADO en esta máquina
 
 ```
-SO:          Windows 11
-node:        v24.15.0
-npm:         11.12.1
-bun:         no instalado
+SO:    Windows 11 Home 10.0.26200
+node:  v24.15.0
+npm:   11.12.1
 ```
 
-Dependencias declaradas en `package.json`:
-
-```
-produccion:  openai ^7.15.0        (instalado: 7.15.0)
-             zod    ^4.6.2         (instalado: 4.6.2)
-desarrollo:  @types/node ^24.0.0
-             typescript  ^5.7.0
-             vitest      ^5.0.0
-```
-
-`npm ls --omit=dev --depth=0` devuelve exactamente esas dos de producción.
-`npm install` reportó **42 paquetes, 0 vulnerabilidades**.
+`openai@7.15.0` y `zod@4.6.2` en producción; `@types/node ^24`,
+`typescript ^5.7`, `vitest ^5.0` en desarrollo.
 
 ---
 
 ## 7. Estado del repo
 
-### 7.1 Salida literal de los comandos de reconocimiento
-
-Ejecutados en `C:\Users\samuel\escuadron-v2` el 12 de septiembre de 2026:
-
 ```
-$ git status
-fatal: not a git repository (or any of the parent directories): .git
-
-$ git log --oneline -5
-fatal: not a git repository (or any of the parent directories): .git
-
-$ git stash list
-fatal: not a git repository (or any of the parent directories): .git
-
-$ git rev-parse HEAD
-fatal: not a git repository (or any of the parent directories): .git
-```
-
-**Esa era la situación al empezar el cierre: no había repositorio.** Se creó
-en esta misma sesión, a petición del usuario. Salida literal de después del
-primer commit:
-
-```
-$ git log --oneline -5
+$ git log --oneline
+<este handoff>
+2e1747c auditoria del esqueleto: 23 fallos cazados con sondas, cada uno con su prueba
+6794648 punto de retorno: git en la sombra antes del primer cambio
+6434753 handoff: estado del repo tras el primer commit
 899924d esqueleto del agente: motor, caja, lectura, pruebas y banco
-
-$ git rev-parse HEAD
-899924d818cf7391d6e5a88209ebd0e77afedf82
 
 $ git branch --show-current
 master
 
-$ git status --short
-(nada: arbol limpio)
+$ git remote -v
+(nada)
 ```
 
-Por tanto, **a fecha de `899924d`**:
-
-- **Rama actual:** `master`. No hay otras.
-- **Cambios sin commitear:** ninguno.
-- **Stash:** vacío.
-- **Archivos sin trackear:** ninguno (`node_modules/`, `dist/` y `trabajo/`
-  están ignorados a propósito).
-- **Hash del último commit estable:** `899924d818cf7391d6e5a88209ebd0e77afedf82`.
-- **Remoto:** ninguno. El repositorio **solo está en esta máquina**; no se ha
-  subido a ningún sitio.
-
-**Qué se comprobó antes de commitear**, y cómo, para no tener que fiarse:
-
-1. Que no entraba ningún `.env` ni archivo de claves: `git diff --cached
-   --name-only` filtrado → ninguno.
-2. Que no entraba ningún **valor** de clave: se leyeron las 3 claves reales de
-   `..\escuadron\.env` y se buscó cada una con `git grep --cached -F`, sin
-   imprimirlas → **0 de 3**.
-3. El escáner de patrones sí marcó `nvapi-secreto-de-verdad` en
-   `pruebas/caja.test.ts`. Es la **clave falsa** que usa la prueba de §2.9 para
-   comprobar que los secretos se tapan. No es un fallo; es la prueba.
-4. Que no se colaban `node_modules/`, `dist/` ni `trabajo/` → ninguno.
-
-Entraron **31 archivos**.
-
-### 7.2 Archivos en disco — salida literal de `find`
-
-Sin `node_modules/`, `dist/` ni `package-lock.json`:
-
-```
-2026-09-12 11:25       294  ./.gitignore
-2026-09-12 12:23      4787  ./CLAUDE.md
-2026-09-12 11:25      3235  ./README.md
-2026-09-12 11:33        66  ./banco-lectura/README.md
-2026-09-12 11:33       618  ./banco-lectura/comprobar.js
-2026-09-12 11:33        19  ./banco-lectura/package.json
-2026-09-12 11:33       129  ./banco-lectura/src/api.js
-2026-09-12 11:53     40398  ./banco-lectura/src/carrito.js
-2026-09-12 11:33        79  ./banco-lectura/src/utilidades.js
-2026-09-12 11:53     40398  ./banco/carrito-original.js
-2026-09-12 12:22     36378  ./handoff.md
-2026-09-12 12:19      7105  ./medir.js
-2026-09-12 11:24       908  ./package.json
-2026-09-12 11:22      4543  ./pruebas/banco.ts
-2026-09-12 11:22     15016  ./pruebas/bucle.test.ts
-2026-09-12 11:49     19508  ./pruebas/caja.test.ts
-2026-09-12 11:13      5852  ./pruebas/historial.test.ts
-2026-09-12 11:35      6906  ./pruebas/modelo.test.ts
-2026-09-12 11:11     19860  ./src/bucle.ts
-2026-09-12 12:19     23563  ./src/caja.ts
-2026-09-12 11:19      5337  ./src/cli.ts
-2026-09-12 11:04      4609  ./src/comando.ts
-2026-09-12 11:49      9300  ./src/edicion.ts
-2026-09-12 11:00      2992  ./src/eventos.ts
-2026-09-12 11:50     13496  ./src/herramientas.ts
-2026-09-12 11:01      6034  ./src/historial.ts
-2026-09-12 11:02     18726  ./src/lectura.ts
-2026-09-12 11:36      6638  ./src/modelo.ts
-2026-09-12 11:32        62  ./trabajo/suma.js
-2026-09-12 11:24       902  ./tsconfig.json
-2026-09-12 11:24       348  ./tsconfig.pruebas.json
-```
-
-Nota: la fecha de `src/caja.ts` (12:19) es de un `touch` hecho para probar el
-guardián de §2.15; **su contenido no cambió desde las 11:50.** Las de
-`handoff.md` y `CLAUDE.md` son anteriores a esta reescritura.
+- **Rama:** `master`, la única. **Stash:** vacío (el de §1.1 se sacó con `pop`).
+- **Remoto:** ninguno.
+- `2e1747c` se hizo con **rutas explícitas** (`src/ pruebas/ medir.js
+  package.json README.md CLAUDE.md`) y no con `git add -A`, porque el banco
+  estaba corriendo y escribiendo en `banco-lectura/`. Entraron 17 archivos, dos
+  nuevos (`src/notas.ts`, `pruebas/notas.test.ts`). Ningún `.env`.
 
 ---
 
 ## 8. Preguntas abiertas
 
-Ninguna tiene respuesta hoy. Están escritas como preguntas a propósito.
-
-1. **[DESCONOCIDO: ¿el índice de §2.6 baja los pasos, o solo ahorra contexto?]**
-   Lo único medido es el ahorro de contexto (6×, determinista). El efecto sobre
-   los pasos está tapado por la varianza de §4.4. Se responde con el A/B de §9.
-2. **[DESCONOCIDO: ¿se mantiene el 5/5 con el banco limpio?]** La medida de
-   §1.1 se tomó contaminada (§4.7).
-3. **[DESCONOCIDO: ¿agrupa el modelo varias herramientas en una respuesta?]** En
-   el banco no lo hizo nunca, pero la tarea era casi toda secuencial, así que no
-   prueba nada. Hace falta una tarea con varios archivos independientes.
+1. ~~¿El índice baja los pasos, o solo ahorra contexto?~~ **RESPONDIDO para esta
+   tarea: solo ahorra contexto.** A/B con N=5: mediana 11 con y sin índice
+   (§1.1 B y C). **Se queda puesto**: no cuesta pasos medibles y ahorra 6× de
+   contexto en archivos grandes. **[DESCONOCIDO: ¿cambia con archivos mucho más
+   grandes que 1.132 líneas, o con un modelo de contexto corto?]** Es lo que
+   haría falta medir antes de volver a tocarlo.
+2. ~~¿Se mantiene el 5/5 con el banco limpio?~~ **RESUELTO: sí**, antes y después
+   de la auditoría (§1.1 A y B).
+3. **[DESCONOCIDO: ¿agrupa el modelo varias herramientas en una respuesta?]** El
+   banco no puede decirlo: su tarea es casi toda secuencial.
 4. **[DESCONOCIDO: ¿cuántas veces acierta en tareas distintas?]** El banco tiene
-   **una** tarea. 5/5 en ella no dice nada de la siguiente.
-5. **[DESCONOCIDO: ¿cómo se comporta con otro modelo o proveedor?]** Cero datos
-   fuera del 120B de NVIDIA.
-6. ~~versión mínima de Node~~ — **RESUELTO el 12-09-2026**: `process.loadEnvFile()`
-   se añadió en **v20.12.0 / v21.7.0**. `engines` corregido a `>=20.12.0` (§4.8).
-7. **[DESCONOCIDO: ¿desde qué versión de Node falla lanzar un `.cmd` sin
-   shell?]** — ver §5.8. Solo se ha visto en v24.15.0. Importa poco mientras
-   §4.9 siga abierto, porque la solución (resolver el `.js` y llamar a `node`)
-   no depende de la versión.
-8. **[DESCONOCIDO: cuánto costó en tokens o dinero esta sesión.]** No se midió y
-   el endpoint usado no devolvía contadores de uso al cliente. Si importa, hay
-   que instrumentarlo en `src/modelo.ts`.
-9. **Decisión pendiente:** ¿el punto de retorno usa `git` del sistema (como el
-   v1) o algo propio? El v1 lo resolvió con `git --git-dir` fuera de la carpeta
-   del usuario y funciona; no se ha evaluado ninguna alternativa aquí.
+   una tarea.
+5. **[DESCONOCIDO: ¿cómo se comporta con otro modelo o proveedor?]**
+6. ~~versión mínima de Node~~ — resuelto en la sesión anterior (`>=20.12.0`).
+7. ~~¿desde qué Node falla un `.cmd` sin shell?~~ — ya no importa: se lanza su `.js`.
+8. **[DESCONOCIDO: cuánto cuesta un turno en tokens.]** El endpoint no devolvía
+   contadores; habría que instrumentarlo en `src/modelo.ts`.
+9. ~~¿git del sistema o algo propio para los puntos?~~ **RESUELTO:** git del
+   sistema en la sombra, con `--git-dir` fuera de la carpeta (`6794648`).
+10. **[DESCONOCIDO: ¿cuántos falsos positivos da `pareceInyeccion` en
+    repositorios reales?]** Probado con 6 frases que debe pillar y 4 que no.
+11. **[DESCONOCIDO: ¿matar el árbol funciona en Linux y macOS?]** Solo se ha
+    ejecutado en Windows. La rama POSIX (`detached` + `kill(-pid)`) está escrita,
+    no probada.
+12. **[DESCONOCIDO: ¿la pregunta de permiso funciona en una terminal de verdad?]**
+    La lógica se prueba con el callback; `preguntarEnTerminal` (readline, Ctrl+C)
+    **no se ha ejecutado nunca con una persona delante**: todas las ejecuciones de
+    esta sesión fueron sin TTY.
 
 ---
 
 ## 9. Próximos pasos
 
-### Paso 0 — Verificar que el punto de partida funciona, antes de tocar nada
+### Paso 0 — Verificar el punto de partida
 
 ```bash
 cd C:\Users\samuel\escuadron-v2
-npm run todo
+npm run todo                          # Tests 179 passed (179), sin "error TS"
+node banco-lectura/comprobar.js       # TIENE que fallar: 2 caso(s) mal, código 1
 ```
 
-**Tiene que decir `Tests 107 passed (107)` y no sacar ningún `error TS`.** Si no,
-para y averigua por qué antes de escribir una línea: el estado que este
-documento describe ya no es el que hay.
-
-Y comprueba que el banco está en su estado de partida:
-
-```bash
-node banco-lectura/comprobar.js
-```
-
-**Tiene que fallar** (`2 caso(s) mal`, código 1). Si pasa, alguien corrió el
-agente y no restauró:
+Si `comprobar.js` pasa, alguien corrió el agente y no restauró:
 `cp banco/carrito-original.js banco-lectura/src/carrito.js`
 
-### Paso 1 — ~~`git init` y primer commit~~ HECHO; falta la copia fuera
-
-Hecho al cerrar esta sesión (§7.1). **Pero el repositorio solo está en esta
-máquina**: si falla el disco, se pierde igual. Lo que queda es subirlo a un
-repositorio **privado**:
+### Paso 1 — Una copia fuera de esta máquina
 
 ```bash
 git remote add origin <url-del-repositorio-privado>
 git push -u origin master
 ```
 
-**[DESCONOCIDO: ¿dónde se aloja — GitHub, otro? ¿Con qué cuenta?]** Es decisión
-del usuario; no se hizo nada.
+### Paso 2 — Probar el permiso a mano (1 minuto, gasta API)
 
-### Paso 2 — Volver a medir el banco, ya limpio
+En una terminal de verdad (no desde un agente: sin TTY no pregunta), en una
+carpeta con un archivo de sobra: `node dist/cli.js "borra viejo.txt" --dir X`.
+Tiene que preguntar `¿Borrar viejo.txt? [s/N]`; con Enter, no borra. Y un Ctrl+C
+en la pregunta tiene que salir con 130 (§5.17).
 
-```bash
-npm run construir && node medir.js 5
-```
+### Paso 3 — Dos tareas más en el banco
 
-Sustituye la tabla de §1.1 por la nueva, con fecha. **Si baja de 5/5, eso
-también se escribe:** un banco que solo se apunta cuando sale bien no mide nada.
+Siguiendo el apéndice. Las que más información dan: **un cambio de una línea en
+un archivo de 40 KB** (el veredicto es el diff) y **un encargo en dos turnos**
+(`medir.js` llama a `turno` dos veces sobre la misma `Conversacion`).
 
-### Paso 3 — El punto de retorno
+### Paso 4 — Decidir el índice
 
-1. **La prueba primero**, en `pruebas/puntos.test.ts`: que el punto se cree
-   **antes** del primer cambio del disco y **una sola vez** por turno, y que un
-   turno que solo lee no cree ninguno. El arnés para esto es un espía que anote
-   **cómo estaba la carpeta** en el momento de crearlo — eso es lo que prueba el
-   orden, y no que se llamara.
-2. `src/puntos.ts`: git en la sombra, con `--git-dir` **fuera** de la carpeta
-   del usuario y `--work-tree` apuntando a ella. Nunca dentro de su repositorio.
-   Se crea **en diferido**, solo cuando de verdad se va a tocar algo
-   [VERIFICADO, v1: 0,55 s en un proyecto normal, hasta 25 s la primera vez en
-   uno grande; sin diferir se lo cobras también a quien solo dice "hola"].
-3. Engánchalo en `src/bucle.ts`, donde está el único comentario `[pendiente]`,
-   con la condición `!soloLee(nombre)`.
-4. `npm run todo` en verde y `node medir.js 5` para confirmar que no cambia el
-   resultado del banco.
-
-### Paso 4 — ~~Que el agente pueda correr las herramientas del proyecto~~ HECHO
-
-Se hizo el 12-09-2026. Ver §4.9, §4.10, §4.12 y §4.13. De 2 de 18 ejecutables
-alcanzables a **15 de 17**, con 10 comprobaciones nuevas. Nada pendiente de
-este hilo.
-
-### Paso 5 — El A/B que quedó sin hacer
-
-Bandera de entorno `ESCUADRON_SIN_INDICE=1` que desactive el índice de §2.6, y
-`node medir.js 5` con ella y sin ella. **Compara medianas, no corridas
-sueltas.** Apunta el resultado aquí, con fecha, tenga el signo que tenga. Es lo
-que responde la pregunta 1 de §8.
+Con el A/B de §1.1 C y §8.1.
 
 ---
 
 ## Apéndice — cómo está hecho el banco, y cómo añadirle otra tarea
-
-Es lo que más valor tiene de lo que queda: hoy el banco tiene **una** tarea.
 
 `banco-lectura/` es un proyecto de 6 archivos:
 
@@ -1029,19 +784,17 @@ El fallo: `const aplicable = items.length > 1 ? descuento : 0;` — el descuento
 no se aplica con un solo artículo. **Es de caso borde a propósito:** un fallo
 que rompe todo se encuentra sin leer, y entonces el banco no mide leer.
 
-**El script que generó el fixture no se guardó** (era código en línea en la
-terminal). El fixture está entero en disco; para hacer otro hay que escribirlo
-a mano siguiendo estas tres reglas, que salieron de equivocarme:
+El script que generó el fixture no se guardó. Para hacer otro, tres reglas que
+salieron de equivocarse:
 
-1. **El juez es un programa, no una opinión.** Un `comprobar.js` que devuelva 0
-   o 1. Lo que decide si acertó es el intérprete corriendo después.
+1. **El juez es un programa, no una opinión.** Un `comprobar.js` que devuelva 0 o 1.
 2. **Córrelo y comprueba que FALLA antes de usarlo** (§5.3).
 3. **Nada dentro de la carpeta de trabajo que no vería un proyecto de verdad**
    (§4.7). Las copias prístinas van en `banco/`.
 
 ---
 
-*Cierre: 12 de septiembre de 2026. Último commit con código: **`899924d818cf7391d6e5a88209ebd0e77afedf82`**
-en `master` (este handoff va en el commit siguiente). Verificado al cerrar:
-107/107 pruebas en verde, tipos limpios, `dist/` al día, fixture idéntico al
-original, árbol limpio.*
+*Cierre: 12 de septiembre de 2026. Último commit con código: `2e1747c` en
+`master`. Verificado al cerrar: 179/179 en verde, tipos limpios, `dist/`
+construido después del último cambio de `src/`, CLI y deshacer probados de punta
+a punta con el modelo.*
