@@ -2,11 +2,12 @@
 
 **Fecha: 13 de septiembre de 2026.** Tercera pasada: la media caja de Python.
 
-**Último commit con código: `405da7f`** ("comandos: encargos guardados que se
-invocan con /nombre"), rama `master`. Detrás van `a3ca440` (reglas de permiso),
-`2ed4af8` (modo plan) y `6267bb6` (la jaula de Python). Este `handoff.md` va en
-el commit siguiente, así que no lleva su propio hash: `git log` lo enseña. **No
-hay remoto**: el repositorio solo está en esta máquina.
+**Último commit con código: `3613660`** ("uso: contar lo que cuesta un turno, y
+decirlo cuando no se sabe"), rama `master`. Detrás van `405da7f` (comandos
+guardados), `a3ca440` (reglas de permiso), `2ed4af8` (modo plan) y `6267bb6` (la
+jaula de Python). Este `handoff.md` va en el commit siguiente, así que no lleva
+su propio hash: `git log` lo enseña. **No hay remoto**: el repositorio solo está
+en esta máquina.
 
 **Todo lo de este documento se sacó ejecutando comandos en esta sesión**, no de
 memoria. Lo que no se pudo comprobar así va marcado.
@@ -134,7 +135,7 @@ paso perdido por una configuración que no tiene nada que ver con la tarea. La
 caja aguanta igual porque el hook se instala **antes** de cargar el suyo, y la
 prueba lo sujeta.
 
-### Score tras la jaula: **85 / 100** (antes 84) — el final de la pasada es 87, más abajo
+### Score tras la jaula: **85 / 100** (antes 84) — el final de la pasada es 88, más abajo
 
 Sube un solo eje, **Seguridad y contención de 17 a 18**: se cierra contra
 accidentes el agujero medido del v1, el único que no tenía red debajo (el
@@ -183,10 +184,11 @@ sin TTY), 4 GB de RAM, dos dependencias, y que lo baje un desconocido.
 | `a3ca440` | **Reglas del proyecto** (`escuadron.json`): el usuario pone límites | 226 → **236** |
 | `405da7f` | **Comandos guardados** (`/fallo "..."`) | 236 → **248** |
 
-**VERIFICADO al cerrar:** `npm run todo` → **248/248 en verde, 9 archivos,
-tipos limpios**, ~80 s con la máquina sana. `npm run construir` limpio, `dist/`
-con **15 módulos**. La CLI comprobada a mano: `--ayuda`, `--plan`, un comando
-que no existe (código 2) y uno que sí, resuelto desde la ruta real.
+**VERIFICADO al cerrar:** `npm run todo` → **272/272 en verde, 10 archivos,
+tipos limpios**, ~88 s (aguantando con la CPU al 93 %, así que no es un verde de
+suerte). `npm run construir` limpio, `dist/` con **16 módulos**. La CLI
+comprobada a mano: `--ayuda`, `--plan`, un comando que no existe (código 2) y
+uno que sí, resuelto desde la ruta real.
 
 #### Las tres veces que se fue MÁS estricto que Claude Code
 
@@ -255,7 +257,7 @@ por `;`, y estaba escrita más arriba en este documento. Para cualquier prueba a
 mano de la CLI en esta máquina: **PowerShell, no Git Bash.** Y si la prueba
 puede llegar a llamar al modelo, lánzala desde una carpeta sin `.env`.
 
-#### Score al cerrar la pasada: **87 / 100** (antes 85)
+#### Score al cerrar la pasada: **88 / 100** (antes 85)
 
 - **Seguridad y contención: 18 → 19.** El modo plan y las reglas del proyecto
   son contención de verdad, no consejo: las aplica el código antes de ejecutar
@@ -265,8 +267,14 @@ puede llegar a llamar al modelo, lánzala desde una carpeta sin `.env`.
 - **CLI y documentación: 4 → 5.** `--plan`, `/comandos` y `escuadron.json`, los
   tres documentados en `README.md` y con su regla en `CLAUDE.md`.
 
-Los demás ejes no se tocan: **no hubo banco**, así que "Medición con modelos
-reales" sigue en 8 y no se sabe qué le hacen estas tres cosas a los pasos.
+- **Medición con modelos reales: 8 → 9.** Ya se puede saber lo que cuesta un
+  turno, y el banco lo trae en columna: es lo que faltaba para elegir proveedor
+  por dinero y no por intuición. **No sube a 10** porque sigue siendo N=5 con un
+  fixture por tarea, y sobre todo porque **la columna está vacía**: el banco no
+  se ha corrido (gasta API y el encargo no lo autorizaba).
+
+Los demás ejes no se tocan. Y sigue sin saberse **qué le hacen estas cuatro
+cosas a los pasos**: sin banco, eso es opinión.
 
 #### Archivos tocados por estas tres
 
@@ -280,11 +288,55 @@ reales" sigue en 8 y no se sabe qué le hacen estas tres cosas a los pasos.
 | `src/cli.ts` | `--plan`, `/nombre`, y la cabecera que pinta MODO PLAN en vez de la lista de programas |
 | `pruebas/bucle.test.ts` | 15 pruebas nuevas (10 de conducta + 5 del análisis de patrones) |
 
+#### Contar tokens (`3613660`), y lo que no se deja fingir
+
+**El arreglo de raíz era una línea:** en streaming, un proveedor compatible con
+OpenAI **no manda `usage`** salvo que se le pida con
+`stream_options: { include_usage: true }`. Sin eso no había forma de saber lo que
+cuesta un turno. Ahora el gasto va del proveedor al cierre, y de ahí a la
+terminal **y a `medir.js`** — que es el pago real: una columna de tokens por
+corrida y su mediana, para comparar dos proveedores por dinero y no solo por
+pasos.
+
+**Tres reglas, y son el motivo de que esto sea un módulo (`src/uso.ts`):**
+
+1. **Un hueco NO es un cero.** Si el proveedor no lo dice, se dice. No se estima
+   contando caracteres.
+2. **Si unos pasos lo mandaron y otros no, el total va marcado `PARCIAL`** (en
+   el banco, con `*` y su nota al pie). Un total incompleto que parece completo
+   acaba copiado en una tabla de aquí y ya nadie lo recomprueba.
+3. **Los precios no se adivinan.** Salen de `ESCUADRON_PRECIOS`, que pone el
+   usuario, por millón de tokens y casando por prefijo (`:free`, `-a12b`). **No
+   hay tabla por defecto a propósito:** las tarifas cambian y una escrita aquí
+   caducaría mintiendo con cara de dato medido.
+
+**Un seguro que resultó no ser teórico.** [medido, contra el servidor de
+mentira] un proveedor que no conoce `stream_options` responde `400 Unrecognized
+request argument`, y un 400 **no se reintenta** —y hace bien: es un fallo
+nuestro—, así que con ese proveedor el agente **no daría ni un paso**. Contar
+tokens es informativo y no puede costar eso: se reintenta una vez sin pedirlo, se
+deja de pedir para el resto del proceso y se avisa. `rechazaElUso` es estrecho a
+propósito (exige que el mensaje nombre el campo): ensancharlo a "cualquier 400"
+apagaría el contador en silencio.
+
+**24 pruebas nuevas (248 → 272), ni una llamada al API**: todas contra el
+proveedor de mentira en `127.0.0.1`. Dos se vieron en rojo antes del arreglo —el
+uso que no llegaba y el 400 que mataba la llamada—. Y la del `usage` comprueba
+que lo **pedimos**, no solo que lo recibimos: sin esa aserción habría pasado
+igual sin el arreglo, porque un servidor de mentira manda lo que le digas.
+
+**Verificado rompiéndolo:** tratar el hueco como un cero pone en rojo **4
+pruebas en las dos capas** (el contador y el cierre del turno).
+
+**Lo que sigue sin saberse:** no se ha corrido el banco, así que **no hay ni un
+número de tokens real todavía** — la columna está, vacía de datos hasta que
+alguien la llene. Y `medir.js` no lo cubre `npm test` (el banco vive fuera a
+propósito): se comprobó con `node --check` y leyéndolo.
+
 #### Lo que queda de esa lista, y por qué no se hizo
 
-1. **Contar tokens y coste** (+2). Sigue siendo lo de más retorno: este proyecto
-   se apoya en medir, y hoy el banco da pasos y segundos pero no lo que cuesta
-   un turno. Sin eso no se pueden comparar dos proveedores por dinero.
+1. ~~**Contar tokens y coste**~~ **HECHO** en `3613660` (arriba). Lo que queda
+   de este punto es **usarlo**: correr el banco y llenar la columna.
 2. **Tareas en segundo plano.** Levantaría la limitación de que `correr` mate a
    los 120 s (hoy un servidor o un `watch` no se pueden dejar vivos). La mitad
    difícil ya está hecha (`matarArbol`, `vivos`, el `process.on("exit")`), pero
