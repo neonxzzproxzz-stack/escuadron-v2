@@ -7,11 +7,14 @@
  * equivocado y nadie sabe por que.
  */
 
-import { describe, expect, it } from "vitest";
+import { createServer } from "node:http";
+import type { Server, ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { APIError } from "openai";
 
-import { Ensamblador, esTransitorio } from "../src/modelo.js";
+import { Ensamblador, crearPedir, esTransitorio } from "../src/modelo.js";
 import { esquemaParaElModelo, NOMBRES } from "../src/herramientas.js";
 
 /** Un trozo del stream, con la forma que manda la API. */
@@ -114,6 +117,78 @@ describe("esTransitorio: de que tiene sentido reintentar", () => {
     expect(esTransitorio(new Error("Cannot read properties of undefined"))).toBe(false);
     expect(esTransitorio(new TypeError("x is not a function"))).toBe(false);
   });
+});
+
+describe("crearPedir no se cuelga ni reintenta a escondidas", () => {
+  /**
+   * Un proveedor de mentira en 127.0.0.1: nada de esto sale de la maquina ni
+   * gasta una llamada de verdad.
+   */
+  let servidor: Server | undefined;
+  let url = "";
+  let peticiones = 0;
+
+  async function levantar(atender: (res: ServerResponse) => void): Promise<void> {
+    peticiones = 0;
+    const nuevo = createServer((req, res) => {
+      peticiones++;
+      req.resume();
+      atender(res);
+    });
+    servidor = nuevo;
+    await new Promise<void>((listo) => nuevo.listen(0, "127.0.0.1", () => listo()));
+    url = `http://127.0.0.1:${(nuevo.address() as AddressInfo).port}/v1`;
+  }
+
+  afterEach(async () => {
+    const viejo = servidor;
+    servidor = undefined;
+    if (!viejo) return;
+    viejo.closeAllConnections();
+    await new Promise<void>((listo) => viejo.close(() => listo()));
+  });
+
+  it("los reintentos son SOLO los nuestros, y cada uno se avisa", async () => {
+    // [medido, 12-09-2026, node_modules/openai/client.js:240] El SDK trae
+    // `maxRetries` 2 por defecto, y callados. Debajo de los 6 nuestros eran
+    // hasta 21 intentos por paso sin un solo aviso en pantalla.
+    await levantar((res) => {
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end('{"error":{"message":"boom"}}');
+    });
+    const avisos: string[] = [];
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 2, esperaBaseMs: 1 });
+
+    await expect(
+      pedir([{ role: "user", content: "hola" }], {
+        paso: 1,
+        alEvento: (e) => {
+          if (e.tipo === "aviso") avisos.push(e.texto);
+        },
+      }),
+    ).rejects.toThrow();
+    expect(peticiones).toBe(3); // el primero y dos reintentos, ni uno mas
+    expect(avisos).toHaveLength(2);
+  }, 20_000);
+
+  it("un proveedor que manda las cabeceras y se calla se corta, y lo dice", async () => {
+    // El `timeout` del SDK solo vigila hasta las cabeceras
+    // (`fetchWithTimeout`: `clearTimeout` en el `finally` del fetch); el cuerpo
+    // del stream no lo vigilaba nadie. [medido] GLM gratis tardo 217 y 300 s
+    // en contestar que estaba saturado: sin vigilante, un proveedor que no
+    // contesta nunca deja al agente colgado para siempre.
+    await levantar((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.flushHeaders();
+    });
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 0, silencioMaxMs: 300 });
+
+    const arranque = Date.now();
+    await expect(
+      pedir([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {} }),
+    ).rejects.toThrow(/sin mandar nada/);
+    expect(Date.now() - arranque).toBeLessThan(5_000);
+  }, 20_000);
 });
 
 describe("el esquema que ve el modelo sale de UNA declaracion", () => {

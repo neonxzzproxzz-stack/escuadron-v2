@@ -1,18 +1,21 @@
 /**
  * La unica pieza que habla con el API. Todo lo demas se prueba sin ella.
  *
- * Dos cosas que no son obvias y que costaron caro en el v1:
+ * Tres cosas que no son obvias y que costaron caro:
  *
- * 1. **Los reintentos viven AQUI, por debajo del bucle.** Antes hacian
- *    `continue` sobre el bucle de pasos: cada saturacion del proveedor se
+ * 1. **Los reintentos viven AQUI, por debajo del bucle, y SOLO aqui.** Antes
+ *    hacian `continue` sobre el bucle de pasos: cada saturacion del proveedor se
  *    comia un paso del presupuesto y reintentaba al instante, que es justo lo
  *    que no hay que hacer con un servidor saturado. [medido] 3 reintentos son
  *    14 segundos, y una caida de red dura mas que eso; por eso son 6, con
- *    retroceso: 2+4+8+16+32+64, poco mas de dos minutos.
+ *    retroceso: 2+4+8+16+32+64, poco mas de dos minutos. Y el SDK trae los
+ *    suyos, callados: se apagan (ver `crearPedir`).
  *
  * 2. **En streaming, y no por lucirse.** Un modelo grande tarda de 1,5 a 3
  *    minutos por paso: sin esto son tres minutos de pantalla quieta, y una app
  *    quieta parece rota.
+ *
+ * 3. **Un stream que se calla se corta.** El `timeout` del SDK no lo vigila.
  */
 
 import OpenAI, { APIError } from "openai";
@@ -24,12 +27,27 @@ import { esquemaParaElModelo } from "./herramientas.js";
 export const REINTENTOS = 6;
 export const ESPERA_BASE = 2_000; // ms
 
+/**
+ * Cuanto puede estar el proveedor sin mandar NADA --ni cabeceras, ni un trozo
+ * de texto, ni uno de razonamiento-- antes de darlo por colgado.
+ *
+ * Tres minutos y no menos: [medido, v1] un modelo grande en nivel gratuito
+ * tardaba de 1,5 a 3 minutos por paso, y el primer trozo puede llegar tarde si
+ * el proveedor encola. Como el reloj se reinicia con CADA trozo, un modelo que
+ * razona en voz alta no lo dispara aunque tarde diez minutos.
+ */
+export const SILENCIO_MAX = 180_000; // ms
+
 export interface OpcionesDeModelo {
   apiKey: string;
   modelo: string;
   baseURL?: string;
   maxTokens?: number;
   temperatura?: number;
+  /** Existen para poder probar reintentos y cortes sin esperar minutos. */
+  reintentos?: number;
+  esperaBaseMs?: number;
+  silencioMaxMs?: number;
 }
 
 /**
@@ -133,9 +151,22 @@ export class Ensamblador {
 }
 
 export function crearPedir(opciones: OpcionesDeModelo): Pedir {
+  const reintentos = opciones.reintentos ?? REINTENTOS;
+  const esperaBase = opciones.esperaBaseMs ?? ESPERA_BASE;
+  const silencioMax = opciones.silencioMaxMs ?? SILENCIO_MAX;
+
   const cliente = new OpenAI({
     apiKey: opciones.apiKey,
     ...(opciones.baseURL ? { baseURL: opciones.baseURL } : {}),
+    // Los reintentos viven en UN sitio, el de abajo, que avisa en pantalla.
+    // [medido, node_modules/openai/client.js:240] el SDK trae 2 propios y
+    // callados: debajo de los 6 nuestros eran hasta 21 intentos por paso sin un
+    // solo aviso.
+    maxRetries: 0,
+    // [medido, client.js:230] por defecto son 10 minutos. Y solo cubre hasta las
+    // cabeceras: `fetchWithTimeout` hace `clearTimeout` en el `finally` del
+    // fetch, asi que el cuerpo del stream no lo vigila. Eso lo hace `vigilar`.
+    timeout: silencioMax,
   });
   const herramientas = esquemaParaElModelo();
 
@@ -145,37 +176,67 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
     for (;;) {
       const ensamblador = new Ensamblador();
       let emitido = false;
+      // El vigilante del silencio: se rearma con CADA trozo, tambien los de
+      // razonamiento que el ensamblador ignora, y si salta corta la peticion.
+      const control = new AbortController();
+      let callado = false;
+      let reloj: NodeJS.Timeout | undefined;
+      const vigilar = (): void => {
+        clearTimeout(reloj);
+        reloj = setTimeout(() => {
+          callado = true;
+          control.abort();
+        }, silencioMax);
+      };
 
       try {
-        const flujo = await cliente.chat.completions.create({
-          model: opciones.modelo,
-          messages: mensajes as never,
-          tools: herramientas as never,
-          tool_choice: "auto",
-          temperature: opciones.temperatura ?? 0.4,
-          max_tokens: opciones.maxTokens ?? 8_192,
-          stream: true,
-        });
+        vigilar();
+        const flujo = await cliente.chat.completions.create(
+          {
+            model: opciones.modelo,
+            messages: mensajes as never,
+            tools: herramientas as never,
+            tool_choice: "auto",
+            temperature: opciones.temperatura ?? 0.4,
+            max_tokens: opciones.maxTokens ?? 8_192,
+            stream: true,
+          },
+          { signal: control.signal },
+        );
 
         for await (const trozo of flujo) {
+          vigilar();
           const nuevo = ensamblador.anadir(trozo as never);
           if (nuevo) {
             emitido = true;
             alEvento({ tipo: "trozo", paso, texto: nuevo });
           }
         }
+        // [medido, 12-09-2026] Abortado a mitad del stream, el iterador del SDK
+        // NO lanza: termina como si el modelo hubiera acabado, y esto devolvia
+        // `{ texto: "", llamadas: [] }`. Peor que colgarse: el bucle lo cobraria
+        // como un paso sin nada y seguiria gastando presupuesto en silencio.
+        if (callado) throw new Error("abortado por silencio");
         return ensamblador.respuesta;
-      } catch (error) {
+      } catch (original) {
+        // Un aborto nuestro llega del SDK como "Request was aborted", que no
+        // dice nada. Se cambia por lo que paso de verdad, y con "timeout"
+        // dentro para que `esTransitorio` lo reintente.
+        const error = callado
+          ? new Error(`El proveedor lleva ${silencioMax / 1000} s sin mandar nada (timeout).`)
+          : original;
         // Si ya salio texto en pantalla no se reintenta: volver a empezar lo
         // escribiria dos veces, y eso confunde mas que el propio fallo.
-        if (emitido || !esTransitorio(error) || intentos >= REINTENTOS) throw error;
+        if (emitido || !esTransitorio(error) || intentos >= reintentos) throw error;
         intentos++;
-        const espera = ESPERA_BASE * 2 ** (intentos - 1);
+        const espera = esperaBase * 2 ** (intentos - 1);
         alEvento({
           tipo: "aviso",
-          texto: `${motivo(error)}; reintento ${intentos}/${REINTENTOS} en ${espera / 1000}s`,
+          texto: `${motivo(error)}; reintento ${intentos}/${reintentos} en ${espera / 1000}s`,
         });
         await esperar(espera);
+      } finally {
+        clearTimeout(reloj);
       }
     }
   };
