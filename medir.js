@@ -125,6 +125,10 @@ async function unaCorrida(pedir) {
     toco: (cierre?.tocados ?? []).length,
     segundos,
     herramientas,
+    // El motivo va en la fila. Sin el, un 403 del proveedor ("verifica tu
+    // correo") salia como "acerto NO, cerro NO, 14 pasos": parecia que el
+    // agente no sabe, y no habia llegado a hablar con ningun modelo.
+    ...(cierre?.tipo === "error" ? { fallo: cierre.texto.slice(0, 90) } : {}),
   };
 }
 
@@ -142,16 +146,17 @@ async function main() {
     console.error("Falta la clave: pon OPENAI_API_KEY en el entorno.");
     return 1;
   }
-  const pedir = crearPedir({
-    apiKey,
-    modelo: process.env.ESCUADRON_MODELO ?? "nvidia/nemotron-3-super-120b-a12b",
-    baseURL: process.env.OPENAI_BASE_URL ?? "https://integrate.api.nvidia.com/v1",
-  });
+  const modelo = process.env.ESCUADRON_MODELO ?? "nvidia/nemotron-3-super-120b-a12b";
+  const baseURL = process.env.OPENAI_BASE_URL ?? "https://integrate.api.nvidia.com/v1";
+  const pedir = crearPedir({ apiKey, modelo, baseURL });
 
   // La configuracion va en la cabecera de la tabla: una tabla que se copia al
   // handoff sin decir con que se saco no se puede comparar con la siguiente.
+  // El modelo sobre todo: esto NO lee el `.env` (la CLI si), asi que una
+  // configuracion puesta solo ahi mediria el modelo por defecto sin avisar.
   const indice = process.env.ESCUADRON_SIN_INDICE === "1" ? "APAGADO (ESCUADRON_SIN_INDICE=1)" : "encendido";
-  console.log(`\n  Banco: ${veces} corridas de la misma tarea, tope ${MAX_PASOS} pasos, indice ${indice}\n`);
+  console.log(`\n  Banco: ${veces} corridas de la misma tarea, tope ${MAX_PASOS} pasos, indice ${indice}`);
+  console.log(`  modelo: ${modelo}  ·  ${baseURL}\n`);
   console.log("  #   acerto  cerro   pasos  toco   seg");
   console.log("  ─────────────────────────────────────");
 
@@ -194,4 +199,7 @@ async function main() {
   return aciertos.length === veces ? 0 : 1;
 }
 
-main().then((c) => process.exit(c), (e) => { console.error(e); process.exit(1); });
+// `exitCode` y no `process.exit()`: en Node 24 sobre Windows, salir a pelo justo
+// despues de una llamada HTTP revienta en libuv y el codigo sale 127 en vez de 1
+// [medido, 12-09-2026: 5 de 5]. Ver el mismo comentario en `src/cli.ts`.
+main().then((c) => { process.exitCode = c; }, (e) => { console.error(e); process.exitCode = 1; });

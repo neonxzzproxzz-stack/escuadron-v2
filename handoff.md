@@ -587,6 +587,37 @@ Sin `default` con `never`, TypeScript no se queja (§4.25).
 `preguntarEnTerminal` cierra y sale con 130. **No se ha pulsado Ctrl+C ahí
 nunca** (§8.12).
 
+### 5.18 `process.exit()` justo después de una llamada HTTP revienta en Windows — ARREGLADO
+
+**Salida literal** (CLI y `medir.js`, contra un 403 de Token Harbor):
+```
+Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c, line 76
+EXIT 127
+```
+
+**Reproducción mínima, sin nada del agente** (el SDK de `openai`, una petición
+que devuelve 403, y salir): con `process.exit(1)` → **5 de 5 con código 127 y el
+assert**; con `process.exitCode = 1` → **5 de 5 con código 1, sin assert**.
+Bug conocido de Node 24 en Windows (nodejs/node#56645, #58091, #64322).
+
+**Por qué importa:** el contrato de la CLI es su código de salida (0 cerró, 1
+no), y el banco lo usa para decir si todas aciertan. Justo cuando algo falla
+salía un 127 que no es ninguno de los dos. En las corridas con NVIDIA que
+cerraban bien no se vio: es una carrera, y un error rápido la gana siempre.
+
+**Arreglo:** `cli.ts` y `medir.js` ponen `process.exitCode` y dejan que el
+proceso termine solo. Verificado después: CLI 3 de 3 con código 1, banco con 1.
+Los Ctrl+C siguen con `process.exit(130)`, porque ahí hay que salir con una
+petición a medias: **[SUPUESTO]** que ahí también puede salir 127.
+
+### 5.19 El banco confundía un error del proveedor con un agente que falla — ARREGLADO
+
+Una clave sin activar dio en la tabla `1   NO   NO   14   0   2`: parecía un agente
+que no sabe, y no había llegado a hablar con ningún modelo. Ahora la fila lleva
+el motivo (`(Error: 403 Verify your email address…)`) y la cabecera dice el
+modelo y la URL. Hacía falta lo segundo porque `medir.js` **no lee el `.env`**:
+una configuración puesta solo ahí medía NVIDIA sin avisar.
+
 ---
 
 ## 6. Comandos y entorno
@@ -634,6 +665,32 @@ modelo:     nvidia/nemotron-3-super-120b-a12b
 ```
 
 **Ningún otro modelo ni proveedor se ha probado nunca.**
+
+**Token Harbor + DeepSeek V4.1 Flash — configurado, SIN PROBAR.** El usuario
+quiere añadirlo. Es compatible con la API de OpenAI, así que **no hace falta
+código**: solo configuración.
+
+```
+base-url:   https://tokenharbor.ai/v1
+modelo:     deepseek-v4.1-flash:free
+clave:      thk_live_…   (en OPENAI_API_KEY; NUNCA en un archivo del repo)
+```
+
+[VERIFICADO, 12-09-2026] Con la clave de prueba que dio el usuario, toda llamada
+devuelve `403 Verify your email address to use the API`. **No se ha visto ni
+una respuesta del modelo.** Eso destapó §5.18 y §5.19.
+
+**[DESCONOCIDO, y es lo primero que hay que medir cuando la cuenta esté
+verificada]:** si devuelve `tool_calls` en streaming; si manda
+`reasoning_content` (el `Ensamblador` lo ignora hoy, y con un modelo que razona
+la pantalla se quedaría quieta mientras piensa); y qué cuota tiene el nivel
+`:free`, porque un `node medir.js 5` son ~55 llamadas. Orden: la sonda de una
+llamada con dos herramientas, luego la tarea de `suma.js` con la CLI, y solo
+entonces el banco:
+
+```bash
+OPENAI_API_KEY=… OPENAI_BASE_URL=https://tokenharbor.ai/v1 ESCUADRON_MODELO=deepseek-v4.1-flash:free node medir.js 5
+```
 
 ### 6.4 Variables de entorno — dónde están, no sus valores
 

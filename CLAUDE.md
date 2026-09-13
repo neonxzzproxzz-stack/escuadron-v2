@@ -100,6 +100,15 @@ su número, o no vale.
   antes de lanzar el agente contra él.
 - **Nada dentro de `banco-lectura/` que no vería un proyecto de verdad.** Una
   copia de respaldo ahí dentro la ve `listar` y ensucia `buscar`. Van en `banco/`.
+- **`process.exit()` tras una llamada HTTP revienta en Windows** (Node 24:
+  `Assertion failed ... src\win\async.c`, código 127 en vez de 1). Se sale con
+  `process.exitCode`. Si ves un 127, no es tu código: es esto.
+- **`medir.js` no lee el `.env`** (la CLI sí). Para medir otro proveedor, las
+  variables van en la línea de órdenes; la cabecera de la tabla dice qué modelo
+  se midió, míralo.
+- **Un error del proveedor no es un fallo del agente.** Si una fila del banco
+  sale `NO NO 14` con un motivo detrás (`403`, `401`), no llegó a hablar con el
+  modelo.
 - **Una prueba de `correr` que revienta a medias puede dejar procesos `node`
   vivos.** Si algo temporizado se pone rojo sin motivo, míralos antes de tocar
   código: `Get-CimInstance Win32_Process -Filter "Name='node.exe'"`.

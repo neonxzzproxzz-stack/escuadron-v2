@@ -246,10 +246,21 @@ async function main(): Promise<number> {
   return resumen === null ? 1 : 0;
 }
 
+// `exitCode` y no `process.exit()`: se deja que el proceso termine solo.
+// [medido, 12-09-2026] En Node 24 sobre Windows, `process.exit(1)` justo despues
+// de una llamada HTTP del SDK revienta en libuv (`Assertion failed:
+// !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c`) y el proceso sale
+// con 127: 5 de 5 veces tras un 403 del proveedor. Con `exitCode`, 5 de 5 salen
+// con 1. El codigo de salida es el contrato de esta CLI (0 cerro, 1 no) y
+// justo cuando algo falla es cuando quien la llama lo necesita.
+// Ver nodejs/node#56645. Los Ctrl+C siguen usando `process.exit(130)`: ahi hay
+// que salir aunque haya una peticion a medias.
 main().then(
-  (codigo) => process.exit(codigo),
+  (codigo) => {
+    process.exitCode = codigo;
+  },
   (error: unknown) => {
     console.error(rojo(`\n  ✗ ${(error as Error).stack ?? String(error)}\n`));
-    process.exit(1);
+    process.exitCode = 1;
   },
 );
