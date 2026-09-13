@@ -20,8 +20,9 @@
 
 import { z } from "zod";
 
-import { Caja, PERMITIDOS } from "./caja.js";
+import { Caja, ESPERA_COMANDO, PERMITIDOS } from "./caja.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEAS_LECTURA } from "./lectura.js";
+import { enmarcarSiDaOrdenes } from "./notas.js";
 
 export interface Herramienta {
   descripcion: string;
@@ -36,11 +37,15 @@ export interface Herramienta {
    * `node guion.js` crea archivos.
    */
   soloLee: boolean;
-  /** Las que maneja el bucle (`plan`, `terminar`) no traen esto. */
-  ejecutar?: (caja: Caja, args: never) => string;
+  /**
+   * Las que maneja el bucle (`plan`, `terminar`) no traen esto. Puede devolver
+   * una promesa: `correr` espera a un programa que puede tardar dos minutos, y
+   * con el hilo bloqueado ni se pinta nada ni se puede cortar lo que arranco.
+   */
+  ejecutar?: (caja: Caja, args: never) => string | Promise<string>;
 }
 
-const cualquiera = (f: (caja: Caja, args: never) => string) => f;
+const cualquiera = (f: (caja: Caja, args: never) => string | Promise<string>) => f;
 
 export const HERRAMIENTAS = {
   plan: {
@@ -219,6 +224,10 @@ export const HERRAMIENTAS = {
       "NO hay shell: `|`, `>` y `&&` NO funcionan -- se le pasan al programa como texto " +
       "y el comando parece ir bien sin hacer nada. Encadena llamando dos veces; y como " +
       "tampoco hay `cd`, para otra carpeta usa `carpeta`.\n" +
+      `Tiene que TERMINAR: a los ${ESPERA_COMANDO / 1000} s se corta con todo lo que arranco, ` +
+      "asi que un servidor o un modo watch no se deja corriendo; para probarlo, un guion " +
+      "que lo arranque, lo compruebe y salga. Las variables de entorno con claves " +
+      "(*KEY*, *TOKEN*, *SECRET*) no le llegan al programa.\n" +
       `Solo estos programas: ${[...PERMITIDOS].sort().join(", ")}. Si necesitas otro, no ` +
       "lo intentes: diselo al usuario.",
     args: z.object({
@@ -291,7 +300,7 @@ export function esquemaParaElModelo(): Array<{
  * lee y con el que corrige. Contra un modelo a minutos por paso, "argumentos
  * invalidos" a secas quema un paso entero; hay que decirle QUE campo y COMO.
  */
-export function ejecutarHerramienta(caja: Caja, nombre: string, argsCrudos: unknown): string {
+export async function ejecutarHerramienta(caja: Caja, nombre: string, argsCrudos: unknown): Promise<string> {
   const herramienta = HERRAMIENTAS[nombre as NombreDeHerramienta] as Herramienta | undefined;
   if (!herramienta) {
     // Inventarse un nombre plausible (`crear_carpeta`, `renombrar`) es de los
@@ -313,7 +322,9 @@ export function ejecutarHerramienta(caja: Caja, nombre: string, argsCrudos: unkn
   }
 
   try {
-    return herramienta.ejecutar(caja, revisado.data as never);
+    // Todo lo que vuelve pasa por el marco: un README, la salida de un guion
+    // que se descargo algo, un resultado de `buscar`. Es la misma puerta.
+    return enmarcarSiDaOrdenes(await herramienta.ejecutar(caja, revisado.data as never));
   } catch (error) {
     // Una herramienta que revienta no puede tumbar el turno: se le devuelve
     // como resultado y el agente decide.

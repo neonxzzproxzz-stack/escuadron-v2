@@ -106,9 +106,32 @@ export function recortarPorElMedio(salida: string, tope: number): string {
  * hay que resolver el PATH a mano. En Windows ademas hay que probar las
  * extensiones de PATHEXT: `python` en disco es `python.exe`.
  */
-export function resolverEjecutable(nombre: string, carpetasExtra: string[] = []): string | null {
+export function resolverEjecutable(
+  nombre: string,
+  carpetasExtra: string[] = [],
+  base = process.cwd(),
+): string | null {
+  const extensiones =
+    process.platform === "win32"
+      ? (process.env["PATHEXT"] ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)
+      : [""];
+  const esArchivo = (candidato: string): boolean => {
+    try {
+      return existsSync(candidato) && statSync(candidato).isFile();
+    } catch {
+      return false; /* una carpeta del PATH que ya no esta: se sigue */
+    }
+  };
+
   if (nombre.includes("/") || nombre.includes("\\")) {
-    return existsSync(nombre) ? nombre : null;
+    // Una ruta se busca desde donde se EJECUTA el comando, no desde donde se
+    // lanzo este proceso. [medido, 12-09-2026] Se miraba con `existsSync(nombre)`
+    // a secas, relativo a la carpeta de la CLI: `.venv/Scripts/python guion.py`
+    // --LA forma de usar el entorno virtual en Windows-- contestaba "no esta
+    // instalado". Y sin extension se prueban las de PATHEXT, como en el PATH.
+    const directo = path.resolve(base, nombre);
+    const conExtension = extensiones.filter(Boolean).map((e) => directo + e.toLowerCase());
+    return [directo, ...conExtension].find(esArchivo) ?? null;
   }
   // Las carpetas que llegan van PRIMERO: son los `node_modules/.bin` del
   // proyecto donde se trabaja, y la herramienta del proyecto gana a la global.
@@ -121,19 +144,11 @@ export function resolverEjecutable(nombre: string, carpetasExtra: string[] = [])
     ...carpetasExtra,
     ...(process.env["PATH"] ?? "").split(path.delimiter).filter(Boolean),
   ];
-  const extensiones =
-    process.platform === "win32"
-      ? (process.env["PATHEXT"] ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)
-      : [""];
 
   for (const carpeta of carpetas) {
     for (const extension of extensiones) {
       const candidato = path.join(carpeta, nombre + extension.toLowerCase());
-      try {
-        if (existsSync(candidato) && statSync(candidato).isFile()) return candidato;
-      } catch {
-        /* una carpeta del PATH que ya no esta: se sigue */
-      }
+      if (esArchivo(candidato)) return candidato;
     }
   }
   return null;

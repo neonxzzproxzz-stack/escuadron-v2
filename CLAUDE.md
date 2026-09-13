@@ -10,11 +10,14 @@ estado, lo que ya se probó, lo que falló y el porqué largo de casi todo está
 ## Comandos
 
 ```
-npm run todo          tipos + las 97 comprobaciones. Antes de dar nada por bueno
-npm test              solo las comprobaciones (~7 s, ninguna gasta API)
+npm run todo          tipos + todas las comprobaciones. Antes de dar nada por bueno
+npm test              solo las comprobaciones (~40 s en esta maquina, ninguna gasta API)
 npm test -- caja      una suite suelta
 npm run construir     tsc -> dist/
 node medir.js 5       el banco real. SÍ gasta API, y EXIGE construir antes
+ESCUADRON_SIN_INDICE=1 node medir.js 5    el mismo banco sin el indice (el A/B)
+node dist/cli.js --puntos --dir X         los puntos de retorno de una carpeta
+node dist/cli.js --deshacer <punto> --dir X
 ```
 
 **`npm test` lee el fuente; `medir.js` lee `dist/`.** Editar `src/` y medir sin
@@ -28,8 +31,15 @@ Node v24, npm 11, Windows. Sin Bun.
 - **La caja (`Caja` en `src/caja.ts`) contiene RUTAS, no ejecución.** Cualquier
   cambio ahí lleva prueba antes que código, en `pruebas/caja.test.ts`. `correr`
   arranca programas: protege de accidentes, no de un agente dirigido.
+- **`resolver` mira la ruta REAL**, con enlaces y uniones resueltos, y rechaza
+  el primer tramo `..`, no el prefijo (`..foo.txt` es de dentro).
 - **`correr` NUNCA usa shell.** Con `exec()` la lista blanca se salta con un
-  `&&`. Un `.cmd` que no se puede lanzar sin shell se **rechaza diciéndolo**.
+  `&&`. Un `.cmd` se lanza por su `.js` con `node`; si no aparece, se **rechaza
+  diciéndolo**.
+- **`correr` es asíncrono y al cortar se lleva el ÁRBOL entero.** Con
+  `spawnSync` moría el hijo y el nieto (el servidor de `npm start`) quedaba
+  vivo. No vuelvas a `spawnSync` ahí. Y el programa no recibe las variables de
+  entorno con claves (`entornoSinClaves`).
 - **Lista blanca de ejecutables, no lista negra.** Lo que no está, no corre. Y
   tocar archivos es una herramienta (`mover`, `borrar`), jamás una entrada de
   la lista: un comando recibe sus rutas ya montadas y se salta `resolver`.
@@ -38,11 +48,18 @@ Node v24, npm 11, Windows. Sin Bun.
   resultados viejos, **nunca se borra un mensaje** — un `tool` sin su
   `tool_call` es un 400 seguro. Pasa `historialRoto()` por cualquier mensaje que
   se meta a mitad del bucle.
+- **Toda llamada de una tanda lleva su `tool`**, y `terminar` va la ÚLTIMA de
+  la tanda. Unos argumentos que no son JSON no se ejecutan como `{}`: se dice
+  que llegaron cortados.
+- **El orden antes de ejecutar es: permiso → punto de retorno → herramienta.**
+  El punto se crea una vez por turno, con la condición al revés
+  (`!soloLee`), y se anuncia con el evento `punto` en cuanto existe.
 - **Una declaración por herramienta**, en `src/herramientas.ts`. De ahí salen el
-  esquema que ve el modelo, el tipo de los argumentos y el despachador.
+  esquema que ve el modelo, el tipo de los argumentos y el despachador. Todo
+  resultado pasa por `enmarcarSiDaOrdenes`.
 - **El bucle no imprime: emite eventos** (`src/eventos.ts`). Añadir un evento y
-  no pintarlo no debe compilar. Y un `resultado` va SIEMPRE detrás de su
-  `herramienta`: pasa `eventosRotos()`.
+  no pintarlo no compila: lo sujeta el `default` con `never` de `cli.ts`. Y un
+  `resultado` va SIEMPRE detrás de su `herramienta`: pasa `eventosRotos()`.
 - **`pedir` se inyecta**, no se importa. Es lo que permite probar el bucle
   entero sin gastar una llamada.
 - **Lo que el modelo necesita saber de sí mismo va en el esquema de la
@@ -53,7 +70,8 @@ Node v24, npm 11, Windows. Sin Bun.
   no se toca nada. Todo o nada, escritura atómica, y se respetan CRLF y BOM.
 - **Los tramos leídos, no un booleano.** Pisar un archivo entero exige haberlo
   visto entero. Un `.env` se lee TAPADO y por eso no cuenta como leído: si
-  contara, se escribirían los asteriscos encima de las claves.
+  contara, se escribirían los asteriscos encima de las claves. Tampoco se borra
+  ni se mueve.
 - **Un error es un paso perdido.** Cada mensaje de error lleva lo necesario para
   que el siguiente intento acierte — si sabes cuál es el texto bueno, dáselo.
 - **La ambigüedad no se resuelve, se rechaza.**
@@ -67,6 +85,9 @@ su número, o no vale.
 
 ## Cosas que dan falsos negativos
 
+- **Una prueba que pasa a la primera no ha probado nada.** Antes de darla por
+  buena, córrela contra el código viejo: `git stash push -- src`, `npx vitest
+  run`, `git stash pop`. Tiene que salir en rojo.
 - **La tubería se traga el código de salida.** `comando | tee x` devuelve el de
   `tee`. Redirige a un archivo y lee `$?` inmediatamente.
 - **`npm install` puede fallar reportando éxito.** Comprueba `node_modules`.
@@ -79,6 +100,9 @@ su número, o no vale.
   antes de lanzar el agente contra él.
 - **Nada dentro de `banco-lectura/` que no vería un proyecto de verdad.** Una
   copia de respaldo ahí dentro la ve `listar` y ensucia `buscar`. Van en `banco/`.
+- **Una prueba de `correr` que revienta a medias puede dejar procesos `node`
+  vivos.** Si algo temporizado se pone rojo sin motivo, míralos antes de tocar
+  código: `Get-CimInstance Win32_Process -Filter "Name='node.exe'"`.
 
 ## Medir
 
@@ -86,5 +110,5 @@ Una corrida no es una medida: el mismo banco dio 8, 10, 12, 12 y 14 pasos.
 **Cualquier afirmación sobre pasos necesita N≥5 por configuración**, y se
 comparan medianas. Para eso está `medir.js`.
 
-"Funciona" no es un dato; "5/5 aciertan, mediana 12 pasos" sí. Y lo que decide
+"Funciona" no es un dato; "5/5 aciertan, mediana 11 pasos" sí. Y lo que decide
 si acertó es el intérprete corriendo después, no lo que diga el agente.

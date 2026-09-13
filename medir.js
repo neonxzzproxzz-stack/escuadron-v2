@@ -24,12 +24,22 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { Caja } from "./dist/caja.js";
 import { Conversacion } from "./dist/bucle.js";
 import { crearPedir } from "./dist/modelo.js";
+import { Puntos } from "./dist/puntos.js";
+
+/**
+ * Los puntos de retorno del banco, en un temporal. Se mide con la red puesta
+ * porque la CLI la pone: un banco que mide otra configuracion que la que usa la
+ * gente mide otra cosa. Y en un temporal para no llenar los datos de la
+ * aplicacion con puntos de una carpeta que se restaura en cada corrida.
+ */
+const ALMACENES = mkdtempSync(path.join(tmpdir(), "escuadron-banco-puntos-"));
 
 const BANCO = path.resolve("banco-lectura");
 /**
@@ -96,7 +106,7 @@ function clave() {
 async function unaCorrida(pedir) {
   reiniciar();
   const caja = new Caja(BANCO);
-  const conversacion = new Conversacion(caja, pedir, "banco");
+  const conversacion = new Conversacion(caja, pedir, "banco", new Puntos(BANCO, { almacenes: ALMACENES }));
   const eventos = [];
 
   const arranque = Date.now();
@@ -138,7 +148,10 @@ async function main() {
     baseURL: process.env.OPENAI_BASE_URL ?? "https://integrate.api.nvidia.com/v1",
   });
 
-  console.log(`\n  Banco: ${veces} corridas de la misma tarea, tope ${MAX_PASOS} pasos\n`);
+  // La configuracion va en la cabecera de la tabla: una tabla que se copia al
+  // handoff sin decir con que se saco no se puede comparar con la siguiente.
+  const indice = process.env.ESCUADRON_SIN_INDICE === "1" ? "APAGADO (ESCUADRON_SIN_INDICE=1)" : "encendido";
+  console.log(`\n  Banco: ${veces} corridas de la misma tarea, tope ${MAX_PASOS} pasos, indice ${indice}\n`);
   console.log("  #   acerto  cerro   pasos  toco   seg");
   console.log("  ─────────────────────────────────────");
 
@@ -177,6 +190,7 @@ async function main() {
     .map(([n, c]) => `${n}×${c}`).join("  ")}\n`);
 
   reiniciar();
+  rmSync(ALMACENES, { recursive: true, force: true, maxRetries: 3 });
   return aciertos.length === veces ? 0 : 1;
 }
 

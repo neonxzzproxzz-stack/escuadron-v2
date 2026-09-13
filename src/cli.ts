@@ -4,6 +4,8 @@
  *
  *   npx escuadron "arregla el bug de bot.js, falla al leer un JSON vacio"
  *   npx escuadron "escribe un script que renombre fotos por fecha" --dir trabajo
+ *   npx escuadron --puntos --dir trabajo
+ *   npx escuadron --deshacer <punto> --dir trabajo
  *
  * Que esto sea tan corto es la prueba de que el motor esta bien: toda la
  * logica vive en `bucle.ts` y aqui solo se pinta. La interfaz web sera otro
@@ -12,10 +14,12 @@
 
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 
 import { Caja } from "./caja.js";
 import { Conversacion, MAX_PASOS } from "./bucle.js";
+import type { PeticionDePermiso } from "./bucle.js";
 import { crearPedir } from "./modelo.js";
 import { Puntos } from "./puntos.js";
 import type { Evento } from "./eventos.js";
@@ -41,10 +45,12 @@ let carpetaDelTurno = "trabajo";
  * Entera y con la carpeta: un "puedes deshacer" sin la orden deja al usuario
  * buscando como, justo en el momento en que algo acaba de salir mal.
  */
+const ordenDeshacer = (punto: string) => `escuadron --deshacer ${punto} --dir "${carpetaDelTurno}"`;
+
 function pintarDeshacer(punto: string | undefined, cambios: string | undefined): void {
   if (!punto) return;
   if (cambios) console.log(gris(`    cambios: ${cambios}`));
-  console.log(gris(`    para deshacer: escuadron --deshacer ${punto} --dir "${carpetaDelTurno}"`));
+  console.log(gris(`    para deshacer: ${ordenDeshacer(punto)}`));
 }
 
 export function pintarEnTerminal(evento: Evento): void {
@@ -88,6 +94,11 @@ export function pintarEnTerminal(evento: Evento): void {
     case "aviso":
       console.log(gris(`   ! ${evento.texto}`));
       break;
+    case "punto":
+      // Nada mas existir, y con la orden entera: si el turno se corta a mitad,
+      // lo que hay que teclear para volver ya esta en pantalla.
+      console.log(gris(`   · punto de retorno guardado. Para deshacer: ${ordenDeshacer(evento.punto)}`));
+      break;
     case "charla":
       break; // el texto ya salio
     case "fin":
@@ -102,6 +113,36 @@ export function pintarEnTerminal(evento: Evento): void {
       pintarDeshacer(evento.punto, evento.cambios?.texto);
       console.log("");
       break;
+    default: {
+      // Lo que hace verdad que "anadir un evento y no pintarlo no compila": sin
+      // esto, un `switch` sin el caso nuevo compila igual y el evento se pierde
+      // en silencio.
+      const sinPintar: never = evento;
+      void sinPintar;
+    }
+  }
+}
+
+/**
+ * Pregunta en la terminal antes de borrar.
+ *
+ * Solo se usa con alguien delante: con la entrada redirigida --un guion, una
+ * tuberia-- no hay a quien preguntar, y esperar a un teclado que no existe es
+ * colgarse. Por defecto NO: un Enter distraido no borra nada.
+ */
+async function preguntarEnTerminal(peticion: PeticionDePermiso): Promise<boolean> {
+  const lector = createInterface({ input: process.stdin, output: process.stdout });
+  // Sin esto, un Ctrl+C durante la pregunta solo pausa la entrada y el agente
+  // se queda esperando para siempre.
+  lector.on("SIGINT", () => {
+    lector.close();
+    process.exit(130);
+  });
+  try {
+    const respuesta = await lector.question(`\n   ? ¿Borrar ${peticion.detalle}? [s/N] `);
+    return /^s[ií]?$/i.test(respuesta.trim());
+  } finally {
+    lector.close();
   }
 }
 
@@ -114,20 +155,33 @@ async function main(): Promise<number> {
       modelo: { type: "string" },
       "base-url": { type: "string" },
       deshacer: { type: "string" },
+      puntos: { type: "boolean" },
       ayuda: { type: "boolean", short: "h" },
     },
   });
+  const carpeta = path.resolve(values.dir ?? "trabajo");
 
-  // Deshacer va en su propia ejecucion: la CLI es de un turno, asi que el
-  // punto llega en OTRA llamada. Por eso el almacen sale de la ruta de la
-  // carpeta y no de nada que viva en memoria. Y va antes de pedir la clave:
-  // para deshacer no hace falta hablar con ningun modelo.
+  // Deshacer y ver los puntos van en su propia ejecucion: la CLI es de un
+  // turno, asi que el punto llega en OTRA llamada. Por eso el almacen sale de
+  // la ruta de la carpeta y no de nada que viva en memoria. Y van antes de
+  // pedir la clave: para esto no hace falta hablar con ningun modelo.
+  if (values.puntos) {
+    const historia = new Puntos(carpeta).historia();
+    if (!historia.length) {
+      console.log(gris(`\n  No hay puntos guardados para ${carpeta}.\n`));
+      return 0;
+    }
+    console.log(negrita(`\n  Puntos de ${carpeta}`) + gris("  (el mas nuevo arriba)\n"));
+    for (const h of historia) console.log(`   ${h.punto.slice(0, 12)}  ${gris(h.cuando.padEnd(16))}  ${h.etiqueta}`);
+    console.log(gris(`\n  para volver a uno: escuadron --deshacer <punto> --dir "${carpeta}"\n`));
+    return 0;
+  }
+
   if (values.deshacer) {
-    const carpeta = path.resolve(values.dir ?? "trabajo");
     const puntos = new Puntos(carpeta);
     const rescate = puntos.volverA(values.deshacer);
     if (!rescate) {
-      console.error(rojo(`\n  ✗ No pude volver a ese punto${puntos.motivo ? `: ${puntos.motivo}` : "."}\n`));
+      console.error(rojo(`\n  ✗ No pude volver a ese punto: ${puntos.motivoAlVolver || "sin detalle"}.\n`));
       return 1;
     }
     console.log(verde(`\n  ✓ Carpeta devuelta a como estaba en ${values.deshacer.slice(0, 12)}.`));
@@ -139,6 +193,7 @@ async function main(): Promise<number> {
   if (values.ayuda || !tarea) {
     console.log(
       `\n  escuadron "lo que quieres que haga" [--dir carpeta] [--pasos 24] [--modelo id]\n` +
+      `  escuadron --puntos [--dir carpeta]\n` +
       `  escuadron --deshacer <punto> [--dir carpeta]\n\n` +
       `  El modelo pide herramientas y esta maquina las ejecuta, dentro de --dir\n` +
       `  y solo ahi. La clave sale de OPENAI_API_KEY (o de un .env al lado).\n`,
@@ -146,7 +201,15 @@ async function main(): Promise<number> {
     return values.ayuda ? 0 : 2;
   }
 
-  // Node trae lector de .env desde la 20.6: una dependencia menos, y en un
+  // Antes de pedir nada: `Number("abc")` es NaN, y un bucle con tope NaN no da
+  // ni una vuelta y se "agota" sin haber empezado.
+  const maxPasos = values.pasos === undefined ? MAX_PASOS : Number(values.pasos);
+  if (!Number.isInteger(maxPasos) || maxPasos < 1) {
+    console.error(rojo(`\n  --pasos tiene que ser un entero mayor que 0 (llego '${values.pasos}').\n`));
+    return 2;
+  }
+
+  // Node trae lector de .env desde la 20.12: una dependencia menos, y en un
   // agente que ejecuta codigo ajeno cada dependencia cuenta.
   if (existsSync(".env")) process.loadEnvFile(".env");
 
@@ -156,14 +219,16 @@ async function main(): Promise<number> {
     return 1;
   }
 
-  const caja = new Caja(path.resolve(values.dir ?? "trabajo"));
+  const caja = new Caja(carpeta);
   const modelo = values.modelo ?? process.env["ESCUADRON_MODELO"] ?? "gpt-4o-mini";
-  const pedir = crearPedir({
-    apiKey,
-    modelo,
-    ...(values["base-url"] ?? process.env["OPENAI_BASE_URL"]
-      ? { baseURL: values["base-url"] ?? process.env["OPENAI_BASE_URL"]! }
-      : {}),
+  const baseURL = values["base-url"] ?? process.env["OPENAI_BASE_URL"];
+  const pedir = crearPedir({ apiKey, modelo, ...(baseURL ? { baseURL } : {}) });
+
+  // Un Ctrl+C sale por `process.exit`, y no a pelo: asi corren los `exit` que
+  // matan lo que `correr` hubiera dejado arrancado.
+  process.on("SIGINT", () => {
+    console.log(rojo("\n\n  ✗ Interrumpido. Lo escrito sigue en el disco; si hubo punto, su orden esta arriba.\n"));
+    process.exit(130);
   });
 
   // La red va aqui y no por defecto en `Conversacion`: las pruebas del bucle
@@ -171,8 +236,9 @@ async function main(): Promise<number> {
   // ensuciaria la maquina.
   const conversacion = new Conversacion(caja, pedir, modelo, new Puntos(caja.raiz));
   const resumen = await conversacion.turno(tarea, {
-    maxPasos: values.pasos ? Number(values.pasos) : MAX_PASOS,
+    maxPasos,
     alEvento: pintarEnTerminal,
+    ...(process.stdin.isTTY ? { permiso: preguntarEnTerminal } : {}),
   });
 
   // El codigo de salida dice si cerro, no si "fue bien": un turno que se agota

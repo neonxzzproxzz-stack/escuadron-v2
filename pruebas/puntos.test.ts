@@ -224,6 +224,61 @@ describe("volver a un punto", () => {
     expect(leer("a.ts").toString()).toBe("lo que hizo el agente\n");
   });
 
+  it("un punto que no existe se dice, y la carpeta no se toca", () => {
+    // Antes, un hash mal copiado creaba el rescate, fallaba el reset y la CLI
+    // decia "no pude" sin decir por que. Y si el rescate fallaba pero el reset
+    // no, decia "no pude" habiendo deshecho: las dos cosas mienten.
+    escribir("a.ts", "a\n");
+    const p = nuevos();
+    p.crear("antes");
+    escribir("a.ts", "cambiado\n");
+
+    expect(p.volverA("0".repeat(40))).toBeNull();
+    expect(p.motivoAlVolver).toContain("no existe");
+    expect(leer("a.ts").toString()).toBe("cambiado\n");
+    // Un hash mal copiado no apaga la red del resto de la sesion.
+    expect(p.apagado).toBe(false);
+  });
+
+  it("un .env que el usuario ignora en su git tambien vuelve", () => {
+    // [medido, 12-09-2026] Los archivos del `.gitignore` del usuario no
+    // entraban en el punto: `.env` borrado -> deshacer -> seguia sin estar.
+    // Es justo el archivo que no se puede regenerar: son sus claves.
+    escribir(".gitignore", ".env\n");
+    escribir(".env", "CLAVE=de-verdad\n");
+    escribir("a.ts", "a\n");
+    const p = nuevos();
+    const punto = p.crear("antes")!;
+    rmSync(path.join(trabajo, ".env"));
+
+    expect(p.volverA(punto)).toBeTruthy();
+    expect(leer(".env").toString()).toBe("CLAVE=de-verdad\n");
+  });
+
+  it("lo de .vscode tambien vuelve: es configuracion del usuario, no basura regenerable", () => {
+    escribir(".vscode/settings.json", "{}\n");
+    const p = nuevos();
+    const punto = p.crear("antes")!;
+    escribir(".vscode/settings.json", '{"pisado": true}\n');
+    p.volverA(punto);
+    expect(leer(".vscode/settings.json").toString()).toBe("{}\n");
+  });
+
+  it("la historia enumera los puntos, tambien el rescate de un deshacer", () => {
+    // Si el hash se pierde --un Ctrl+C, una terminal cerrada-- esta es la unica
+    // forma de encontrar a donde volver.
+    escribir("a.ts", "a\n");
+    const p = nuevos();
+    const uno = p.crear("antes de: uno")!;
+    escribir("a.ts", "b\n");
+    const rescate = p.volverA(uno)!;
+
+    const historia = p.historia();
+    expect(historia.map((h) => h.punto)).toEqual(expect.arrayContaining([uno, rescate]));
+    expect(historia.find((h) => h.punto === uno)?.etiqueta).toBe("antes de: uno");
+    expect(new Set(historia.map((h) => h.punto)).size).toBe(historia.length);
+  });
+
   it("deja node_modules donde estaba", () => {
     // `clean` no toca lo excluido: borrar node_modules seria correcto para git
     // y un desastre para quien tenga que reinstalarlo.
@@ -482,6 +537,34 @@ describe("enganchado al bucle", () => {
     await turno(espia, new ModeloDeMentira(escribe("a.md")));
     const error = deTipo(banco.eventos, "error")[0]!;
     expect(error.punto).toBe("punto1");
+  });
+
+  it("el punto se anuncia en cuanto existe: un Ctrl+C a mitad no se lleva el hash", async () => {
+    // Si solo viajara en el cierre, un turno interrumpido dejaria la carpeta
+    // cambiada, el punto creado, y al usuario sin saber a donde volver.
+    const espia = new EspiaDePuntos(banco.carpeta);
+    await turno(espia, new ModeloDeMentira(escribe("a.md"), termina()));
+
+    const anuncios = deTipo(banco.eventos, "punto");
+    expect(anuncios).toHaveLength(1);
+    expect(anuncios[0]!.punto).toBe("punto1");
+    const tipos = banco.eventos.map((e) => e.tipo);
+    expect(tipos.indexOf("punto")).toBeLessThan(tipos.indexOf("resultado"));
+  });
+
+  it("un borrar que el usuario niega no paga punto: no se va a tocar nada", async () => {
+    writeFileSync(path.join(banco.carpeta, "queda.md"), "# queda\n");
+    const espia = new EspiaDePuntos(banco.carpeta);
+    const conversacion = new Conversacion(banco.caja, new ModeloDeMentira(
+      contesta("", [llamada("borrar", { ruta: "queda.md" })]),
+      termina(),
+    ).pedir, "(de mentira)", espia);
+    await conversacion.turno("borra", {
+      maxPasos: 8,
+      alEvento: (e) => banco.eventos.push(e),
+      permiso: async () => false,
+    });
+    expect(espia.veces).toBe(0);
   });
 
   it("de punta a punta: turno real, git real, y deshace de verdad", async () => {

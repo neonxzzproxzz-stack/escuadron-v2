@@ -6,6 +6,11 @@
   "bin": {
     "escuadron": "./dist/cli.js"
   },
+  "//files": "Lista blanca de lo que se publica. Sin ella, `npm pack` metia el banco entero (80 KB de fixture), el handoff, el CLAUDE.md y los source maps, que apuntan a un `src/` que no viaja. Comprobado con `npm pack --dry-run`.",
+  "files": [
+    "dist/**/*.js",
+    "README.md"
+  ],
   "//engines": "20.12 y no 20: `src/cli.ts` usa process.loadEnvFile(), anadido en v20.12.0 y v21.7.0. Con un Node 20.0 la CLI revienta al leer el .env. Verificado contra la documentacion de Node el 12-09-2026; probado solo en v24.15.0.",
   "engines": {
     "node": ">=20.12.0"

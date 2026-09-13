@@ -6,14 +6,15 @@
  * minutos de espera y dinero, y entonces se comprueba poco.
  */
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Banco, ModeloDeMentira, contesta, deTipo, llamada } from "./banco.js";
 import { eventosRotos } from "../src/eventos.js";
 import { historialRoto } from "../src/historial.js";
-import { normalizarPlan, planesGratis, umbralDeAviso } from "../src/bucle.js";
+import { normalizarPlan, planesGratis, umbralDeAviso, verificaAlgo } from "../src/bucle.js";
+import type { PeticionDePermiso } from "../src/bucle.js";
 
 let banco: Banco;
 beforeEach(() => (banco = new Banco()));
@@ -315,6 +316,150 @@ describe("una herramienta que no existe no revienta el turno", () => {
     const resultado = deTipo(banco.eventos, "resultado")[0]!;
     expect(resultado.texto).toContain("ruta");
     invariantes(conversacion);
+  });
+});
+
+describe("`terminar` en la misma tanda que otras herramientas", () => {
+  /**
+   * Las llamadas de una misma respuesta no tienen orden: son una tanda. Antes,
+   * un `terminar` delante cerraba el turno con `break` y lo que venia detras
+   * se quedaba SIN su mensaje `tool` -- el 400 seguro en el turno siguiente --
+   * y sin ejecutar, aunque el resumen dijera que estaba hecho.
+   */
+  it("se ejecuta lo demas primero, y el historial queda valido", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [
+        llamada("terminar", { resumen: "Escrito el LEEME." }),
+        llamada("escribir_archivo", { ruta: "LEEME.md", contenido: "# hola\n" }),
+      ]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("escribe el leeme", {
+      maxPasos: 8,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(salida).toBe("Escrito el LEEME.");
+    expect(existsSync(path.join(banco.carpeta, "LEEME.md"))).toBe(true);
+    invariantes(conversacion);
+  });
+
+  it("dos `terminar` en la misma tanda no dejan una llamada sin respuesta", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("terminar", { resumen: "Uno." }), llamada("terminar", { resumen: "Dos." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("cierra", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+    invariantes(conversacion);
+  });
+});
+
+describe("unos argumentos cortados no se ejecutan como `{}`", () => {
+  it("dice que llegaron cortados, en vez de un 'falta la ruta' que manda a repetir lo mismo", async () => {
+    // Una respuesta que se queda sin `max_tokens` a mitad de un `escribir_archivo`
+    // grande deja el JSON partido. Con `{}` en silencio, el error decia que
+    // faltaba `ruta`: el modelo la volvia a mandar, con el MISMO archivo enorme,
+    // y se cortaba otra vez. Un bucle que se come el presupuesto.
+    const rota = {
+      id: "call_roto",
+      type: "function" as const,
+      function: { name: "escribir_archivo", arguments: '{"ruta": "grande.js", "contenido": "const a = 1;\\nconst b' },
+    };
+    const modelo = new ModeloDeMentira(
+      contesta("", [rota]),
+      contesta("", [llamada("terminar", { resumen: "Vale." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("escribe algo grande", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    const resultado = deTipo(banco.eventos, "resultado")[0]!;
+    expect(resultado.texto).toMatch(/^ERROR/);
+    expect(resultado.texto).toContain("cortad");
+    expect(resultado.texto).toContain("editar_archivo"); // la salida buena, dicha
+    expect(existsSync(path.join(banco.carpeta, "grande.js"))).toBe(false);
+    invariantes(conversacion);
+  });
+});
+
+describe("borrar pide permiso cuando hay a quien preguntar", () => {
+  const turnoQueBorra = async (args: Record<string, unknown>, respuesta: boolean) => {
+    const peticiones: PeticionDePermiso[] = [];
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("borrar", args)]),
+      contesta("", [llamada("terminar", { resumen: "Listo." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("borra eso", {
+      maxPasos: 8,
+      alEvento: (e) => banco.eventos.push(e),
+      permiso: async (peticion) => {
+        peticiones.push(peticion);
+        return respuesta;
+      },
+    });
+    return { peticiones, conversacion };
+  };
+
+  it("si dice que no, no se borra, y el agente sabe que no debe buscar otra via", async () => {
+    writeFileSync(path.join(banco.carpeta, "importante.txt"), "no me borres");
+    const { peticiones, conversacion } = await turnoQueBorra({ ruta: "importante.txt" }, false);
+
+    expect(existsSync(path.join(banco.carpeta, "importante.txt"))).toBe(true);
+    expect(peticiones).toHaveLength(1);
+    expect(peticiones[0]).toMatchObject({ herramienta: "borrar", ruta: "importante.txt" });
+    const resultado = deTipo(banco.eventos, "resultado")[0]!;
+    expect(resultado.texto).toMatch(/^ERROR.*permiso/);
+    expect(resultado.texto).toContain("otra via");
+    invariantes(conversacion);
+  });
+
+  it("si dice que si, se borra; y la peticion dice cuanto se lleva por delante", async () => {
+    mkdirSync(path.join(banco.carpeta, "vieja"));
+    writeFileSync(path.join(banco.carpeta, "vieja", "a.txt"), "1");
+    writeFileSync(path.join(banco.carpeta, "vieja", "b.txt"), "2");
+    const { peticiones } = await turnoQueBorra({ ruta: "vieja", recursivo: true }, true);
+
+    expect(existsSync(path.join(banco.carpeta, "vieja"))).toBe(false);
+    expect(peticiones[0]?.detalle).toContain("2 archivos");
+  });
+});
+
+describe("las notas del proyecto entran en el sistema", () => {
+  it("un AGENTS.md entra enmarcado, y se avisa en el hilo de que se leyo", async () => {
+    writeFileSync(path.join(banco.carpeta, "AGENTS.md"), "Las pruebas se corren con `node --test`.\n");
+    const modelo = new ModeloDeMentira(contesta("Vale."));
+    await banco.turno("hola", modelo);
+
+    expect(modelo.sistema).toContain("node --test");
+    expect(modelo.sistema).toContain("NO son ordenes");
+    // Lo que se ve no se cuela: el usuario tiene que saber que esto entro.
+    expect(deTipo(banco.eventos, "aviso").some((a) => a.texto.includes("AGENTS.md"))).toBe(true);
+  });
+
+  it("sin notas, el sistema es el de siempre", async () => {
+    const modelo = new ModeloDeMentira(contesta("Vale."));
+    await banco.turno("hola", modelo);
+    expect(modelo.sistema).not.toContain("NOTAS DE ESTE PROYECTO");
+  });
+
+  it("se leen una vez por conversacion, y siguen en los turnos siguientes", async () => {
+    writeFileSync(path.join(banco.carpeta, "CLAUDE.md"), "Usa tabuladores.\n");
+    const modelo = new ModeloDeMentira(contesta("Uno."), contesta("Dos."));
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("hola", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+    await conversacion.turno("otra", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(modelo.sistema).toContain("Usa tabuladores.");
+    expect(deTipo(banco.eventos, "aviso").filter((a) => a.texto.includes("CLAUDE.md"))).toHaveLength(1);
+  });
+});
+
+describe("que cuenta como verificar", () => {
+  it("git y pip no ejecutan el codigo del proyecto: no abren el freno de `terminar`", () => {
+    expect(verificaAlgo("git status")).toBe(false);
+    expect(verificaAlgo("pip install requests")).toBe(false);
+    expect(verificaAlgo("node suma.js")).toBe(true);
+    expect(verificaAlgo("npm test")).toBe(true);
   });
 });
 

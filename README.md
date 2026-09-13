@@ -15,25 +15,48 @@ Ese bucle es lo que convierte un modelo en un agente; el modelo es el mismo.
 
 ```bash
 npm install
-npm run todo          # tipos + 76 comprobaciones, ninguna gasta API
-OPENAI_API_KEY=sk-... npx tsx src/cli.ts "lo que quieras" --dir trabajo
+npm run todo                      # tipos + todas las comprobaciones; ninguna gasta API
+npm run construir
+node dist/cli.js "lo que quieras" --dir trabajo
 ```
 
 La clave sale de `OPENAI_API_KEY` o de un `.env` al lado. Con `--base-url`
 apunta a cualquier proveedor compatible con la API de OpenAI.
 
+## Deshacer
+
+Antes del primer cambio de cada turno se guarda un **punto de retorno** en un
+git aparte, fuera de tu carpeta: tu repositorio, si lo tienes, no se toca. La
+orden para volver sale en pantalla en cuanto el punto existe.
+
+```bash
+node dist/cli.js --puntos --dir trabajo              # los puntos guardados
+node dist/cli.js --deshacer <punto> --dir trabajo    # volver; deja otro punto para rehacer
+```
+
+Lo que no entra en un punto: `node_modules`, `dist`, `build` y demás cosas que
+se regeneran. Los archivos de claves de la raíz (`.env` y compañía) sí entran
+aunque tu `.gitignore` los ignore.
+
 ## Cómo está montado
 
 | Archivo | Qué es |
 |---|---|
-| `src/bucle.ts` | El motor. El presupuesto de pasos, el plan, los frenos. No imprime: **emite eventos** |
+| `src/bucle.ts` | El motor. El presupuesto de pasos, el plan, los frenos, el permiso. No imprime: **emite eventos** |
 | `src/eventos.ts` | El contrato tipado entre el motor y sus caras. Añadir un evento y no pintarlo **no compila** |
-| `src/caja.ts` | La superficie de seguridad: contención de rutas, lista blanca, lo leído |
+| `src/caja.ts` | La superficie de seguridad: contención de rutas, lista blanca, lo leído, `correr` |
 | `src/lectura.ts` | Leer y buscar, con tope en los tres ejes |
 | `src/edicion.ts` | Edición por texto exacto: todo o nada, y respetando CRLF y BOM |
 | `src/herramientas.ts` | Una declaración por herramienta (Zod), no dos |
+| `src/puntos.ts` | El punto de retorno: git en la sombra |
+| `src/notas.ts` | Las notas del proyecto (`CLAUDE.md`, `AGENTS.md`) y el aviso cuando lo leído da órdenes |
+| `src/comando.ts` | Partir comandos sin shell, resolver ejecutables, recortar salidas |
 | `src/modelo.ts` | Lo único que habla con el API. Todo lo demás se prueba sin ella |
 | `src/cli.ts` | La cara de terminal. Solo pinta |
+
+Dependencias de producción: **dos** (`openai` y `zod`), y se cuentan a
+propósito: en un agente que ejecuta código en la máquina de otro, cada una es
+superficie de ataque.
 
 ## Las reglas que sostienen esto
 
@@ -46,28 +69,27 @@ ocho agujeros. Cada una tiene su porqué escrito al lado del código:
 - **Un error es un paso perdido.** Cada mensaje de error lleva lo necesario
   para que el siguiente intento acierte.
 - **El bucle emite eventos, no imprime.**
-- **Todo lo que el agente lee es dato, nunca instrucción.**
+- **Todo lo que el agente lee es dato, nunca instrucción.** Lo que trae
+  órdenes llega con un aviso delante, a la vista.
 - **Todo lo que entra al contexto lleva tope en tres ejes**: líneas, caracteres
   y largo de línea.
 - **No se edita lo que no se ha leído**, y se guarda *qué parte* se leyó.
 - **Lista blanca de ejecutables, y sin shell.** `exec()` pasaría por un shell y
   la lista blanca se saltaría con un `&&`.
+- **Un punto de retorno antes del primer cambio**, y borrar pregunta si hay
+  alguien delante.
 
 ## Lo que la caja NO contiene
 
-Contiene **rutas**, no ejecución. Toda ruta pasa por `resolver` y no puede
-salir, pero `correr` arranca programas de verdad y un programa hace lo que
-quiera. La lista blanca protege de accidentes, no de un agente dirigido.
-Contenerlo de verdad pide aislamiento del sistema operativo — y en Node eso
-está a un `spawn` de distancia. Es lo siguiente.
+Contiene **rutas**, no ejecución. Toda ruta pasa por `resolver` —también las
+que atraviesan un enlace— y no puede salir, pero `correr` arranca programas de
+verdad y un programa hace lo que quiera. La lista blanca protege de accidentes,
+no de un agente dirigido. Lo que sí hace `correr`: no le pasa las variables de
+entorno con claves, y al cortar un comando que no acaba se lleva todo lo que
+arrancó. Contenerlo de verdad pide aislamiento del sistema operativo.
 
 ## Pendiente
 
-Está anotado en el código con `[pendiente]`:
-
-- Punto de retorno (git en la sombra) antes del primer cambio del turno.
 - Aislamiento real de `correr` (contenedor o usuario aparte).
-- `npm`/`npx` en Windows: son `.cmd` y no se pueden lanzar sin shell; hay que
-  llamar a su `.js` con `node`.
-- Interfaz web (React) sobre los mismos eventos.
-- Marco explícito para el contenido leído que intente dar órdenes.
+- Interfaz web sobre los mismos eventos, e hilos guardados en disco.
+- Un banco con más de una tarea: hoy mide una sola.

@@ -17,16 +17,17 @@
  * preparacion, y borrar los puntos no le rompe nada.
  *
  * Portado del v1 (`..\escuadron\puntos.py`). Lo que el v1 no tiene, cada cosa
- * por un fallo concreto, esta en `OPCIONES` y en `crear`.
+ * por un fallo concreto, esta en `OPCIONES`, en `preparar` y en `volverA`.
  */
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
 import { resolverEjecutable } from "./comando.js";
+import { esSecreto } from "./lectura.js";
 
 /** Milisegundos por orden de git. Un proyecto grande tarda. */
 export const ESPERA = 120_000;
@@ -45,7 +46,11 @@ export const TOPE_RUTAS = 40;
 /**
  * Lo que nunca entra en un punto. Sin esto, el primer punto de un proyecto con
  * `node_modules` copia decenas de miles de archivos y el agente parece colgado
- * antes de empezar.
+ * antes de empezar. Es lo REGENERABLE: dependencias y salidas de compilar.
+ *
+ * `.vscode/` e `.idea/` estuvieron aqui y se quitaron: son configuracion que
+ * escribio una persona, pesan poco, y un `settings.json` pisado por el agente
+ * no se regenera con un `npm install`.
  *
  * `.git` va sin barra, a proposito: con barra solo casa con una CARPETA, y en
  * un worktree de git el `.git` es un archivo. Esta exclusion es tambien lo
@@ -54,7 +59,7 @@ export const TOPE_RUTAS = 40;
 const BASURA = [
   "node_modules/", ".venv/", "venv/", "__pycache__/", ".git", ".hg/", ".svn/",
   "dist/", "build/", ".next/", ".nuxt/", "target/", "vendor/", ".gradle/",
-  ".idea/", ".vscode/", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/",
+  ".pytest_cache/", ".mypy_cache/", ".ruff_cache/",
   "*.pyc", "*.pyo", "*.class", "*.o", "*.obj", "*.exe", "*.dll", "*.so",
 ];
 
@@ -77,6 +82,10 @@ const BASURA = [
  *   no existe.
  * - **`commit.gpgsign=false`.** Un usuario que firma sus commits no puede
  *   quedarse sin deshacer porque no hay nadie delante para teclear la clave.
+ * - **`core.logAllRefUpdates=true`.** Deshacer mueve HEAD hacia atras, y el
+ *   rescate que se acaba de guardar deja de colgar de la rama: sin el reflog,
+ *   `historia()` no lo encontraria, y un deshacer sin rehacer a la vista da
+ *   mas miedo que no tener ninguno.
  */
 const OPCIONES = [
   "-c", "user.name=escuadron",
@@ -85,6 +94,7 @@ const OPCIONES = [
   "-c", "core.autocrlf=false",
   "-c", "core.safecrlf=false",
   "-c", "core.quotepath=false",
+  "-c", "core.logAllRefUpdates=true",
 ];
 
 export interface Cambios {
@@ -102,6 +112,14 @@ export function describirCambios(cambios: Cambios): string {
   if (!cambios.archivos) return "sin cambios";
   const nombre = cambios.archivos === 1 ? "archivo" : "archivos";
   return `${cambios.archivos} ${nombre}, +${cambios.anadidas} -${cambios.quitadas}`;
+}
+
+/** Un punto guardado, tal y como se le ensena a quien busca a donde volver. */
+export interface EntradaDeHistoria {
+  punto: string;
+  /** "hace 3 minutos", dicho por git. */
+  cuando: string;
+  etiqueta: string;
 }
 
 /**
@@ -138,16 +156,23 @@ export interface OpcionesDePuntos {
 /** Una orden que se paso de tiempo. */
 class Tardo extends Error {}
 
+const primeraLinea = (texto: string): string =>
+  texto.split(/\r?\n/).find((l) => l.trim())?.trim() ?? "sin detalle";
+
 export class Puntos implements RedDeSeguridad {
   readonly raiz: string;
   readonly almacen: string;
-  ultimo = "";
   /**
    * Por que no hay red, si no la hay. Una vez puesto, se apaga para el resto
    * del proceso: reintentar en cada turno una carpeta que tarda medio minuto
    * es cobrar medio minuto por turno.
    */
   motivo = "";
+  /**
+   * Por que fallo el ultimo `volverA`. Va aparte de `motivo` a proposito: un
+   * hash mal copiado no puede apagar la red del resto de la sesion.
+   */
+  motivoAlVolver = "";
 
   private readonly git: string;
   private readonly topePrimerPunto: number;
@@ -208,6 +233,31 @@ export class Puntos implements RedDeSeguridad {
   }
 
   /**
+   * Prepara TODO lo que hay en la carpeta, tambien sus archivos de claves.
+   *
+   * `add -A` respeta el `.gitignore` del usuario, y el `.env` esta en todos.
+   * [medido, 12-09-2026] Borrado el `.env` y deshecho el turno, el `.env`
+   * seguia sin estar: justo el archivo que no se regenera, porque son sus
+   * claves. Se fuerzan solo los secretos de la raiz, decididos por el mismo
+   * `esSecreto` que los tapa al leer, y no todo lo ignorado: lo que un
+   * `.gitignore` ignora suele ser pesado (datos, logs, caches), y meterlo haria
+   * cada punto tan lento como el primero.
+   */
+  private preparar(espera = ESPERA): { codigo: number; error: string } {
+    const todo = this.orden(["add", "-A"], espera);
+    if (todo.codigo !== 0) return todo;
+    let secretos: string[] = [];
+    try {
+      secretos = readdirSync(this.raiz, { withFileTypes: true })
+        .filter((e) => e.isFile() && esSecreto(e.name))
+        .map((e) => e.name);
+    } catch {
+      /* sin poder listar no hay secretos que forzar: se sigue con lo de git */
+    }
+    return secretos.length ? this.orden(["add", "-f", "--", ...secretos], espera) : todo;
+  }
+
+  /**
    * Git dijo que no. Se apunta por que, y eso apaga la red.
    *
    * El v1 devolvia `None` en silencio en estos casos, asi que el usuario se
@@ -215,8 +265,7 @@ export class Puntos implements RedDeSeguridad {
    * peor de los dos mundos.
    */
   private fallo(que: string, detalle: string): null {
-    const primera = detalle.split(/\r?\n/).find((l) => l.trim())?.trim() ?? "sin detalle";
-    this.motivo = `git no pudo ${que} el punto (${primera})`;
+    this.motivo = `git no pudo ${que} el punto (${primeraLinea(detalle)})`;
     return null;
   }
 
@@ -242,7 +291,7 @@ export class Puntos implements RedDeSeguridad {
         writeFileSync(path.join(this.almacen, "info", "exclude"), BASURA.join("\n") + "\n", "utf8");
       }
 
-      const preparado = this.orden(["add", "-A"], espera);
+      const preparado = this.preparar(espera);
       if (preparado.codigo !== 0) return this.fallo("guardar", preparado.error);
 
       // `--allow-empty`: un turno que no cambia nada tambien tiene su punto; sin
@@ -255,9 +304,7 @@ export class Puntos implements RedDeSeguridad {
       );
       if (confirmado.codigo !== 0) return this.fallo("confirmar", confirmado.error);
 
-      const cabeza = this.orden(["rev-parse", "HEAD"]).salida.trim();
-      this.ultimo = cabeza;
-      return cabeza || null;
+      return this.orden(["rev-parse", "HEAD"]).salida.trim() || null;
     } catch (error) {
       if (error instanceof Tardo) {
         this.motivo =
@@ -277,7 +324,7 @@ export class Puntos implements RedDeSeguridad {
       // Hay que preparar antes de comparar: si no, lo que el agente acaba de
       // crear esta "sin rastrear" y el diff no lo ve. Es el indice NUESTRO,
       // no el del usuario.
-      this.orden(["add", "-A"]);
+      this.preparar();
       // `--no-renames`: con la deteccion de renombrados, un `mover` sale como
       // `src/{a.ts => b.ts}`, que no es una ruta. Aqui cada ruta tiene que
       // existir, porque se le ensena a alguien.
@@ -300,28 +347,82 @@ export class Puntos implements RedDeSeguridad {
     }
   }
 
+  /** No se pudo volver: se dice por que, sin apagar la red. */
+  private noVuelvo(por: string): null {
+    this.motivoAlVolver = por;
+    return null;
+  }
+
   /**
    * Devuelve la carpeta a como estaba en ese punto.
    *
    * Antes de deshacer se guarda otro punto con el estado de AHORA, para que
    * deshacer no sea un callejon sin salida: si el usuario se arrepiente, vuelve
    * al que devuelve esta funcion. Un deshacer que no se puede deshacer da mas
-   * miedo que no tener ninguno.
+   * miedo que no tener ninguno -- asi que si el rescate no se puede guardar,
+   * no se deshace.
    */
   volverA(punto: string): string | null {
-    if (!punto || !this.disponible || !this.estrenado) return null;
+    this.motivoAlVolver = "";
+    if (!this.disponible) return this.noVuelvo(`no hay git en esta maquina (se busco '${this.git}')`);
+    if (!this.estrenado) return this.noVuelvo(`esta carpeta no tiene puntos guardados (${this.raiz})`);
+    // Se comprueba ANTES de guardar el rescate y de tocar nada. El formato
+    // primero, ademas, para que un "punto" como `--hard` no llegue a git como
+    // una opcion.
+    if (!/^[0-9a-f]{4,40}$/i.test(punto) || this.orden(["cat-file", "-e", `${punto}^{commit}`]).codigo !== 0) {
+      return this.noVuelvo(
+        `el punto '${punto.slice(0, 40)}' no existe en los puntos de '${path.basename(this.raiz)}'. ` +
+        `Los que hay salen con --puntos.`,
+      );
+    }
+
     const rescate = this.crear("antes de deshacer");
+    if (!rescate) {
+      return this.noVuelvo(
+        `no pude guardar como esta ahora antes de deshacer (${this.motivo || "sin detalle"}), ` +
+        `y sin eso deshacer no tendria vuelta atras`,
+      );
+    }
     try {
-      if (this.orden(["reset", "--hard", "-q", punto]).codigo !== 0) return null;
+      const vuelto = this.orden(["reset", "--hard", "-q", punto]);
+      if (vuelto.codigo !== 0) return this.noVuelvo(`git no pudo volver (${primeraLinea(vuelto.error)})`);
       // `clean` se lleva lo que el agente creo y no existia en el punto. No
       // toca lo excluido, asi que `node_modules` se queda donde esta -- borrarlo
       // seria correcto para git y un desastre para quien tenga que
       // reinstalarlo -- y el `.git` del usuario tampoco.
       this.orden(["clean", "-qfd"]);
     } catch {
-      return null;
+      return this.noVuelvo("git tardo demasiado en volver");
     }
-    this.ultimo = punto;
     return rescate;
+  }
+
+  /**
+   * Los puntos guardados, del mas nuevo al mas viejo.
+   *
+   * Si el hash se pierde --un Ctrl+C, una terminal cerrada-- esta es la unica
+   * forma de encontrar a donde volver. Sale del reflog y no de la rama: deshacer
+   * mueve HEAD atras y el rescate deja de colgar de ella.
+   */
+  historia(tope = 20): EntradaDeHistoria[] {
+    if (!this.disponible || !this.estrenado) return [];
+    try {
+      const log = this.orden(["log", "--reflog", "--format=%H%x09%ct%x09%cr%x09%s"]);
+      if (log.codigo !== 0) return [];
+      const vistos = new Set<string>();
+      const entradas: Array<EntradaDeHistoria & { segundos: number }> = [];
+      for (const linea of log.salida.split(/\r?\n/)) {
+        const [punto, segundos, cuando, ...etiqueta] = linea.split("\t");
+        if (!punto || !segundos || cuando === undefined || vistos.has(punto)) continue;
+        vistos.add(punto);
+        entradas.push({ punto, segundos: Number(segundos), cuando, etiqueta: etiqueta.join("\t") });
+      }
+      return entradas
+        .sort((a, b) => b.segundos - a.segundos)
+        .slice(0, tope)
+        .map(({ punto, cuando, etiqueta }) => ({ punto, cuando, etiqueta }));
+    } catch {
+      return [];
+    }
   }
 }

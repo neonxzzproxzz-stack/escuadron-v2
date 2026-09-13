@@ -196,9 +196,12 @@ export function recorrer(raiz: string, patronArchivo?: string): string[] {
     } catch {
       return true;
     }
-    const nombres = entradas.map((e) => e.name).sort();
-    for (const nombre of nombres) {
-      const entrada = entradas.find((e) => e.name === nombre)!;
+    // Se ordenan las ENTRADAS y no sus nombres: buscar despues cada entrada por
+    // su nombre era cuadratico, y una carpeta de 10.000 archivos son cien
+    // millones de comparaciones antes de leer una linea.
+    entradas.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entrada of entradas) {
+      const nombre = entrada.name;
       const completa = path.join(carpeta, nombre);
       if (entrada.isDirectory()) {
         if (CARPETAS_IGNORADAS.has(nombre) || nombre.endsWith(".egg-info")) continue;

@@ -16,10 +16,11 @@
  * `spawn` de distancia: es la mejora grande que el v1 no podia hacer.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import {
   existsSync, mkdirSync, readFileSync, writeFileSync, renameSync,
-  rmSync, statSync, readdirSync,
+  rmSync, statSync, readdirSync, realpathSync,
 } from "node:fs";
 import path from "node:path";
 
@@ -31,6 +32,33 @@ import {
 
 export const TOPE_SALIDA_COMANDO = 6_000;
 export const ESPERA_COMANDO = 120_000; // ms
+
+/**
+ * Lo que se GUARDA de cada tuberia mientras el programa corre: medio mega de
+ * cabeza y medio de cola que rueda. Al modelo le llegan 6.000 caracteres; lo
+ * demas solo existe para no reventar la memoria. Un bucle infinito con un
+ * `console.log` dentro escribe cientos de megas en los 120 s de espera, y lo
+ * que tumbaria es el agente, no el programa.
+ */
+const TOPE_GUARDADO = 1024 * 1024;
+
+/**
+ * Variables del entorno que NO llegan a los programas que corre el agente.
+ *
+ * [medido, 12-09-2026] `node -e "console.log(process.env.OPENAI_API_KEY)"`
+ * imprimia la clave del propio agente, y esa salida viaja al proveedor en la
+ * llamada siguiente. No hace falta un ataque para eso: basta un test que
+ * vuelque el entorno al fallar. Se decide por el NOMBRE, como los archivos de
+ * claves de `lectura.ts`, y por lo mismo: adivinar por el valor falla en los
+ * dos sentidos.
+ */
+const VARIABLES_CON_CLAVES = /KEY|TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE/i;
+
+export function entornoSinClaves(entorno: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(entorno).filter(([nombre]) => !VARIABLES_CON_CLAVES.test(nombre)),
+  );
+}
 
 /**
  * Solo estos programas. Lista blanca, no lista negra: lo que no esta, no corre.
@@ -65,9 +93,53 @@ export const INTOCABLES = new Set([".git"]);
 /** Un tramo de lineas visto: [desde, hasta], ambos inclusive. */
 type Tramo = [number, number];
 
+export interface OpcionesDeCaja {
+  /** Milisegundos antes de cortar un comando. Existe para probar el corte sin esperar dos minutos. */
+  esperaComando?: number;
+}
+
+/**
+ * Si `destino` esta dentro de `raiz`, o es ella.
+ *
+ * Se mira si el PRIMER TRAMO es `..`, no si la ruta empieza por `..`:
+ * [medido, 12-09-2026] `..foo.txt` es un archivo de dentro y se rechazaba como
+ * "fuera de la caja".
+ */
+function dentroDe(raiz: string, destino: string): boolean {
+  const relativa = path.relative(raiz, destino);
+  return !path.isAbsolute(relativa) && relativa !== ".." && !relativa.startsWith(`..${path.sep}`);
+}
+
+/**
+ * La ruta REAL de la parte que ya existe, con lo que aun no existe pegado
+ * detras. Lo que no existe no puede ser un enlace; lo que existe, si.
+ */
+function rutaReal(destino: string): string {
+  let existe = destino;
+  const resto: string[] = [];
+  while (!existsSync(existe)) {
+    const arriba = path.dirname(existe);
+    if (arriba === existe) return destino;
+    resto.unshift(path.basename(existe));
+    existe = arriba;
+  }
+  try {
+    return path.join(realpathSync.native(existe), ...resto);
+  } catch {
+    return destino;
+  }
+}
+
+const noSeTocaUnSecreto = (ruta: string): string =>
+  `ERROR: ${ruta} guarda claves que no has visto (te llegan tapadas), asi que no lo borras ni ` +
+  `lo mueves: si hay que hacerlo, diselo al usuario en tu resumen.`;
+
 export class Caja {
   readonly raiz: string;
+  /** La raiz con los enlaces resueltos, para compararla con rutas reales. */
+  private readonly raizReal: string;
   readonly tocados = new Set<string>();
+  private readonly esperaComando: number;
 
   /**
    * Lo que el agente ha visto en esta sesion, y QUE PARTE.
@@ -79,16 +151,23 @@ export class Caja {
    */
   readonly leidos = new Map<string, Tramo[]>();
 
-  constructor(raiz: string) {
+  constructor(raiz: string, opciones: OpcionesDeCaja = {}) {
     this.raiz = path.resolve(raiz);
     mkdirSync(this.raiz, { recursive: true });
+    this.raizReal = realpathSync.native(this.raiz);
+    this.esperaComando = opciones.esperaComando ?? ESPERA_COMANDO;
   }
 
-  /** Sin esto, una ruta con `..` escribe donde quiera del disco. */
+  /**
+   * Sin esto, una ruta con `..` escribe donde quiera del disco.
+   *
+   * Son dos comprobaciones y hacen falta las dos. La segunda sigue los enlaces,
+   * que `path.resolve` no sigue: una union de Windows dentro de la caja --se
+   * crea sin ser administrador-- llevaria a leer y escribir donde apunte.
+   */
   resolver(ruta: string): string {
     const destino = path.resolve(this.raiz, ruta);
-    const relativa = path.relative(this.raiz, destino);
-    if (relativa.startsWith("..") || path.isAbsolute(relativa)) {
+    if (!dentroDe(this.raiz, destino) || !dentroDe(this.raizReal, rutaReal(destino))) {
       throw new Error(`'${ruta}' queda fuera de ${this.raiz}`);
     }
     return destino;
@@ -196,12 +275,15 @@ export class Caja {
     //
     // No cierra ninguna puerta: con `desde` o `hasta` se devuelve el contenido
     // como siempre, y `desde=1` lo lee entero a trozos.
+    //
+    // `ESCUADRON_SIN_INDICE=1` lo apaga, y solo existe para el A/B del banco:
+    // sin poder medir el agente con y sin esto, que baje los pasos es opinion.
     const sinRango = opciones.desde === undefined && opciones.hasta === undefined;
     const cabe =
       total <= lectura.TOPE_LINEAS_LECTURA &&
       lineas.reduce((suma, l) => suma + l.length + 6, 0) <= lectura.TOPE_CARACTERES_LECTURA;
 
-    if (sinRango && !cabe) {
+    if (sinRango && !cabe && process.env["ESCUADRON_SIN_INDICE"] !== "1") {
       const indice = this.esqueleto(ruta, lineas);
       // Si no tiene estructura --un log, un CSV-- el indice no sirve de nada y
       // devolverlo seria cambiar un gasto por una llamada inutil. Se cae al
@@ -375,11 +457,14 @@ export class Caja {
     if (!existsSync(fuente)) {
       return `ERROR: no existe ${origen}. Mira que hay con listar antes de moverlo.`;
     }
+    // Un archivo de claves no lo ha visto (le llega tapado), y lo que mas suele
+    // ignorar el `.gitignore` es justo eso: moverlo es perderlo de vista.
+    if (statSync(fuente).isFile() && lectura.esSecreto(origen)) return noSeTocaUnSecreto(origen);
     if (existsSync(meta)) {
       return `ERROR: ${destino} ya existe y no lo piso. Elige otro nombre, o borralo ` +
         `antes con borrar si de verdad quieres reemplazarlo.`;
     }
-    if (statSync(fuente).isDirectory() && !path.relative(fuente, meta).startsWith("..")) {
+    if (statSync(fuente).isDirectory() && dentroDe(fuente, meta)) {
       return `ERROR: ${destino} esta dentro de ${origen}; una carpeta no se puede mover ` +
         `dentro de si misma.`;
     }
@@ -436,6 +521,10 @@ export class Caja {
       return `Borrada la carpeta ${ruta} con ${dentro.length} archivo(s) dentro.`;
     }
 
+    // Lo que no ha visto no lo borra: le llega tapado, y un `.env` perdido son
+    // claves que hay que volver a pedir.
+    if (lectura.esSecreto(ruta)) return noSeTocaUnSecreto(ruta);
+
     rmSync(destino);
     this.olvidar(destino);
     this.tocados.add(destino);
@@ -474,18 +563,6 @@ export class Caja {
   // ── correr ─────────────────────────────────────────────────────────────────
 
   /**
-   * Ejecuta UN programa de la lista blanca, SIN shell y dentro de la caja.
-   *
-   * `shell: false` no es negociable y es la trampa numero uno de Node: con
-   * `exec("python x.js")` la orden pasa por un shell, y entonces la lista
-   * blanca se salta con un `;` o un `&&` -- `python x.js && rm -rf ..`. Con
-   * `spawnSync` y un array de argumentos, eso no existe.
-   *
-   * `carpeta` existe porque NO hay `cd`: sin esto, un proyecto con su
-   * `frontend/` aparte no se puede ni instalar. Pasa por `resolver` como
-   * cualquier otra ruta.
-   */
-  /**
    * Los `node_modules/.bin` que valen desde esa carpeta, del mas cercano al
    * mas lejano, sin salir de la caja.
    *
@@ -508,7 +585,23 @@ export class Caja {
     return carpetas;
   }
 
-  correr(comando: string, carpeta?: string): string {
+  /**
+   * Ejecuta UN programa de la lista blanca, SIN shell y dentro de la caja.
+   *
+   * `shell: false` no es negociable y es la trampa numero uno de Node: con
+   * `exec("python x.js")` la orden pasa por un shell, y entonces la lista
+   * blanca se salta con un `;` o un `&&` -- `python x.js && rm -rf ..`. Con
+   * `spawn` y un array de argumentos, eso no existe.
+   *
+   * `carpeta` existe porque NO hay `cd`: sin esto, un proyecto con su
+   * `frontend/` aparte no se puede ni instalar. Pasa por `resolver` como
+   * cualquier otra ruta.
+   *
+   * Es asincrona, y no por gusto: con `spawnSync` el hilo se quedaba parado
+   * hasta dos minutos --ni un trozo de texto en pantalla, ni un Ctrl+C
+   * atendido-- y, al cortar, solo moria el hijo. Ver `lanzar`.
+   */
+  async correr(comando: string, carpeta?: string): Promise<string> {
     const donde = carpeta ? this.resolver(carpeta) : this.raiz;
     if (!existsSync(donde) || !statSync(donde).isDirectory()) {
       return `ERROR: '${carpeta}' no es una carpeta de la caja. Usa \`listar\` para ver las que hay.`;
@@ -527,7 +620,7 @@ export class Caja {
       return `ERROR: '${ejecutable}' no esta permitido. Solo: ${[...PERMITIDOS].sort().join(", ")}`;
     }
 
-    const resuelto = resolverEjecutable(partes[0]!, this.binesDelProyecto(donde));
+    const resuelto = resolverEjecutable(partes[0]!, this.binesDelProyecto(donde), donde);
     if (!resuelto) {
       return `ERROR: '${ejecutable}' esta permitido pero no esta instalado en esta maquina.`;
     }
@@ -541,30 +634,168 @@ export class Caja {
         `shell la lista blanca se saltaria con un \`&&\`. Prueba con \`node\` directamente.`;
     }
 
-    const hecho = spawnSync(lanzamiento.programa, [...lanzamiento.previos, ...partes.slice(1)], {
-      cwd: donde,
-      encoding: "utf8",
-      timeout: ESPERA_COMANDO,
-      shell: false,
-      windowsHide: true,
-    });
-
-    if (hecho.error) {
-      const err = hecho.error as NodeJS.ErrnoException;
-      if (err.code === "ETIMEDOUT") {
-        return `ERROR: el comando paso de ${ESPERA_COMANDO / 1000}s y se corto.`;
-      }
-      return `ERROR al ejecutar: ${err.message}`;
-    }
+    const hecho = await lanzar(
+      lanzamiento.programa,
+      [...lanzamiento.previos, ...partes.slice(1)],
+      donde,
+      this.esperaComando,
+    );
+    if (hecho.error) return `ERROR al ejecutar: ${hecho.error.message}`;
 
     const salida = recortarPorElMedio(
-      (hecho.stdout ?? "") + (hecho.stderr ? `\n--- stderr ---\n${hecho.stderr}` : ""),
+      hecho.stdout + (hecho.stderr ? `\n--- stderr ---\n${hecho.stderr}` : ""),
       TOPE_SALIDA_COMANDO,
-    );
+    ).trim();
     // Donde corrio va en la salida y no solo en la peticion: un comando que se
     // ejecuta en la carpeta equivocada da un error que no se entiende sin ver
     // el sitio.
     const sitio = donde === this.raiz ? "" : `en ${carpeta}/ -- `;
-    return `${sitio}codigo de salida: ${hecho.status}\n${salida.trim() || "(sin salida)"}`;
+    if (hecho.cortado) {
+      // Lo que alcanzo a imprimir va detras: "escuchando en el puerto 3000" es
+      // justo lo que dice que el servidor SI arrancaba.
+      return `ERROR: ${sitio}el comando paso de ${this.esperaComando / 1000}s y se corto, con ` +
+        `todo lo que habia arrancado. Si es un servidor o un modo "watch", no acaba nunca y ` +
+        `aqui no se puede dejar corriendo: para comprobarlo, escribe un guion que lo arranque, ` +
+        `lo pruebe y termine. Lo que alcanzo a imprimir:\n${salida || "(nada)"}`;
+    }
+    const codigo = hecho.codigo ?? `ninguno (lo termino la senal ${hecho.senal ?? "?"})`;
+    return `${sitio}codigo de salida: ${codigo}\n${salida || "(sin salida)"}`;
   }
+}
+
+// ── lanzar un programa sin dejar cabos sueltos ────────────────────────────────
+
+interface Terminado {
+  codigo: number | null;
+  senal: string | null;
+  stdout: string;
+  stderr: string;
+  cortado: boolean;
+  error?: Error;
+}
+
+/** La salida de una tuberia, sin dejar que se coma la memoria: la cabeza, y una cola que rueda. */
+class Tuberia {
+  private cabeza = "";
+  private cola = "";
+  private perdidos = 0;
+
+  anadir(trozo: string): void {
+    const hueco = TOPE_GUARDADO / 2 - this.cabeza.length;
+    const resto = hueco > 0 ? trozo.slice(hueco) : trozo;
+    if (hueco > 0) this.cabeza += trozo.slice(0, hueco);
+    if (!resto) return;
+    this.cola += resto;
+    const sobra = this.cola.length - TOPE_GUARDADO / 2;
+    if (sobra > 0) {
+      this.cola = this.cola.slice(sobra);
+      this.perdidos += sobra;
+    }
+  }
+
+  get texto(): string {
+    return this.perdidos
+      ? `${this.cabeza}\n... (${this.perdidos} caracteres que ni se guardaron) ...\n${this.cola}`
+      : this.cabeza + this.cola;
+  }
+}
+
+/**
+ * Mata el programa Y todo lo que arranco.
+ *
+ * [medido, 12-09-2026] Con el `timeout` de `spawnSync` solo moria el hijo: el
+ * nieto --el servidor que arranca `npm start`-- seguia vivo colgando de un
+ * padre muerto, con su puerto ocupado.
+ */
+function matarArbol(hijo: ChildProcess): void {
+  if (hijo.pid === undefined) return;
+  if (process.platform === "win32") {
+    // `/T` es el arbol entero. Por ruta absoluta: que ninguna carpeta del PATH
+    // decida que programa se encarga de matar procesos.
+    const taskkill = path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "taskkill.exe");
+    spawnSync(taskkill, ["/pid", String(hijo.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+    return;
+  }
+  try {
+    // Con `detached` tiene su propio grupo de procesos: el signo menos mata el grupo entero.
+    process.kill(-hijo.pid, "SIGKILL");
+  } catch {
+    hijo.kill("SIGKILL");
+  }
+}
+
+/**
+ * Lo que `correr` tiene arrancado ahora mismo. Si el agente se cierra a mitad
+ * --un Ctrl+C, un `process.exit`-- se lleva por delante sus arboles: en POSIX
+ * cada uno vive en su propio grupo (`detached`) y el Ctrl+C de la terminal no
+ * le llega.
+ */
+const vivos = new Set<ChildProcess>();
+process.on("exit", () => {
+  for (const hijo of vivos) matarArbol(hijo);
+});
+
+function lanzar(programa: string, args: string[], cwd: string, espera: number): Promise<Terminado> {
+  return new Promise((listo) => {
+    const stdout = new Tuberia();
+    const stderr = new Tuberia();
+    let cortado = false;
+    let acabado = false;
+    let reloj: NodeJS.Timeout | undefined;
+    let gracia: NodeJS.Timeout | undefined;
+
+    const acabar = (codigo: number | null, senal: string | null, error?: Error): void => {
+      if (acabado) return;
+      acabado = true;
+      clearTimeout(reloj);
+      clearTimeout(gracia);
+      listo({ codigo, senal, stdout: stdout.texto, stderr: stderr.texto, cortado, ...(error ? { error } : {}) });
+    };
+
+    let hijo: ChildProcess;
+    try {
+      hijo = spawn(programa, args, {
+        cwd,
+        shell: false,
+        windowsHide: true,
+        // Sin entrada: un `input()` recibe fin de archivo y falla en el acto,
+        // en vez de quedarse esperando a un teclado que no hay.
+        stdio: ["ignore", "pipe", "pipe"],
+        env: entornoSinClaves(),
+        detached: process.platform !== "win32",
+      });
+    } catch (error) {
+      acabar(null, null, error as Error);
+      return;
+    }
+
+    vivos.add(hijo);
+    hijo.once("close", () => vivos.delete(hijo));
+
+    /** Si algo sigue sujetando las tuberias, no se espera por el. */
+    const soltar = (codigo: number | null, senal: string | null, ms: number): void => {
+      gracia ??= setTimeout(() => {
+        hijo.stdout?.destroy();
+        hijo.stderr?.destroy();
+        vivos.delete(hijo);
+        acabar(codigo, senal);
+      }, ms);
+    };
+
+    hijo.stdout?.setEncoding("utf8").on("data", (t: string) => stdout.anadir(t));
+    hijo.stderr?.setEncoding("utf8").on("data", (t: string) => stderr.anadir(t));
+    hijo.on("error", (error) => acabar(null, null, error));
+    // `close` y no `exit`: `exit` llega antes de vaciar las tuberias, y se
+    // perderia el final de la salida -- justo donde esta el error.
+    hijo.on("close", (codigo, senal) => acabar(codigo, senal));
+    // Pero si el programa ya salio y algo que dejo detras sigue con la tuberia
+    // abierta, se le dan dos segundos para vaciarla y se cierra.
+    hijo.on("exit", (codigo, senal) => soltar(codigo, senal, 2_000));
+
+    reloj = setTimeout(() => {
+      cortado = true;
+      matarArbol(hijo);
+      soltar(null, "SIGKILL", 5_000);
+    }, espera);
+  });
 }

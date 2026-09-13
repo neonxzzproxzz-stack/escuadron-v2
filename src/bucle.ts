@@ -13,6 +13,7 @@
  * pieza que hay que montar en un proyecto asi -- antes que el bucle mismo.
  */
 
+import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
 import type { AlEvento, PasoDelPlan, ResumenDeCambios } from "./eventos.js";
@@ -23,6 +24,7 @@ import type { Caja } from "./caja.js";
 import { PERMITIDOS } from "./caja.js";
 import { ejecutarHerramienta, soloLee } from "./herramientas.js";
 import { nombreDelPrograma, partirComando } from "./comando.js";
+import { leerNotas, paraElSistema } from "./notas.js";
 import { describirCambios } from "./puntos.js";
 import type { RedDeSeguridad } from "./puntos.js";
 
@@ -41,8 +43,11 @@ const EJECUTABLES_A_MANO = new Set([".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"
  * Correr esto no demuestra nada: son comandos de mirar. Sin esta lista, un
  * `echo hola` con codigo 0 valdria como prueba de que el guion recien escrito
  * funciona, y el freno de `terminar` se abriria por la puerta de al lado.
+ *
+ * `git` y `pip` tampoco ejecutan el codigo del proyecto: un `git status` con
+ * codigo 0 no dice nada de si el guion recien escrito corre.
  */
-const NO_VERIFICAN = new Set(["echo", "ls", "dir", "cat", "type", "where", "which"]);
+const NO_VERIFICAN = new Set(["echo", "ls", "dir", "cat", "type", "where", "which", "git", "pip"]);
 
 export interface Respuesta {
   texto: string;
@@ -54,6 +59,21 @@ export type Pedir = (
   mensajes: Mensaje[],
   contexto: { paso: number; alEvento: AlEvento },
 ) => Promise<Respuesta>;
+
+/** Lo que se le pregunta a la persona antes de algo que no tiene vuelta atras. */
+export interface PeticionDePermiso {
+  herramienta: "borrar";
+  ruta: string;
+  recursivo: boolean;
+  /** Dicho para una persona: "vieja y los 12 archivos que tiene dentro". */
+  detalle: string;
+}
+
+/**
+ * Quien contesta a una peticion de permiso. Si no hay nadie --las pruebas, el
+ * banco, una tuberia-- no se pasa, y se hace sin preguntar.
+ */
+export type Permiso = (peticion: PeticionDePermiso) => Promise<boolean>;
 
 export const SISTEMA = `Eres un ingeniero senior trabajando dentro de un proyecto real. Tienes herramientas: usalas cuando haya trabajo que hacer.
 
@@ -150,13 +170,42 @@ export function codigoDeSalida(resultado: string): number | null {
   return encontrado ? Number(encontrado[1]) : null;
 }
 
+/** Lo que se le ensena a la persona antes de borrar: que y cuanto. */
+function peticionDeBorrar(caja: Caja, args: Record<string, unknown>): PeticionDePermiso {
+  const ruta = String(args["ruta"] ?? "");
+  const recursivo = args["recursivo"] === true;
+  let detalle = ruta;
+  if (recursivo) {
+    try {
+      const destino = caja.resolver(ruta);
+      if (statSync(destino).isDirectory()) {
+        const cuantos = readdirSync(destino, { recursive: true, withFileTypes: true })
+          .filter((e) => e.isFile()).length;
+        detalle = `${ruta} y los ${cuantos} archivos que tiene dentro`;
+      }
+    } catch {
+      detalle = `${ruta} y todo lo que tenga dentro`;
+    }
+  }
+  return { herramienta: "borrar", ruta, recursivo, detalle };
+}
+
 export interface OpcionesDeTurno {
   maxPasos?: number;
   alEvento?: AlEvento;
+  /**
+   * Quien da permiso para borrar. Solo `borrar` pregunta: escribir y editar
+   * tienen deshacer y son el trabajo del agente, y mover no pisa nada.
+   * Preguntar por todo es la forma mas rapida de que alguien aprenda a decir
+   * que si sin leer.
+   */
+  permiso?: Permiso;
 }
 
 export class Conversacion {
   readonly mensajes: Mensaje[];
+  /** El bloque de notas del proyecto, leido UNA vez por conversacion. null = sin leer aun. */
+  private notas: string | null = null;
 
   constructor(
     readonly caja: Caja,
@@ -186,6 +235,9 @@ export class Conversacion {
    *
    * Sin esto el modelo sabe que el presupuesto existe pero no cuanto es, y lo
    * que no sabe de si mismo se lo inventa.
+   *
+   * Las notas del proyecto van aqui tambien, y al final: en el sistema viven
+   * todo el hilo sin que `podar` se las lleve con el primer turno.
    */
   private sistemaDelTurno(maxPasos: number): void {
     this.mensajes[0] = {
@@ -197,7 +249,8 @@ export class Conversacion {
         `herramientas en la MISMA respuesta cuentan como un solo paso. Cuando te ` +
         `queden pocos, cierra con \`terminar\` aunque no este todo hecho: un resumen ` +
         `honesto de lo que hiciste y lo que falta vale mas que quedarse a medias sin ` +
-        `decir nada.`,
+        `decir nada.` +
+        (this.notas ?? ""),
     };
   }
 
@@ -205,6 +258,15 @@ export class Conversacion {
   async turno(texto: string, opciones: OpcionesDeTurno = {}): Promise<string | null> {
     const maxPasos = opciones.maxPasos ?? MAX_PASOS;
     const alEvento = opciones.alEvento ?? alVacio;
+
+    // Las costumbres de la casa, antes de la primera palabra. Una vez por
+    // conversacion: releerlas en cada turno es pagar disco por nada, y avisar
+    // en cada turno es un aviso que se acaba ignorando.
+    let notasNuevas: ReturnType<typeof leerNotas> | null = null;
+    if (this.notas === null) {
+      notasNuevas = leerNotas(this.caja.raiz);
+      this.notas = paraElSistema(notasNuevas);
+    }
 
     this.sistemaDelTurno(maxPasos);
 
@@ -227,6 +289,16 @@ export class Conversacion {
       pasos: maxPasos,
       permitidos: [...PERMITIDOS].sort(),
     });
+    // Lo que se ve no se cuela: si el proyecto le mete instrucciones al
+    // agente, la persona tiene que saber que entraron y de donde.
+    if (notasNuevas?.archivos.length) {
+      alEvento({
+        tipo: "aviso",
+        texto:
+          `Leidas las notas del proyecto: ${notasNuevas.archivos.join(" y ")} ` +
+          `(${notasNuevas.texto.length} caracteres${notasNuevas.recortado ? ", recortadas" : ""}).`,
+      });
+    }
 
     // Mientras esto sea false nadie ha tocado nada, y el texto que llegue es
     // una contestacion, no un agente que se distrae.
@@ -279,17 +351,28 @@ export class Conversacion {
         return null;
       }
 
+      // Las llamadas de una misma respuesta son una tanda, sin orden entre
+      // ellas, y `terminar` va la ULTIMA. Delante cerraba el turno con lo de
+      // detras sin ejecutar y sin su `tool` -- un 400 seguro en el turno
+      // siguiente -- aunque el resumen lo diera por hecho. Se reordena ANTES de
+      // guardar el mensaje del assistant: hay plantillas de chat que casan cada
+      // resultado con su llamada por posicion, no por id.
+      const llamadas = [
+        ...respuesta.llamadas.filter((ll) => ll.function.name !== "terminar"),
+        ...respuesta.llamadas.filter((ll) => ll.function.name === "terminar"),
+      ];
+
       this.mensajes.push({
         role: "assistant",
         content: respuesta.texto || null,
-        ...(respuesta.llamadas.length ? { tool_calls: respuesta.llamadas } : {}),
+        ...(llamadas.length ? { tool_calls: llamadas } : {}),
       });
 
       if (respuesta.texto.trim()) {
         alEvento({ tipo: "textoFin", paso, texto: respuesta.texto.trim() });
       }
 
-      if (!respuesta.llamadas.length) {
+      if (!llamadas.length) {
         // Contestar con texto no adelanta trabajo, pero ha costado una llamada:
         // si no gastara, un modelo callado daria vueltas gratis.
         gastados++;
@@ -312,17 +395,23 @@ export class Conversacion {
       tocoHerramientas = true;
       // Gratis solo si en toda la vuelta no hizo mas que planificar. Un `plan`
       // junto a un `escribir_archivo` viaja con el trabajo y se cobra con el.
-      const soloPlan = respuesta.llamadas.every((ll) => ll.function.name === "plan");
+      const soloPlan = llamadas.every((ll) => ll.function.name === "plan");
       let planUtil = false;
       let cerro: string | null = null;
+      const respondidas = new Set<string>();
+      const responder = (id: string, contenido: string): void => {
+        respondidas.add(id);
+        this.mensajes.push({ role: "tool", tool_call_id: id, content: contenido });
+      };
 
-      for (const llamada of respuesta.llamadas) {
+      for (const llamada of llamadas) {
         const nombre = llamada.function.name;
         let args: unknown = {};
+        let argsRotos = "";
         try {
           args = JSON.parse(llamada.function.arguments || "{}");
-        } catch {
-          args = {};
+        } catch (error) {
+          argsRotos = (error as Error).message;
         }
 
         if (nombre === "plan") {
@@ -342,7 +431,7 @@ export class Conversacion {
               "ERROR: `pasos` tiene que ser una lista de objetos con `texto` y `estado`. " +
               "Vuelve a llamar a plan con ese formato.";
           }
-          this.mensajes.push({ role: "tool", tool_call_id: llamada.id, content: resultado });
+          responder(llamada.id, resultado);
           continue;
         }
 
@@ -357,7 +446,7 @@ export class Conversacion {
               `ERROR: todavia no. Escribiste ${sinVerificar.slice(0, 5).join(", ")} y no lo ` +
               `has ejecutado. Correlo con \`correr\` y mira el codigo de salida; si falla, ` +
               `arreglalo. Un cambio sin correr no esta terminado.`;
-            this.mensajes.push({ role: "tool", tool_call_id: llamada.id, content: freno });
+            responder(llamada.id, freno);
             // Los dos eventos, y en este orden: la interfaz tira el `resultado`
             // que no traiga su `herramienta` delante, y un agente que se frena
             // sin que se vea es un agente que parece colgado.
@@ -368,19 +457,50 @@ export class Conversacion {
           // Su `tool` se anade aunque el turno acabe aqui: el historial se
           // manda entero en el turno siguiente, y un `tool_call` sin respuesta
           // detras es justo lo que hace que la API devuelva 400.
-          this.mensajes.push({ role: "tool", tool_call_id: llamada.id, content: "Turno cerrado." });
+          responder(llamada.id, "Turno cerrado.");
           cerro = resumen;
           break;
         }
 
+        const crudos = (argsRotos ? {} : args) as Record<string, unknown>;
         const pista = String(
-          (args as Record<string, unknown>)["ruta"] ??
-            (args as Record<string, unknown>)["comando"] ??
-            (args as Record<string, unknown>)["patron"] ??
-            (args as Record<string, unknown>)["carpeta"] ??
-            (args as Record<string, unknown>)["origen"] ??
-            "",
+          crudos["ruta"] ?? crudos["comando"] ?? crudos["patron"] ?? crudos["carpeta"] ?? crudos["origen"] ?? "",
         );
+
+        // Unos argumentos que no son JSON no se ejecutan como `{}` en silencio.
+        // Casi siempre es una respuesta que se quedo sin `max_tokens` a mitad
+        // de un archivo grande, y el error de validacion de `{}` --"falta
+        // `ruta`"-- mandaba a repetir la MISMA llamada, que se volvia a cortar.
+        if (argsRotos) {
+          const cortados =
+            `ERROR: los argumentos de '${nombre}' llegaron cortados o mal formados (JSON ` +
+            `invalido: ${argsRotos}), asi que NO se ha ejecutado nada. Si mandabas un archivo ` +
+            `grande entero, no cabe en una respuesta: escribe una primera parte con ` +
+            `escribir_archivo y anade el resto por trozos con editar_archivo.`;
+          alEvento({ tipo: "herramienta", paso, nombre, pista: "argumentos cortados" });
+          alEvento({ tipo: "resultado", paso, nombre, texto: cortados, fallo: true });
+          responder(llamada.id, cortados);
+          continue;
+        }
+
+        // Lo que no tiene vuelta atras se pregunta ANTES de la red: si la
+        // persona dice que no, no se va a tocar nada y el punto sobraria.
+        if (nombre === "borrar" && opciones.permiso && crudos["ruta"]) {
+          const peticion = peticionDeBorrar(this.caja, crudos);
+          if (!(await opciones.permiso(peticion))) {
+            // Un ERROR, y no un "vale": para el modelo es lo mismo que una
+            // herramienta que se niega, y ya sabe seguir sin ella.
+            const negado =
+              `ERROR: el usuario no ha dado permiso para borrar ${peticion.ruta}. No insistas ni ` +
+              `lo intentes por otra via (tampoco con \`correr\`): sigue con el resto del trabajo ` +
+              `y dilo en tu resumen.`;
+            alEvento({ tipo: "herramienta", paso, nombre, pista });
+            alEvento({ tipo: "resultado", paso, nombre, texto: negado, fallo: true });
+            responder(llamada.id, negado);
+            continue;
+          }
+        }
+
         // La red, justo debajo y justo a tiempo: ANTES de ejecutar, nunca
         // despues. Un punto tomado tras escribir devuelve al estado ya roto: el
         // boton de deshacer estaria ahi, y no desharia nada. La condicion va al
@@ -389,6 +509,9 @@ export class Conversacion {
         if (this.red && !puntoIntentado && !soloLee(nombre)) {
           puntoIntentado = true;
           punto = this.red.crear(etiquetaDelPunto);
+          // En cuanto existe, no al cerrar: un Ctrl+C a mitad del turno dejaria
+          // la carpeta cambiada y a la persona sin saber a donde volver.
+          if (punto) alEvento({ tipo: "punto", punto });
           // Dicho, porque un usuario sin red Y sin saberlo es lo peor de los
           // dos mundos. Y una sola vez: un aviso en cada escritura se ignora.
           if (!punto && this.red.motivo) {
@@ -397,20 +520,20 @@ export class Conversacion {
         }
         alEvento({ tipo: "herramienta", paso, nombre, pista });
 
-        const resultado = ejecutarHerramienta(this.caja, nombre, args);
+        const resultado = await ejecutarHerramienta(this.caja, nombre, args);
         alEvento({
           tipo: "resultado",
           paso,
           nombre,
           texto: resultado,
-          fallo: resultado.startsWith("ERROR") || codigoDeSalida(resultado) !== 0 && nombre === "correr",
+          fallo: resultado.startsWith("ERROR") || (nombre === "correr" && codigoDeSalida(resultado) !== 0),
         });
 
         // La cuenta de lo que se ha demostrado que corre. Un comando de mirar
         // (`echo`, `ls`) no verifica nada: darlo por bueno abriria el freno de
         // `terminar` sin ejecutar una linea.
-        const comando = String((args as Record<string, unknown>)["comando"] ?? "");
-        const ruta = String((args as Record<string, unknown>)["ruta"] ?? "");
+        const comando = String(crudos["comando"] ?? "");
+        const ruta = String(crudos["ruta"] ?? "");
         if (nombre === "correr" && verificaAlgo(comando)) {
           if (codigoDeSalida(resultado) === 0) {
             if (!verificado.includes(comando)) verificado.push(comando);
@@ -425,10 +548,15 @@ export class Conversacion {
           sinVerificar.push(ruta);
         }
 
-        this.mensajes.push({ role: "tool", tool_call_id: llamada.id, content: resultado });
+        responder(llamada.id, resultado);
       }
 
       if (cerro !== null) {
+        // Un segundo `terminar` en la misma tanda se queda detras del `break`:
+        // tambien necesita su `tool`, o el turno siguiente es un 400.
+        for (const llamada of llamadas) {
+          if (!respondidas.has(llamada.id)) responder(llamada.id, "No ejecutado: el turno ya estaba cerrado.");
+        }
         alEvento({
           tipo: "fin",
           resumen: cerro,

@@ -35,6 +35,11 @@ export type Evento =
   | { tipo: "herramienta"; paso: number; nombre: string; pista: string }
   | { tipo: "resultado"; paso: number; nombre: string; texto: string; fallo: boolean }
   | { tipo: "aviso"; texto: string }
+  /**
+   * El punto de retorno, en cuanto existe. No espera al cierre: un Ctrl+C a
+   * mitad del turno dejaria la carpeta cambiada y al usuario sin el hash.
+   */
+  | { tipo: "punto"; punto: string }
   /** Contesto con texto sin tocar nada: no es un agente distraido, es una charla. */
   | { tipo: "charla"; paso: number; texto: string }
   /** Lleva el punto de retorno si lo hubo: sin el, no hay a donde volver. */
