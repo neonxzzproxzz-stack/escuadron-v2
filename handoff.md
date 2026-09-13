@@ -598,6 +598,14 @@ correr el banco y la batería a la vez es pedirle demasiado.
   `OPENAI_API_KEY` en el entorno.
 - **[DESCONOCIDO: si el usuario ya rotó esas claves.]** Si el agente empieza a
   devolver 401, es eso.
+- **[13-09-2026, al correr el banco] La clave de Token Harbor se volvió a
+  exponer**, y esta vez por un fallo del agente, no del usuario: en una
+  comprobación escrita *para no* enseñarla, `${OPENAI_API_KEY:-(FALTA)}`
+  imprimió el valor. En bash, `${VAR:-x}` devuelve **el contenido** cuando la
+  variable SÍ está puesta; lo único que vale para comprobar que existe sin
+  enseñarla es `${VAR:+(puesta)}`. **Esa clave hay que rotarla.** La lección,
+  para que no vuelva a pasar: si una orden va a tocar una variable con una
+  clave, no se imprime nada de ella — ni para "comprobar".
 
 ### Preguntas abiertas que deja el aislamiento
 
