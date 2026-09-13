@@ -716,6 +716,18 @@ describe("editar: todo o nada, y por texto exacto", () => {
     const despues = readFileSync(dentro("windows.ts"), "utf8");
     expect(despues).toBe("uno\r\nDOS\r\ntres\r\n");
   });
+
+  it("conserva el BOM, y con el el CRLF", () => {
+    // [medido, 12-09-2026, sonda] Ya funcionaba, pero ninguna prueba sujetaba la
+    // parte del BOM de `edicion.ts`: el dia que se rompiera, cada edicion de un
+    // archivo guardado por el Bloc de notas cambiaria su primera linea.
+    writeFileSync(dentro("bom.ts"), Buffer.from("﻿const a = 1\r\nconst b = 2\r\n", "utf8"));
+    caja().leerArchivo("bom.ts");
+    expect(caja().editarArchivo("bom.ts", [{ viejo: "const b = 2", nuevo: "const b = 3" }])).not.toMatch(/^ERROR/);
+    const bytes = readFileSync(dentro("bom.ts"));
+    expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    expect(bytes.subarray(3).toString("utf8")).toBe("const a = 1\r\nconst b = 3\r\n");
+  });
 });
 
 describe("mover y borrar no destruyen en silencio", () => {

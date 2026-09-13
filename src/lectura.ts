@@ -236,7 +236,31 @@ export interface Resultado {
   cortado: boolean;
   filtroSinArchivos: boolean;
   arbolRecortado: boolean;
+  /** Lineas que la expresion regular no miro por largas. */
+  lineasSaltadas: number;
+  /** Se paro por tiempo: lo que hay es parcial. */
+  cortadoPorTiempo: boolean;
 }
+
+/**
+ * Lo mas largo que se le pasa a una expresion regular, y cuanto puede durar una
+ * busqueda.
+ *
+ * [medido, 12-09-2026] `".*function.*export"` con `regex: true` sobre UNA linea
+ * minificada: 10.000 caracteres, 810 ms; 20.000, 3.330 ms; 40.000, 12.361 ms.
+ * Cuadratico: una linea de 2 MB, que `TOPE_ARCHIVO` deja pasar, son horas. Y
+ * esto es sincrono: el agente entero se queda colgado y ni un Ctrl+C se
+ * atiende. En modo literal la misma linea tarda 5 ms, asi que el tope solo
+ * aplica a la regex. Una linea de mas de 2.000 caracteres no la escribio una
+ * persona (ver `TOPE_LINEA_LECTURA`).
+ *
+ * Con la linea topada, lo que queda es acumulado --muchas lineas medianas-- y
+ * eso lo para el presupuesto. Lo que NO para nada es una regex exponencial como
+ * `(a+)+b` sobre una linea corta [medido: 26 caracteres, 5.337 ms]: haria falta
+ * otro motor o un hilo aparte. [SUPUESTO] que el modelo casi nunca la escribe.
+ */
+export const TOPE_LINEA_REGEX = TOPE_LINEA_LECTURA;
+export const PRESUPUESTO_BUSQUEDA_MS = 5_000;
 
 function lineasDe(destino: string): string[] | null {
   if (motivoNoTexto(destino) !== null) return null;
@@ -250,7 +274,13 @@ function lineasDe(destino: string): string[] | null {
 export function buscar(
   raiz: string,
   patron: string,
-  opciones: { en?: string; regex?: boolean; ignorarMayusculas?: boolean } = {},
+  opciones: {
+    en?: string;
+    regex?: boolean;
+    ignorarMayusculas?: boolean;
+    /** Milisegundos antes de parar. Existe para probar el corte; el modelo no lo ve. */
+    presupuestoMs?: number;
+  } = {},
 ): Resultado {
   if (!patron) throw new Error("El patron esta vacio.");
 
@@ -273,9 +303,16 @@ export function buscar(
     cortado: false,
     filtroSinArchivos: Boolean(opciones.en) && archivos.length === 0,
     arbolRecortado: archivos.length >= TOPE_ARCHIVOS,
+    lineasSaltadas: 0,
+    cortadoPorTiempo: false,
   };
+  const limite = Date.now() + (opciones.presupuestoMs ?? PRESUPUESTO_BUSQUEDA_MS);
 
   for (const destino of archivos) {
+    if (Date.now() > limite) {
+      resultado.cortadoPorTiempo = true;
+      return resultado;
+    }
     const lineas = lineasDe(destino);
     if (lineas === null) continue;
     const relativa = path.relative(raiz, destino).split(path.sep).join("/");
@@ -283,8 +320,19 @@ export function buscar(
     let enEste = 0;
 
     for (let numero = 1; numero <= lineas.length; numero++) {
+      const linea = lineas[numero - 1]!;
+      // Solo la regex: la literal es lineal aunque la linea mida un mega.
+      if (opciones.regex && linea.length > TOPE_LINEA_REGEX) {
+        resultado.lineasSaltadas++;
+        continue;
+      }
+      // Cada 256 lineas y no en cada una: mirar el reloj tambien cuesta.
+      if ((numero & 255) === 0 && Date.now() > limite) {
+        resultado.cortadoPorTiempo = true;
+        return resultado;
+      }
       aguja.lastIndex = 0;
-      if (!aguja.test(lineas[numero - 1]!)) continue;
+      if (!aguja.test(linea)) continue;
 
       // Se tapa ANTES de recortar: recortar primero podria dejar media clave a
       // la vista, que es media clave de mas.
@@ -344,7 +392,31 @@ export function formatear(
       `(ej: "*.ts") o busca algo mas concreto.`,
     );
   }
+  const noMirado = loQueNoSeMiro(resultado);
+  if (noMirado) partes.push(`\n${noMirado}`);
   return partes.join("\n");
+}
+
+/**
+ * Lo que la busqueda NO miro, dicho. Sin esto, un "no aparece" despues de
+ * saltarse justo la linea donde estaba es una mentira que el modelo se cree.
+ */
+function loQueNoSeMiro(resultado: Resultado): string {
+  const avisos: string[] = [];
+  if (resultado.cortadoPorTiempo) {
+    avisos.push(
+      `La busqueda se paro por tiempo (${PRESUPUESTO_BUSQUEDA_MS / 1000} s) antes de mirarlo todo: ` +
+      `esto es PARCIAL. Acota con \`en\` (ej: "src/*") o busca el texto literal, sin \`regex\`.`,
+    );
+  }
+  if (resultado.lineasSaltadas) {
+    avisos.push(
+      `${resultado.lineasSaltadas} linea(s) de mas de ${TOPE_LINEA_REGEX} caracteres (minificadas o ` +
+      `generadas) no se miraron con la regex: con lineas asi una regex puede tardar horas. Si lo ` +
+      `que buscas puede estar ahi, buscalo literal, sin \`regex\`.`,
+    );
+  }
+  return avisos.join("\n");
 }
 
 /** Sin esto, un cero le cuesta al modelo un paso entero adivinando. */
@@ -359,9 +431,16 @@ function porQueNoHayNada(
       `Prueba con \`listar\` para ver que hay.`;
   }
   if (resultado.archivosMirados === 0) return "No hay archivos de texto donde buscar.";
+  // Parada por tiempo, un "no aparece" mentiria: no se sabe. Y repetir la
+  // busqueda para buscar pistas costaria otro presupuesto entero.
+  if (resultado.cortadoPorTiempo) {
+    return `"${patron}": ninguna coincidencia en lo que dio tiempo a mirar.\n${loQueNoSeMiro(resultado)}`;
+  }
 
   const donde = opciones.en ? ` (en ${opciones.en})` : "";
-  const base = `"${patron}" no aparece en ${plural(resultado.archivosMirados, "archivo", "archivos")}${donde}.`;
+  const base =
+    `"${patron}" no aparece en ${plural(resultado.archivosMirados, "archivo", "archivos")}${donde}.` +
+    (resultado.lineasSaltadas ? `\n${loQueNoSeMiro(resultado)}` : "");
 
   // El fallo mas comun despues de escribirlo mal: la caja de las mayusculas.
   if (!opciones.ignorarMayusculas) {
