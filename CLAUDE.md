@@ -20,6 +20,7 @@ ESCUADRON_SIN_INDICE=1 node medir.js 5    el mismo banco sin el indice (el A/B)
 node banco/generar-tarifas.mjs            rehace el archivo grande de la tarea edicion
 node dist/cli.js --puntos --dir X         los puntos de retorno de una carpeta
 node dist/cli.js --deshacer <punto> --dir X
+node dist/cli.js "X" --plan --dir Y       modo plan: solo lee, no toca nada
 ```
 
 **`npm test` lee el fuente; `medir.js` lee `dist/`.** Editar `src/` y medir sin
@@ -70,9 +71,18 @@ Node v24, npm 11, Windows. Sin Bun.
 - **Toda llamada de una tanda lleva su `tool`**, y `terminar` va la ÚLTIMA de
   la tanda. Unos argumentos que no son JSON no se ejecutan como `{}`: se dice
   que llegaron cortados.
-- **El orden antes de ejecutar es: permiso → punto de retorno → herramienta.**
-  El punto se crea una vez por turno, con la condición al revés
+- **El orden antes de ejecutar es: modo plan → permiso → punto de retorno →
+  herramienta.** El punto se crea una vez por turno, con la condición al revés
   (`!soloLee`), y se anuncia con el evento `punto` en cuanto existe.
+- **El modo plan (`--plan`) rechaza toda herramienta con `soloLee: false`**, y
+  va el PRIMERO de esa cadena: si no se va a tocar nada, no hay permiso que
+  pedir ni punto que crear. No lleva lista propia —sale de `soloLee`, que es
+  obligatorio en el tipo— así que no se puede desincronizar de las herramientas
+  que existan. **`correr` también se rechaza**, aunque el modo plan de Claude
+  Code deje pasar comandos de solo lectura: aquí no hay forma fiable de saber
+  cuál lo es, y `NO_VERIFICAN` responde a otra pregunta (tiene `git` y `pip`
+  dentro). Y se le DICE al modelo en el sistema: si no sabe que no puede
+  escribir, gasta el turno chocando con herramientas apagadas.
 - **Una declaración por herramienta**, en `src/herramientas.ts`. De ahí salen el
   esquema que ve el modelo, el tipo de los argumentos y el despachador. Todo
   resultado pasa por `enmarcarSiDaOrdenes`.

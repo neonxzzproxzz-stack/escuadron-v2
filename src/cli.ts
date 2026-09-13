@@ -77,7 +77,13 @@ export function pintarEnTerminal(evento: Evento): void {
     case "inicio":
       carpetaDelTurno = evento.carpeta;
       console.log(negrita(`\n  ${evento.modelo}`) + gris(`  ·  ${evento.carpeta}  ·  ${evento.pasos} pasos`));
-      console.log(gris(`  puede correr: ${evento.permitidos.join(", ")}\n`));
+      // En modo plan NO se ensena la lista de programas: no puede correr
+      // ninguno, y ensenarla invitaria a creer que si.
+      console.log(
+        evento.soloPlan
+          ? negrita("  MODO PLAN") + gris(": solo mira. No escribe, no borra y no ejecuta nada.\n")
+          : gris(`  puede correr: ${evento.permitidos.join(", ")}\n`),
+      );
       break;
     case "paso":
       console.log(gris(`\n  ── paso ${evento.n}/${evento.de} ──`));
@@ -168,6 +174,7 @@ async function main(): Promise<number> {
       "base-url": { type: "string" },
       deshacer: { type: "string" },
       puntos: { type: "boolean" },
+      plan: { type: "boolean" },
       ayuda: { type: "boolean", short: "h" },
     },
   });
@@ -205,10 +212,13 @@ async function main(): Promise<number> {
   if (values.ayuda || !tarea) {
     console.log(
       `\n  ${LLAMADA} "lo que quieres que haga" [--dir carpeta] [--pasos 24] [--modelo id]\n` +
+      `  ${LLAMADA} "lo que quieres que haga" --plan    mira y dice que haria, SIN tocar nada\n` +
       `  ${LLAMADA} --puntos [--dir carpeta]\n` +
       `  ${LLAMADA} --deshacer <punto> [--dir carpeta]\n\n` +
       `  El modelo pide herramientas y esta maquina las ejecuta, dentro de --dir\n` +
-      `  y solo ahi. La clave sale de OPENAI_API_KEY (o de un .env al lado).\n`,
+      `  y solo ahi. La clave sale de OPENAI_API_KEY (o de un .env al lado).\n\n` +
+      `  Con --plan solo puede leer, buscar y listar: no escribe, no borra y no\n` +
+      `  ejecuta programas. Para ver que haria antes de dejarle tocar el proyecto.\n`,
     );
     return values.ayuda ? 0 : 2;
   }
@@ -250,6 +260,7 @@ async function main(): Promise<number> {
   const resumen = await conversacion.turno(tarea, {
     maxPasos,
     alEvento: pintarEnTerminal,
+    ...(values.plan ? { soloPlan: true } : {}),
     ...(process.stdin.isTTY ? { permiso: preguntarEnTerminal } : {}),
   });
 

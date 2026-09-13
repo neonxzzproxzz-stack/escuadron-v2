@@ -200,6 +200,22 @@ export interface OpcionesDeTurno {
    * que si sin leer.
    */
   permiso?: Permiso;
+  /**
+   * Mira pero no toca: se rechaza TODA herramienta con `soloLee: false`.
+   *
+   * Para que alguien pueda apuntar esto a su proyecto y ver que haria antes de
+   * dejarle escribir. No hace falta otra lista: `soloLee` ya es obligatorio en
+   * el tipo de cada herramienta, asi que el modo plan no puede desincronizarse
+   * de las herramientas que existan.
+   *
+   * **`correr` tambien se rechaza**, y es mas estricto que el modo plan de
+   * Claude Code, que deja pasar comandos de solo lectura. Aqui no hay forma
+   * fiable de decidir cual lo es: `NO_VERIFICAN` responde a otra pregunta --si
+   * el comando ejecuta codigo del proyecto-- y dentro tiene `git` y `pip`, que
+   * escriben de sobra (`git reset --hard`, `pip install`). Reutilizarla seria
+   * un error de categoria con forma de agujero.
+   */
+  soloPlan?: boolean;
 }
 
 export class Conversacion {
@@ -238,8 +254,12 @@ export class Conversacion {
    *
    * Las notas del proyecto van aqui tambien, y al final: en el sistema viven
    * todo el hilo sin que `podar` se las lleve con el primer turno.
+   *
+   * El modo plan se dice AQUI y no solo se aplica al rechazar: un modelo que no
+   * sabe que no puede escribir gasta el turno chocando con herramientas
+   * apagadas en vez de estudiar y proponer.
    */
-  private sistemaDelTurno(maxPasos: number): void {
+  private sistemaDelTurno(maxPasos: number, soloPlan: boolean): void {
     this.mensajes[0] = {
       role: "system",
       content:
@@ -250,6 +270,14 @@ export class Conversacion {
         `queden pocos, cierra con \`terminar\` aunque no este todo hecho: un resumen ` +
         `honesto de lo que hiciste y lo que falta vale mas que quedarse a medias sin ` +
         `decir nada.` +
+        (soloPlan
+          ? `\n\nESTAS EN MODO PLAN. Solo puedes leer, buscar y listar: escribir, editar, ` +
+            `mover, borrar y correr estan apagados y te los van a rechazar, asi que no los ` +
+            `intentes ni busques otra via. Estudia el proyecto lo que haga falta y cierra con ` +
+            `\`terminar\` explicando el plan que seguirias: los pasos en orden, que archivos ` +
+            `tocarias y como se comprobaria que funciona. El usuario lo ejecutara despues sin ` +
+            `--plan.`
+          : "") +
         (this.notas ?? ""),
     };
   }
@@ -268,7 +296,7 @@ export class Conversacion {
       this.notas = paraElSistema(notasNuevas);
     }
 
-    this.sistemaDelTurno(maxPasos);
+    this.sistemaDelTurno(maxPasos, Boolean(opciones.soloPlan));
 
     const primero = !this.empezada;
     // "Mensaje del usuario" y no "Tarea": la palabra que se elija aqui decide
@@ -288,6 +316,7 @@ export class Conversacion {
       carpeta: this.caja.raiz,
       pasos: maxPasos,
       permitidos: [...PERMITIDOS].sort(),
+      soloPlan: Boolean(opciones.soloPlan),
     });
     // Lo que se ve no se cuela: si el proyecto le mete instrucciones al
     // agente, la persona tiene que saber que entraron y de donde.
@@ -480,6 +509,23 @@ export class Conversacion {
           alEvento({ tipo: "herramienta", paso, nombre, pista: "argumentos cortados" });
           alEvento({ tipo: "resultado", paso, nombre, texto: cortados, fallo: true });
           responder(llamada.id, cortados);
+          continue;
+        }
+
+        // Modo plan: el primer filtro de todos. Va antes del permiso de borrar
+        // --si no se va a tocar nada, no hay nada que preguntar-- y antes de la
+        // red, que aqui no hace falta porque nada escribe. La condicion sale de
+        // `soloLee`, que ya es obligatorio en el TIPO de cada herramienta: sin
+        // lista nueva que mantener y sin poder desincronizarse de las que haya.
+        if (opciones.soloPlan && !soloLee(nombre)) {
+          const negado =
+            `ERROR: estas en MODO PLAN y '${nombre}' toca el disco, asi que NO se ha ` +
+            `ejecutado. Aqui solo puedes leer, buscar y listar. Estudia lo que haga falta y ` +
+            `cierra con \`terminar\` explicando el plan que seguirias: los pasos en orden y ` +
+            `que archivos tocarias. El usuario lo ejecutara despues sin --plan.`;
+          alEvento({ tipo: "herramienta", paso, nombre, pista });
+          alEvento({ tipo: "resultado", paso, nombre, texto: negado, fallo: true });
+          responder(llamada.id, negado);
           continue;
         }
 

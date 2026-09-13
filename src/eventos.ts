@@ -22,8 +22,14 @@ export interface PasoDelPlan {
 }
 
 export type Evento =
-  /** Empieza el turno. Lleva lo que la cara necesita para pintar la cabecera. */
-  | { tipo: "inicio"; modelo: string; carpeta: string; pasos: number; permitidos: string[] }
+  /**
+   * Empieza el turno. Lleva lo que la cara necesita para pintar la cabecera.
+   *
+   * `soloPlan` va aqui y no se deduce en la cara: si el usuario no ve que esta
+   * en modo plan, leera "no hizo nada" como que el agente falló.
+   */
+  | { tipo: "inicio"; modelo: string; carpeta: string; pasos: number; permitidos: string[];
+      soloPlan: boolean }
   /** Arranca una vuelta del bucle. `n` es el paso COBRADO, no la vuelta. */
   | { tipo: "paso"; n: number; de: number }
   | { tipo: "plan"; paso: number; pasos: PasoDelPlan[] }

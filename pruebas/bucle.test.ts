@@ -82,6 +82,105 @@ describe("el modelo sabe de si mismo lo que necesita", () => {
   });
 });
 
+describe("modo plan: mira pero no toca", () => {
+  /**
+   * La idea sale de Claude Code, pero aqui es MAS estricta a proposito: alli el
+   * modo plan deja correr comandos de solo lectura y aqui `correr` se rechaza
+   * entero. Ver el porque en `OpcionesDeTurno.soloPlan`.
+   *
+   * Se apoya en algo que ya existia y no anade lista nueva: `soloLee` es
+   * obligatorio en el TIPO de cada herramienta, asi que esto no se puede
+   * desincronizar de las herramientas que haya.
+   */
+  it("rechaza escribir, y el archivo NO aparece en el disco", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "nuevo.txt", contenido: "x" })]),
+      contesta("", [llamada("terminar", { resumen: "En modo plan; iba a crear nuevo.txt." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("crea nuevo.txt", {
+      maxPasos: 6,
+      soloPlan: true,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(archivos()).not.toContain("nuevo.txt");
+    const suyo = deTipo(banco.eventos, "resultado").find((r) => r.nombre === "escribir_archivo")!;
+    expect(suyo.fallo).toBe(true);
+    expect(suyo.texto).toContain("MODO PLAN");
+  });
+
+  it("tambien rechaza `correr`, que es el que no lo parece", async () => {
+    // `node guion.js` crea archivos: es la herramienta que mas se cuela en un
+    // "solo lectura" mal hecho.
+    const modelo = new ModeloDeMentira(
+      contesta("", [
+        llamada("correr", { comando: "node -e require('fs').writeFileSync('hecho.txt','x')" }),
+      ]),
+      contesta("", [llamada("terminar", { resumen: "En modo plan." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("corre eso", {
+      maxPasos: 6,
+      soloPlan: true,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(archivos()).not.toContain("hecho.txt");
+    const suyo = deTipo(banco.eventos, "resultado").find((r) => r.nombre === "correr")!;
+    expect(suyo.fallo).toBe(true);
+    expect(suyo.texto).toContain("MODO PLAN");
+  });
+
+  it("pero leer, buscar y listar siguen funcionando", async () => {
+    // Una caja que tambien para lo legitimo no sirve: en modo plan hay que
+    // poder estudiar el proyecto entero.
+    writeFileSync(path.join(banco.carpeta, "hay.txt"), "hola mundo\n", "utf8");
+    const modelo = new ModeloDeMentira(
+      contesta("", [
+        llamada("leer_archivo", { ruta: "hay.txt" }),
+        llamada("listar", {}),
+        llamada("buscar", { patron: "hola" }),
+      ]),
+      contesta("", [llamada("terminar", { resumen: "Estudiado." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("estudia esto", {
+      maxPasos: 6,
+      soloPlan: true,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    for (const nombre of ["leer_archivo", "listar", "buscar"]) {
+      const suyo = deTipo(banco.eventos, "resultado").find((r) => r.nombre === nombre)!;
+      expect(suyo.fallo, `${nombre} deberia funcionar en modo plan`).toBe(false);
+    }
+  });
+
+  it("y el modelo SABE que esta en modo plan, por el sistema", async () => {
+    // Lo que se le oculte de sus limites se lo inventa, siempre hacia arriba:
+    // sin esto gastaria el turno chocando con herramientas que no puede usar.
+    const modelo = new ModeloDeMentira(contesta("", [llamada("terminar", { resumen: "Vale." })]));
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("hola", {
+      maxPasos: 6,
+      soloPlan: true,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+    expect(modelo.sistema).toContain("MODO PLAN");
+  });
+
+  it("y sin modo plan se escribe con normalidad", async () => {
+    // El control: que el rechazo dependa de la bandera y no se cuele siempre.
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "nuevo.txt", contenido: "x" })]),
+      contesta("", [llamada("terminar", { resumen: "Creado." })]),
+    );
+    await banco.turno("crea nuevo.txt", modelo);
+    expect(archivos()).toContain("nuevo.txt");
+  });
+});
+
 describe("el presupuesto", () => {
   it("cuatro herramientas en la MISMA respuesta gastan un solo paso", async () => {
     // El bucle ya lo cobraba asi en el v1 y el modelo no lo sabia: era

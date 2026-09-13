@@ -5,7 +5,14 @@ dentro de una carpeta y solo ahí.
 
 ```bash
 npx escuadron "arregla el bug de bot.js, falla al leer un JSON vacío" --dir mi-proyecto
+
+# y si prefieres ver qué haría antes de dejarle tocar nada:
+npx escuadron "arregla el bug de bot.js" --dir mi-proyecto --plan
 ```
+
+Con `--plan` solo puede leer, buscar y listar: no escribe, no borra y no ejecuta
+programas. Termina contándote el plan que seguiría, y lo ejecutas tú quitando la
+bandera.
 
 El modelo nunca ejecuta nada por su cuenta: solo dice qué quiere hacer. Este
 código lo ejecuta, comprueba que esté permitido, y le devuelve el resultado.
