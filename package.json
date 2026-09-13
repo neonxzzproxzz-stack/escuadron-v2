@@ -11,9 +11,9 @@
     "dist/**/*.js",
     "README.md"
   ],
-  "//engines": "20.12 y no 20: `src/cli.ts` usa process.loadEnvFile(), anadido en v20.12.0 y v21.7.0. Con un Node 20.0 la CLI revienta al leer el .env. Verificado contra la documentacion de Node el 12-09-2026; probado solo en v24.15.0.",
+  "//engines": "22.13 por la caja de permisos: `--permission` es estable desde v23.5.0 y v22.13.0 (verificado en la documentacion de Node el 13-09-2026); en un Node anterior era `--experimental-permission` y pasarselo haria fallar TODO comando `node` del agente con 'bad option'. Por debajo de eso `banderasDeCaja` devuelve la lista vacia y `correr` avisa de que va sin caja, pero el suelo soportado es 22.13. Antes decia 20.12 por `process.loadEnvFile()` de `src/cli.ts`, que sigue haciendo falta. Probado solo en v24.15.0.",
   "engines": {
-    "node": ">=20.12.0"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "comprobar": "vitest run",

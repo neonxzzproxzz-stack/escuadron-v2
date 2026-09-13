@@ -659,13 +659,24 @@ export class Caja {
       }
     }
 
+    const banderas = enCaja ? banderasDeCaja(this.raiz) : [];
+    const entorno = entornoSinClaves();
+    if (enCaja) {
+      // [medido, 13-09-2026] Con `NODE_OPTIONS=--allow-fs-write=*` en el entorno
+      // del usuario, el hijo lo heredaba y escribia fuera con codigo 0: la caja
+      // quedaba apagada y nadie se enteraba. El modelo no puede poner esa
+      // variable, pero el usuario a veces la tiene puesta.
+      delete entorno["NODE_OPTIONS"];
+    }
+
     const hecho = await lanzar(
       lanzamiento.programa,
       enCaja
-        ? [...banderasDeCaja(this.raiz), ...partes.slice(1)]
+        ? [...banderas, ...partes.slice(1)]
         : [...lanzamiento.previos, ...partes.slice(1)],
       donde,
       this.esperaComando,
+      entorno,
     );
     if (hecho.error) return `ERROR al ejecutar: ${hecho.error.message}`;
 
@@ -692,7 +703,13 @@ export class Caja {
       ? `\n(Esto lo paro la caja: lo que corres con \`node\` solo puede escribir dentro de ` +
         `${this.raiz} y no puede lanzar otros programas. Trabaja dentro de la carpeta; si el ` +
         `encargo de verdad necesita salir de ahi, no busques otra via: diselo al usuario.)`
-      : "";
+      // Un usuario sin caja Y sin saberlo es lo peor de los dos mundos, igual
+      // que con el punto de retorno: si este Node no trae los permisos, se dice.
+      : enCaja && !banderas.length
+        ? `\n(Aviso: este Node (v${process.versions.node}) no trae el modelo de permisos estable ` +
+          `--hace falta v22.13 o mas--, asi que esto ha corrido SIN caja: podia escribir fuera de ` +
+          `${this.raiz}. Diselo al usuario.)`
+        : "";
     return `${sitio}codigo de salida: ${codigo}\n${salida || "(sin salida)"}${porLaCaja}`;
   }
 }
@@ -786,7 +803,16 @@ function matarArbol(hijo: ChildProcess): void {
  * eso el agente no puede correr las pruebas del proyecto). Contener ESO sigue
  * pidiendo un contenedor o un usuario aparte.
  */
-export function banderasDeCaja(raiz: string): string[] {
+export function banderasDeCaja(raiz: string, versionNode = process.versions.node): string[] {
+  // [VERIFICADO en la documentacion de Node, 13-09-2026] `--permission` es
+  // estable desde **v23.5.0 y v22.13.0**; antes se llamaba
+  // `--experimental-permission`. Pasarselo a un Node mas viejo no deja la caja
+  // floja: hace que TODO comando `node` del agente falle con "bad option", que
+  // es peor. Por debajo de ese suelo no hay caja, y `correr` lo dice en el
+  // resultado en vez de fingirla.
+  const [mayor = 0, menor = 0] = versionNode.split(".").map(Number);
+  const hayPermisos = mayor > 22 || (mayor === 22 && menor >= 13);
+  if (!hayPermisos) return [];
   return ["--permission", "--allow-fs-read=*", `--allow-fs-write=${raiz}`];
 }
 
@@ -801,7 +827,13 @@ process.on("exit", () => {
   for (const hijo of vivos) matarArbol(hijo);
 });
 
-function lanzar(programa: string, args: string[], cwd: string, espera: number): Promise<Terminado> {
+function lanzar(
+  programa: string,
+  args: string[],
+  cwd: string,
+  espera: number,
+  entorno: NodeJS.ProcessEnv,
+): Promise<Terminado> {
   return new Promise((listo) => {
     const stdout = new Tuberia();
     const stderr = new Tuberia();
@@ -827,7 +859,7 @@ function lanzar(programa: string, args: string[], cwd: string, espera: number): 
         // Sin entrada: un `input()` recibe fin de archivo y falla en el acto,
         // en vez de quedarse esperando a un teclado que no hay.
         stdio: ["ignore", "pipe", "pipe"],
-        env: entornoSinClaves(),
+        env: entorno,
         detached: process.platform !== "win32",
       });
     } catch (error) {

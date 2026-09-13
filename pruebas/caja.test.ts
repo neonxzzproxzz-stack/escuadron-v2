@@ -11,7 +11,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { CajaDePrueba } from "./banco.js";
-import { Caja, PERMITIDOS } from "../src/caja.js";
+import { Caja, PERMITIDOS, banderasDeCaja } from "../src/caja.js";
 import { comoLanzar, partirComando, resolverEjecutable } from "../src/comando.js";
 import { verificaAlgo } from "../src/bucle.js";
 import { ejecutarHerramienta } from "../src/herramientas.js";
@@ -393,6 +393,39 @@ describe("lo que corre el agente no escribe fuera de la caja", () => {
     const salida = await caja().correr("node --allow-fs-write=* -e 1");
     expect(salida).toMatch(/^ERROR/);
     expect(salida).toContain("--allow-fs-write");
+  });
+
+  it("ni la afloja un NODE_OPTIONS del entorno del usuario", async () => {
+    // [medido, 13-09-2026, sonda] Con `NODE_OPTIONS=--allow-fs-write=*` puesto
+    // en el entorno, el hijo lo heredaba y escribia fuera con codigo 0: la caja
+    // quedaba apagada y nadie se enteraba. El modelo no puede poner esa
+    // variable, pero el usuario si la tiene puesta a veces.
+    const fuera = path.join(prueba.base, "canario-node-options.txt");
+    writeFileSync(fuera, "intacto", "utf8");
+    const antes = process.env["NODE_OPTIONS"];
+    process.env["NODE_OPTIONS"] = "--allow-fs-write=*";
+    try {
+      const salida = await caja().correr(
+        `node -e require('fs').writeFileSync(process.argv[1],'PISADO') ${fuera}`,
+      );
+      expect(readFileSync(fuera, "utf8")).toBe("intacto");
+      expect(salida).toContain("Access to this API has been restricted");
+    } finally {
+      if (antes === undefined) delete process.env["NODE_OPTIONS"];
+      else process.env["NODE_OPTIONS"] = antes;
+    }
+  });
+
+  it("en un Node sin permisos estables no se finge la caja: no hay banderas", () => {
+    // [VERIFICADO en la documentacion de Node, 13-09-2026] `--permission` es
+    // estable desde v23.5.0 y v22.13.0; antes era `--experimental-permission`.
+    // Pasarselo a un Node 20 no deja la caja floja: hace que TODO comando
+    // `node` falle con "bad option", que es peor. Por debajo del suelo, `correr`
+    // lo dice en el resultado.
+    expect(banderasDeCaja("C:/caja", "20.12.0")).toEqual([]);
+    expect(banderasDeCaja("C:/caja", "22.12.9")).toEqual([]);
+    expect(banderasDeCaja("C:/caja", "22.13.0")).toContain("--permission");
+    expect(banderasDeCaja("C:/caja", "24.15.0")).toContain("--allow-fs-write=C:/caja");
   });
 
   it("las herramientas del proyecto NO van en esa caja, a proposito", async () => {
