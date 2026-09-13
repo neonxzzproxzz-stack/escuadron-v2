@@ -26,6 +26,254 @@ v1 que este proyecto implementa, con su porqué largo) y `..\escuadron\handoff.m
 
 ---
 
+## 0.0 CIERRE DE LA SESIÓN — 13 de septiembre de 2026
+
+**Esta sección manda sobre todo lo que venga después en el documento.** Lo de
+abajo se conserva porque su *porqué* sigue siendo válido, pero donde los números
+no coincidan, valen los de aquí. Nada de esta sección se escribió de memoria:
+sale de `git log`, `git status`, `wc -l`, `npm ls` y de las corridas cuya salida
+literal está pegada.
+
+**No hubo compactación de contexto en esta sesión**, así que no falta nada por
+esa vía.
+
+### Último commit y estado del árbol — VERIFICADO
+
+```
+$ git log --oneline -9
+f56e2a3 caja: cerrar el NODE_OPTIONS y poner suelo de version a los permisos
+3429ce3 caja: lo que el modelo escribe se corre dentro de una caja de verdad
+7858d41 banco: el juez de edicion exige no tocar nada mas que la linea
+7ebfae7 banco de 3 tareas: lectura, edicion y turnos, con jueces probados
+d3ea0a1 handoff: segunda auditoria, pruebas del usuario y score 78/100
+2a1a5fc modelo: sin reintentos escondidos del SDK y con vigilante de silencio
+212c378 buscar: una regex no cuelga el agente con una linea minificada
+ceec829 cli: la orden de deshacer se puede copiar aunque escuadron no este instalado
+94d1bce handoff: GLM por UnoRouter no se pudo medir (proveedor saturado)
+
+$ git status --short      (solo handoff.md y CLAUDE.md, que van en el commit de cierre)
+$ git stash list          (vacio)
+$ git branch --show-current   master
+$ git remote -v           (ninguno: el repositorio SOLO esta en esta maquina)
+```
+
+**El último commit con código es `f56e2a3`.** Este handoff va en el commit
+siguiente, así que no puede llevar su propio hash. Las 210 comprobaciones de
+abajo son con `f56e2a3`.
+
+### Qué funciona hoy — VERIFICADO
+
+| Qué | Comando | Resultado |
+|---|---|---|
+| Pruebas | `npm test` | **208 en verde, 8 archivos**, ~60 s. Ninguna gasta API |
+| Tipos | `npm run tipos` | Limpio |
+| Build | `npm run construir` | `dist/` con 12 módulos |
+| Dependencias de producción | `npm ls --omit=dev --depth=0` | Dos: `openai@7.15.0`, `zod@4.6.2` |
+| Runtime | `node --version` / `npm --version` | v24.15.0 / 11.12.1, Windows 11 Home |
+
+Las 208 comprobaciones están en 8 archivos: `caja.test.ts` (contención,
+aislamiento, lista blanca, lectura, edición, secretos), `puntos.test.ts`
+(deshacer), `bucle.test.ts` (motor), `tareas.test.ts` (los jueces del banco),
+`modelo.test.ts` (streaming, reintentos, corte por silencio),
+`historial.test.ts`, `notas.test.ts`, `lectura.test.ts` (regex acotada), más el
+arnés `banco.ts`. Ninguna sale a la red salvo a `127.0.0.1`.
+
+### Lo que se hizo hoy, commit por commit
+
+| Commit | Qué, y por qué importa |
+|---|---|
+| `ceec829` | La orden de deshacer que imprime la CLI se puede copiar aunque `escuadron` no esté instalado. Antes decía `escuadron --deshacer …` y en esta máquina no existe ese comando: la orden fallaba justo cuando hacía falta |
+| `212c378` | `buscar` con `regex` ya no cuelga el agente en una línea minificada |
+| `2a1a5fc` | `modelo.ts`: sin los reintentos escondidos del SDK, con vigilante de silencio, y un abort que ya no devuelve una respuesta vacía |
+| `d3ea0a1` | Handoff de la segunda auditoría, con el score 78/100 |
+| `7ebfae7` | El banco pasa de 1 tarea a **3**, con jueces probados y copias temporales |
+| `7858d41` | El juez de `edicion` exige no tocar nada más que la línea |
+| `3429ce3` | **El aislamiento**: lo que el modelo escribe se ejecuta dentro de una caja que sujeta el runtime |
+
+### El aislamiento de comandos (`3429ce3`) — la decisión, entera
+
+**El problema, medido en el v1:** `python -c open('C:/.../fuera.txt','w')`
+escribía fuera de la carpeta y devolvía código 0. La caja contenía **rutas**, no
+ejecución, y eso era lo que más bajaba el score de seguridad.
+
+**Lo que se hizo:** `node` se lanza con el modelo de permisos de Node v24 —
+`--permission --allow-fs-read=* --allow-fs-write=<raíz de la caja>`
+(`banderasDeCaja`, en `src/caja.ts`). Lo sujeta el runtime, no una lista nuestra.
+
+**Medido con una sonda contra Node v24.15.0, antes de escribir el código:**
+
+```
+escribir dentro de la caja   -> bien
+escribir fuera               -> Error: Access to this API has been restricted.
+                                Y el archivo NO aparece en el disco
+leer fuera (--allow-fs-read=*) -> bien
+lanzar otro proceso          -> Error: ... Use --allow-child-process
+```
+
+**Decisiones, cada una con su porqué:**
+
+1. **Se lee de todo y se escribe solo dentro.** Cerrar también la lectura sonaba
+   mejor y rompía lo normal: un guion carga módulos de `node_modules` y Node lee
+   de su propia instalación. Y el daño medido era escribir, no leer.
+2. **Sin lanzar procesos** (es el valor por defecto de Node y se deja así): un
+   nieto sin permisos escribiría donde quiera. Cuesta que un guion del modelo no
+   pueda arrancar otro programa; a cambio la caja se sostiene.
+3. **Se rechazan las banderas `--allow-*` y `--permission` que venga el modelo.**
+   Si no, `node --allow-fs-write=* -e …` abre la caja desde dentro, porque las
+   banderas se suman a las nuestras. Hay prueba.
+4. **`npm`, `npx`, `tsc` y `vitest` quedan FUERA de esa caja, a propósito.** Se
+   lanzan con node (son `.js` detrás de un `.cmd`), pero necesitan lanzar
+   procesos y escribir en sus cachés: meterlos dentro rompe que el agente pueda
+   correr las pruebas del proyecto en el que trabaja, que es justo lo que se
+   arregló en la sesión anterior. La regla es: **se contiene el código que el
+   modelo acaba de escribir, no las herramientas del proyecto.**
+5. **El error de Node se traduce.** Node dice "use `--allow-fs-write`", y el
+   modelo no puede pasar banderas: se le añade una línea diciendo que escriba
+   dentro de la carpeta y que, si de verdad necesita salir, se lo diga al
+   usuario. Un error es un paso perdido.
+
+**Alternativas descartadas, y por qué:**
+
+- **Docker / contenedor:** esta máquina tiene 4 GB de RAM y poco disco; Docker
+  Desktop no es razonable aquí, y es justo la sobreingeniería que se pidió
+  evitar.
+- **Windows Sandbox:** pide Windows Pro o Enterprise. Esta máquina es **Home**.
+- **Un usuario aparte del sistema con permisos recortados:** es la solución
+  correcta a largo plazo, pero es complejo, no se puede probar con una batería
+  determinista y no se midió. Queda como el siguiente paso real (§0.0, próximos
+  pasos).
+
+**Lo que este aislamiento NO cubre, dicho en el código, el README y `CLAUDE.md`:**
+`python`, `pip` y `npx` (Node solo puede sujetar a Node), y `npm`/`tsc`/`vitest`
+por la decisión 4. El agujero del v1 sigue abierto **si el comando es
+`python -c`**. Contener eso pide aislamiento del sistema operativo.
+
+**Pruebas:** tres nuevas, las tres vistas en rojo contra el código anterior
+(`git stash push -- src/caja.ts`): la que escribe fuera (el canario quedaba
+pisado), la del proceso hijo y la de las banderas. Más una que documenta el
+hueco deliberado: `npm --version` sigue funcionando.
+
+**Un choque que salió de aquí, y cómo se arregló:** la prueba del árbol de
+procesos (matar el nieto al cortar por tiempo) usaba `node servidor.js`
+lanzando un nieto — y el aislamiento lo prohíbe, así que la prueba se puso roja
+con el código bueno. Se reescribió para ir por **`npm start`**, que además es el
+caso que se midió de verdad (el servidor huérfano) y el camino que sí puede
+lanzar procesos.
+
+### El banco con el aislamiento puesto
+
+**VERIFICADO, N=5 por tarea, DeepSeek V4.1 Flash, con el `dist/` de `3429ce3`**
+(el commit siguiente, `f56e2a3`, no cambia el camino que recorre el agente en
+esta máquina: la comprobación de versión devuelve las mismas banderas en v24, y
+`NODE_OPTIONS` no estaba puesta durante el banco):
+
+| Tarea | Acierta | Cierra | Pasos | Mediana | Seg (mediana) | Lotes |
+|---|---|---|---|---|---|---|
+| lectura | 5/5 | 5/5 | 6, 6, 7, 8, 10 | 7 | 174 | 12 |
+| edicion | 5/5 | 5/5 | 6, 6, 6, 6, 6 | **6** | 114 | 15 |
+| turnos | 5/5 | 5/5 | 14, 15, 17, 20, 21 | 17 | 348 | 13 |
+| **total** | **15/15** | **15/15** | | | | 40 |
+
+**El aislamiento no rompió nada.** 15/15 con caja y 15/15 sin ella, y las
+medianas de pasos se mueven dentro del ruido conocido: 7 frente a 8 en
+`lectura`, 6 y 6 en `edicion` (las cinco corridas clavaron 6 pasos), 17 frente a
+15 en `turnos`. Ninguna corrida chocó con la caja: los guiones que escribe el
+agente escriben dentro de la carpeta, que es lo que la caja permite.
+
+**Los segundos sí suben mucho** (174/114/348 frente a 67/46/148 sin caja) y
+**[DESCONOCIDO: cuánto de eso es el aislamiento]**. Lo que sí se sabe: el
+aislamiento cuesta **~80 ms por comando** medidos, que no explican +100 s por
+corrida; este banco corrió compartiendo la máquina con la batería de pruebas y
+con otro trabajo; y el plan gratis de Token Harbor ya había dado 26-97 s de
+dispersión en corridas idénticas. Para atribuirlo haría falta repetirlo con la
+máquina en reposo.
+
+### Score del esqueleto: **83 / 100** (antes 81)
+
+Sube un solo eje, **Seguridad y contención: 15 → 17**. Por qué sube: el agujero
+más grande —el código que el modelo escribe y ejecuta— pasa a estar sujeto por
+el runtime, verificado con un canario que no se pisa, con la puerta de al lado
+(los procesos hijos) cerrada y sin poder aflojarse desde dentro. Por qué **no
+sube más**: `python`, `pip` y `npx` siguen fuera de cualquier caja, y
+`npm`/`tsc`/`vitest` están fuera a propósito. El `+3 o +4` completo pide
+aislamiento del sistema operativo para **todos** los ejecutables, no solo node.
+
+| Eje | Peso | Nota |
+|---|---|---|
+| Seguridad y contención | 20 | **17** (antes 15) |
+| Bucle e historial | 15 | 13 |
+| Herramientas (leer, editar, buscar) | 15 | 13 |
+| Deshacer | 10 | 9 |
+| Pruebas y verificabilidad | 15 | 12 |
+| Medición con modelos reales | 10 | 8 |
+| Operación con proveedores | 10 | 7 |
+| CLI y documentación | 5 | 4 |
+| **Total** | **100** | **83** |
+
+### Lo que quedó sin hacer, por prioridad
+
+1. **Una copia fuera de esta máquina.** No hay remoto: si falla el disco se
+   pierde todo. **[DESCONOCIDO: ¿dónde lo quiere alojar el usuario y con qué
+   cuenta?]**
+2. **Aislar también `python`, `pip` y `npx`** (contenedor o usuario aparte). Es
+   lo que falta del `+3/+4` de seguridad.
+3. **CI y pruebas de la CLI** (+2 en el score): que la batería corra sola en cada
+   commit, y `cli.ts` probado lanzando el proceso de verdad. Hoy `cli.ts` no
+   tiene ninguna prueba automática.
+4. **Enseñar el razonamiento y contar tokens** (+2): DeepSeek manda
+   `reasoning_content` y hoy se tira; no se sabe lo que cuesta un turno.
+5. **Probar Ctrl+C en la pregunta de permiso y la rama POSIX** de matar el árbol:
+   las dos están escritas y nunca se han ejecutado.
+
+### Lo que hay en la máquina y NO está en el repositorio
+
+- **`escuadron-v2\.env` existe** (creado el 13-09-2026 a petición del usuario) y
+  git lo ignora: nunca aparece en `git status`. Dentro, **DeepSeek activo**
+  (`OPENAI_BASE_URL=https://tokenharbor.ai/v1`,
+  `ESCUADRON_MODELO=deepseek-v4.1-flash:free`) y **NVIDIA comentado** justo
+  debajo, con su clave. Para cambiar de modelo se comentan tres líneas y se
+  descomentan las otras tres; probado con los dos, los dos contestan.
+- **Solo lo lee la CLI, y solo si se lanza desde esta carpeta.** `medir.js` NO
+  lee el `.env`: al banco hay que pasarle las variables en la propia línea de
+  órdenes, o mide NVIDIA sin avisar (por eso la cabecera del banco dice el
+  modelo).
+- **Las dos claves se pegaron en el chat de la sesión** (Token Harbor y
+  UnoRouter). **Hay que rotarlas.** La de NVIDIA sigue viviendo solo en
+  `..\escuadron\.env`, que es de donde la copia `medir.js` cuando no hay
+  `OPENAI_API_KEY` en el entorno.
+- **[DESCONOCIDO: si el usuario ya rotó esas claves.]** Si el agente empieza a
+  devolver 401, es eso.
+
+### Preguntas abiertas que deja el aislamiento
+
+Las cuatro que quedaban se sondearon antes de cerrar. Tres están resueltas y dos
+de ellas eran **agujeros de verdad**, arreglados en el commit siguiente a
+`3429ce3`:
+
+- ~~¿Puede un `NODE_OPTIONS` del entorno aflojar la caja?~~ **SÍ, era un
+  agujero. ARREGLADO.** [medido] Con `NODE_OPTIONS=--allow-fs-write=*` puesto en
+  el entorno, el hijo lo heredaba y escribía fuera con código 0: la caja quedaba
+  apagada y nadie se enteraba. El modelo no puede poner esa variable, pero el
+  usuario a veces la tiene. Ahora `correr` la borra del entorno del hijo cuando
+  hay caja, con prueba vista en rojo contra el código anterior.
+- ~~¿Desde qué versión de Node hay caja?~~ **Era un fallo latente. ARREGLADO.**
+  [VERIFICADO en la documentación de Node] `--permission` es estable desde
+  **v23.5.0 y v22.13.0**; antes se llamaba `--experimental-permission`. El
+  `package.json` declaraba `>=20.12.0`: en un Node 20 o 22.0 **todos** los
+  comandos `node` del agente habrían fallado con "bad option". Ahora `engines`
+  pide `>=22.13.0`, y por debajo `banderasDeCaja` devuelve lista vacía y `correr`
+  dice en el resultado que ha corrido SIN caja, en vez de fingirla.
+- ~~¿Qué pasa si la ruta de la caja lleva una coma?~~ **Aguanta.** [medido] En
+  una carpeta `caja,rara`: escribe dentro con código 0 y el canario de fuera
+  queda intacto.
+- ~~¿Cuánto cuesta el aislamiento por comando?~~ **~80 ms.** [medido, media de 3]
+  `node -e 1` tarda 221 ms con caja y 141 ms sin ella. Despreciable frente a los
+  segundos que tarda un comando real.
+- **[DESCONOCIDO: ¿funciona `--permission` igual en Linux y macOS?]** Sigue sin
+  saberse: solo se ha ejecutado en Windows 11 con Node v24.15.0.
+
+---
+
 ## 0.1 Segunda pasada (13-09-2026): el usuario lo prueba, segunda auditoría y score
 
 **Lo de esta sección manda sobre los números viejos del resto del documento**:
@@ -354,8 +602,8 @@ pruebas, en `..\escuadron`.
 | **Interfaz web** | `estudio.py`, `web/estudio.html` | Solo terminal |
 | **`revisar`** | `revisor.py` | — |
 | **`medir`** (maquetación HTML) | `pagina.py` | — |
-| **Aislamiento de `correr`** | tampoco lo tiene el v1 | §4.3 |
-| **Un banco con más de una tarea** | tampoco | 5/5 en una tarea no dice nada de la siguiente |
+| **Aislamiento de `correr` para lo que no es node** | tampoco lo tiene el v1 | Desde `3429ce3` **`node` SÍ está contenido** (§0.0); `python`, `pip` y `npx` no |
+| ~~Un banco con más de una tarea~~ | — | **HECHO** el 13-09-2026: tres tareas con jueces probados (§0.2) |
 | **Contadores de uso (tokens)** | — | No se sabe cuánto cuesta un turno |
 
 Lo que la sesión anterior tenía en esta tabla y **ya existe**: punto de retorno,
@@ -401,8 +649,11 @@ permiso antes de borrar, marco del contenido leído, notas del proyecto destino.
 | `tsconfig.json` / `tsconfig.pruebas.json` | Build de `src` / chequeo de `src` + `pruebas` |
 | `CLAUDE.md` | Las reglas permanentes, actualizadas con las de esta sesión |
 | `README.md` | Portada, con deshacer y lo que la caja no contiene |
-| `banco/carrito-original.js` | La copia prístina del fixture, **fuera** de la carpeta de trabajo |
-| `banco-lectura/` | El fixture: 6 archivos, fallo en `src/carrito.js:568-572` |
+| ~~`banco/carrito-original.js`~~ | **YA NO EXISTE** (13-09-2026): sobraba al pasar a copias temporales |
+| ~~`banco-lectura/`~~ | **MOVIDO** a `banco/lectura/` |
+| `banco/lectura/`, `banco/edicion/`, `banco/turnos/` | Las tres carpetas de partida del banco. El agente trabaja siempre sobre una **copia temporal**, nunca sobre estas |
+| `banco/tareas.mjs` | Las tres tareas y sus jueces. `banco/tareas.d.mts` son sus tipos |
+| `banco/generar-tarifas.mjs` | Rehace el archivo de 44,8 KB con CRLF de la tarea `edicion` |
 
 ### 1.4 Último punto funcional conocido
 
@@ -829,11 +1080,24 @@ npm run construir && node medir.js 5
 ESCUADRON_SIN_INDICE=1 node medir.js 5
 ```
 
-Se niega con código 2 si `dist/` está viejo. Restaura `banco-lectura/` entre
-corridas y al terminar; código 0 solo si **todas** aciertan. Tarda ~4 minutos
-por cada 5 corridas. **No lances dos a la vez**: las dos escriben en
-`banco-lectura/`. Y mientras corre, no hagas `git add -A`: `carrito.js` puede
-estar a medio arreglar.
+**[ACTUALIZADO el 13-09-2026: ya no restaura nada ni hay que vigilar el
+`git add -A`. Cada corrida trabaja sobre una copia temporal de
+`banco/<tarea>/` y la borra al acabar, así que el repositorio no se ensucia y
+dos modelos pueden medirse a la vez. Lo de abajo es cómo era antes.]**
+
+Se niega con código 2 si `dist/` está viejo, y devuelve 0 solo si **todas** las
+corridas aciertan. Cinco corridas de `lectura` o de `edicion` son unos 4-8
+minutos; las de `turnos` son dos turnos y tardan bastante más (150-260 s cada
+una, medido con DeepSeek).
+
+**Sí se pueden lanzar dos a la vez** —un modelo en cada uno—: cada corrida
+trabaja en su propia copia temporal y la borra al acabar. Así se midieron NVIDIA
+y DeepSeek en paralelo el 13-09-2026.
+
+Lo que decía aquí antes y **ya no aplica**: que el banco restauraba
+`banco-lectura/` entre corridas, que no se podían lanzar dos a la vez, y que
+había que evitar `git add -A` mientras corría porque `carrito.js` podía estar a
+medio arreglar. Nada de eso pasa desde las copias temporales.
 
 ### 6.3 Modelos medidos: NVIDIA (el de siempre) y DeepSeek por Token Harbor
 
@@ -1049,14 +1313,32 @@ $ git remote -v
 
 ### Paso 0 — Verificar el punto de partida
 
+**[ACTUALIZADO el 13-09-2026. Lo que decía antes ya no vale y se cambió por
+esto: mandaba correr `node banco-lectura/comprobar.js`, y esa carpeta ya no
+existe — el banco vive en `banco/lectura/` y trabaja sobre copias temporales,
+así que no hay nada que restaurar.]**
+
 ```bash
 cd C:\Users\samuel\escuadron-v2
-npm run todo                          # Tests 179 passed (179), sin "error TS"
-node banco-lectura/comprobar.js       # TIENE que fallar: 2 caso(s) mal, código 1
+npm run todo          # TIENE que decir: Tests 210 passed (210), y ningún "error TS"
+npx vitest run tareas # los jueces del banco, aprobando y suspendiendo: 18 en verde
 ```
 
-Si `comprobar.js` pasa, alguien corrió el agente y no restauró:
-`cp banco/carrito-original.js banco-lectura/src/carrito.js`
+Si `npm run todo` no da 210, **para y averigua por qué antes de escribir una
+línea**: el estado que describe este documento ya no es el que hay.
+
+Para comprobar que el fixture del banco sigue en su sitio (sin gastar API):
+
+```bash
+node banco/lectura/comprobar.js   # TIENE que fallar: 2 caso(s) mal, código 1
+```
+
+Y si quieres verificar de punta a punta con un modelo de verdad (gasta API, una
+tarea, ~1 minuto):
+
+```bash
+node medir.js 1 edicion
+```
 
 ### Paso 1 — Una copia fuera de esta máquina
 
@@ -1065,28 +1347,39 @@ git remote add origin <url-del-repositorio-privado>
 git push -u origin master
 ```
 
-### Paso 2 — Probar el permiso a mano (1 minuto, gasta API)
+### Paso 2 — Lo que falta del permiso: solo el Ctrl+C
 
-En una terminal de verdad (no desde un agente: sin TTY no pregunta), en una
-carpeta con un archivo de sobra: `node dist/cli.js "borra viejo.txt" --dir X`.
-Tiene que preguntar `¿Borrar viejo.txt? [s/N]`; con Enter, no borra. Y un Ctrl+C
-en la pregunta tiene que salir con 130 (§5.17).
+**[ACTUALIZADO el 13-09-2026: negar y conceder ya los probó el usuario en su
+terminal (§8.12). Queda solo esto.]** En una terminal de verdad (sin TTY no
+pregunta), lanzar `node dist/cli.js "borra suma.js" --dir trabajo` y pulsar
+**Ctrl+C** en la pregunta: tiene que salir con 130 y no quedarse colgado
+(§5.17).
 
-### Paso 3 — Dos tareas más en el banco
+### ~~Paso 3 — Dos tareas más en el banco~~ HECHO el 13-09-2026
 
-Siguiendo el apéndice. Las que más información dan: **un cambio de una línea en
-un archivo de 40 KB** (el veredicto es el diff) y **un encargo en dos turnos**
-(`medir.js` llama a `turno` dos veces sobre la misma `Conversacion`).
+Son tres tareas con jueces probados (§0.2). No lo rehagas.
 
-### Paso 4 — Decidir el índice
+### ~~Paso 4 — Decidir el índice~~ DECIDIDO el 12-09-2026
 
-Con el A/B de §1.1 C y §8.1.
+Se queda puesto: el A/B con N=5 dio la misma mediana con y sin él, así que no
+cuesta pasos y ahorra 6× de contexto (§8.1).
+
+### Paso 5 — Y a partir de ahí, la lista de §0.0
+
+Lo siguiente por retorno está en **§0.0, "Lo que quedó sin hacer"**: aislar
+también `python`/`pip`/`npx`, CI más pruebas de la CLI, y enseñar el
+razonamiento y contar tokens. No se duplica aquí para que no se desincronice.
 
 ---
 
 ## Apéndice — cómo está hecho el banco, y cómo añadirle otra tarea
 
-`banco-lectura/` es un proyecto de 6 archivos:
+**[ACTUALIZADO el 13-09-2026: esta carpeta es hoy `banco/lectura/`, y es UNA de
+las tres tareas. Cómo se añade otra, con su juez y las pruebas del juez, está en
+§0.2 y en `banco/tareas.mjs`. Lo de abajo sigue valiendo para entender el
+fixture de `lectura`.]**
+
+`banco/lectura/` es un proyecto de 6 archivos:
 
 | Archivo | Papel |
 |---|---|
@@ -1108,7 +1401,9 @@ salieron de equivocarse:
 
 ---
 
-*Cierre: 12 de septiembre de 2026. Último commit con código: `2e1747c` en
-`master`. Verificado al cerrar: 179/179 en verde, tipos limpios, `dist/`
-construido después del último cambio de `src/`, CLI y deshacer probados de punta
-a punta con el modelo.*
+*Cierre: **13 de septiembre de 2026**. Último commit con código: **`3429ce3`**
+en `master`; este handoff va en el commit siguiente y **no hay remoto**, el
+repositorio solo está en esta máquina. Verificado al cerrar: **208/208 en
+verde**, tipos limpios, `dist/` con 12 módulos construido después del último
+cambio de `src/`, árbol limpio y sin stash. **Donde este documento se
+contradiga, manda §0.0**, que es lo último medido.*

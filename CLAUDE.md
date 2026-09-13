@@ -48,6 +48,9 @@ Node v24, npm 11, Windows. Sin Bun.
   (se sumarían a las nuestras). `npm`/`npx`/`tsc`/`vitest` quedan FUERA a
   propósito —necesitan lanzar procesos y escribir en sus cachés— y `python` no
   lo cubre Node: eso sigue pidiendo contenedor o usuario aparte, y se dice.
+  Hace falta **Node 22.13+** (antes `--permission` no era estable y todo comando
+  `node` fallaría); por debajo no hay caja y `correr` lo avisa. Y al hijo se le
+  quita `NODE_OPTIONS`: con `--allow-fs-write=*` ahí puesto, la caja se abría.
 - **Lista blanca de ejecutables, no lista negra.** Lo que no está, no corre. Y
   tocar archivos es una herramienta (`mover`, `borrar`), jamás una entrada de
   la lista: un comando recibe sus rutas ya montadas y se salta `resolver`.
