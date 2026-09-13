@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { APIError } from "openai";
 
-import { Ensamblador, crearPedir, esTransitorio } from "../src/modelo.js";
+import { Ensamblador, crearPedir, esTransitorio, rechazaElUso } from "../src/modelo.js";
 import { esquemaParaElModelo, NOMBRES } from "../src/herramientas.js";
 
 /** Un trozo del stream, con la forma que manda la API. */
@@ -119,6 +119,30 @@ describe("esTransitorio: de que tiene sentido reintentar", () => {
   });
 });
 
+describe("rechazaElUso: solo cuando el 400 es por NUESTRO campo", () => {
+  /**
+   * Estrecho a proposito. Si esto se ensanchara a "cualquier 400", el contador
+   * de tokens se apagaria ante un error nuestro cualquiera y nadie sabria por
+   * que dejo de haber numeros.
+   */
+  it("lo pilla cuando el mensaje nombra el campo", () => {
+    expect(rechazaElUso(new APIError(400, undefined, "Unrecognized request argument: stream_options", undefined))).toBe(true);
+    expect(rechazaElUso(new Error("unknown field include_usage"))).toBe(true);
+  });
+
+  it("pero NO con un 400 cualquiera", () => {
+    expect(rechazaElUso(new APIError(400, undefined, "messages: too long", undefined))).toBe(false);
+    expect(rechazaElUso(new Error("Service temporarily overloaded"))).toBe(false);
+    expect(rechazaElUso(undefined)).toBe(false);
+  });
+
+  it("ni con un 500 que lo nombre: eso es una caida, no un rechazo", () => {
+    // Un 5xx se reintenta tal cual; apagar el contador ahi seria perder los
+    // tokens del resto de la sesion por una caida pasajera.
+    expect(rechazaElUso(new APIError(503, undefined, "stream_options upstream error", undefined))).toBe(false);
+  });
+});
+
 describe("crearPedir no se cuelga ni reintenta a escondidas", () => {
   /**
    * Un proveedor de mentira en 127.0.0.1: nada de esto sale de la maquina ni
@@ -127,13 +151,28 @@ describe("crearPedir no se cuelga ni reintenta a escondidas", () => {
   let servidor: Server | undefined;
   let url = "";
   let peticiones = 0;
+  /**
+   * El cuerpo de la ultima peticion. Existe para poder comprobar QUE se pidio y
+   * no solo que se contesto: un servidor de mentira contesta lo que le mandes,
+   * asi que una prueba que solo mira la respuesta pasaria igual sin el arreglo.
+   */
+  let ultimoCuerpo: Record<string, unknown> | null = null;
 
   async function levantar(atender: (res: ServerResponse) => void): Promise<void> {
     peticiones = 0;
+    ultimoCuerpo = null;
     const nuevo = createServer((req, res) => {
       peticiones++;
-      req.resume();
-      atender(res);
+      let crudo = "";
+      req.on("data", (trozo) => (crudo += trozo));
+      req.on("end", () => {
+        try {
+          ultimoCuerpo = JSON.parse(crudo) as Record<string, unknown>;
+        } catch {
+          ultimoCuerpo = null;
+        }
+        atender(res);
+      });
     });
     servidor = nuevo;
     await new Promise<void>((listo) => nuevo.listen(0, "127.0.0.1", () => listo()));
@@ -188,6 +227,76 @@ describe("crearPedir no se cuelga ni reintenta a escondidas", () => {
       pedir([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {} }),
     ).rejects.toThrow(/sin mandar nada/);
     expect(Date.now() - arranque).toBeLessThan(5_000);
+  }, 20_000);
+
+  it("trae de vuelta los tokens que gasto, y los pide en la peticion", async () => {
+    // En streaming, un proveedor compatible con OpenAI NO manda `usage` a menos
+    // que se le pida con `stream_options: { include_usage: true }`. Sin esa
+    // linea no hay forma de saber lo que cuesta un turno, que es justo lo que
+    // le faltaba al banco para poder comparar proveedores por dinero.
+    await levantar((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const manda = (obj: unknown) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+      manda({ choices: [{ delta: { content: "hola" } }] });
+      // El trozo del uso llega el ULTIMO y SIN choices: por eso el ensamblador
+      // tiene que tolerar `choices: []`, cosa que ya hacia.
+      manda({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 } });
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 0 });
+
+    const respuesta = await pedir([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {} });
+
+    expect(respuesta.texto).toBe("hola");
+    expect(respuesta.uso).toEqual({ entrada: 10, salida: 20, total: 30 });
+    // Lo que de verdad sujeta el arreglo: sin esto la prueba pasaria igual,
+    // porque este servidor manda el uso se lo pidan o no.
+    expect(ultimoCuerpo?.["stream_options"]).toEqual({ include_usage: true });
+  }, 20_000);
+
+  it("un proveedor que RECHACE stream_options no puede romper el agente", async () => {
+    // El riesgo de pedir el uso: `stream_options` no es universal, y algunos
+    // compatibles con OpenAI devuelven 400 ante un campo que no conocen. Un 400
+    // NO se reintenta (y hace bien: es un fallo nuestro), asi que un proveedor
+    // asi se quedaria sin poder dar ni un paso. Contar tokens es informativo:
+    // no puede tumbar el agente. Se reintenta UNA vez sin pedirlo.
+    let vistas = 0;
+    await levantar((res) => {
+      vistas++;
+      if (ultimoCuerpo?.["stream_options"]) {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end('{"error":{"message":"Unrecognized request argument: stream_options"}}');
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "hola" } }] })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 0 });
+
+    const respuesta = await pedir([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {} });
+
+    expect(respuesta.texto).toBe("hola");
+    expect(respuesta.uso ?? null).toBe(null); // sin uso, pero VIVO
+    expect(vistas).toBe(2); // el rechazado y el bueno
+  }, 20_000);
+
+  it("y si el proveedor NO manda uso, es null y no cero", async () => {
+    // La regla del modulo `uso.ts`, comprobada de punta a punta: un hueco no se
+    // convierte en un cero por el camino.
+    await levantar((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "hola" } }] })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 0 });
+
+    const respuesta = await pedir([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {} });
+    expect(respuesta.texto).toBe("hola");
+    expect(respuesta.uso ?? null).toBe(null);
   }, 20_000);
 });
 

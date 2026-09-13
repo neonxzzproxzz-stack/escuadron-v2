@@ -124,12 +124,16 @@ export function pintarEnTerminal(evento: Evento): void {
       console.log(verde(`\n  ✓ ${evento.resumen}`));
       if (evento.tocados.length) console.log(gris(`    tocados: ${evento.tocados.join(", ")}`));
       pintarDeshacer(evento.punto, evento.cambios?.texto);
+      if (evento.uso) console.log(gris(`    ${evento.uso.texto}`));
       console.log(gris(`    ${evento.pasosUsados} pasos\n`));
       break;
     case "error":
       console.log(rojo(`\n  ✗ ${evento.texto}`));
       if (evento.tocados?.length) console.log(gris(`    tocados: ${evento.tocados.join(", ")}`));
       pintarDeshacer(evento.punto, evento.cambios?.texto);
+      // Tambien aqui: un turno que se agota es justo cuando mas importa saber
+      // lo que se gasto, y es el caso en el que se olvida ensenarlo.
+      if (evento.uso) console.log(gris(`    ${evento.uso.texto}`));
       console.log("");
       break;
     default: {

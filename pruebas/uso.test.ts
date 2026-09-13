@@ -1,0 +1,130 @@
+/**
+ * La contabilidad de tokens.
+ *
+ * Lo que se vigila aqui no es sumar: es que un hueco NUNCA se convierta en un
+ * cero. Un total al que le faltan pasos, ensenado como si estuviera completo,
+ * acaba copiado en una tabla del handoff y ya nadie lo vuelve a comprobar.
+ */
+
+import { describe, expect, it } from "vitest";
+
+import { Contador, cuestaEnDolares, deLaRespuesta, describir, precioDe } from "../src/uso.js";
+
+describe("leer el `usage` que manda el proveedor", () => {
+  it("la forma normal de la API", () => {
+    expect(deLaRespuesta({ prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 })).toEqual({
+      entrada: 10,
+      salida: 20,
+      total: 30,
+    });
+  });
+
+  it("si no manda el total, se suma", () => {
+    expect(deLaRespuesta({ prompt_tokens: 10, completion_tokens: 20 })?.total).toBe(30);
+  });
+
+  it("el razonamiento y la cache, cuando se desglosan", () => {
+    // DeepSeek manda razonamiento, y la cache la mandan de dos formas distintas.
+    const conDetalle = deLaRespuesta({
+      prompt_tokens: 100,
+      completion_tokens: 50,
+      completion_tokens_details: { reasoning_tokens: 40 },
+      prompt_tokens_details: { cached_tokens: 64 },
+    });
+    expect(conDetalle).toMatchObject({ razonamiento: 40, cacheados: 64 });
+
+    const suelto = deLaRespuesta({ prompt_tokens: 100, completion_tokens: 50, prompt_cache_hit_tokens: 64 });
+    expect(suelto?.cacheados).toBe(64);
+  });
+
+  it("y lo que no se entiende es null, no un cero", () => {
+    // La regla entera de este modulo: un hueco no es un cero.
+    expect(deLaRespuesta(undefined)).toBe(null);
+    expect(deLaRespuesta(null)).toBe(null);
+    expect(deLaRespuesta({})).toBe(null);
+    expect(deLaRespuesta("15 tokens")).toBe(null);
+    expect(deLaRespuesta({ prompt_tokens: "muchos" })).toBe(null);
+    expect(deLaRespuesta({ prompt_tokens: -5 })).toBe(null);
+  });
+});
+
+describe("sumar los pasos de un turno", () => {
+  it("suma, y desglosa solo lo que hay", () => {
+    const c = new Contador();
+    c.anadir({ entrada: 10, salida: 5, total: 15 });
+    c.anadir({ entrada: 20, salida: 10, total: 30, razonamiento: 7 });
+    expect(c.total).toEqual({ entrada: 30, salida: 15, total: 45, razonamiento: 7 });
+    expect(c.parcial).toBe(false);
+  });
+
+  it("si NINGUN paso lo dijo, el total es null y no cero", () => {
+    const c = new Contador();
+    c.anadir(null);
+    c.anadir(null);
+    expect(c.total).toBe(null);
+    expect(c.sinDatos).toBe(2);
+    // Sin datos no es "parcial": es que no hay nada.
+    expect(c.parcial).toBe(false);
+  });
+
+  it("y si falta ALGUNO, lo sumado queda marcado como parcial", () => {
+    // El caso peligroso: hay numeros, parecen completos, y no lo son.
+    const c = new Contador();
+    c.anadir({ entrada: 10, salida: 5, total: 15 });
+    c.anadir(null);
+    expect(c.total).toEqual({ entrada: 10, salida: 5, total: 15 });
+    expect(c.parcial).toBe(true);
+    expect(describir(c)).toContain("PARCIAL");
+  });
+});
+
+describe("el precio no se adivina", () => {
+  it("sin ESCUADRON_PRECIOS no hay precio", () => {
+    expect(precioDe("lo-que-sea", {})).toBe(null);
+  });
+
+  it("un JSON roto tampoco tumba nada: se queda sin precio", () => {
+    expect(precioDe("m", { ESCUADRON_PRECIOS: "{ esto no es json" })).toBe(null);
+  });
+
+  it("lo que pone el usuario, por millon de tokens", () => {
+    const entorno = { ESCUADRON_PRECIOS: '{"gpt-x":{"entrada":0.15,"salida":0.6}}' };
+    expect(precioDe("gpt-x", entorno)).toEqual({ entrada: 0.15, salida: 0.6 });
+  });
+
+  it("y casa por prefijo, porque los proveedores anaden sufijos", () => {
+    // `deepseek-v4.1-flash:free` y `-a12b`: obligar a clavar el nombre exacto
+    // es garantizar que nadie llegue a poner precios nunca.
+    const entorno = { ESCUADRON_PRECIOS: '{"deepseek-v4.1-flash":{"entrada":0.14,"salida":0.28}}' };
+    expect(precioDe("deepseek-v4.1-flash:free", entorno)).toEqual({ entrada: 0.14, salida: 0.28 });
+    expect(precioDe("otro-modelo", entorno)).toBe(null);
+  });
+
+  it("la cuenta, por millon", () => {
+    const dolares = cuestaEnDolares({ entrada: 1_000_000, salida: 1_000_000, total: 2_000_000 }, { entrada: 0.15, salida: 0.6 });
+    expect(dolares).toBeCloseTo(0.75, 6);
+  });
+});
+
+describe("lo que se le ensena a la persona", () => {
+  it("cuando no hay datos, se DICE, no se ensena un cero", () => {
+    expect(describir(new Contador())).toContain("no los dijo");
+  });
+
+  it("y cuando los hay, con su precio si el usuario lo puso", () => {
+    const c = new Contador();
+    c.anadir({ entrada: 1_000_000, salida: 1_000_000, total: 2_000_000 });
+    const entorno = { ESCUADRON_PRECIOS: '{"m":{"entrada":1,"salida":1}}' };
+    const dicho = describir(c, "m", entorno);
+    expect(dicho).toContain("tokens");
+    expect(dicho).toContain("$2.0000");
+  });
+
+  it("sin precio puesto, se ensenan los tokens y ya", () => {
+    const c = new Contador();
+    c.anadir({ entrada: 10, salida: 5, total: 15 });
+    const dicho = describir(c, "m", {});
+    expect(dicho).toContain("15 tokens");
+    expect(dicho).not.toContain("$");
+  });
+});

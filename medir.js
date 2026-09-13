@@ -112,8 +112,17 @@ async function unaCorrida(tarea, pedir, almacenes) {
     // El motivo va en la fila. Sin el, un 403 del proveedor salia como un
     // agente que no sabe, y no habia llegado a hablar con ningun modelo.
     const falloDelApi = cierres.find((e) => e.tipo === "error" && !e.texto.startsWith("Se agotaron"));
+    // Lo que costo en tokens. `null` no es cero: es que el proveedor no lo
+    // dijo, y eso sale como `-` en la tabla en vez de como un 0 que parece
+    // medido. Si algun cierre lo trae y otro no, queda marcado como parcial.
+    const conUso = cierres.filter((e) => e.uso);
+    const tokens = conUso.length ? conUso.reduce((suma, e) => suma + e.uso.total, 0) : null;
+    const parcialUso = conUso.length > 0 && (conUso.length < cierres.length || conUso.some((e) => e.uso.parcial));
+
     const veredicto = tarea.juez(dir);
     return {
+      tokens,
+      parcialUso,
       acerto: veredicto.acerto,
       cerro,
       pasos: cierres.reduce((suma, e) => suma + (e.pasosUsados ?? tarea.maxPasos), 0),
@@ -168,8 +177,8 @@ async function main() {
   for (const tarea of tareas) {
     console.log(`\n  == ${tarea.nombre}: ${tarea.que}`);
     console.log(`     ${tarea.turnos.length} turno(s), tope ${tarea.maxPasos} pasos por turno\n`);
-    console.log("  #   acerto  cerro   pasos  toco   lotes  seg");
-    console.log("  ────────────────────────────────────────────");
+    console.log("  #   acerto  cerro   pasos  toco   lotes  seg    tokens");
+    console.log("  ──────────────────────────────────────────────────────");
 
     const corridas = [];
     for (let i = 1; i <= veces; i++) {
@@ -178,12 +187,14 @@ async function main() {
         r = await unaCorrida(tarea, pedir, almacenes);
       } catch (error) {
         r = { acerto: false, cerro: false, pasos: tarea.maxPasos * tarea.turnos.length, toco: 0, lotes: 0,
-              segundos: 0, herramientas: [], motivo: String(error.message).slice(0, 90) };
+              segundos: 0, herramientas: [], tokens: null, parcialUso: false,
+              motivo: String(error.message).slice(0, 90) };
       }
       corridas.push(r);
       console.log(
         `  ${String(i).padEnd(4)}${(r.acerto ? "si" : "NO").padEnd(8)}${(r.cerro ? "si" : "NO").padEnd(8)}` +
-        `${String(r.pasos).padEnd(7)}${String(r.toco).padEnd(7)}${String(r.lotes).padEnd(7)}${r.segundos.toFixed(0)}` +
+        `${String(r.pasos).padEnd(7)}${String(r.toco).padEnd(7)}${String(r.lotes).padEnd(7)}` +
+        `${r.segundos.toFixed(0).padEnd(7)}${(r.tokens === null ? "-" : r.tokens.toLocaleString("es") + (r.parcialUso ? "*" : ""))}` +
         (!r.acerto && r.motivo ? `   (${r.motivo})` : ""),
       );
     }
@@ -205,14 +216,25 @@ async function main() {
       pasos: mediana(pasos),
       segundos: mediana(corridas.map((r) => Math.round(r.segundos))),
       lotes: corridas.reduce((suma, r) => suma + r.lotes, 0),
+      tokens: mediana(corridas.filter((r) => r.tokens !== null).map((r) => r.tokens)),
+      parcialUso: corridas.some((r) => r.parcialUso),
     });
   }
 
   console.log("\n  == resumen\n");
-  console.log("  tarea      acierta  cierra   pasos(med)  seg(med)  lotes");
+  console.log("  tarea      acierta  cierra   pasos(med)  seg(med)  lotes  tokens(med)");
   for (const r of resumen) {
     console.log(`  ${r.nombre.padEnd(11)}${`${r.aciertos}/${veces}`.padEnd(9)}${`${r.cierran}/${veces}`.padEnd(9)}` +
-      `${String(r.pasos ?? "-").padEnd(12)}${String(r.segundos ?? "-").padEnd(10)}${r.lotes}`);
+      `${String(r.pasos ?? "-").padEnd(12)}${String(r.segundos ?? "-").padEnd(10)}${String(r.lotes).padEnd(7)}` +
+      `${r.tokens === null ? "-" : r.tokens.toLocaleString("es") + (r.parcialUso ? "*" : "")}`);
+  }
+  // La estrella no se explica sola, y una tabla que se copia al handoff tiene
+  // que poder leerse sin el codigo al lado.
+  if (resumen.some((r) => r.parcialUso)) {
+    console.log("\n  * el total de tokens esta INCOMPLETO: algun paso no lo informo el proveedor");
+  }
+  if (resumen.every((r) => r.tokens === null)) {
+    console.log("\n  (sin tokens: este proveedor no manda `usage`. No se estiman.)");
   }
   const total = resumen.reduce((suma, r) => suma + r.aciertos, 0);
   console.log(`\n  total: ${total}/${veces * tareas.length} aciertan\n`);

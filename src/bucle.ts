@@ -27,6 +27,9 @@ import { nombreDelPrograma, partirComando } from "./comando.js";
 import { leerNotas, paraElSistema } from "./notas.js";
 import { NOMBRE_REGLAS, leerReglas, reglaQueBloquea } from "./permisos.js";
 import type { Reglas } from "./permisos.js";
+import type { Uso } from "./uso.js";
+import { Contador, describir } from "./uso.js";
+import type { UsoDelTurno } from "./eventos.js";
 import { describirCambios } from "./puntos.js";
 import type { RedDeSeguridad } from "./puntos.js";
 
@@ -54,6 +57,11 @@ const NO_VERIFICAN = new Set(["echo", "ls", "dir", "cat", "type", "where", "whic
 export interface Respuesta {
   texto: string;
   llamadas: LlamadaDeHerramienta[];
+  /**
+   * Lo que costo esta llamada, si el proveedor lo dijo. `null`/ausente NO es
+   * cero: es "no lo dijo", y se cuenta aparte (ver `Contador` en `uso.ts`).
+   */
+  uso?: Uso | null;
 }
 
 /** Una vuelta contra el modelo. Se inyecta para poder probar el bucle sin API. */
@@ -368,6 +376,9 @@ export class Conversacion {
     // rompiera algun dia, sigue habiendo techo. Un bucle agentico sin techo es
     // una factura abierta, y eso no se negocia.
     const gratis = planesGratis(maxPasos);
+    // Lo que cuesta el turno. Cuenta aparte los pasos que el proveedor no
+    // informo: un total al que le faltan pasos no es un total.
+    const contador = new Contador();
     let gastados = 0;
     let regalados = 0;
     let ultimoPlan = "";
@@ -379,6 +390,18 @@ export class Conversacion {
     let punto: string | null = null;
     let puntoIntentado = false;
     const etiquetaDelPunto = `antes de: ${texto.slice(0, 70)}`;
+    /**
+     * Lo que viaja en el cierre sobre el gasto. Vacio si NINGUN paso lo dijo:
+     * asi la cara ensena "no se sabe" en vez de un cero que parece medido.
+     */
+    const gasto = (): { uso?: UsoDelTurno } => {
+      const total = contador.total;
+      if (!total) return {};
+      return {
+        uso: { ...total, parcial: contador.parcial, texto: describir(contador, this.modelo) },
+      };
+    };
+
     /** Lo que viaja en el cierre para poder deshacer. Vacio si no hubo punto. */
     const deshacer = (): { punto?: string; cambios?: ResumenDeCambios } => {
       if (!punto || !this.red) return {};
@@ -393,6 +416,9 @@ export class Conversacion {
       let respuesta: Respuesta;
       try {
         respuesta = await this.pedir(this.mensajes, { paso, alEvento });
+        // `null` no es cero: es "el proveedor no lo dijo", y el contador lo
+        // apunta como hueco en vez de sumarle un 0 que parece un dato.
+        contador.anadir(respuesta.uso ?? null);
       } catch (error) {
         // Lo escrito SIGUE en el disco aunque el API se caiga, asi que el punto
         // viaja tambien aqui: es cuando mas falta hace el boton de deshacer.
@@ -649,6 +675,7 @@ export class Conversacion {
           resumen: cerro,
           tocados: this.caja.listaTocados(),
           pasosUsados: paso,
+          ...gasto(),
           ...deshacer(),
         });
         return cerro;
@@ -692,6 +719,7 @@ export class Conversacion {
         `Lo que escribio sigue en el disco.`,
       tocados: this.caja.listaTocados(),
       pasosUsados: gastados,
+      ...gasto(),
       ...deshacer(),
     });
     return null;

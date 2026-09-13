@@ -50,13 +50,13 @@ export type Evento =
   | { tipo: "charla"; paso: number; texto: string }
   /** Lleva el punto de retorno si lo hubo: sin el, no hay a donde volver. */
   | { tipo: "fin"; resumen: string; tocados: string[]; pasosUsados: number;
-      punto?: string; cambios?: ResumenDeCambios }
+      punto?: string; cambios?: ResumenDeCambios; uso?: UsoDelTurno }
   /**
    * Tambien lleva el punto. Un turno que se agota o un API que se cae dejan lo
    * escrito en el disco, y es justo cuando mas falta hace el boton de deshacer.
    */
   | { tipo: "error"; texto: string; tocados?: string[]; pasosUsados?: number;
-      punto?: string; cambios?: ResumenDeCambios };
+      punto?: string; cambios?: ResumenDeCambios; uso?: UsoDelTurno };
 
 /**
  * Lo que cambio en el disco durante el turno, contado por el punto de retorno.
@@ -65,6 +65,26 @@ export type Evento =
  * el motor y sus caras no depende de nadie, para que una cara nueva pueda
  * escucharlo sin arrastrar git.
  */
+/**
+ * Lo que costo el turno en tokens.
+ *
+ * Se define aqui y no se importa de `uso.ts` por lo mismo que
+ * `ResumenDeCambios`: el contrato entre el motor y sus caras no depende de
+ * nadie. Y lleva `texto` ya dicho en palabras para que la terminal y el banco
+ * lo cuenten IGUAL: dos sitios que lo describan distinto acaban en dos tablas
+ * que no se pueden comparar.
+ */
+export interface UsoDelTurno {
+  entrada: number;
+  salida: number;
+  total: number;
+  razonamiento?: number;
+  cacheados?: number;
+  /** Hay numeros, pero falta algun paso que el proveedor no informo. */
+  parcial: boolean;
+  texto: string;
+}
+
 export interface ResumenDeCambios {
   archivos: number;
   anadidas: number;

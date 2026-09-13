@@ -319,6 +319,51 @@ describe("como casa una regla de permiso", () => {
   });
 });
 
+describe("lo que costo el turno llega al cierre", () => {
+  /**
+   * El bucle suma lo de cada paso y lo mete en el evento de cierre, que es de
+   * donde lo sacan la terminal y el banco. Lo que se vigila aqui es que un
+   * hueco no se convierta en un cero por el camino: si el proveedor no lo dijo,
+   * el cierre no lleva numeros en vez de llevar ceros.
+   */
+  it("suma los pasos y lo cuenta en el `fin`", async () => {
+    const modelo = new ModeloDeMentira(
+      { texto: "", llamadas: [llamada("listar", {})], uso: { entrada: 10, salida: 5, total: 15 } },
+      {
+        texto: "",
+        llamadas: [llamada("terminar", { resumen: "ya" })],
+        uso: { entrada: 20, salida: 10, total: 30 },
+      },
+    );
+    await banco.turno("mira que hay", modelo);
+
+    const fin = deTipo(banco.eventos, "fin")[0]!;
+    expect(fin.uso).toMatchObject({ entrada: 30, salida: 15, total: 45, parcial: false });
+    expect(fin.uso?.texto).toContain("45 tokens");
+  });
+
+  it("si el proveedor no dice nada, el cierre no lleva numeros inventados", async () => {
+    const modelo = new ModeloDeMentira(contesta("", [llamada("terminar", { resumen: "ya" })]));
+    await banco.turno("hola", modelo);
+
+    // Ni `0`, ni un objeto a cero: no hay dato, y eso se nota.
+    expect(deTipo(banco.eventos, "fin")[0]!.uso).toBeUndefined();
+  });
+
+  it("y si falta ALGUN paso, el total va marcado como parcial", async () => {
+    // El caso peligroso: hay numeros, parecen completos y no lo son.
+    const modelo = new ModeloDeMentira(
+      { texto: "", llamadas: [llamada("listar", {})], uso: { entrada: 10, salida: 5, total: 15 } },
+      { texto: "", llamadas: [llamada("terminar", { resumen: "ya" })] },
+    );
+    await banco.turno("mira que hay", modelo);
+
+    const fin = deTipo(banco.eventos, "fin")[0]!;
+    expect(fin.uso?.parcial).toBe(true);
+    expect(fin.uso?.texto).toContain("PARCIAL");
+  });
+});
+
 describe("el presupuesto", () => {
   it("cuatro herramientas en la MISMA respuesta gastan un solo paso", async () => {
     // El bucle ya lo cobraba asi en el v1 y el modelo no lo sabia: era

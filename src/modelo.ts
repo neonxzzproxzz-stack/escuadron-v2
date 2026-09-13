@@ -16,6 +16,14 @@
  *    quieta parece rota.
  *
  * 3. **Un stream que se calla se corta.** El `timeout` del SDK no lo vigila.
+ *
+ * 4. **Pedir el gasto no puede tumbar el agente.** En streaming hay que pedir
+ *    `stream_options: { include_usage: true }` o no llega `usage`, pero no todos
+ *    los compatibles con OpenAI lo aceptan: [medido, contra un servidor de
+ *    mentira] uno que lo rechaza devuelve `400 Unrecognized request argument`, y
+ *    un 400 NO se reintenta --y hace bien: es un fallo nuestro--, asi que con
+ *    ese proveedor el agente no daria ni un paso. Contar tokens es informativo:
+ *    se reintenta UNA vez sin pedirlo y se deja de pedir para el resto.
  */
 
 import OpenAI, { APIError } from "openai";
@@ -23,6 +31,8 @@ import OpenAI, { APIError } from "openai";
 import type { Pedir, Respuesta } from "./bucle.js";
 import type { LlamadaDeHerramienta } from "./historial.js";
 import { esquemaParaElModelo } from "./herramientas.js";
+import { deLaRespuesta } from "./uso.js";
+import type { Uso } from "./uso.js";
 
 export const REINTENTOS = 6;
 export const ESPERA_BASE = 2_000; // ms
@@ -79,6 +89,20 @@ export function esTransitorio(error: unknown): boolean {
   }
   const mensaje = error instanceof Error ? error.message : "";
   return SATURADO.test(mensaje);
+}
+
+/**
+ * Si el proveedor ha rechazado NUESTRA peticion del gasto.
+ *
+ * Estrecho a proposito: se exige que el mensaje nombre el campo. Ensancharlo a
+ * "cualquier 400" apagaria el contador de tokens ante un error nuestro
+ * cualquiera, y nadie se enteraria de por que dejo de haber numeros -- justo la
+ * degradacion silenciosa que este archivo evita en todo lo demas.
+ */
+export function rechazaElUso(error: unknown): boolean {
+  const mensaje = error instanceof Error ? error.message : "";
+  if (!/stream_options|include_usage/i.test(mensaje)) return false;
+  return !(error instanceof APIError) || (error.status ?? 400) === 400;
 }
 
 function motivo(error: unknown): string {
@@ -169,6 +193,10 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
     timeout: silencioMax,
   });
   const herramientas = esquemaParaElModelo();
+  // Se apaga sola si el proveedor no acepta `stream_options`, y se queda
+  // apagada para el resto del proceso: volver a pedirlo en cada paso seria un
+  // 400 por paso.
+  let pedirUso = true;
 
   return async (mensajes, { paso, alEvento }) => {
     let intentos = 0;
@@ -176,6 +204,10 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
     for (;;) {
       const ensamblador = new Ensamblador();
       let emitido = false;
+      // El uso llega en el ULTIMO trozo, y ese viene SIN `choices` (por eso el
+      // ensamblador tolera `choices: []`). `null` no es cero: es "el proveedor
+      // no lo dijo", y se cuenta aparte. Ver `uso.ts`.
+      let usoVisto: Uso | null = null;
       // El vigilante del silencio: se rearma con CADA trozo, tambien los de
       // razonamiento que el ensamblador ignora, y si salta corta la peticion.
       const control = new AbortController();
@@ -200,12 +232,19 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
             temperature: opciones.temperatura ?? 0.4,
             max_tokens: opciones.maxTokens ?? 8_192,
             stream: true,
+            // Sin esta linea un proveedor compatible con OpenAI NO manda
+            // `usage` cuando se hace streaming, y entonces no hay forma de
+            // saber lo que cuesta un turno. Es la diferencia entre medir el
+            // gasto y adivinarlo. Se cae sola si el proveedor la rechaza.
+            ...(pedirUso ? { stream_options: { include_usage: true } } : {}),
           },
           { signal: control.signal },
         );
 
         for await (const trozo of flujo) {
           vigilar();
+          const suyo = deLaRespuesta((trozo as { usage?: unknown }).usage);
+          if (suyo) usoVisto = suyo;
           const nuevo = ensamblador.anadir(trozo as never);
           if (nuevo) {
             emitido = true;
@@ -217,7 +256,7 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
         // `{ texto: "", llamadas: [] }`. Peor que colgarse: el bucle lo cobraria
         // como un paso sin nada y seguiria gastando presupuesto en silencio.
         if (callado) throw new Error("abortado por silencio");
-        return ensamblador.respuesta;
+        return { ...ensamblador.respuesta, uso: usoVisto };
       } catch (original) {
         // Un aborto nuestro llega del SDK como "Request was aborted", que no
         // dice nada. Se cambia por lo que paso de verdad, y con "timeout"
@@ -225,6 +264,17 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
         const error = callado
           ? new Error(`El proveedor lleva ${silencioMax / 1000} s sin mandar nada (timeout).`)
           : original;
+        // Si lo que le ha molestado es NUESTRA peticion del gasto, se deja de
+        // pedir y se repite el paso. No gasta reintento a proposito: no es una
+        // caida del proveedor, es un campo nuestro que el no conoce.
+        if (pedirUso && !emitido && rechazaElUso(error)) {
+          pedirUso = false;
+          alEvento({
+            tipo: "aviso",
+            texto: "este proveedor no acepta `stream_options`: se sigue, pero sin contar tokens",
+          });
+          continue;
+        }
         // Si ya salio texto en pantalla no se reintenta: volver a empezar lo
         // escribiria dos veces, y eso confunde mas que el propio fallo.
         if (emitido || !esTransitorio(error) || intentos >= reintentos) throw error;

@@ -124,6 +124,16 @@ Node v24, npm 11, Windows. Sin Bun.
   visto entero. Un `.env` se lee TAPADO y por eso no cuenta como leído: si
   contara, se escribirían los asteriscos encima de las claves. Tampoco se borra
   ni se mueve.
+- **Un hueco de tokens NO es un cero** (`src/uso.ts`). En streaming hay que
+  pedir el gasto con `stream_options: { include_usage: true }` o el proveedor no
+  lo manda. Si aun así no llega, se DICE ("el proveedor no los dijo"): no se
+  estima contando caracteres ni se enseña un 0. Y si unos pasos lo mandaron y
+  otros no, el total va marcado **PARCIAL** — un total incompleto que parece
+  completo acaba copiado en una tabla del handoff y ya nadie lo recomprueba.
+  **Los precios no se adivinan:** salen de `ESCUADRON_PRECIOS`, que pone el
+  usuario; no hay tabla por defecto porque caducaría mintiendo. Y pedir el gasto
+  no puede tumbar el agente: si el proveedor rechaza `stream_options` con un
+  400, se reintenta una vez sin pedirlo.
 - **Un error es un paso perdido.** Cada mensaje de error lleva lo necesario para
   que el siguiente intento acierte — si sabes cuál es el texto bueno, dáselo.
 - **La ambigüedad no se resuelve, se rechaza.**

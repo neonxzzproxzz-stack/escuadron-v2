@@ -33,6 +33,26 @@ acabas de descargar, y un `allow` de ahí sería la forma de que un tercero se
 autorice solo. Lo peor que consigue un repo ajeno con esto es que el agente haga
 menos cosas.
 
+## Lo que cuesta cada turno
+
+Al cerrar, el agente dice cuántos tokens gastó. Si le pones los precios de tu
+proveedor, también te dice el dinero:
+
+```bash
+# por millón de tokens, como los publica tu proveedor
+ESCUADRON_PRECIOS='{"deepseek-v4.1-flash":{"entrada":0.14,"salida":0.28}}'
+```
+
+No hay tabla de precios por defecto **a propósito**: las tarifas cambian y son
+distintas en cada proveedor, así que un precio escrito aquí caducaría sin avisar
+y saldría en tus tablas con cara de dato medido. El nombre casa por prefijo, así
+que `deepseek-v4.1-flash` vale también para `deepseek-v4.1-flash:free`.
+
+Dos cosas que **no** hace: si el proveedor no manda el gasto, lo dice en vez de
+enseñar un cero; y si lo mandó en unos pasos y en otros no, marca el total como
+`PARCIAL`. El banco (`node medir.js`) trae la misma columna, que es lo que
+permite comparar dos proveedores por dinero y no solo por pasos.
+
 ## Comandos guardados
 
 Los encargos que repites, escritos una vez. Pon un `.md` en tu carpeta de
