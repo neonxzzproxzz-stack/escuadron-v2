@@ -22,7 +22,19 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * Estas pruebas lanzan `git` de verdad, y eso no cabe en los 5 s que vitest da
+ * por defecto cuando la maquina va cargada.
+ *
+ * [medido, 13-09-2026] Con la bateria entera corriendo en esta maquina (74% de
+ * CPU, 441 MB de RAM libres), tres de aqui se caian por tiempo: 7,8 s, 5,1 s y
+ * 9,7 s. La misma suite sola: 35/35 en verde. No se toca ninguna asercion --el
+ * plazo nunca fue lo que se estaba probando--, solo se le da el tiempo que
+ * necesita git.
+ */
+vi.setConfig({ testTimeout: 30_000 });
 
 import { Banco, ModeloDeMentira, contesta, deTipo, llamada } from "./banco.js";
 import { Conversacion } from "../src/bucle.js";

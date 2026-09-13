@@ -65,13 +65,13 @@ abajo son con `f56e2a3`.
 
 | Qué | Comando | Resultado |
 |---|---|---|
-| Pruebas | `npm test` | **208 en verde, 8 archivos**, ~60 s. Ninguna gasta API |
+| Pruebas | `npm test` | **210 en verde, 8 archivos**, ~60 s. Ninguna gasta API |
 | Tipos | `npm run tipos` | Limpio |
 | Build | `npm run construir` | `dist/` con 12 módulos |
 | Dependencias de producción | `npm ls --omit=dev --depth=0` | Dos: `openai@7.15.0`, `zod@4.6.2` |
 | Runtime | `node --version` / `npm --version` | v24.15.0 / 11.12.1, Windows 11 Home |
 
-Las 208 comprobaciones están en 8 archivos: `caja.test.ts` (contención,
+Las 210 comprobaciones están en 8 archivos: `caja.test.ts` (contención,
 aislamiento, lista blanca, lectura, edición, secretos), `puntos.test.ts`
 (deshacer), `bucle.test.ts` (motor), `tareas.test.ts` (los jueces del banco),
 `modelo.test.ts` (streaming, reintentos, corte por silencio),
@@ -89,6 +89,8 @@ arnés `banco.ts`. Ninguna sale a la red salvo a `127.0.0.1`.
 | `7ebfae7` | El banco pasa de 1 tarea a **3**, con jueces probados y copias temporales |
 | `7858d41` | El juez de `edicion` exige no tocar nada más que la línea |
 | `3429ce3` | **El aislamiento**: lo que el modelo escribe se ejecuta dentro de una caja que sujeta el runtime |
+| `f56e2a3` | Los dos agujeros del aislamiento, encontrados sondeando los DESCONOCIDO: `NODE_OPTIONS` lo abría, y `--permission` no existe antes de Node 22.13 |
+| `23b265f` | Este handoff: el cierre de la sesión, con el banco medido |
 
 ### El aislamiento de comandos (`3429ce3`) — la decisión, entera
 
@@ -148,10 +150,11 @@ lanzar otro proceso          -> Error: ... Use --allow-child-process
 por la decisión 4. El agujero del v1 sigue abierto **si el comando es
 `python -c`**. Contener eso pide aislamiento del sistema operativo.
 
-**Pruebas:** tres nuevas, las tres vistas en rojo contra el código anterior
+**Pruebas: cinco, todas vistas en rojo contra el código anterior**
 (`git stash push -- src/caja.ts`): la que escribe fuera (el canario quedaba
-pisado), la del proceso hijo y la de las banderas. Más una que documenta el
-hueco deliberado: `npm --version` sigue funcionando.
+pisado), la del proceso hijo, la de las banderas `--allow-*`, la del
+`NODE_OPTIONS` del entorno y la del suelo de versión de Node. Más una sexta que
+documenta el hueco deliberado: `npm --version` sigue funcionando.
 
 **Un choque que salió de aquí, y cómo se arregló:** la prueba del árbol de
 procesos (matar el nieto al cortar por tiempo) usaba `node servidor.js`
@@ -188,15 +191,21 @@ con otro trabajo; y el plan gratis de Token Harbor ya había dado 26-97 s de
 dispersión en corridas idénticas. Para atribuirlo haría falta repetirlo con la
 máquina en reposo.
 
-### Score del esqueleto: **83 / 100** (antes 81)
+### Score del esqueleto: **84 / 100** (antes 81)
 
-Sube un solo eje, **Seguridad y contención: 15 → 17**. Por qué sube: el agujero
-más grande —el código que el modelo escribe y ejecuta— pasa a estar sujeto por
-el runtime, verificado con un canario que no se pisa, con la puerta de al lado
-(los procesos hijos) cerrada y sin poder aflojarse desde dentro. Por qué **no
-sube más**: `python`, `pip` y `npx` siguen fuera de cualquier caja, y
-`npm`/`tsc`/`vitest` están fuera a propósito. El `+3 o +4` completo pide
-aislamiento del sistema operativo para **todos** los ejecutables, no solo node.
+Suben dos ejes:
+
+- **Seguridad y contención: 15 → 17.** El agujero más grande —el código que el
+  modelo escribe y ejecuta— pasa a estar sujeto por el runtime, verificado con
+  un canario que no se pisa, con la puerta de al lado (los procesos hijos)
+  cerrada y sin poder aflojarse ni con banderas ni con `NODE_OPTIONS`. **No sube
+  más** porque `python`, `pip` y `npx` siguen fuera de cualquier caja, y
+  `npm`/`tsc`/`vitest` están fuera a propósito: el `+3 o +4` completo pide
+  aislamiento del sistema operativo para **todos** los ejecutables, no solo node.
+- **Pruebas y verificabilidad: 12 → 13.** De 185 a 210 comprobaciones, y las 25
+  nuevas se vieron en rojo contra el código anterior antes de darlas por buenas
+  —incluidas las dos que destaparon agujeros de verdad—. Sigue sin llegar a más
+  porque no hay CI y `cli.ts` no tiene pruebas automáticas.
 
 | Eje | Peso | Nota |
 |---|---|---|
@@ -204,11 +213,11 @@ aislamiento del sistema operativo para **todos** los ejecutables, no solo node.
 | Bucle e historial | 15 | 13 |
 | Herramientas (leer, editar, buscar) | 15 | 13 |
 | Deshacer | 10 | 9 |
-| Pruebas y verificabilidad | 15 | 12 |
+| Pruebas y verificabilidad | 15 | **13** (antes 12) |
 | Medición con modelos reales | 10 | 8 |
 | Operación con proveedores | 10 | 7 |
 | CLI y documentación | 5 | 4 |
-| **Total** | **100** | **83** |
+| **Total** | **100** | **84** |
 
 ### Lo que quedó sin hacer, por prioridad
 
@@ -224,6 +233,22 @@ aislamiento del sistema operativo para **todos** los ejecutables, no solo node.
    `reasoning_content` y hoy se tira; no se sabe lo que cuesta un turno.
 5. **Probar Ctrl+C en la pregunta de permiso y la rama POSIX** de matar el árbol:
    las dos están escritas y nunca se han ejecutado.
+
+### Una trampa que salió al cerrar: rojo falso por carga de la máquina
+
+Al hacer la última comprobación, `npm test` dio **3 pruebas en rojo** — las tres
+de `puntos.test.ts` que lanzan `git` de verdad, y las tres por *timeout de 5 s*
+(el de vitest por defecto): 7,8 s, 5,1 s y 9,7 s. **No era el código.** La
+máquina venía de encadenar el banco: **74 % de CPU y 441 MB de RAM libres**. La
+misma suite corrida sola: **35/35 en verde**.
+
+Es la trampa que este documento ya avisaba (§5.10) y aun así costó un susto.
+**Arreglo:** `vi.setConfig({ testTimeout: 30_000 })` en `puntos.test.ts`, con el
+porqué escrito al lado. No se tocó ninguna aserción: el plazo nunca fue lo que
+se estaba probando. Después: **210/210 en verde**.
+
+**Si te sale un rojo raro en esta máquina, mira antes la RAM libre.** Con 4 GB,
+correr el banco y la batería a la vez es pedirle demasiado.
 
 ### Lo que hay en la máquina y NO está en el repositorio
 
@@ -277,7 +302,8 @@ de ellas eran **agujeros de verdad**, arreglados en el commit siguiente a
 ## 0.1 Segunda pasada (13-09-2026): el usuario lo prueba, segunda auditoría y score
 
 **Lo de esta sección manda sobre los números viejos del resto del documento**:
-hoy son **185 pruebas en 7 archivos**, no 179 en 6.
+en aquel momento eran **185 pruebas en 7 archivos**, no 179 en 6. (Al cerrar la
+sesión son 210 en 8: §0.0.)
 
 Commits de esta pasada: `ceec829` (la orden de deshacer se puede copiar),
 `212c378` (`buscar` con regex acotado) y el de `modelo.ts` (reintentos y
@@ -1401,9 +1427,9 @@ salieron de equivocarse:
 
 ---
 
-*Cierre: **13 de septiembre de 2026**. Último commit con código: **`3429ce3`**
-en `master`; este handoff va en el commit siguiente y **no hay remoto**, el
-repositorio solo está en esta máquina. Verificado al cerrar: **208/208 en
-verde**, tipos limpios, `dist/` con 12 módulos construido después del último
-cambio de `src/`, árbol limpio y sin stash. **Donde este documento se
+*Cierre: **13 de septiembre de 2026**. Último commit con código: **`f56e2a3`**
+en `master` (el cierre anterior de este handoff fue `23b265f`); **no hay
+remoto**, el repositorio solo está en esta máquina. Verificado al cerrar:
+**210/210 en verde**, tipos limpios, `dist/` con 12 módulos construido después
+del último cambio de `src/`, árbol limpio y sin stash. **Donde este documento se
 contradiga, manda §0.0**, que es lo último medido.*
