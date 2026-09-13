@@ -83,6 +83,16 @@ Node v24, npm 11, Windows. Sin Bun.
   cuál lo es, y `NO_VERIFICAN` responde a otra pregunta (tiene `git` y `pip`
   dentro). Y se le DICE al modelo en el sistema: si no sabe que no puede
   escribir, gasta el turno chocando con herramientas apagadas.
+- **Un `escuadron.json` del proyecto solo puede RESTRINGIR** (`src/permisos.ts`).
+  `deny: ["correr(npm *)", "escribir_archivo(migraciones/*)"]` se obedece; lo
+  que intente `allow` o `ask` se ignora **y se avisa en el hilo**. El porqué no
+  es cosmético: ese archivo vive en la carpeta de trabajo, que puede ser un repo
+  recién descargado, y un `allow` de ahí sería la puerta para que un tercero se
+  autorice solo. Restringir no tiene ese filo: lo peor que logra un repo
+  malicioso es que el agente haga MENOS. Va detrás del modo plan y **delante del
+  permiso**: lo prohibido no se pregunta, se niega. Y se decide en código, no en
+  el prompt — `CLAUDE.md` es texto para el modelo, esto es una regla de la
+  máquina.
 - **Una declaración por herramienta**, en `src/herramientas.ts`. De ahí salen el
   esquema que ve el modelo, el tipo de los argumentos y el despachador. Todo
   resultado pasa por `enmarcarSiDaOrdenes`.

@@ -14,6 +14,25 @@ Con `--plan` solo puede leer, buscar y listar: no escribe, no borra y no ejecuta
 programas. Termina contándote el plan que seguiría, y lo ejecutas tú quitando la
 bandera.
 
+## Poner límites al agente en tu proyecto
+
+Un `escuadron.json` en la carpeta de trabajo:
+
+```json
+{ "permisos": { "deny": ["correr(npm publish*)", "escribir_archivo(migraciones/*)"] } }
+```
+
+Lo prohibido no se pregunta: se niega, y al agente se le dice de qué regla viene
+para que no lo intente por otro lado. La forma corta `"borrar"` equivale a
+`"borrar(*)"`, y el `*` cruza las barras (`migraciones/*` también tapa
+`migraciones/2026/01.sql`).
+
+**Este archivo solo puede restringir.** Si trae `allow` o `ask`, se ignoran y se
+te avisa. Es a propósito: la carpeta de trabajo puede ser un repositorio que
+acabas de descargar, y un `allow` de ahí sería la forma de que un tercero se
+autorice solo. Lo peor que consigue un repo ajeno con esto es que el agente haga
+menos cosas.
+
 El modelo nunca ejecuta nada por su cuenta: solo dice qué quiere hacer. Este
 código lo ejecuta, comprueba que esté permitido, y le devuelve el resultado.
 Ese bucle es lo que convierte un modelo en un agente; el modelo es el mismo.

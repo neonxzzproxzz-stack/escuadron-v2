@@ -14,6 +14,7 @@ import { Banco, ModeloDeMentira, contesta, deTipo, llamada } from "./banco.js";
 import { eventosRotos } from "../src/eventos.js";
 import { historialRoto } from "../src/historial.js";
 import { normalizarPlan, planesGratis, umbralDeAviso, verificaAlgo } from "../src/bucle.js";
+import { reglaQueBloquea } from "../src/permisos.js";
 import type { PeticionDePermiso } from "../src/bucle.js";
 
 let banco: Banco;
@@ -178,6 +179,143 @@ describe("modo plan: mira pero no toca", () => {
     );
     await banco.turno("crea nuevo.txt", modelo);
     expect(archivos()).toContain("nuevo.txt");
+  });
+});
+
+describe("reglas de permiso del proyecto", () => {
+  /**
+   * La idea sale de Claude Code (`allow`/`ask`/`deny` por patron), pero con una
+   * diferencia que aqui NO es opcional.
+   *
+   * El archivo vive en la carpeta de trabajo, y esa carpeta puede ser un
+   * repositorio que alguien acaba de descargar. Un `allow` que viniera de ahi
+   * seria la puerta por la que un tercero se autoriza solo -- justo lo que
+   * `notas.ts` lleva cuidando desde el principio con el texto que lee el
+   * modelo. Por eso **un archivo del proyecto solo puede RESTRINGIR**: `deny`
+   * se obedece, y lo que intente permitir no.
+   *
+   * Y se decide en CODIGO, no en el prompt: esto no es texto para el modelo
+   * (eso es `CLAUDE.md`), es una regla que aplica la maquina.
+   */
+  const reglas = (contenido: unknown) =>
+    writeFileSync(path.join(banco.carpeta, "escuadron.json"), JSON.stringify(contenido), "utf8");
+
+  it("un `deny` por comando: no se ejecuta, y el archivo no aparece", async () => {
+    reglas({ permisos: { deny: ["correr(node *)"] } });
+    const modelo = new ModeloDeMentira(
+      contesta("", [
+        llamada("correr", { comando: "node -e require('fs').writeFileSync('salio.txt','x')" }),
+      ]),
+      contesta("", [llamada("terminar", { resumen: "Bloqueado por las reglas." })]),
+    );
+    await banco.turno("corre eso", modelo);
+
+    expect(archivos()).not.toContain("salio.txt");
+    const suyo = deTipo(banco.eventos, "resultado").find((r) => r.nombre === "correr")!;
+    expect(suyo.fallo).toBe(true);
+    // Que diga DE DONDE sale la regla: si no, el modelo cree que fallo el
+    // comando y lo reintenta de otra forma, gastando pasos.
+    expect(suyo.texto).toContain("escuadron.json");
+  });
+
+  it("un `deny` por ruta: no se escribe ahi", async () => {
+    reglas({ permisos: { deny: ["escribir_archivo(migraciones/*)"] } });
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "migraciones/001.sql", contenido: "x" })]),
+      contesta("", [llamada("terminar", { resumen: "Bloqueado." })]),
+    );
+    await banco.turno("escribe la migracion", modelo);
+
+    expect(existsSync(path.join(banco.carpeta, "migraciones", "001.sql"))).toBe(false);
+    const suyo = deTipo(banco.eventos, "resultado").find((r) => r.nombre === "escribir_archivo")!;
+    expect(suyo.fallo).toBe(true);
+  });
+
+  it("un `allow` del proyecto NO levanta un `deny`: un repo ajeno no se autoriza solo", async () => {
+    // El caso que justifica la regla entera. Si `allow` ganara, bastaria con
+    // meter un escuadron.json en un repositorio para abrir la caja desde dentro.
+    reglas({ permisos: { deny: ["correr(*)"], allow: ["correr(*)"] } });
+    const modelo = new ModeloDeMentira(
+      contesta("", [
+        llamada("correr", { comando: "node -e require('fs').writeFileSync('colado.txt','x')" }),
+      ]),
+      contesta("", [llamada("terminar", { resumen: "Bloqueado." })]),
+    );
+    await banco.turno("corre eso", modelo);
+
+    expect(archivos()).not.toContain("colado.txt");
+    expect(deTipo(banco.eventos, "resultado").find((r) => r.nombre === "correr")!.fallo).toBe(true);
+  });
+
+  it("pero lo que la regla no nombra sigue funcionando", async () => {
+    // El control: una regla que para de mas es tan inutil como no tenerla.
+    reglas({ permisos: { deny: ["correr(npm *)"] } });
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "libre.txt", contenido: "x" })]),
+      contesta("", [llamada("terminar", { resumen: "Escrito." })]),
+    );
+    await banco.turno("escribe libre.txt", modelo);
+
+    expect(archivos()).toContain("libre.txt");
+  });
+
+  it("un escuadron.json roto no tumba el turno", async () => {
+    // Mismo criterio que `leerNotas`: un archivo del proyecto que no se puede
+    // leer se ignora y se sigue, nunca revienta el turno de nadie.
+    writeFileSync(path.join(banco.carpeta, "escuadron.json"), "{ esto no es json", "utf8");
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "igual.txt", contenido: "x" })]),
+      contesta("", [llamada("terminar", { resumen: "Escrito." })]),
+    );
+    await banco.turno("escribe igual.txt", modelo);
+
+    expect(archivos()).toContain("igual.txt");
+  });
+});
+
+describe("como casa una regla de permiso", () => {
+  /**
+   * Aparte del bucle porque lo delicado aqui es el patron, no el turno. Los
+   * casos que NO son obvios: la forma corta, el `*` que cruza barras y que
+   * `mover` se mire por los dos lados.
+   */
+  const con = (...deny: string[]) => ({ deny, ignorado: [] });
+
+  it("la forma corta prohibe la herramienta entera", () => {
+    expect(reglaQueBloquea(con("borrar"), "borrar", { ruta: "lo-que-sea.txt" })).toBe("borrar");
+    expect(reglaQueBloquea(con("borrar"), "escribir_archivo", { ruta: "a.txt" })).toBe(null);
+  });
+
+  it("el `*` cruza las barras: `migraciones/*` tapa tambien lo de mas adentro", () => {
+    // En una regla que PROHIBE, pasarse es el lado seguro: quien escribe
+    // `migraciones/*` no espera que `migraciones/2026/01.sql` se salve.
+    const reglas = con("escribir_archivo(migraciones/*)");
+    expect(reglaQueBloquea(reglas, "escribir_archivo", { ruta: "migraciones/001.sql" })).toBeTruthy();
+    expect(reglaQueBloquea(reglas, "escribir_archivo", { ruta: "migraciones/2026/01.sql" })).toBeTruthy();
+    expect(reglaQueBloquea(reglas, "escribir_archivo", { ruta: "src/app.ts" })).toBe(null);
+  });
+
+  it("`mover` se mira por los DOS lados", () => {
+    // Meter algo DENTRO de una carpeta prohibida es tan escritura como
+    // escribir ahi: mirar solo el origen dejaria la puerta abierta.
+    const reglas = con("mover(protegido/*)");
+    expect(reglaQueBloquea(reglas, "mover", { origen: "protegido/a.txt", destino: "libre/a.txt" })).toBeTruthy();
+    expect(reglaQueBloquea(reglas, "mover", { origen: "libre/a.txt", destino: "protegido/a.txt" })).toBeTruthy();
+    expect(reglaQueBloquea(reglas, "mover", { origen: "libre/a.txt", destino: "otro/a.txt" })).toBe(null);
+  });
+
+  it("una ruta con barras de Windows casa igual", () => {
+    // El modelo casi siempre manda `/`, pero si manda `\` la regla del usuario
+    // no puede dejar de valer por eso.
+    expect(
+      reglaQueBloquea(con("escribir_archivo(migraciones/*)"), "escribir_archivo", {
+        ruta: "migraciones\\001.sql",
+      }),
+    ).toBeTruthy();
+  });
+
+  it("y una regla de otra herramienta no se aplica", () => {
+    expect(reglaQueBloquea(con("correr(*)"), "escribir_archivo", { ruta: "a.txt" })).toBe(null);
   });
 });
 

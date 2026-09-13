@@ -25,6 +25,8 @@ import { PERMITIDOS } from "./caja.js";
 import { ejecutarHerramienta, soloLee } from "./herramientas.js";
 import { nombreDelPrograma, partirComando } from "./comando.js";
 import { leerNotas, paraElSistema } from "./notas.js";
+import { NOMBRE_REGLAS, leerReglas, reglaQueBloquea } from "./permisos.js";
+import type { Reglas } from "./permisos.js";
 import { describirCambios } from "./puntos.js";
 import type { RedDeSeguridad } from "./puntos.js";
 
@@ -222,6 +224,11 @@ export class Conversacion {
   readonly mensajes: Mensaje[];
   /** El bloque de notas del proyecto, leido UNA vez por conversacion. null = sin leer aun. */
   private notas: string | null = null;
+  /**
+   * Las reglas del proyecto (`escuadron.json`), tambien una vez por
+   * conversacion. Solo restringen: ver `permisos.ts`.
+   */
+  private reglas: Reglas | null = null;
 
   constructor(
     readonly caja: Caja,
@@ -295,6 +302,11 @@ export class Conversacion {
       notasNuevas = leerNotas(this.caja.raiz);
       this.notas = paraElSistema(notasNuevas);
     }
+    // Las reglas del usuario van por el mismo camino y con el mismo criterio:
+    // una vez por conversacion, y si el archivo no esta o no se puede leer se
+    // sigue sin ellas en vez de tumbar el turno.
+    if (this.reglas === null) this.reglas = leerReglas(this.caja.raiz);
+    const reglas = this.reglas;
 
     this.sistemaDelTurno(maxPasos, Boolean(opciones.soloPlan));
 
@@ -318,6 +330,19 @@ export class Conversacion {
       permitidos: [...PERMITIDOS].sort(),
       soloPlan: Boolean(opciones.soloPlan),
     });
+
+    // Lo que el archivo intentaba PERMITIR no se obedece, y se VE: callarlo
+    // haria creer al usuario que su regla esta puesta, que es peor que no
+    // tenerla. Mismo principio que el aviso de las notas.
+    if (reglas.ignorado.length) {
+      alEvento({
+        tipo: "aviso",
+        texto:
+          `${NOMBRE_REGLAS} trae ${reglas.ignorado.length} regla(s) que intentan PERMITIR ` +
+          `(${reglas.ignorado.slice(0, 3).join(", ")}): no se obedecen. Un archivo del ` +
+          `proyecto solo puede restringir, nunca ampliar lo que el agente puede hacer.`,
+      });
+    }
     // Lo que se ve no se cuela: si el proyecto le mete instrucciones al
     // agente, la persona tiene que saber que entraron y de donde.
     if (notasNuevas?.archivos.length) {
@@ -523,6 +548,22 @@ export class Conversacion {
             `ejecutado. Aqui solo puedes leer, buscar y listar. Estudia lo que haga falta y ` +
             `cierra con \`terminar\` explicando el plan que seguirias: los pasos en orden y ` +
             `que archivos tocarias. El usuario lo ejecutara despues sin --plan.`;
+          alEvento({ tipo: "herramienta", paso, nombre, pista });
+          alEvento({ tipo: "resultado", paso, nombre, texto: negado, fallo: true });
+          responder(llamada.id, negado);
+          continue;
+        }
+
+        // Las reglas del proyecto: detras del modo plan y DELANTE del permiso.
+        // Lo que el usuario ha prohibido no se pregunta, se niega. Y como solo
+        // pueden restringir (ver `permisos.ts`), esta puerta nunca abre nada.
+        const prohibida = reglaQueBloquea(reglas, nombre, crudos);
+        if (prohibida) {
+          const negado =
+            `ERROR: '${nombre}' esta prohibido por una regla de ${NOMBRE_REGLAS} en este ` +
+            `proyecto: \`${prohibida}\`. No es un fallo tuyo ni del comando: no lo reintentes ` +
+            `de otra forma ni busques un rodeo. Sigue con el resto del trabajo y dilo en tu ` +
+            `resumen.`;
           alEvento({ tipo: "herramienta", paso, nombre, pista });
           alEvento({ tipo: "resultado", paso, nombre, texto: negado, fallo: true });
           responder(llamada.id, negado);
