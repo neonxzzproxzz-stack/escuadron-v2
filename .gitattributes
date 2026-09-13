@@ -1,0 +1,5 @@
+# Los fixtures del banco se guardan byte a byte. Git para Windows trae
+# core.autocrlf=true a nivel de sistema: sin esto, `tarifas.js` entraria al
+# repositorio con LF y la tarea `edicion` ya no mediria si el agente conserva
+# los CRLF -- el juez lo compara con el original, y el original seria otro.
+banco/** -text

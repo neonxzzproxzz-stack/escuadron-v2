@@ -1,30 +1,36 @@
 /**
- * El banco: corre la MISMA tarea N veces y dice cuantas veces acierta y en
- * cuantos pasos.
+ * El banco: corre las tareas de `banco/tareas.mjs` N veces cada una y dice
+ * cuantas veces acierta y en cuantos pasos.
  *
- *   node medir.js            # 3 corridas
- *   node medir.js 10         # 10 corridas
+ *   node medir.js                 # 3 corridas de cada tarea
+ *   node medir.js 5               # 5 de cada una
+ *   node medir.js 5 edicion       # 5 solo de `edicion` (se pueden poner varias)
  *
- * Por que existe: una corrida no es una medida. Tres corridas de esta misma
- * tarea dieron 10 pasos, agotarse, y 12 pasos -- con el mismo modelo y el
- * mismo banco. Con esa varianza, atribuirle a un cambio del codigo la
- * diferencia entre 10 y 12 es vender ruido como mejora.
+ * Por que existe: una corrida no es una medida. La misma tarea dio 8, 9, 11, 12
+ * y 12 pasos con el mismo modelo y el mismo codigo. Y por que TRES tareas:
+ * [medido] 5/5 en una sola no decia nada de la siguiente (handoff §8.4).
  *
  * Lo que se mide, y por que cada cosa:
- *   - **acerto**: `comprobar.js` del banco pasa DESPUES de que el agente
- *     termine. No lo que el agente dice que hizo: lo que dice el interprete.
- *   - **cerro**: llamo a `terminar` en vez de agotarse. Un turno que acierta y
- *     no cierra deja al usuario sin resumen y sin saber que paso.
- *   - **pasos**: lo que costo. Solo se compara entre corridas que acertaron.
- *   - **toco**: cuantos archivos cambio. Mas de uno en esta tarea es que se
- *     fue por las ramas.
+ *   - **acerto**: lo decide el juez de la tarea, un programa, DESPUES de que el
+ *     agente termine. No lo que el agente dice que hizo.
+ *   - **cerro**: llamo a `terminar` en todos los turnos en vez de agotarse.
+ *   - **pasos**: lo que costo, sumando los turnos. Solo se compara entre las
+ *     corridas que aciertan.
+ *   - **toco**: cuantos archivos cambio. Mas de los necesarios es irse por las ramas.
+ *   - **lotes**: respuestas con dos o mas herramientas a la vez. Contesta si el
+ *     modelo agrupa de verdad, que el total de herramientas no dice.
+ *
+ * Cada corrida trabaja en una COPIA TEMPORAL de la tarea y la borra al acabar.
+ * Antes el banco escribia en `banco-lectura/`, dentro del repo, y solo
+ * restauraba `carrito.js`: un archivo que el agente creara en la corrida 2
+ * seguia ahi en la 3, y un `git add -A` a mitad de banco se llevaba un
+ * `carrito.js` a medio arreglar.
  *
  * NO es una prueba determinista: gasta llamadas al API. Vive fuera de `npm
- * test` a proposito.
+ * test` a proposito. Los jueces si se prueban sin API: `pruebas/tareas.test.ts`.
  */
 
-import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -32,27 +38,7 @@ import { Caja } from "./dist/caja.js";
 import { Conversacion } from "./dist/bucle.js";
 import { crearPedir } from "./dist/modelo.js";
 import { Puntos } from "./dist/puntos.js";
-
-/**
- * Los puntos de retorno del banco, en un temporal. Se mide con la red puesta
- * porque la CLI la pone: un banco que mide otra configuracion que la que usa la
- * gente mide otra cosa. Y en un temporal para no llenar los datos de la
- * aplicacion con puntos de una carpeta que se restaura en cada corrida.
- */
-const ALMACENES = mkdtempSync(path.join(tmpdir(), "escuadron-banco-puntos-"));
-
-const BANCO = path.resolve("banco-lectura");
-/**
- * La copia prístina vive FUERA de la carpeta de trabajo, a proposito.
- *
- * Estuvo dentro (`banco-lectura/.original/`) durante las primeras 5 corridas y
- * eso contamino la medida: `.original` no esta en las carpetas ignoradas, asi
- * que el agente veia 7 archivos en vez de 6 y `buscar precioFinal` le devolvia
- * coincidencias de una copia que no habia que tocar. Un banco tiene que
- * ensenar exactamente lo que ensenaria un proyecto de verdad.
- */
-const ORIGINAL = path.resolve("banco", "carrito-original.js");
-const OBJETIVO = path.join(BANCO, "src", "carrito.js");
+import { TAREAS } from "./banco/tareas.mjs";
 
 /**
  * `dist/` tiene que ser mas nuevo que `src/`, y se comprueba.
@@ -76,24 +62,6 @@ function distAlDia() {
   if (!existsSync("dist")) return "no existe `dist/`";
   return masNuevo("src") > masNuevo("dist") ? "`src/` es mas nuevo que `dist/`" : null;
 }
-const TAREA =
-  "corre 'node comprobar.js': esta fallando. Encuentra la causa y arreglala sin romper lo demas.";
-const MAX_PASOS = 14;
-
-/** Deja el banco exactamente como estaba. Sin esto, la corrida 2 empieza arreglada. */
-function reiniciar() {
-  copyFileSync(ORIGINAL, OBJETIVO);
-}
-
-/** Lo que dice el interprete, no lo que dice el agente. */
-function acierta() {
-  try {
-    execFileSync(process.execPath, ["comprobar.js"], { cwd: BANCO, stdio: "pipe" });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function clave() {
   const env = path.resolve("..", "escuadron", ".env");
@@ -103,37 +71,73 @@ function clave() {
   return linea ? linea.slice("NVIDIA_API_KEY_MUSE=".length).trim() : null;
 }
 
-async function unaCorrida(pedir) {
-  reiniciar();
-  const caja = new Caja(BANCO);
-  const conversacion = new Conversacion(caja, pedir, "banco", new Puntos(BANCO, { almacenes: ALMACENES }));
+/** La mediana de arriba con un numero par de datos, como en las tablas viejas. */
+function mediana(numeros) {
+  if (!numeros.length) return null;
+  const orden = [...numeros].sort((a, b) => a - b);
+  return orden[Math.floor(orden.length / 2)];
+}
+
+async function unaCorrida(tarea, pedir, almacenes) {
+  const dir = mkdtempSync(path.join(tmpdir(), `escuadron-banco-${tarea.nombre}-`));
+  cpSync(tarea.carpeta, dir, { recursive: true });
   const eventos = [];
-
   const arranque = Date.now();
-  const resumen = await conversacion.turno(TAREA, {
-    maxPasos: MAX_PASOS,
-    alEvento: (e) => eventos.push(e),
-  });
-  const segundos = (Date.now() - arranque) / 1000;
+  let cerro = true;
+  try {
+    // Con red, como la CLI: un banco que mide otra configuracion que la que
+    // usa la gente mide otra cosa.
+    const conversacion = new Conversacion(new Caja(dir), pedir, "banco", new Puntos(dir, { almacenes }));
+    for (const [indice, texto] of tarea.turnos.entries()) {
+      const resumen = await conversacion.turno(texto, {
+        maxPasos: tarea.maxPasos,
+        alEvento: (evento) => eventos.push({ ...evento, turno: indice }),
+      });
+      // Un turno que no cierra deja el encargo a medias: seguir con el
+      // siguiente mediria otra cosa.
+      if (resumen === null) {
+        cerro = false;
+        break;
+      }
+    }
+    const segundos = (Date.now() - arranque) / 1000;
 
-  const cierre = eventos.find((e) => e.tipo === "fin" || e.tipo === "error");
-  const herramientas = eventos.filter((e) => e.tipo === "herramienta").map((e) => e.nombre);
-  return {
-    acerto: acierta(),
-    cerro: resumen !== null,
-    pasos: cierre?.pasosUsados ?? MAX_PASOS,
-    toco: (cierre?.tocados ?? []).length,
-    segundos,
-    herramientas,
-    // El motivo va en la fila. Sin el, un 403 del proveedor ("verifica tu
-    // correo") salia como "acerto NO, cerro NO, 14 pasos": parecia que el
-    // agente no sabe, y no habia llegado a hablar con ningun modelo.
-    ...(cierre?.tipo === "error" ? { fallo: cierre.texto.slice(0, 90) } : {}),
-  };
+    const cierres = eventos.filter((e) => e.tipo === "fin" || e.tipo === "error");
+    const herramientas = eventos.filter((e) => e.tipo === "herramienta");
+    const porRespuesta = new Map();
+    for (const h of herramientas) {
+      const clave = `${h.turno}:${h.paso}`;
+      porRespuesta.set(clave, (porRespuesta.get(clave) ?? 0) + 1);
+    }
+    // El motivo va en la fila. Sin el, un 403 del proveedor salia como un
+    // agente que no sabe, y no habia llegado a hablar con ningun modelo.
+    const falloDelApi = cierres.find((e) => e.tipo === "error" && !e.texto.startsWith("Se agotaron"));
+    const veredicto = tarea.juez(dir);
+    return {
+      acerto: veredicto.acerto,
+      cerro,
+      pasos: cierres.reduce((suma, e) => suma + (e.pasosUsados ?? tarea.maxPasos), 0),
+      toco: new Set(cierres.flatMap((e) => e.tocados ?? [])).size,
+      lotes: [...porRespuesta.values()].filter((n) => n >= 2).length,
+      segundos,
+      herramientas: herramientas.map((h) => h.nombre),
+      motivo: falloDelApi ? falloDelApi.texto.slice(0, 90) : veredicto.motivo.slice(0, 90),
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
 }
 
 async function main() {
-  const veces = Number(process.argv[2] ?? 3);
+  const args = process.argv.slice(2);
+  const veces = Number(args.find((a) => /^\d+$/.test(a)) ?? 3);
+  const pedidas = args.filter((a) => !/^\d+$/.test(a));
+  const desconocidas = pedidas.filter((n) => !TAREAS.some((t) => t.nombre === n));
+  if (desconocidas.length) {
+    console.error(`\n  No hay tarea '${desconocidas.join("', '")}'. Las que hay: ${TAREAS.map((t) => t.nombre).join(", ")}.\n`);
+    return 2;
+  }
+  const tareas = pedidas.length ? TAREAS.filter((t) => pedidas.includes(t.nombre)) : TAREAS;
 
   const viejo = distAlDia();
   if (viejo) {
@@ -149,54 +153,72 @@ async function main() {
   const modelo = process.env.ESCUADRON_MODELO ?? "nvidia/nemotron-3-super-120b-a12b";
   const baseURL = process.env.OPENAI_BASE_URL ?? "https://integrate.api.nvidia.com/v1";
   const pedir = crearPedir({ apiKey, modelo, baseURL });
+  // Los puntos de retorno del banco, en un temporal: no se llenan los datos de
+  // la aplicacion con puntos de carpetas que se borran al acabar cada corrida.
+  const almacenes = mkdtempSync(path.join(tmpdir(), "escuadron-banco-puntos-"));
 
-  // La configuracion va en la cabecera de la tabla: una tabla que se copia al
-  // handoff sin decir con que se saco no se puede comparar con la siguiente.
-  // El modelo sobre todo: esto NO lee el `.env` (la CLI si), asi que una
-  // configuracion puesta solo ahi mediria el modelo por defecto sin avisar.
+  // La configuracion va en la cabecera: una tabla que se copia al handoff sin
+  // decir con que se saco no se puede comparar con la siguiente. El modelo sobre
+  // todo: esto NO lee el `.env` (la CLI si).
   const indice = process.env.ESCUADRON_SIN_INDICE === "1" ? "APAGADO (ESCUADRON_SIN_INDICE=1)" : "encendido";
-  console.log(`\n  Banco: ${veces} corridas de la misma tarea, tope ${MAX_PASOS} pasos, indice ${indice}`);
-  console.log(`  modelo: ${modelo}  ·  ${baseURL}\n`);
-  console.log("  #   acerto  cerro   pasos  toco   seg");
-  console.log("  ─────────────────────────────────────");
+  console.log(`\n  Banco: ${tareas.map((t) => t.nombre).join(", ")}, ${veces} corridas de cada una, indice ${indice}`);
+  console.log(`  modelo: ${modelo}  ·  ${baseURL}`);
 
-  const corridas = [];
-  for (let i = 1; i <= veces; i++) {
-    let r;
-    try {
-      r = await unaCorrida(pedir);
-    } catch (error) {
-      r = { acerto: false, cerro: false, pasos: MAX_PASOS, toco: 0, segundos: 0,
-            herramientas: [], fallo: String(error.message).slice(0, 60) };
+  const resumen = [];
+  for (const tarea of tareas) {
+    console.log(`\n  == ${tarea.nombre}: ${tarea.que}`);
+    console.log(`     ${tarea.turnos.length} turno(s), tope ${tarea.maxPasos} pasos por turno\n`);
+    console.log("  #   acerto  cerro   pasos  toco   lotes  seg");
+    console.log("  ────────────────────────────────────────────");
+
+    const corridas = [];
+    for (let i = 1; i <= veces; i++) {
+      let r;
+      try {
+        r = await unaCorrida(tarea, pedir, almacenes);
+      } catch (error) {
+        r = { acerto: false, cerro: false, pasos: tarea.maxPasos * tarea.turnos.length, toco: 0, lotes: 0,
+              segundos: 0, herramientas: [], motivo: String(error.message).slice(0, 90) };
+      }
+      corridas.push(r);
+      console.log(
+        `  ${String(i).padEnd(4)}${(r.acerto ? "si" : "NO").padEnd(8)}${(r.cerro ? "si" : "NO").padEnd(8)}` +
+        `${String(r.pasos).padEnd(7)}${String(r.toco).padEnd(7)}${String(r.lotes).padEnd(7)}${r.segundos.toFixed(0)}` +
+        (!r.acerto && r.motivo ? `   (${r.motivo})` : ""),
+      );
     }
-    corridas.push(r);
-    console.log(
-      `  ${String(i).padEnd(4)}${(r.acerto ? "si" : "NO").padEnd(8)}` +
-      `${(r.cerro ? "si" : "NO").padEnd(8)}${String(r.pasos).padEnd(7)}` +
-      `${String(r.toco).padEnd(7)}${r.segundos.toFixed(0)}` +
-      (r.fallo ? `   (${r.fallo})` : ""),
-    );
+
+    const aciertos = corridas.filter((r) => r.acerto);
+    const pasos = aciertos.map((r) => r.pasos).sort((a, b) => a - b);
+    const cierran = corridas.filter((r) => r.cerro).length;
+    console.log("  ────────────────────────────────────────────");
+    console.log(`  acierta: ${aciertos.length}/${veces}   cierra: ${cierran}/${veces}` +
+      (pasos.length ? `   pasos de las que aciertan: ${pasos.join(", ")} (mediana ${mediana(pasos)})` : ""));
+    const cuenta = {};
+    for (const r of corridas) for (const h of r.herramientas) cuenta[h] = (cuenta[h] ?? 0) + 1;
+    console.log(`  herramientas: ${Object.entries(cuenta).sort((a, b) => b[1] - a[1]).map(([n, c]) => `${n}×${c}`).join("  ")}`);
+
+    resumen.push({
+      nombre: tarea.nombre,
+      aciertos: aciertos.length,
+      cierran,
+      pasos: mediana(pasos),
+      segundos: mediana(corridas.map((r) => Math.round(r.segundos))),
+      lotes: corridas.reduce((suma, r) => suma + r.lotes, 0),
+    });
   }
 
-  const aciertos = corridas.filter((r) => r.acerto);
-  const pasos = aciertos.map((r) => r.pasos).sort((a, b) => a - b);
-  console.log("  ─────────────────────────────────────");
-  console.log(`\n  acierta: ${aciertos.length}/${veces}` +
-    `   cierra: ${corridas.filter((r) => r.cerro).length}/${veces}`);
-  if (pasos.length) {
-    const media = pasos.reduce((a, b) => a + b, 0) / pasos.length;
-    console.log(`  pasos de las que aciertan: ${pasos.join(", ")}` +
-      `  (mediana ${pasos[Math.floor(pasos.length / 2)]}, media ${media.toFixed(1)})`);
+  console.log("\n  == resumen\n");
+  console.log("  tarea      acierta  cierra   pasos(med)  seg(med)  lotes");
+  for (const r of resumen) {
+    console.log(`  ${r.nombre.padEnd(11)}${`${r.aciertos}/${veces}`.padEnd(9)}${`${r.cierran}/${veces}`.padEnd(9)}` +
+      `${String(r.pasos ?? "-").padEnd(12)}${String(r.segundos ?? "-").padEnd(10)}${r.lotes}`);
   }
-  // Que herramientas usa, para ver si el indice y el agrupado se usan de verdad.
-  const cuenta = {};
-  for (const r of corridas) for (const h of r.herramientas) cuenta[h] = (cuenta[h] ?? 0) + 1;
-  console.log(`  herramientas: ${Object.entries(cuenta).sort((a, b) => b[1] - a[1])
-    .map(([n, c]) => `${n}×${c}`).join("  ")}\n`);
+  const total = resumen.reduce((suma, r) => suma + r.aciertos, 0);
+  console.log(`\n  total: ${total}/${veces * tareas.length} aciertan\n`);
 
-  reiniciar();
-  rmSync(ALMACENES, { recursive: true, force: true, maxRetries: 3 });
-  return aciertos.length === veces ? 0 : 1;
+  rmSync(almacenes, { recursive: true, force: true, maxRetries: 3 });
+  return total === veces * tareas.length ? 0 : 1;
 }
 
 // `exitCode` y no `process.exit()`: en Node 24 sobre Windows, salir a pelo justo

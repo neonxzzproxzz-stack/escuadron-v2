@@ -14,8 +14,10 @@ npm run todo          tipos + todas las comprobaciones. Antes de dar nada por bu
 npm test              solo las comprobaciones (~40 s en esta maquina, ninguna gasta API)
 npm test -- caja      una suite suelta
 npm run construir     tsc -> dist/
-node medir.js 5       el banco real. SÍ gasta API, y EXIGE construir antes
+node medir.js 5       el banco real: 3 tareas x 5 corridas. SÍ gasta API, y EXIGE construir antes
+node medir.js 5 edicion                   una tarea suelta (lectura, edicion, turnos)
 ESCUADRON_SIN_INDICE=1 node medir.js 5    el mismo banco sin el indice (el A/B)
+node banco/generar-tarifas.mjs            rehace el archivo grande de la tarea edicion
 node dist/cli.js --puntos --dir X         los puntos de retorno de una carpeta
 node dist/cli.js --deshacer <punto> --dir X
 ```
@@ -98,8 +100,14 @@ su número, o no vale.
   provocar un fallo de indentación hay que mandar MÁS sangría que la del archivo.
 - **Un fixture que no falla no es un fixture.** Córrelo y comprueba que falla
   antes de lanzar el agente contra él.
-- **Nada dentro de `banco-lectura/` que no vería un proyecto de verdad.** Una
-  copia de respaldo ahí dentro la ve `listar` y ensucia `buscar`. Van en `banco/`.
+- **Nada dentro de `banco/<tarea>/` que no vería un proyecto de verdad.** Esa
+  carpeta es lo que ve el agente: un respaldo o un juez ahí dentro lo encuentra
+  `listar` y ensucia `buscar`. Los jueces viven en `banco/tareas.mjs`.
+- **Un juez que no se ha visto aprobar Y suspender no es un juez.** Cada tarea
+  nueva lleva en `pruebas/tareas.test.ts` su carpeta de partida (suspende), una
+  solución buena (aprueba) y las malas típicas (suspenden).
+- **`banco/` se guarda byte a byte** (`.gitattributes`): sin eso git le cambia
+  los CRLF a `tarifas.js` y la tarea `edicion` mide otra cosa.
 - **`process.exit()` tras una llamada HTTP revienta en Windows** (Node 24:
   `Assertion failed ... src\win\async.c`, código 127 en vez de 1). Se sale con
   `process.exitCode`. Si ves un 127, no es tu código: es esto.
