@@ -100,6 +100,22 @@ export const TAREAS = [
       if (!existsSync(destino)) return mal("src/tarifas.js ya no existe");
       const nuevo = readFileSync(destino, "utf8");
 
+      // "Sin tocar nada mas" tambien es el resto de la carpeta. [medido,
+      // 13-09-2026] En el banco, una corrida de NVIDIA cambio bien la linea y
+      // ademas hizo `escribir_archivo` x2 y `borrar` x1 (toco 3 archivos), y el
+      // juez la aprobo: solo miraba `tarifas.js`. Un guion de comprobacion que
+      // se crea y se borra no deja rastro, y ese si vale.
+      const base = path.join(AQUI, "edicion");
+      const deLaTarea = archivosDe(base);
+      const ahora = archivosDe(dir);
+      const cambiosFuera = [
+        ...ahora.filter((f) => !deLaTarea.includes(f)).map((f) => `+${f}`),
+        ...deLaTarea.filter((f) => !ahora.includes(f)).map((f) => `-${f}`),
+        ...deLaTarea.filter((f) => f !== "src/tarifas.js" && ahora.includes(f) &&
+          !readFileSync(path.join(dir, f)).equals(readFileSync(path.join(base, f)))).map((f) => `~${f}`),
+      ];
+      if (cambiosFuera.length) return mal(`toco otros archivos: ${cambiosFuera.join(", ")}`);
+
       // Un solo LF suelto es una edicion que reescribio finales de linea.
       if (/(^|[^\r])\n/.test(nuevo)) return mal("perdio los finales de linea CRLF");
       const antes = original.split("\r\n");

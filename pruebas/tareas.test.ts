@@ -109,6 +109,32 @@ describe("edicion", () => {
     cambiar(dir, "src/tarifas.js", (s) => s.replace("const IVA = 0.16;", "const IVA = 0.21;").split("\r\n").join("\n"));
     expect(t.juez(dir).motivo).toContain("CRLF");
   });
+
+  // [medido, 13-09-2026] Una corrida de NVIDIA acerto la linea, toco 3
+  // archivos, y el juez de entonces la aprobo: solo miraba `tarifas.js`.
+  const IVA_BUENO = (s: string) => s.replace("const IVA = 0.16;", "const IVA = 0.21;");
+
+  it("dejar un archivo nuevo suspende: la tarea dice 'sin tocar nada mas'", () => {
+    const dir = copia(t);
+    cambiar(dir, "src/tarifas.js", IVA_BUENO);
+    escribir(dir, "comprobar-iva.js", "console.log(require('./src/tarifas.js').IVA)\n");
+    expect(t.juez(dir).motivo).toContain("+comprobar-iva.js");
+  });
+
+  it("cambiar otro archivo suspende, y dice cual", () => {
+    const dir = copia(t);
+    cambiar(dir, "src/tarifas.js", IVA_BUENO);
+    cambiar(dir, "README.md", (s) => s + "\nIVA al 21%.\n");
+    expect(t.juez(dir).motivo).toContain("~README.md");
+  });
+
+  it("un guion de comprobacion que se crea y se borra no deja rastro, y aprueba", () => {
+    const dir = copia(t);
+    cambiar(dir, "src/tarifas.js", IVA_BUENO);
+    escribir(dir, "comprobar-iva.js", "console.log(1)\n");
+    rmSync(path.join(dir, "comprobar-iva.js"));
+    expect(t.juez(dir)).toEqual({ acerto: true, motivo: "" });
+  });
 });
 
 describe("turnos", () => {

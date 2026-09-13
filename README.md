@@ -92,4 +92,5 @@ arrancó. Contenerlo de verdad pide aislamiento del sistema operativo.
 
 - Aislamiento real de `correr` (contenedor o usuario aparte).
 - Interfaz web sobre los mismos eventos, e hilos guardados en disco.
-- Un banco con más de una tarea: hoy mide una sola.
+- Más tareas en el banco: hoy son tres (`banco/tareas.mjs`), cada una con un
+  juez que se ve aprobar y suspender en `pruebas/tareas.test.ts`.
