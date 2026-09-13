@@ -37,8 +37,31 @@ export type Evento =
   | { tipo: "aviso"; texto: string }
   /** Contesto con texto sin tocar nada: no es un agente distraido, es una charla. */
   | { tipo: "charla"; paso: number; texto: string }
-  | { tipo: "fin"; resumen: string; tocados: string[]; pasosUsados: number }
-  | { tipo: "error"; texto: string; tocados?: string[]; pasosUsados?: number };
+  /** Lleva el punto de retorno si lo hubo: sin el, no hay a donde volver. */
+  | { tipo: "fin"; resumen: string; tocados: string[]; pasosUsados: number;
+      punto?: string; cambios?: ResumenDeCambios }
+  /**
+   * Tambien lleva el punto. Un turno que se agota o un API que se cae dejan lo
+   * escrito en el disco, y es justo cuando mas falta hace el boton de deshacer.
+   */
+  | { tipo: "error"; texto: string; tocados?: string[]; pasosUsados?: number;
+      punto?: string; cambios?: ResumenDeCambios };
+
+/**
+ * Lo que cambio en el disco durante el turno, contado por el punto de retorno.
+ *
+ * Se define aqui y no se importa de `puntos.ts` a proposito: el contrato entre
+ * el motor y sus caras no depende de nadie, para que una cara nueva pueda
+ * escucharlo sin arrastrar git.
+ */
+export interface ResumenDeCambios {
+  archivos: number;
+  anadidas: number;
+  quitadas: number;
+  rutas: string[];
+  /** Ya dicho en palabras, para que todas las caras lo cuenten igual. */
+  texto: string;
+}
 
 export type AlEvento = (evento: Evento) => void;
 

@@ -1,0 +1,501 @@
+/**
+ * El punto de retorno: el boton de deshacer de la carpeta de trabajo.
+ *
+ * Por que es lo primero de la lista: el agente escribe, mueve y borra archivos
+ * de otra persona sin supervision paso a paso. Sin red debajo, un error del
+ * paso 12 no tiene arreglo.
+ *
+ * Casi todo lo de aqui es el v1 portado, con sus medidas. Lo que se anadio en
+ * el v2, cada cosa por un filo concreto:
+ *   - un archivo LF tiene que volver LF aunque git tenga autocrlf a nivel de
+ *     sistema (la prueba del v1 solo usaba CRLF, que da la vuelta entera);
+ *   - un nombre con acentos tiene que salir tal cual en el resumen;
+ *   - deshacer NUNCA se lleva el `.git` del usuario;
+ *   - una maquina sin git lo DICE, en vez de quedarse sin deshacer en silencio;
+ *   - el almacen tiene que salir igual desde otro proceso, porque la CLI es de
+ *     un turno y el `--deshacer` llega en otra ejecucion.
+ */
+
+import { spawnSync } from "node:child_process";
+import {
+  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { Banco, ModeloDeMentira, contesta, deTipo, llamada } from "./banco.js";
+import { Conversacion } from "../src/bucle.js";
+import { eventosRotos } from "../src/eventos.js";
+import { historialRoto } from "../src/historial.js";
+import { Puntos, describirCambios } from "../src/puntos.js";
+import type { Cambios, RedDeSeguridad } from "../src/puntos.js";
+
+let base: string;
+let trabajo: string;
+let almacenes: string;
+
+beforeEach(() => {
+  base = mkdtempSync(path.join(tmpdir(), "escuadron-puntos-"));
+  trabajo = path.join(base, "proyecto");
+  almacenes = path.join(base, "puntos");
+  mkdirSync(trabajo);
+});
+afterEach(() => limpiar(base));
+
+/** Borra un temporal. Git deja archivos de solo lectura; que eso no tumbe la prueba. */
+function limpiar(carpeta: string): void {
+  try {
+    rmSync(carpeta, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    /* es un temporal: si se queda, se queda */
+  }
+}
+
+function escribir(ruta: string, contenido: string | Buffer): void {
+  const destino = path.join(trabajo, ruta);
+  mkdirSync(path.dirname(destino), { recursive: true });
+  writeFileSync(destino, contenido);
+}
+
+const leer = (ruta: string) => readFileSync(path.join(trabajo, ruta));
+const nuevos = () => new Puntos(trabajo, { almacenes });
+
+/** Git del repositorio DEL USUARIO, para comprobar que no se toca. */
+function gitDelUsuario(...args: string[]): string {
+  return spawnSync("git", args, { cwd: trabajo, encoding: "utf8" }).stdout.trim();
+}
+
+function repoDelUsuario(): void {
+  gitDelUsuario("init", "-q");
+  escribir("suyo.txt", "del usuario\n");
+  gitDelUsuario("add", "-A");
+  gitDelUsuario("-c", "user.name=Samuel", "-c", "user.email=s@ejemplo.com",
+    "commit", "-qm", "el commit del usuario");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("crear un punto", () => {
+  it("devuelve un identificador, y el repositorio vive FUERA de la carpeta", () => {
+    escribir("hola.ts", "console.log('hola')\n");
+    const p = nuevos();
+    expect(p.disponible).toBe(true);
+
+    const punto = p.crear("antes de la tarea");
+    expect(punto).toMatch(/^[0-9a-f]{40}$/);
+    // Le hemos metido un repositorio en su carpeta: justo lo que no se hace.
+    expect(existsSync(path.join(trabajo, ".git"))).toBe(false);
+    expect(existsSync(p.almacen)).toBe(true);
+    expect(path.relative(trabajo, p.almacen).startsWith("..")).toBe(true);
+  });
+
+  it("un turno sin cambios tambien tiene su punto", () => {
+    // Sin `--allow-empty`, el segundo turno seguido se quedaria sin sitio al que
+    // volver.
+    escribir("a.txt", "a\n");
+    const p = nuevos();
+    const uno = p.crear("uno");
+    const dos = p.crear("dos");
+    expect(uno).toBeTruthy();
+    expect(dos).toBeTruthy();
+    expect(dos).not.toBe(uno);
+  });
+});
+
+describe("el repositorio del usuario no se toca", () => {
+  it("ni su historia, ni su HEAD, ni su area de preparacion", () => {
+    repoDelUsuario();
+    const antesLog = gitDelUsuario("log", "--oneline");
+    const antesHead = gitDelUsuario("rev-parse", "HEAD");
+    // Un cambio suyo a medias, sin confirmar: lo mas facil de estropear.
+    escribir("suyo.txt", "a medias\n");
+    escribir("borrador.txt", "sin anadir\n");
+
+    nuevos().crear("antes de la tarea");
+
+    expect(gitDelUsuario("log", "--oneline")).toBe(antesLog);
+    expect(gitDelUsuario("rev-parse", "HEAD")).toBe(antesHead);
+    expect(leer("suyo.txt").toString()).toBe("a medias\n");
+    expect(gitDelUsuario("diff", "--cached", "--name-only")).toBe("");
+  });
+
+  it("y deshacer no se lleva su .git", () => {
+    // El peor fallo posible de todo el modulo: `git clean` sobre el arbol de
+    // trabajo borrando el repositorio de verdad del usuario. Lo unico que lo
+    // impide es que `.git/` este en las exclusiones del repositorio en la
+    // sombra, asi que se prueba explicitamente.
+    repoDelUsuario();
+    const antesHead = gitDelUsuario("rev-parse", "HEAD");
+    const p = nuevos();
+    const punto = p.crear("antes")!;
+    escribir("invento.ts", "x\n");
+
+    p.volverA(punto);
+
+    expect(existsSync(path.join(trabajo, ".git", "HEAD"))).toBe(true);
+    expect(gitDelUsuario("rev-parse", "HEAD")).toBe(antesHead);
+    expect(existsSync(path.join(trabajo, "invento.ts"))).toBe(false);
+  });
+});
+
+describe("que cambio desde un punto", () => {
+  it("recien hecho, nada", () => {
+    escribir("a.txt", "a\n");
+    const p = nuevos();
+    const punto = p.crear("antes")!;
+    expect(p.cambiosDesde(punto).archivos).toBe(0);
+    expect(describirCambios(p.cambiosDesde(punto))).toBe("sin cambios");
+  });
+
+  it("cuenta archivos y lineas, y dice cuales", () => {
+    escribir("base.txt", "x\n");
+    const p = nuevos();
+    const punto = p.crear("antes")!;
+    escribir("uno.ts", "a\n");
+    escribir("dos.ts", "b\n");
+
+    const cambios = p.cambiosDesde(punto);
+    expect(cambios.archivos).toBe(2);
+    expect(cambios.anadidas).toBe(2);
+    expect(new Set(cambios.rutas)).toEqual(new Set(["uno.ts", "dos.ts"]));
+    expect(describirCambios(cambios)).toBe("2 archivos, +2 -0");
+  });
+
+  it("un nombre con acentos sale tal cual, no escapado", () => {
+    // Sin `core.quotepath=false`, git lo devuelve como "a\303\261o.txt" entre
+    // comillas, y la ruta que se le ensena al usuario no existe.
+    escribir("base.txt", "x\n");
+    const p = nuevos();
+    const punto = p.crear("antes")!;
+    escribir("año.txt", "ñ\n");
+    expect(p.cambiosDesde(punto).rutas).toEqual(["año.txt"]);
+  });
+
+  it("node_modules no entra en los puntos", () => {
+    // Sin la lista de basura, el primer punto de un proyecto de Node copia
+    // decenas de miles de archivos y el agente parece colgado antes de empezar.
+    escribir("node_modules/grande.js", "x".repeat(5000));
+    escribir("codigo.ts", "a\n");
+    const p = nuevos();
+    const punto = p.crear("antes")!;
+    escribir("node_modules/otro.js", "y");
+    expect(p.cambiosDesde(punto).archivos).toBe(0);
+  });
+
+  it("un punto inventado o vacio no revienta", () => {
+    escribir("a.txt", "a\n");
+    const p = nuevos();
+    p.crear("antes");
+    expect(p.cambiosDesde("0".repeat(40)).archivos).toBe(0);
+    expect(p.cambiosDesde("").archivos).toBe(0);
+  });
+});
+
+describe("volver a un punto", () => {
+  it("lo editado vuelve, lo borrado vuelve, lo creado desaparece", () => {
+    escribir("lo_edita.ts", "original\n");
+    escribir("lo_borra.ts", "me van a borrar\n");
+    const p = nuevos();
+    const punto = p.crear("antes")!;
+
+    escribir("lo_edita.ts", "pisado\n");
+    rmSync(path.join(trabajo, "lo_borra.ts"));
+    escribir("sub/invento.ts", "x\n");
+
+    expect(p.volverA(punto)).toBeTruthy();
+    expect(leer("lo_edita.ts").toString()).toBe("original\n");
+    expect(existsSync(path.join(trabajo, "lo_borra.ts"))).toBe(true);
+    expect(existsSync(path.join(trabajo, "sub", "invento.ts"))).toBe(false);
+  });
+
+  it("deshacer tambien se deshace", () => {
+    // Un deshacer que no se puede deshacer da mas miedo que no tener ninguno.
+    escribir("a.ts", "antes\n");
+    const p = nuevos();
+    const punto = p.crear("antes")!;
+    escribir("a.ts", "lo que hizo el agente\n");
+
+    const rescate = p.volverA(punto);
+    expect(rescate).toBeTruthy();
+    expect(leer("a.ts").toString()).toBe("antes\n");
+
+    p.volverA(rescate!);
+    expect(leer("a.ts").toString()).toBe("lo que hizo el agente\n");
+  });
+
+  it("deja node_modules donde estaba", () => {
+    // `clean` no toca lo excluido: borrar node_modules seria correcto para git
+    // y un desastre para quien tenga que reinstalarlo.
+    escribir("codigo.ts", "a\n");
+    const p = nuevos();
+    const punto = p.crear("antes")!;
+    escribir("node_modules/instalado.js", "no me borres\n");
+    p.volverA(punto);
+    expect(existsSync(path.join(trabajo, "node_modules", "instalado.js"))).toBe(true);
+  });
+});
+
+describe("vuelve byte a byte", () => {
+  it("con CRLF y acentos", () => {
+    const crudo = Buffer.from("año\r\nsegunda línea\r\n", "utf8");
+    escribir("raro.txt", crudo);
+    const p = nuevos();
+    const punto = p.crear("antes")!;
+    escribir("raro.txt", "pisado\n");
+    p.volverA(punto);
+    expect(leer("raro.txt").equals(crudo)).toBe(true);
+  });
+
+  it("y con LF, aunque git tenga autocrlf a nivel de sistema", () => {
+    // Git para Windows trae `core.autocrlf=true` a nivel de SISTEMA (visto en
+    // esta maquina con `git config --system --list`) y el repositorio en la
+    // sombra lo hereda. Un archivo CRLF da la vuelta entera y sale igual, asi
+    // que una prueba solo con CRLF --como la del v1-- no ve lo que le pase a un
+    // archivo LF.
+    //
+    // [medido, 12-09-2026] Con un repositorio en la sombra heredando el
+    // autocrlf del sistema, "uno\ndos\n" volvio como "uno\r\ndos\r\n". Con
+    // `-c core.autocrlf=false` en cada orden, los dos archivos vuelven intactos.
+    // Deshacer que cambia los finales de linea de todo lo que toca no es
+    // deshacer: es otro diff de mil lineas.
+    const crudo = Buffer.from("uno\ndos\n", "utf8");
+    escribir("lf.ts", crudo);
+    const p = nuevos();
+    const punto = p.crear("antes")!;
+    escribir("lf.ts", "pisado\n");
+    p.volverA(punto);
+    expect(leer("lf.ts").equals(crudo)).toBe(true);
+  });
+});
+
+describe("cada carpeta lo suyo", () => {
+  it("dos carpetas de trabajo no comparten puntos", () => {
+    const otra = path.join(base, "otro");
+    mkdirSync(otra);
+    writeFileSync(path.join(trabajo, "a.ts"), "a\n");
+    writeFileSync(path.join(otra, "b.ts"), "b\n");
+
+    const a = new Puntos(trabajo, { almacenes });
+    const b = new Puntos(otra, { almacenes });
+    const pa = a.crear("en a")!;
+    const pb = b.crear("en b")!;
+    expect(a.almacen).not.toBe(b.almacen);
+
+    writeFileSync(path.join(otra, "b.ts"), "cambiado\n");
+    expect(a.cambiosDesde(pa).archivos).toBe(0);
+    expect(b.cambiosDesde(pb).archivos).toBe(1);
+  });
+
+  it("y la misma carpeta encuentra sus puntos desde otro proceso", () => {
+    // La CLI es de un turno: el `--deshacer` llega en OTRA ejecucion. Si el
+    // almacen no saliera siempre igual de la ruta, no habria a donde volver.
+    escribir("a.ts", "a\n");
+    const primero = new Puntos(trabajo, { almacenes });
+    const punto = primero.crear("antes")!;
+    escribir("a.ts", "pisado\n");
+
+    const segundo = new Puntos(trabajo, { almacenes });
+    expect(segundo.almacen).toBe(primero.almacen);
+    expect(segundo.volverA(punto)).toBeTruthy();
+    expect(leer("a.ts").toString()).toBe("a\n");
+  });
+});
+
+describe("cuando no se puede", () => {
+  it("una carpeta demasiado grande se rinde en vez de hacer esperar", () => {
+    // [medido, v1] La carpeta de Descargas de aquella maquina tenia 33.000
+    // archivos y 3,4 GB. Si el primer punto la recorre entera, el usuario se
+    // come medio minuto de espera antes de cada turno sin saber por que.
+    escribir("algo.txt", "x\n");
+    const p = new Puntos(trabajo, { almacenes, topePrimerPunto: 1 });
+    expect(p.crear("antes")).toBeNull();
+    expect(p.motivo).toContain("demasiado grande");
+    expect(p.motivo).toContain(path.basename(trabajo));
+    expect(p.apagado).toBe(true);
+    // Apagado para no reintentarlo en cada turno.
+    expect(p.crear("otra vez")).toBeNull();
+  });
+
+  it("una maquina sin git lo dice, y nada revienta", () => {
+    // En el v1, sin git no habia deshacer y NO se decia: el motivo se quedaba
+    // vacio y el aviso no salia. Un usuario sin red y sin saberlo es lo peor
+    // de los dos mundos.
+    escribir("a.txt", "a\n");
+    const p = new Puntos(trabajo, { almacenes, git: "git-que-no-existe" });
+    expect(p.disponible).toBe(false);
+    expect(p.crear("da igual")).toBeNull();
+    expect(p.motivo).toContain("git");
+    expect(p.cambiosDesde("loquesea").archivos).toBe(0);
+    expect(p.volverA("loquesea")).toBeNull();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Enganchado al bucle
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Los archivos de una carpeta, con ruta relativa y ordenados. */
+function listado(carpeta: string, prefijo = ""): string[] {
+  const salida: string[] = [];
+  for (const entrada of readdirSync(carpeta, { withFileTypes: true })) {
+    const relativa = prefijo ? `${prefijo}/${entrada.name}` : entrada.name;
+    if (entrada.isDirectory()) salida.push(...listado(path.join(carpeta, entrada.name), relativa));
+    else salida.push(relativa);
+  }
+  return salida.sort();
+}
+
+/**
+ * Anota cada peticion de punto y COMO estaba la carpeta en ese momento.
+ *
+ * Lo segundo es lo que de verdad se prueba: un punto creado despues de escribir
+ * devuelve al estado ya cambiado, y entonces el boton de deshacer esta ahi pero
+ * no deshace nada. Guardando el listado en cada llamada se ve el ORDEN, que es
+ * justo lo que un "se llamo a crear" no demuestra.
+ */
+class EspiaDePuntos implements RedDeSeguridad {
+  readonly vistas: string[][] = [];
+
+  constructor(private readonly carpeta: string, public motivo = "") {}
+
+  crear(): string | null {
+    this.vistas.push(listado(this.carpeta));
+    return this.motivo ? null : `punto${this.vistas.length}`;
+  }
+
+  cambiosDesde(): Cambios {
+    return { archivos: 0, anadidas: 0, quitadas: 0, rutas: [] };
+  }
+
+  get veces(): number {
+    return this.vistas.length;
+  }
+}
+
+describe("enganchado al bucle", () => {
+  let banco: Banco;
+  beforeEach(() => (banco = new Banco()));
+  afterEach(() => banco.cerrar());
+
+  const escribe = (ruta: string) => contesta("", [llamada("escribir_archivo", { ruta, contenido: "# x\n" })]);
+  const termina = (resumen = "Ya.") => contesta("", [llamada("terminar", { resumen })]);
+
+  async function turno(red: RedDeSeguridad, modelo: ModeloDeMentira, maxPasos = 8) {
+    const conversacion = new Conversacion(banco.caja, modelo.pedir, "(de mentira)", red);
+    const salida = await conversacion.turno("haz algo", {
+      maxPasos,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+    return { conversacion, salida };
+  }
+
+  it("se crea ANTES del primer cambio del disco, nunca despues", async () => {
+    const espia = new EspiaDePuntos(banco.carpeta);
+    await turno(espia, new ModeloDeMentira(escribe("notas.md"), termina()));
+
+    expect(espia.veces).toBe(1);
+    // Lo que prueba el orden: cuando se tomo el punto, el archivo no existia.
+    expect(espia.vistas[0]).not.toContain("notas.md");
+    expect(existsSync(path.join(banco.carpeta, "notas.md"))).toBe(true);
+  });
+
+  it("una sola vez por turno, aunque escriba muchas veces", async () => {
+    const espia = new EspiaDePuntos(banco.carpeta);
+    await turno(espia, new ModeloDeMentira(escribe("a.md"), escribe("b.md"), termina()));
+    expect(espia.veces).toBe(1);
+  });
+
+  it("un saludo no paga punto", async () => {
+    // [medido, v1] Crearlo al empezar el turno costaba 0,55 s en un proyecto
+    // normal y hasta 25 s la primera vez en uno grande -- y se lo cobraba
+    // tambien a quien solo decia "hola".
+    const espia = new EspiaDePuntos(banco.carpeta);
+    await turno(espia, new ModeloDeMentira(contesta("Buenas.")));
+    expect(espia.veces).toBe(0);
+  });
+
+  it("un turno que solo lee tampoco", async () => {
+    writeFileSync(path.join(banco.carpeta, "existe.md"), "# hola\n");
+    const espia = new EspiaDePuntos(banco.carpeta);
+    await turno(espia, new ModeloDeMentira(
+      contesta("", [llamada("listar", {}), llamada("leer_archivo", { ruta: "existe.md" })]),
+      termina(),
+    ));
+    expect(espia.veces).toBe(0);
+  });
+
+  it("correr tambien cuenta: un comando escribe", async () => {
+    // `node guion.js` crea archivos. La lista de lo inofensivo se declara al
+    // reves justo por esto: `correr` no parece escribir, y escribe.
+    const espia = new EspiaDePuntos(banco.carpeta);
+    await turno(espia, new ModeloDeMentira(
+      contesta("", [llamada("correr", { comando: "node -e 1" })]),
+      termina(),
+    ));
+    expect(espia.veces).toBe(1);
+  });
+
+  it("cada turno tiene el suyo", async () => {
+    const espia = new EspiaDePuntos(banco.carpeta);
+    const modelo = new ModeloDeMentira(escribe("a.md"), termina(), escribe("b.md"), termina());
+    const conversacion = new Conversacion(banco.caja, modelo.pedir, "(de mentira)", espia);
+    await conversacion.turno("uno", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+    await conversacion.turno("dos", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+    expect(espia.veces).toBe(2);
+  });
+
+  it("sin red, lo avisa UNA vez y el turno sigue", async () => {
+    // Un aviso que salta en cada escritura se acaba ignorando. Y un turno que
+    // muere porque no hay deshacer es peor que un turno sin deshacer.
+    const espia = new EspiaDePuntos(banco.carpeta, "no hay git en esta maquina");
+    const { salida } = await turno(espia, new ModeloDeMentira(escribe("a.md"), escribe("b.md"), termina()));
+
+    const avisos = deTipo(banco.eventos, "aviso").filter((a) => a.texto.includes("no hay git"));
+    expect(avisos).toHaveLength(1);
+    expect(salida).toBe("Ya.");
+    expect(existsSync(path.join(banco.carpeta, "b.md"))).toBe(true);
+  });
+
+  it("el cierre lleva el punto, y los invariantes aguantan", async () => {
+    const espia = new EspiaDePuntos(banco.carpeta);
+    const { conversacion } = await turno(espia, new ModeloDeMentira(escribe("a.md"), termina()));
+
+    const fin = deTipo(banco.eventos, "fin")[0]!;
+    expect(fin.punto).toBe("punto1");
+    expect(fin.cambios).toBeDefined();
+    expect(historialRoto(conversacion.mensajes)).toBe("");
+    expect(eventosRotos(banco.eventos)).toBe("");
+  });
+
+  it("agotarse tambien deja el punto: es cuando mas falta hace", async () => {
+    const espia = new EspiaDePuntos(banco.carpeta);
+    await turno(espia, new ModeloDeMentira(escribe("a.md"), escribe("b.md")), 2);
+    const error = deTipo(banco.eventos, "error")[0]!;
+    expect(error.punto).toBe("punto1");
+  });
+
+  it("y si el API se cae a mitad, el error tambien lo lleva", async () => {
+    // El modelo de mentira revienta cuando se le acaba el guion: es un API que
+    // se cae despues de haber escrito.
+    const espia = new EspiaDePuntos(banco.carpeta);
+    await turno(espia, new ModeloDeMentira(escribe("a.md")));
+    const error = deTipo(banco.eventos, "error")[0]!;
+    expect(error.punto).toBe("punto1");
+  });
+
+  it("de punta a punta: turno real, git real, y deshace de verdad", async () => {
+    writeFileSync(path.join(banco.carpeta, "existia.md"), "# de antes\n");
+    const red = new Puntos(banco.carpeta, { almacenes });
+    await turno(red, new ModeloDeMentira(escribe("nuevo.md"), termina()));
+
+    const fin = deTipo(banco.eventos, "fin")[0]!;
+    expect(fin.punto).toMatch(/^[0-9a-f]{40}$/);
+    expect(fin.cambios?.archivos).toBe(1);
+    expect(fin.cambios?.rutas).toEqual(["nuevo.md"]);
+
+    expect(red.volverA(fin.punto!)).toBeTruthy();
+    expect(existsSync(path.join(banco.carpeta, "nuevo.md"))).toBe(false);
+    expect(existsSync(path.join(banco.carpeta, "existia.md"))).toBe(true);
+  });
+});

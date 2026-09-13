@@ -15,7 +15,7 @@
 
 import path from "node:path";
 
-import type { AlEvento, PasoDelPlan } from "./eventos.js";
+import type { AlEvento, PasoDelPlan, ResumenDeCambios } from "./eventos.js";
 import { alVacio } from "./eventos.js";
 import type { LlamadaDeHerramienta, Mensaje } from "./historial.js";
 import { encogerResultadosViejos, podar } from "./historial.js";
@@ -23,6 +23,8 @@ import type { Caja } from "./caja.js";
 import { PERMITIDOS } from "./caja.js";
 import { ejecutarHerramienta, soloLee } from "./herramientas.js";
 import { nombreDelPrograma, partirComando } from "./comando.js";
+import { describirCambios } from "./puntos.js";
+import type { RedDeSeguridad } from "./puntos.js";
 
 export const MAX_PASOS = 24;
 /**
@@ -160,6 +162,12 @@ export class Conversacion {
     readonly caja: Caja,
     private readonly pedir: Pedir,
     readonly modelo = "(sin modelo)",
+    /**
+     * La red de seguridad: el punto de retorno. Opcional a proposito: las
+     * pruebas del bucle no necesitan git, y crear repositorios de verdad en
+     * cada una seria lento y ensuciaria la maquina. La CLI si la pasa.
+     */
+    private readonly red: RedDeSeguridad | null = null,
   ) {
     this.mensajes = [{ role: "system", content: SISTEMA }];
   }
@@ -238,6 +246,20 @@ export class Conversacion {
     let regalados = 0;
     let ultimoPlan = "";
 
+    // El punto de retorno de ESTE turno. Se crea en diferido --justo antes del
+    // primer cambio del disco-- y una sola vez. [medido, v1] Crearlo al empezar
+    // el turno costaba 0,55 s en un proyecto normal y hasta 25 s la primera vez
+    // en uno grande, y se lo cobraba tambien a quien solo decia "hola".
+    let punto: string | null = null;
+    let puntoIntentado = false;
+    const etiquetaDelPunto = `antes de: ${texto.slice(0, 70)}`;
+    /** Lo que viaja en el cierre para poder deshacer. Vacio si no hubo punto. */
+    const deshacer = (): { punto?: string; cambios?: ResumenDeCambios } => {
+      if (!punto || !this.red) return {};
+      const cambios = this.red.cambiosDesde(punto);
+      return { punto, cambios: { ...cambios, texto: describirCambios(cambios) } };
+    };
+
     for (let vuelta = 0; vuelta < maxPasos + gratis; vuelta++) {
       const paso = gastados + 1;
       alEvento({ tipo: "paso", n: paso, de: maxPasos });
@@ -246,7 +268,14 @@ export class Conversacion {
       try {
         respuesta = await this.pedir(this.mensajes, { paso, alEvento });
       } catch (error) {
-        alEvento({ tipo: "error", texto: `${(error as Error).name}: ${(error as Error).message}` });
+        // Lo escrito SIGUE en el disco aunque el API se caiga, asi que el punto
+        // viaja tambien aqui: es cuando mas falta hace el boton de deshacer.
+        alEvento({
+          tipo: "error",
+          texto: `${(error as Error).name}: ${(error as Error).message}`,
+          tocados: this.caja.listaTocados(),
+          ...deshacer(),
+        });
         return null;
       }
 
@@ -352,12 +381,21 @@ export class Conversacion {
             (args as Record<string, unknown>)["origen"] ??
             "",
         );
+        // La red, justo debajo y justo a tiempo: ANTES de ejecutar, nunca
+        // despues. Un punto tomado tras escribir devuelve al estado ya roto: el
+        // boton de deshacer estaria ahi, y no desharia nada. La condicion va al
+        // reves --lo que NO solo lee-- porque `correr` no parece escribir y
+        // escribe: `node guion.js` crea archivos.
+        if (this.red && !puntoIntentado && !soloLee(nombre)) {
+          puntoIntentado = true;
+          punto = this.red.crear(etiquetaDelPunto);
+          // Dicho, porque un usuario sin red Y sin saberlo es lo peor de los
+          // dos mundos. Y una sola vez: un aviso en cada escritura se ignora.
+          if (!punto && this.red.motivo) {
+            alEvento({ tipo: "aviso", texto: `Sin deshacer en este turno: ${this.red.motivo}` });
+          }
+        }
         alEvento({ tipo: "herramienta", paso, nombre, pista });
-
-        // [pendiente] Aqui va el punto de retorno, JUSTO antes de ejecutar y
-        // nunca despues: uno tomado tras escribir devuelve al estado ya roto.
-        // `soloLee(nombre)` es la condicion; ver handoff-v2 §8.
-        void soloLee(nombre);
 
         const resultado = ejecutarHerramienta(this.caja, nombre, args);
         alEvento({
@@ -396,6 +434,7 @@ export class Conversacion {
           resumen: cerro,
           tocados: this.caja.listaTocados(),
           pasosUsados: paso,
+          ...deshacer(),
         });
         return cerro;
       }
@@ -438,6 +477,7 @@ export class Conversacion {
         `Lo que escribio sigue en el disco.`,
       tocados: this.caja.listaTocados(),
       pasosUsados: gastados,
+      ...deshacer(),
     });
     return null;
   }

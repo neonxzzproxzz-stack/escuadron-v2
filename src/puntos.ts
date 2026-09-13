@@ -1,0 +1,327 @@
+/**
+ * Puntos de retorno: el boton de deshacer de la carpeta de trabajo.
+ *
+ * Antes de que el agente toque el disco se guarda como esta la carpeta. Si se
+ * equivoca --pisa un archivo, borra lo que no era, deja el proyecto a medias--
+ * se vuelve a como estaba antes de hablarle.
+ *
+ * Por que es lo primero: el agente escribe, mueve y borra archivos de otra
+ * persona sin supervision paso a paso. Sin red debajo, un error del paso 12 no
+ * tiene arreglo. Es la proteccion con mejor relacion coste/beneficio del
+ * proyecto y la mas facil de no poner nunca.
+ *
+ * **El repositorio del usuario no se toca.** Se usa un git aparte: el
+ * directorio de git vive FUERA (en los datos de la aplicacion) y solo el arbol
+ * de trabajo apunta a su carpeta. Asi funciona igual tenga o no su propio
+ * repositorio, no le mete commits en su historia, no le ensucia el area de
+ * preparacion, y borrar los puntos no le rompe nada.
+ *
+ * Portado del v1 (`..\escuadron\puntos.py`). Lo que el v1 no tiene, cada cosa
+ * por un fallo concreto, esta en `OPCIONES` y en `crear`.
+ */
+
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+
+import { resolverEjecutable } from "./comando.js";
+
+/** Milisegundos por orden de git. Un proyecto grande tarda. */
+export const ESPERA = 120_000;
+
+/**
+ * El primer punto de una carpeta la recorre entera, y hay carpetas que no son
+ * un proyecto. [medido, v1] La carpeta de Descargas de aquella maquina tenia
+ * 33.000 archivos y 3,4 GB. Si tarda mas que esto, se deja de intentar y se
+ * dice por que, en vez de meter medio minuto de espera antes de CADA turno.
+ */
+export const TOPE_PRIMER_PUNTO = 25_000;
+
+/** Rutas que se enumeran. Cuarenta nombres ya son mas de los que nadie lee. */
+export const TOPE_RUTAS = 40;
+
+/**
+ * Lo que nunca entra en un punto. Sin esto, el primer punto de un proyecto con
+ * `node_modules` copia decenas de miles de archivos y el agente parece colgado
+ * antes de empezar.
+ *
+ * `.git` va sin barra, a proposito: con barra solo casa con una CARPETA, y en
+ * un worktree de git el `.git` es un archivo. Esta exclusion es tambien lo
+ * unico que impide que `git clean` se lleve el repositorio del usuario.
+ */
+const BASURA = [
+  "node_modules/", ".venv/", "venv/", "__pycache__/", ".git", ".hg/", ".svn/",
+  "dist/", "build/", ".next/", ".nuxt/", "target/", "vendor/", ".gradle/",
+  ".idea/", ".vscode/", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/",
+  "*.pyc", "*.pyo", "*.class", "*.o", "*.obj", "*.exe", "*.dll", "*.so",
+];
+
+/**
+ * Lo que el repositorio en la sombra lleva en CADA orden. Se pasa por la linea
+ * de ordenes y no se configura en el repositorio, para que nada de la maquina
+ * del usuario lo pueda cambiar.
+ *
+ * - **Identidad fija.** Si el usuario no tiene `user.name` puesto, git se niega
+ *   a confirmar, y eso no puede tumbar el deshacer.
+ * - **`core.autocrlf=false`.** [medido, 12-09-2026] Git para Windows trae
+ *   `autocrlf=true` a nivel de SISTEMA y el repositorio en la sombra lo
+ *   heredaba: un archivo LF volvia de deshacer convertido a CRLF. El v1 tiene
+ *   este fallo -- verificado con su propio codigo -- y no lo veia porque su
+ *   prueba solo usaba un archivo CRLF, que da la vuelta entera y sale igual.
+ * - **`core.safecrlf=false`.** Sin conversion no hay nada que vigilar, y el
+ *   aviso solo ensucia.
+ * - **`core.quotepath=false`.** Si no, `año.txt` sale del resumen como
+ *   `"a\303\261o.txt"` entre comillas, y la ruta que se le ensena al usuario
+ *   no existe.
+ * - **`commit.gpgsign=false`.** Un usuario que firma sus commits no puede
+ *   quedarse sin deshacer porque no hay nadie delante para teclear la clave.
+ */
+const OPCIONES = [
+  "-c", "user.name=escuadron",
+  "-c", "user.email=escuadron@local",
+  "-c", "commit.gpgsign=false",
+  "-c", "core.autocrlf=false",
+  "-c", "core.safecrlf=false",
+  "-c", "core.quotepath=false",
+];
+
+export interface Cambios {
+  archivos: number;
+  anadidas: number;
+  quitadas: number;
+  rutas: string[];
+}
+
+export function sinCambios(): Cambios {
+  return { archivos: 0, anadidas: 0, quitadas: 0, rutas: [] };
+}
+
+export function describirCambios(cambios: Cambios): string {
+  if (!cambios.archivos) return "sin cambios";
+  const nombre = cambios.archivos === 1 ? "archivo" : "archivos";
+  return `${cambios.archivos} ${nombre}, +${cambios.anadidas} -${cambios.quitadas}`;
+}
+
+/**
+ * Lo que el bucle necesita de la red, y nada mas.
+ *
+ * Es una interfaz para poder espiarla en las pruebas: lo que se prueba del
+ * bucle es CUANDO se crea el punto, y para eso hace falta ver como estaba la
+ * carpeta en ese momento, no un repositorio de verdad.
+ */
+export interface RedDeSeguridad {
+  crear(etiqueta: string): string | null;
+  cambiosDesde(punto: string): Cambios;
+  readonly motivo: string;
+}
+
+/** Donde viven los almacenes de puntos en esta maquina. Fuera de cualquier proyecto. */
+export function carpetaDeAlmacenes(): string {
+  if (process.platform === "win32" && process.env["LOCALAPPDATA"]) {
+    return path.join(process.env["LOCALAPPDATA"], "escuadron", "puntos");
+  }
+  const datos = process.env["XDG_DATA_HOME"] || path.join(homedir(), ".local", "share");
+  return path.join(datos, "escuadron", "puntos");
+}
+
+export interface OpcionesDePuntos {
+  /** Donde guardar los almacenes. Por defecto, `carpetaDeAlmacenes()`. */
+  almacenes?: string;
+  /** El ejecutable de git. Existe para poder probar una maquina sin git. */
+  git?: string;
+  /** Milisegundos para el primer punto. Existe para probar una carpeta enorme. */
+  topePrimerPunto?: number;
+}
+
+/** Una orden que se paso de tiempo. */
+class Tardo extends Error {}
+
+export class Puntos implements RedDeSeguridad {
+  readonly raiz: string;
+  readonly almacen: string;
+  ultimo = "";
+  /**
+   * Por que no hay red, si no la hay. Una vez puesto, se apaga para el resto
+   * del proceso: reintentar en cada turno una carpeta que tarda medio minuto
+   * es cobrar medio minuto por turno.
+   */
+  motivo = "";
+
+  private readonly git: string;
+  private readonly topePrimerPunto: number;
+
+  constructor(raiz: string, opciones: OpcionesDePuntos = {}) {
+    this.raiz = path.resolve(raiz);
+    this.git = opciones.git ?? "git";
+    this.topePrimerPunto = opciones.topePrimerPunto ?? TOPE_PRIMER_PUNTO;
+    // Una carpeta por proyecto, con el nombre delante para reconocerla a ojo y
+    // un resumen de la ruta detras para que dos carpetas que se llamen igual no
+    // compartan puntos. Sale SIEMPRE igual de la ruta, y eso importa: la CLI es
+    // de un turno, y el `--deshacer` llega en otra ejecucion que tiene que
+    // encontrar el mismo almacen. En Windows las rutas no distinguen mayusculas.
+    const clave = process.platform === "win32" ? this.raiz.toLowerCase() : this.raiz;
+    const firma = createHash("sha1").update(clave).digest("hex").slice(0, 12);
+    this.almacen = path.join(
+      opciones.almacenes ?? carpetaDeAlmacenes(),
+      `${path.basename(this.raiz)}-${firma}`,
+    );
+  }
+
+  get apagado(): boolean {
+    return Boolean(this.motivo);
+  }
+
+  /** Si hay git en esta maquina. */
+  get disponible(): boolean {
+    return resolverEjecutable(this.git) !== null;
+  }
+
+  private get estrenado(): boolean {
+    return existsSync(path.join(this.almacen, "HEAD"));
+  }
+
+  /** Una orden contra el repositorio en la sombra. Lanza `Tardo` si se pasa de tiempo. */
+  private orden(args: string[], espera = ESPERA): { codigo: number; salida: string; error: string } {
+    const ejecutable = resolverEjecutable(this.git);
+    if (!ejecutable) return { codigo: 1, salida: "", error: `no se encuentra '${this.git}'` };
+
+    const hecho = spawnSync(
+      ejecutable,
+      [...OPCIONES, "--git-dir", this.almacen, "--work-tree", this.raiz, ...args],
+      {
+        cwd: this.raiz,
+        encoding: "utf8",
+        timeout: espera,
+        windowsHide: true,
+        // El resumen de un turno que genero miles de archivos no cabe en el
+        // megabyte por defecto, y un ENOBUFS dejaria el cierre sin cambios.
+        maxBuffer: 64 * 1024 * 1024,
+      },
+    );
+    if (hecho.error) {
+      if ((hecho.error as NodeJS.ErrnoException).code === "ETIMEDOUT") throw new Tardo();
+      return { codigo: 1, salida: "", error: hecho.error.message };
+    }
+    return { codigo: hecho.status ?? 1, salida: hecho.stdout ?? "", error: hecho.stderr ?? "" };
+  }
+
+  /**
+   * Git dijo que no. Se apunta por que, y eso apaga la red.
+   *
+   * El v1 devolvia `None` en silencio en estos casos, asi que el usuario se
+   * quedaba sin deshacer y sin saberlo. Un usuario sin red Y sin saberlo es lo
+   * peor de los dos mundos.
+   */
+  private fallo(que: string, detalle: string): null {
+    const primera = detalle.split(/\r?\n/).find((l) => l.trim())?.trim() ?? "sin detalle";
+    this.motivo = `git no pudo ${que} el punto (${primera})`;
+    return null;
+  }
+
+  /** Guarda como esta la carpeta ahora. Devuelve el punto, o null. */
+  crear(etiqueta = "punto"): string | null {
+    if (this.apagado) return null;
+    if (!this.disponible) {
+      this.motivo = `no hay git en esta maquina (se busco '${this.git}'): sin git no hay deshacer`;
+      return null;
+    }
+
+    // El primero recorre la carpeta entera; los siguientes solo lo que cambio.
+    const espera = this.estrenado ? ESPERA : this.topePrimerPunto;
+    try {
+      if (!this.estrenado) {
+        mkdirSync(this.almacen, { recursive: true });
+        const iniciado = this.orden(["init", "-q"]);
+        if (iniciado.codigo !== 0) return this.fallo("preparar", iniciado.error);
+        // La lista va en `info/exclude` y no en un `.gitignore`: el `.gitignore`
+        // seria un archivo nuevo en la carpeta del usuario, y no venimos a
+        // dejarle cosas.
+        mkdirSync(path.join(this.almacen, "info"), { recursive: true });
+        writeFileSync(path.join(this.almacen, "info", "exclude"), BASURA.join("\n") + "\n", "utf8");
+      }
+
+      const preparado = this.orden(["add", "-A"], espera);
+      if (preparado.codigo !== 0) return this.fallo("guardar", preparado.error);
+
+      // `--allow-empty`: un turno que no cambia nada tambien tiene su punto; sin
+      // eso, el segundo turno seguido se quedaria sin sitio al que volver.
+      // `--no-verify`: un `core.hooksPath` global del usuario correria SUS
+      // hooks sobre NUESTROS commits, y un hook lento o que falla dejaria sin
+      // deshacer a alguien que no sabe ni que existe este repositorio.
+      const confirmado = this.orden(
+        ["commit", "--allow-empty", "--no-verify", "-q", "-m", etiqueta || "punto"],
+      );
+      if (confirmado.codigo !== 0) return this.fallo("confirmar", confirmado.error);
+
+      const cabeza = this.orden(["rev-parse", "HEAD"]).salida.trim();
+      this.ultimo = cabeza;
+      return cabeza || null;
+    } catch (error) {
+      if (error instanceof Tardo) {
+        this.motivo =
+          `'${path.basename(this.raiz)}' es demasiado grande para guardar puntos (mas de ` +
+          `${espera / 1000} s en recorrerla). Apunta el agente a la carpeta del proyecto y ` +
+          `no a una carpeta general como Descargas.`;
+        return null;
+      }
+      return this.fallo("crear", (error as Error).message);
+    }
+  }
+
+  /** Que ha cambiado en la carpeta desde ese punto. */
+  cambiosDesde(punto: string): Cambios {
+    if (!punto || !this.disponible || !this.estrenado) return sinCambios();
+    try {
+      // Hay que preparar antes de comparar: si no, lo que el agente acaba de
+      // crear esta "sin rastrear" y el diff no lo ve. Es el indice NUESTRO,
+      // no el del usuario.
+      this.orden(["add", "-A"]);
+      // `--no-renames`: con la deteccion de renombrados, un `mover` sale como
+      // `src/{a.ts => b.ts}`, que no es una ruta. Aqui cada ruta tiene que
+      // existir, porque se le ensena a alguien.
+      const resumen = this.orden(["diff", "--numstat", "--no-renames", punto]);
+      if (resumen.codigo !== 0) return sinCambios();
+
+      const cambios = sinCambios();
+      for (const linea of resumen.salida.split(/\r?\n/)) {
+        const [mas, menos, ruta, ...sobra] = linea.split("\t");
+        if (mas === undefined || menos === undefined || ruta === undefined || sobra.length) continue;
+        cambios.archivos++;
+        // Un binario sale como "-\t-\t": cuenta como archivo, no como lineas.
+        cambios.anadidas += /^\d+$/.test(mas) ? Number(mas) : 0;
+        cambios.quitadas += /^\d+$/.test(menos) ? Number(menos) : 0;
+        if (cambios.rutas.length < TOPE_RUTAS) cambios.rutas.push(ruta.trim().replace(/\\/g, "/"));
+      }
+      return cambios;
+    } catch {
+      return sinCambios();
+    }
+  }
+
+  /**
+   * Devuelve la carpeta a como estaba en ese punto.
+   *
+   * Antes de deshacer se guarda otro punto con el estado de AHORA, para que
+   * deshacer no sea un callejon sin salida: si el usuario se arrepiente, vuelve
+   * al que devuelve esta funcion. Un deshacer que no se puede deshacer da mas
+   * miedo que no tener ninguno.
+   */
+  volverA(punto: string): string | null {
+    if (!punto || !this.disponible || !this.estrenado) return null;
+    const rescate = this.crear("antes de deshacer");
+    try {
+      if (this.orden(["reset", "--hard", "-q", punto]).codigo !== 0) return null;
+      // `clean` se lleva lo que el agente creo y no existia en el punto. No
+      // toca lo excluido, asi que `node_modules` se queda donde esta -- borrarlo
+      // seria correcto para git y un desastre para quien tenga que
+      // reinstalarlo -- y el `.git` del usuario tampoco.
+      this.orden(["clean", "-qfd"]);
+    } catch {
+      return null;
+    }
+    this.ultimo = punto;
+    return rescate;
+  }
+}

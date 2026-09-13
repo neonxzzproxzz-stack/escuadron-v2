@@ -17,6 +17,7 @@ import { parseArgs } from "node:util";
 import { Caja } from "./caja.js";
 import { Conversacion, MAX_PASOS } from "./bucle.js";
 import { crearPedir } from "./modelo.js";
+import { Puntos } from "./puntos.js";
 import type { Evento } from "./eventos.js";
 
 const COLOR = process.stdout.isTTY && !process.env["NO_COLOR"];
@@ -31,6 +32,20 @@ const MARCAS = { pendiente: "○", haciendo: "◐", hecho: "●" } as const;
 const TOPE_EN_PANTALLA = 400;
 
 let enTexto = false;
+/** La carpeta del turno, para poder escribir la orden de deshacer entera. */
+let carpetaDelTurno = "trabajo";
+
+/**
+ * La orden exacta para deshacer, lista para copiar.
+ *
+ * Entera y con la carpeta: un "puedes deshacer" sin la orden deja al usuario
+ * buscando como, justo en el momento en que algo acaba de salir mal.
+ */
+function pintarDeshacer(punto: string | undefined, cambios: string | undefined): void {
+  if (!punto) return;
+  if (cambios) console.log(gris(`    cambios: ${cambios}`));
+  console.log(gris(`    para deshacer: escuadron --deshacer ${punto} --dir "${carpetaDelTurno}"`));
+}
 
 export function pintarEnTerminal(evento: Evento): void {
   // El texto sale por `trozo` segun se genera; cualquier otro evento cierra el
@@ -42,6 +57,7 @@ export function pintarEnTerminal(evento: Evento): void {
 
   switch (evento.tipo) {
     case "inicio":
+      carpetaDelTurno = evento.carpeta;
       console.log(negrita(`\n  ${evento.modelo}`) + gris(`  ·  ${evento.carpeta}  ·  ${evento.pasos} pasos`));
       console.log(gris(`  puede correr: ${evento.permitidos.join(", ")}\n`));
       break;
@@ -77,11 +93,13 @@ export function pintarEnTerminal(evento: Evento): void {
     case "fin":
       console.log(verde(`\n  ✓ ${evento.resumen}`));
       if (evento.tocados.length) console.log(gris(`    tocados: ${evento.tocados.join(", ")}`));
+      pintarDeshacer(evento.punto, evento.cambios?.texto);
       console.log(gris(`    ${evento.pasosUsados} pasos\n`));
       break;
     case "error":
       console.log(rojo(`\n  ✗ ${evento.texto}`));
       if (evento.tocados?.length) console.log(gris(`    tocados: ${evento.tocados.join(", ")}`));
+      pintarDeshacer(evento.punto, evento.cambios?.texto);
       console.log("");
       break;
   }
@@ -95,14 +113,33 @@ async function main(): Promise<number> {
       pasos: { type: "string" },
       modelo: { type: "string" },
       "base-url": { type: "string" },
+      deshacer: { type: "string" },
       ayuda: { type: "boolean", short: "h" },
     },
   });
 
+  // Deshacer va en su propia ejecucion: la CLI es de un turno, asi que el
+  // punto llega en OTRA llamada. Por eso el almacen sale de la ruta de la
+  // carpeta y no de nada que viva en memoria. Y va antes de pedir la clave:
+  // para deshacer no hace falta hablar con ningun modelo.
+  if (values.deshacer) {
+    const carpeta = path.resolve(values.dir ?? "trabajo");
+    const puntos = new Puntos(carpeta);
+    const rescate = puntos.volverA(values.deshacer);
+    if (!rescate) {
+      console.error(rojo(`\n  ✗ No pude volver a ese punto${puntos.motivo ? `: ${puntos.motivo}` : "."}\n`));
+      return 1;
+    }
+    console.log(verde(`\n  ✓ Carpeta devuelta a como estaba en ${values.deshacer.slice(0, 12)}.`));
+    console.log(gris(`    para rehacer: escuadron --deshacer ${rescate} --dir "${carpeta}"\n`));
+    return 0;
+  }
+
   const tarea = positionals.join(" ").trim();
   if (values.ayuda || !tarea) {
     console.log(
-      `\n  escuadron "lo que quieres que haga" [--dir carpeta] [--pasos 24] [--modelo id]\n\n` +
+      `\n  escuadron "lo que quieres que haga" [--dir carpeta] [--pasos 24] [--modelo id]\n` +
+      `  escuadron --deshacer <punto> [--dir carpeta]\n\n` +
       `  El modelo pide herramientas y esta maquina las ejecuta, dentro de --dir\n` +
       `  y solo ahi. La clave sale de OPENAI_API_KEY (o de un .env al lado).\n`,
     );
@@ -129,7 +166,10 @@ async function main(): Promise<number> {
       : {}),
   });
 
-  const conversacion = new Conversacion(caja, pedir, modelo);
+  // La red va aqui y no por defecto en `Conversacion`: las pruebas del bucle
+  // no necesitan git, y crear repositorios de verdad en cada una seria lento y
+  // ensuciaria la maquina.
+  const conversacion = new Conversacion(caja, pedir, modelo, new Puntos(caja.raiz));
   const resumen = await conversacion.turno(tarea, {
     maxPasos: values.pasos ? Number(values.pasos) : MAX_PASOS,
     alEvento: pintarEnTerminal,
