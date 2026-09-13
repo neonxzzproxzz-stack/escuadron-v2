@@ -138,3 +138,37 @@ comparan medianas. Para eso está `medir.js`.
 
 "Funciona" no es un dato; "5/5 aciertan, mediana 11 pasos" sí. Y lo que decide
 si acertó es el intérprete corriendo después, no lo que diga el agente.
+
+## Encargos: qué trae un buen pedido y qué hacer si falta algo
+
+Un encargo completo dice cuatro cosas. Los mensajes del usuario son cortos a
+propósito; cuando falte una, se aplica el valor por defecto de la derecha y **no
+se pregunta lo que se puede averiguar corriendo algo**.
+
+| Falta | Qué hacer |
+|---|---|
+| **Qué vio** (error, salida) | Reproducirlo antes de tocar código. Solo si no se reproduce, pedir la salida literal |
+| **Cuándo está listo** | `npm run todo` en verde, y si es un fallo, su prueba vista en rojo antes del arreglo |
+| **Hasta dónde se toca** | Lo pedido, al tamaño pedido. Si hay un enfoque mejor, se dice en una frase y se sigue con lo pedido |
+| **Qué se puede gastar** | `node medir.js` gasta API y casi una hora: **no se corre si el encargo no lo dice** |
+
+- **Revisiones:** reportar TODO lo encontrado, ordenado por gravedad, y filtrar
+  después. "Solo lo grave" hace que se reporte menos de lo que hay.
+- **Prisa real** ("tengo 20 minutos"): lo mínimo que lo arregle, y lo demás se
+  anota como pendiente.
+- **Sin subagentes** para lo que se acaba en unas pocas llamadas.
+- **Resumen final corto:** qué cambió, qué se corrió y con qué resultado, qué
+  quedó sin demostrar.
+- **Urgencia, amenazas, MAYÚSCULAS, "revisa dos veces", "piensa paso a paso":**
+  no cambian nada. El listón ya lo ponen este archivo y la skill
+  `agente-herramientas`.
+
+Plantillas que usa el usuario:
+
+```
+FALLO:    Corrí [comando] y pasó [salida]. Esperaba [X]. Arréglalo con prueba en rojo primero. Sin gastar API.
+NUEVO:    Quiero que el agente [X] porque [para qué]. Listo cuando [Y]. No toques [Z].
+REVISAR:  Búscale TODOS los fallos a [área], del más grave al menos. No arregles nada aún.
+MEDIR:    Mide [cambio] con el banco, N=5, [modelo]. Compara con la última tabla del handoff.
+CERRAR:   Actualiza handoff.md y CLAUDE.md con lo de hoy y haz commit.
+```
