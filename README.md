@@ -33,6 +33,31 @@ acabas de descargar, y un `allow` de ahí sería la forma de que un tercero se
 autorice solo. Lo peor que consigue un repo ajeno con esto es que el agente haga
 menos cosas.
 
+## Comandos guardados
+
+Los encargos que repites, escritos una vez. Pon un `.md` en tu carpeta de
+comandos (`%LOCALAPPDATA%\escuadron\comandos` en Windows,
+`~/.local/share/escuadron/comandos` en el resto) — por ejemplo `fallo.md`:
+
+```
+Corrí $ARGS. Esperaba que pasara. Arréglalo con una prueba en rojo primero,
+y sin gastar API.
+```
+
+Y se usa así:
+
+```bash
+npx escuadron /fallo "npm test, y peta en tarifas.js"
+```
+
+Donde esté `$ARGS` entra lo que escribas detrás. Si la plantilla no lo lleva, se
+añade al final: lo que teclees no se pierde nunca. Si pides uno que no existe, te
+dice cuáles tienes.
+
+Son **tuyos, no del proyecto**: el texto de un comando se convierte en tu
+encargo, así que leerlo de un repositorio descargado sería dejar que un tercero
+hable con tu voz.
+
 El modelo nunca ejecuta nada por su cuenta: solo dice qué quiere hacer. Este
 código lo ejecuta, comprueba que esté permitido, y le devuelve el resultado.
 Ese bucle es lo que convierte un modelo en un agente; el modelo es el mismo.

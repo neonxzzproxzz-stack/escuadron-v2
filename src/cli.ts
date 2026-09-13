@@ -19,6 +19,7 @@ import { parseArgs } from "node:util";
 
 import { Caja } from "./caja.js";
 import { resolverEjecutable } from "./comando.js";
+import { expandir, leerComando, noExiste, nombreInvocado } from "./comandos.js";
 import { Conversacion, MAX_PASOS } from "./bucle.js";
 import type { PeticionDePermiso } from "./bucle.js";
 import { crearPedir } from "./modelo.js";
@@ -208,11 +209,28 @@ async function main(): Promise<number> {
     return 0;
   }
 
-  const tarea = positionals.join(" ").trim();
+  // Un comando guardado (`/fallo "..."`) se resuelve ANTES que nada: su texto
+  // no acompana al encargo, ES el encargo. Y si no existe se para aqui, sin
+  // gastar una llamada al modelo con una plantilla vacia.
+  let tarea = positionals.join(" ").trim();
+  const invocado = nombreInvocado(positionals[0]);
+  if (invocado !== null) {
+    const guardado = leerComando(invocado);
+    if (!guardado) {
+      console.error(rojo(`\n  ✗ ${noExiste(invocado)}\n`));
+      return 2;
+    }
+    tarea = expandir(guardado.texto, positionals.slice(1).join(" "));
+    // Se ensena cual se uso: si no, un encargo que el usuario no escribio
+    // aparece en pantalla sin que se sepa de donde salio.
+    console.log(gris(`\n  /${guardado.nombre}`));
+  }
+
   if (values.ayuda || !tarea) {
     console.log(
       `\n  ${LLAMADA} "lo que quieres que haga" [--dir carpeta] [--pasos 24] [--modelo id]\n` +
       `  ${LLAMADA} "lo que quieres que haga" --plan    mira y dice que haria, SIN tocar nada\n` +
+      `  ${LLAMADA} /fallo "lo que paso"                 usa un comando guardado tuyo\n` +
       `  ${LLAMADA} --puntos [--dir carpeta]\n` +
       `  ${LLAMADA} --deshacer <punto> [--dir carpeta]\n\n` +
       `  El modelo pide herramientas y esta maquina las ejecuta, dentro de --dir\n` +

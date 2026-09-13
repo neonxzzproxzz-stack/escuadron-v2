@@ -21,6 +21,7 @@ node banco/generar-tarifas.mjs            rehace el archivo grande de la tarea e
 node dist/cli.js --puntos --dir X         los puntos de retorno de una carpeta
 node dist/cli.js --deshacer <punto> --dir X
 node dist/cli.js "X" --plan --dir Y       modo plan: solo lee, no toca nada
+node dist/cli.js /fallo "X"               un comando guardado tuyo (ver abajo)
 ```
 
 **`npm test` lee el fuente; `medir.js` lee `dist/`.** Editar `src/` y medir sin
@@ -93,6 +94,18 @@ Node v24, npm 11, Windows. Sin Bun.
   permiso**: lo prohibido no se pregunta, se niega. Y se decide en código, no en
   el prompt — `CLAUDE.md` es texto para el modelo, esto es una regla de la
   máquina.
+- **Los comandos guardados (`/fallo`) son SOLO del usuario, no del proyecto**
+  (`src/comandos.ts`). Viven junto a los puntos de retorno
+  (`LOCALAPPDATA\escuadron\comandos`, o `XDG_DATA_HOME`). El porqué de no
+  leerlos del proyecto: el texto de un comando no es contenido que el agente
+  lee —eso va enmarcado como información— sino que **se convierte en el encargo
+  del usuario**, y si viniera de un repo descargado sería texto ajeno hablando
+  con su voz. Para leerlos del proyecto habría que enseñarlos y que la persona
+  confirme, y eso no está construido. **El nombre se valida contra una lista
+  blanca y no se limpia:** [medido, prueba en rojo] sin eso, `/../secreto`
+  devolvía un archivo de fuera de la carpeta, porque `path.join` se come el
+  `..`. Y lo que el usuario escriba detrás nunca se tira: si la plantilla no
+  trae `$ARGS`, se añade al final.
 - **Una declaración por herramienta**, en `src/herramientas.ts`. De ahí salen el
   esquema que ve el modelo, el tipo de los argumentos y el despachador. Todo
   resultado pasa por `enmarcarSiDaOrdenes`.
