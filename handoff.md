@@ -2,10 +2,11 @@
 
 **Fecha: 13 de septiembre de 2026.** Tercera pasada: la media caja de Python.
 
-**Último commit con código: `6267bb6`** ("jaula: el python que escribe el modelo
-corre con media caja"), rama `master`. Este `handoff.md` va en el commit
-siguiente, así que no lleva su propio hash: `git log` lo enseña. **No hay
-remoto**: el repositorio solo está en esta máquina.
+**Último commit con código: `405da7f`** ("comandos: encargos guardados que se
+invocan con /nombre"), rama `master`. Detrás van `a3ca440` (reglas de permiso),
+`2ed4af8` (modo plan) y `6267bb6` (la jaula de Python). Este `handoff.md` va en
+el commit siguiente, así que no lleva su propio hash: `git log` lo enseña. **No
+hay remoto**: el repositorio solo está en esta máquina.
 
 **Todo lo de este documento se sacó ejecutando comandos en esta sesión**, no de
 memoria. Lo que no se pudo comprobar así va marcado.
@@ -25,7 +26,7 @@ v1 que este proyecto implementa, con su porqué largo) y `..\escuadron\handoff.m
 
 ---
 
-## 0.0 LA JAULA DE PYTHON — 13 de septiembre de 2026 (tercera pasada)
+## 0.0 LA JAULA DE PYTHON, Y LO QUE SE LE COPIÓ A CLAUDE CODE — 13 de septiembre de 2026 (tercera pasada)
 
 **Esta sección manda sobre todo lo que venga después, §0.0a incluida.** Donde
 algo de abajo diga que `python` no está contenido, vale lo de aquí. Nada de esta
@@ -133,7 +134,7 @@ paso perdido por una configuración que no tiene nada que ver con la tarea. La
 caja aguanta igual porque el hook se instala **antes** de cargar el suyo, y la
 prueba lo sujeta.
 
-### Score del esqueleto: **85 / 100** (antes 84)
+### Score tras la jaula: **85 / 100** (antes 84) — el final de la pasada es 87, más abajo
 
 Sube un solo eje, **Seguridad y contención de 17 a 18**: se cierra contra
 accidentes el agujero medido del v1, el único que no tenía red debajo (el
@@ -167,6 +168,135 @@ más** porque no es un muro: `ctypes` lo salta, y `pip`/`npx` siguen sin caja. E
 | `src/caja.ts` | `correr` mete en la jaula a `python`/`python3`/`py`; rechaza banderas; traduce el error; avisa si corrió sin jaula |
 | `pruebas/caja.test.ts` | 11 pruebas nuevas (9 de comportamiento + 2 unitarias del análisis de banderas) |
 | `CLAUDE.md`, `README.md` | La regla nueva y los límites honestos |
+
+---
+
+### Lo que se le copió a Claude Code, y dónde se fue más estricto
+
+Tres cosas, elegidas de una lista de seis por retorno frente a esfuerzo, y
+filtradas por las restricciones de aquí: **sin nadie delante** (el banco corre
+sin TTY), 4 GB de RAM, dos dependencias, y que lo baje un desconocido.
+
+| Commit | Qué | Pruebas |
+|---|---|---|
+| `2ed4af8` | **Modo plan** (`--plan`): mira el proyecto y no toca nada | 221 → **226** |
+| `a3ca440` | **Reglas del proyecto** (`escuadron.json`): el usuario pone límites | 226 → **236** |
+| `405da7f` | **Comandos guardados** (`/fallo "..."`) | 236 → **248** |
+
+**VERIFICADO al cerrar:** `npm run todo` → **248/248 en verde, 9 archivos,
+tipos limpios**, ~80 s con la máquina sana. `npm run construir` limpio, `dist/`
+con **15 módulos**. La CLI comprobada a mano: `--ayuda`, `--plan`, un comando
+que no existe (código 2) y uno que sí, resuelto desde la ruta real.
+
+#### Las tres veces que se fue MÁS estricto que Claude Code
+
+Esto es lo que conviene no deshacer sin leer el porqué:
+
+1. **El modo plan rechaza `correr` entero.** Allí se dejan pasar comandos de
+   solo lectura. Aquí no hay forma fiable de saber cuál lo es: `NO_VERIFICAN`
+   responde a otra pregunta —si el comando ejecuta código del proyecto— y tiene
+   `git` y `pip` dentro, que escriben de sobra. Reutilizarla habría sido un
+   error de categoría con forma de agujero.
+2. **`escuadron.json` solo puede RESTRINGIR.** `deny` se obedece; `allow` y
+   `ask` se ignoran y se avisa. El archivo vive en la carpeta de trabajo, que
+   puede ser un repo recién descargado: si un `allow` de ahí valiera, meter un
+   `escuadron.json` en un repositorio sería la forma de abrir la caja desde
+   dentro. Restringir no tiene ese filo — lo peor que logra un repo malicioso
+   es que el agente haga MENOS.
+3. **Los comandos guardados son solo del usuario, no del proyecto.** Su texto no
+   es contenido que el agente lee (eso va enmarcado como información): **se
+   convierte en el encargo del usuario**. Desde un repo ajeno sería texto
+   extraño hablando con su voz, y ningún marco arregla eso.
+
+Las tres salen del mismo principio, que ya estaba en `notas.ts`: **lo que viene
+del proyecto puede quitar permisos, nunca darlos.**
+
+#### Detalles que costaron encontrarse
+
+- **El modo plan no lleva lista propia**: sale de `soloLee`, que es obligatorio
+  en el TIPO de cada herramienta, así que no puede desincronizarse de las
+  herramientas que existan. Y va el PRIMERO de la cadena (modo plan → reglas →
+  permiso → punto): si no se va a tocar nada, no hay permiso que pedir ni punto
+  que crear.
+- **En las reglas, el `*` cruza las barras** a propósito: quien escribe
+  `migraciones/*` no espera que `migraciones/2026/01.sql` se salve. En una regla
+  que PROHIBE, pasarse es el lado seguro.
+- **`mover` se mira por los dos lados.** [medido, prueba en rojo] Sin `destino`,
+  `mover(protegido/*)` dejaba meter archivos DENTRO de la carpeta prohibida: la
+  regla parecía puesta y no lo estaba.
+- **El nombre de un comando se valida y no se limpia.** [medido, prueba en rojo]
+  Sin esa línea, `/../secreto` devolvía el CONTENIDO de un archivo de fuera de
+  la carpeta: `path.join` se come el `..` tan tranquilo.
+
+#### Dos pruebas que no probaban nada (y cómo se vio)
+
+Las dos pasaron a la primera, que según este `CLAUDE.md` no significa nada. Al
+correrlas contra una versión rota, una de ellas **seguía pasando**:
+
+- La de la travesía plantaba un nombre con `..` de un archivo **que no existía**:
+  `existsSync` daba `false` igual y habría pasado sin la validación puesta. Se
+  arregló plantando el archivo fuera de verdad, y entonces sí se vio en rojo.
+- La de `mover` sí discriminaba, comprobado estrechándola a propósito.
+
+Es el mismo fallo de método que ya había salido con `-Wignore::DeprecationWarning`
+(§0.0, "dos correcciones a mí mismo"). **Van tres en un día: elegir mal el
+ejemplo es la forma más común de escribir una prueba inútil.**
+
+#### Lo que costó, dicho tal cual
+
+**Se gastó una llamada al API sin querer.** Al comprobar la CLI a mano,
+`node dist/cli.js /noexiste` desde **Git Bash** arrancó un turno de verdad: MSYS
+convirtió `/noexiste` en `C:/Program Files/Git/noexiste`, así que dejó de
+empezar por `/`, no se reconoció como comando y se tomó como encargo normal.
+Repetido desde PowerShell da lo correcto (código 2, sin tocar el modelo).
+
+**Es la MISMA trampa de MSYS que ya mordió hoy** con el `PYTHONPATH` separado
+por `;`, y estaba escrita más arriba en este documento. Para cualquier prueba a
+mano de la CLI en esta máquina: **PowerShell, no Git Bash.** Y si la prueba
+puede llegar a llamar al modelo, lánzala desde una carpeta sin `.env`.
+
+#### Score al cerrar la pasada: **87 / 100** (antes 85)
+
+- **Seguridad y contención: 18 → 19.** El modo plan y las reglas del proyecto
+  son contención de verdad, no consejo: las aplica el código antes de ejecutar
+  nada, y las tres decisiones de arriba cierran la vía de que el proyecto se dé
+  permisos a sí mismo. **No sube más** porque `correr` sigue sin muro contra
+  código dirigido: sigue pidiendo aislamiento del sistema operativo.
+- **CLI y documentación: 4 → 5.** `--plan`, `/comandos` y `escuadron.json`, los
+  tres documentados en `README.md` y con su regla en `CLAUDE.md`.
+
+Los demás ejes no se tocan: **no hubo banco**, así que "Medición con modelos
+reales" sigue en 8 y no se sabe qué le hacen estas tres cosas a los pasos.
+
+#### Archivos tocados por estas tres
+
+| Ruta | Qué |
+|---|---|
+| `src/permisos.ts` | **NUEVO.** Lee `escuadron.json`, casa patrones, y decide. Solo restringe |
+| `src/comandos.ts` | **NUEVO.** Comandos guardados: nombre validado, `$ARGS`, y dónde viven |
+| `pruebas/comandos.test.ts` | **NUEVO.** 12 pruebas, incluida la de la travesía |
+| `src/bucle.ts` | `soloPlan` en `OpcionesDeTurno`, las dos puertas nuevas y el aviso de lo ignorado |
+| `src/eventos.ts` | `inicio` lleva `soloPlan`: la cara tiene que poder decirlo |
+| `src/cli.ts` | `--plan`, `/nombre`, y la cabecera que pinta MODO PLAN en vez de la lista de programas |
+| `pruebas/bucle.test.ts` | 15 pruebas nuevas (10 de conducta + 5 del análisis de patrones) |
+
+#### Lo que queda de esa lista, y por qué no se hizo
+
+1. **Contar tokens y coste** (+2). Sigue siendo lo de más retorno: este proyecto
+   se apoya en medir, y hoy el banco da pasos y segundos pero no lo que cuesta
+   un turno. Sin eso no se pueden comparar dos proveedores por dinero.
+2. **Tareas en segundo plano.** Levantaría la limitación de que `correr` mate a
+   los 120 s (hoy un servidor o un `watch` no se pueden dejar vivos). La mitad
+   difícil ya está hecha (`matarArbol`, `vivos`, el `process.on("exit")`), pero
+   **es la más arriesgada de la lista**: procesos vivos entre turnos es justo
+   donde salen los fallos que no se reproducen. No se empezó a propósito.
+3. **Hooks** (que el usuario meta su propia regla programable). Es el hermano
+   mayor de `escuadron.json`; solo si alguien lo pide.
+
+**Descartado y escrito para no volver a discutirlo:** preguntar por todo (§2.18
+ya lo razonó, y aquí no hay humano en el banco), subagentes (meterían otra
+dimensión en el banco sin poder atribuir el cambio de pasos), y MCP/plugins
+(explosión de superficie en un proyecto que presume de dos dependencias).
 
 ---
 
