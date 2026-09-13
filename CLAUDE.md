@@ -11,7 +11,7 @@ estado, lo que ya se probó, lo que falló y el porqué largo de casi todo está
 
 ```
 npm run todo          tipos + todas las comprobaciones. Antes de dar nada por bueno
-npm test              solo las comprobaciones (~40 s en esta maquina, ninguna gasta API)
+npm test              solo las comprobaciones (~70-100 s en esta maquina, ninguna gasta API)
 npm test -- caja      una suite suelta
 npm run construir     tsc -> dist/
 node medir.js 5       el banco real: 3 tareas x 5 corridas. SÍ gasta API, y EXIGE construir antes
@@ -46,11 +46,19 @@ Node v24, npm 11, Windows. Sin Bun.
   `--permission --allow-fs-read=* --allow-fs-write=<raiz>` (`banderasDeCaja`):
   lo sujeta el runtime, no una lista. No se le dejan pasar banderas `--allow-*`
   (se sumarían a las nuestras). `npm`/`npx`/`tsc`/`vitest` quedan FUERA a
-  propósito —necesitan lanzar procesos y escribir en sus cachés— y `python` no
-  lo cubre Node: eso sigue pidiendo contenedor o usuario aparte, y se dice.
+  propósito —necesitan lanzar procesos y escribir en sus cachés—.
   Hace falta **Node 22.13+** (antes `--permission` no era estable y todo comando
   `node` fallaría); por debajo no hay caja y `correr` lo avisa. Y al hijo se le
   quita `NODE_OPTIONS`: con `--allow-fs-write=*` ahí puesto, la caja se abría.
+- **`python` lleva MEDIA caja, y se dice que es media** (`src/jaula.ts`). No hay
+  `--permission` en Python: se le inyecta un audit hook (PEP 578) por
+  `PYTHONPATH` + `sitecustomize.py`, que corta escribir fuera de la raíz y
+  lanzar otros programas. **Para accidentes, no contra un adversario**: el hook
+  corre en el mismo intérprete que el código del modelo y un `ctypes` lo salta.
+  No se le dejan pasar `-S`, `-I` ni `-E` (apagan el guard, igual que las
+  `--allow-*` de node), y se miran por LETRA porque Python las deja juntar.
+  `pip` y `pytest` quedan fuera a propósito. Nunca lo describas como equivalente
+  a la caja de Node: son garantías distintas.
 - **Lista blanca de ejecutables, no lista negra.** Lo que no está, no corre. Y
   tocar archivos es una herramienta (`mover`, `borrar`), jamás una entrada de
   la lista: un comando recibe sus rutas ya montadas y se salta `resolver`.

@@ -86,9 +86,15 @@ puede salir. Y lo que el modelo escribe y ejecuta con `node` corre con el
 modelo de permisos de Node: **solo escribe dentro de la carpeta de trabajo y no
 puede lanzar otros programas**. Eso lo sujeta el runtime, no una lista nuestra.
 
+Y lo que escribe y ejecuta con `python` corre con **media caja**: un audit hook
+que se le inyecta por el entorno y que corta escribir fuera de la carpeta y
+lanzar otros programas. No es lo mismo, y no se vende como si lo fuera: ese hook
+vive dentro del propio intérprete, así que **para accidentes sí, contra un
+adversario no** — código dirigido lo salta con `ctypes`.
+
 Lo que **no** cubre, dicho porque una promesa a medias es peor que ninguna:
 
-- `python`, `pip` y `npx` no pasan por ahí: Node solo puede sujetar a Node.
+- `pip` y `npx` no pasan por ahí: descargan y ejecutan código de fuera.
 - `npm`, `tsc` y `vitest` quedan fuera a propósito: necesitan lanzar procesos y
   escribir en sus cachés, y sin eso el agente no puede correr las pruebas del
   proyecto.
@@ -99,7 +105,8 @@ cortar un comando que no acaba se lleva todo lo que arrancó.
 
 ## Pendiente
 
-- Aislamiento real de `correr` (contenedor o usuario aparte).
+- Aislamiento de `correr` contra código **dirigido** (contenedor o usuario
+  aparte): hoy a `node` lo sujeta el runtime y `python` solo lleva media caja.
 - Interfaz web sobre los mismos eventos, e hilos guardados en disco.
 - Más tareas en el banco: hoy son tres (`banco/tareas.mjs`), cada una con un
   juez que se ve aprobar y suspender en `pruebas/tareas.test.ts`.

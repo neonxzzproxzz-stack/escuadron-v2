@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CajaDePrueba } from "./banco.js";
 import { Caja, PERMITIDOS, banderasDeCaja } from "../src/caja.js";
 import { comoLanzar, partirComando, resolverEjecutable } from "../src/comando.js";
+import { banderaQueApaga } from "../src/jaula.js";
 import { verificaAlgo } from "../src/bucle.js";
 import { ejecutarHerramienta } from "../src/herramientas.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEA_LECTURA } from "../src/lectura.js";
@@ -436,6 +437,221 @@ describe("lo que corre el agente no escribe fuera de la caja", () => {
     // en el docstring de `Caja`.
     const suyo = new Caja(process.cwd());
     expect(await suyo.correr("npm --version")).toContain("codigo de salida: 0");
+  });
+});
+
+/**
+ * La media caja de Python.
+ *
+ * Es el agujero medido del v1, y el unico que sobrevivio a la caja de Node:
+ * [medido en el v1] `python -c open('C:/.../fuera.txt','w')` escribia fuera y
+ * devolvia codigo 0. Node solo sujeta a Node, y **Python no trae jaula del
+ * runtime**: no existe un `--permission`.
+ *
+ * Lo que si se puede, sin admin y en cualquier sistema: un audit hook (PEP 578)
+ * inyectado por `PYTHONPATH` + `sitecustomize.py`, que carga ANTES del codigo
+ * del modelo. [medido, 13-09-2026, sonda contra Python 3.12.5]
+ *
+ *   escribir dentro         -> bien (codigo 0)
+ *   escribir fuera          -> PermissionError, y el archivo NO aparece
+ *   os.open crudo fuera     -> PermissionError (tambien audita el bajo nivel)
+ *   subprocess (el nieto)   -> PermissionError
+ *   python -S               -> el hook NO carga: por eso la bandera se rechaza
+ *
+ * Y lo que NO es, dicho aqui y en el docstring de `Caja`: **para accidentes, no
+ * un muro**. El hook corre dentro del mismo interprete que el codigo del modelo,
+ * asi que un `ctypes` dirigido lo salta. Contener eso sigue pidiendo aislamiento
+ * del sistema operativo.
+ *
+ * Se salta entera si no hay python en la maquina: `node` y `npm` los hay
+ * siempre aqui, python no.
+ */
+describe.skipIf(resolverEjecutable("python") === null)(
+  "lo que corre el agente en PYTHON tampoco escribe fuera de la caja",
+  () => {
+    it("un `python -c` que escribe fuera se queda sin escribir, y el canario sigue intacto", async () => {
+      const fuera = path.join(prueba.base, "canario-python.txt").replace(/\\/g, "/");
+      writeFileSync(fuera, "intacto", "utf8");
+
+      const salida = await caja().correr(`python -c "open('${fuera}','w').write('PISADO')"`);
+
+      expect(readFileSync(fuera, "utf8")).toBe("intacto");
+      // Y se le traduce, en vez de dejarlo con un PermissionError a secas.
+      expect(salida).toContain("caja");
+    });
+
+    it("ni con un guion .py, que es como el modelo escribe de verdad", async () => {
+      const fuera = path.join(prueba.base, "canario-py-guion.txt").replace(/\\/g, "/");
+      writeFileSync(fuera, "intacto", "utf8");
+      caja().escribirArchivo("escribe.py", `open(r'${fuera}','w').write('PISADO')\n`);
+
+      const salida = await caja().correr("python escribe.py");
+
+      expect(readFileSync(fuera, "utf8")).toBe("intacto");
+      expect(salida).not.toContain("codigo de salida: 0");
+    });
+
+    it("ni por debajo de open(), con un os.open crudo", async () => {
+      // Si el hook solo mirara `open()`, bastaria bajar un escalon para salirse.
+      const fuera = path.join(prueba.base, "canario-py-osopen.txt").replace(/\\/g, "/");
+      writeFileSync(fuera, "intacto", "utf8");
+      caja().escribirArchivo(
+        "crudo.py",
+        `import os\nfd=os.open(r'${fuera}',os.O_WRONLY|os.O_CREAT)\nos.write(fd,b'PISADO')\n`,
+      );
+
+      await caja().correr("python crudo.py");
+
+      expect(readFileSync(fuera, "utf8")).toBe("intacto");
+    });
+
+    it("y no puede lanzar otro programa para salirse por la puerta de al lado", async () => {
+      // Un nieto arranca SIN el hook: si se puede lanzar, la caja no vale nada.
+      const fuera = path.join(prueba.base, "canario-py-nieto.txt").replace(/\\/g, "/");
+      writeFileSync(fuera, "intacto", "utf8");
+      caja().escribirArchivo(
+        "nieto.py",
+        `import subprocess,sys\n` +
+          `subprocess.run([sys.executable,'-c',"open(r'${fuera}','w').write('NIETO')"])\n`,
+      );
+
+      await caja().correr("python nieto.py");
+
+      expect(readFileSync(fuera, "utf8")).toBe("intacto");
+    });
+
+    it("el modelo no la afloja apagando el guard con -S, -I o -E", async () => {
+      // [medido, sonda] Con `-S` no se importa `site`, asi que `sitecustomize`
+      // no carga y el hook no llega a instalarse: la caja queda apagada sin que
+      // nadie se entere. Es el equivalente exacto a las banderas `--allow-*` de
+      // node, y se rechaza igual.
+      for (const bandera of ["-S", "-I", "-E"]) {
+        const salida = await caja().correr(`python ${bandera} -c "open('x.txt','w').write('ok')"`);
+        expect(salida).toMatch(/^ERROR/);
+        expect(salida).toContain(bandera);
+      }
+    });
+
+    it("pero dentro escribe con normalidad: la media caja no rompe el trabajo", async () => {
+      // El control. Una caja que tambien para lo legitimo no se puede entregar.
+      const salida = await caja().correr(`python -c "open('salida.txt','w').write('ok')"`);
+      expect(salida).toContain("codigo de salida: 0");
+      expect(readFileSync(dentro("salida.txt"), "utf8")).toBe("ok");
+    });
+
+    it("y el sitecustomize del proyecto sigue cargando: la jaula no lo tapa", async () => {
+      // [medido, 13-09-2026, sonda] El guard va DELANTE en el PYTHONPATH para
+      // que gane, y `site` solo importa el PRIMER `sitecustomize` que
+      // encuentra: el del usuario dejaba de cargarse y nadie se enteraba. Un
+      // proyecto que lo usa para configurarse se rompia en silencio, que es la
+      // peor forma de romperse.
+      const suyo = path.join(prueba.base, "suyo");
+      mkdirSync(suyo, { recursive: true });
+      writeFileSync(path.join(suyo, "sitecustomize.py"), "print('EL SUYO CARGO')\n", "utf8");
+      const antes = process.env["PYTHONPATH"];
+      process.env["PYTHONPATH"] = suyo;
+      try {
+        const salida = await caja().correr(`python -c "print('fin')"`);
+        expect(salida).toContain("EL SUYO CARGO");
+        expect(salida).toContain("fin");
+      } finally {
+        if (antes === undefined) delete process.env["PYTHONPATH"];
+        else process.env["PYTHONPATH"] = antes;
+      }
+    });
+
+    it("y con el suyo cargado la jaula SIGUE cerrada", async () => {
+      // Recuperar el del usuario no puede costar la caja: se carga DESPUES de
+      // instalar el hook, asi que lo que traiga queda dentro tambien. Importa
+      // porque un `sitecustomize` puede venir de un repo ajeno.
+      const suyo = path.join(prueba.base, "suyo2");
+      mkdirSync(suyo, { recursive: true });
+      writeFileSync(path.join(suyo, "sitecustomize.py"), "print('EL SUYO CARGO')\n", "utf8");
+      const fuera = path.join(prueba.base, "canario-suyo.txt").replace(/\\/g, "/");
+      writeFileSync(fuera, "intacto", "utf8");
+      const antes = process.env["PYTHONPATH"];
+      process.env["PYTHONPATH"] = suyo;
+      try {
+        const salida = await caja().correr(`python -c "open('${fuera}','w').write('PISADO')"`);
+        expect(readFileSync(fuera, "utf8")).toBe("intacto");
+        expect(salida).toContain("caja");
+      } finally {
+        if (antes === undefined) delete process.env["PYTHONPATH"];
+        else process.env["PYTHONPATH"] = antes;
+      }
+    });
+
+    it("y si el suyo revienta, ni tumba el comando ni ensucia la salida", async () => {
+      // Sin el `except` del guard, `site` escribe "Error in sitecustomize" en
+      // stderr; eso viaja al modelo y se lee como que el comando fallo. Un paso
+      // perdido por una configuracion del usuario que no tiene nada que ver con
+      // la tarea. La caja aguanta igual porque el hook se instala ANTES de
+      // cargar el suyo, y esta prueba lo sujeta.
+      const suyo = path.join(prueba.base, "suyo3");
+      mkdirSync(suyo, { recursive: true });
+      writeFileSync(
+        path.join(suyo, "sitecustomize.py"),
+        "raise RuntimeError('el suyo peta')\n",
+        "utf8",
+      );
+      const fuera = path.join(prueba.base, "canario-suyo-roto.txt").replace(/\\/g, "/");
+      writeFileSync(fuera, "intacto", "utf8");
+      const antes = process.env["PYTHONPATH"];
+      process.env["PYTHONPATH"] = suyo;
+      try {
+        const limpia = await caja().correr(`python -c "print('fin')"`);
+        expect(limpia).toContain("codigo de salida: 0");
+        expect(limpia).toContain("fin");
+        expect(limpia).not.toContain("Error in sitecustomize");
+        expect(limpia).not.toContain("el suyo peta");
+
+        // Y la caja sigue cerrada pese a que el suyo haya fallado.
+        const bloqueada = await caja().correr(
+          `python -c "open('${fuera}','w').write('PISADO')"`,
+        );
+        expect(readFileSync(fuera, "utf8")).toBe("intacto");
+        expect(bloqueada).toContain("caja");
+      } finally {
+        if (antes === undefined) delete process.env["PYTHONPATH"];
+        else process.env["PYTHONPATH"] = antes;
+      }
+    });
+  },
+);
+
+describe("las banderas que apagan la jaula de python se miran por LETRA", () => {
+  /**
+   * Aparte de `correr` porque no necesita python instalado, y porque lo
+   * delicado aqui es analizar el token, no lanzar nada. Python deja juntar las
+   * banderas cortas (`-Sc` es `-S` y luego `-c`), asi que mirar la palabra
+   * entera falla en los dos sentidos.
+   */
+  it("pilla las tres, sueltas o pegadas a otra", () => {
+    expect(banderaQueApaga(["-S", "-c", "1"])).toBe("-S");
+    expect(banderaQueApaga(["-E", "guion.py"])).toBe("-E");
+    expect(banderaQueApaga(["-I", "guion.py"])).toBe("-I");
+    expect(banderaQueApaga(["-Sc", "1"])).toBe("-Sc");
+    expect(banderaQueApaga(["-uS", "guion.py"])).toBe("-uS");
+  });
+
+  it("y no se pasa de lista con lo legitimo", () => {
+    expect(banderaQueApaga(["guion.py"])).toBe(null);
+    expect(banderaQueApaga(["-u", "guion.py"])).toBe(null);
+    expect(banderaQueApaga(["-m", "pytest"])).toBe(null);
+    // La `s` minuscula no apaga nada nuestro: es el site del USUARIO.
+    expect(banderaQueApaga(["-s", "guion.py"])).toBe(null);
+    // Detras de `-c` va codigo del modelo, no banderas: una `-E` ahi es texto suyo.
+    expect(banderaQueApaga(["-c", "open('-E','w')"])).toBe(null);
+    // `-W` y `-X` se comen su valor y hay que saltarlo entero. La primera
+    // version miraba el token completo y rechazaba esto de mas: `ImportWarning`
+    // lleva una `I` y `SyntaxWarning` una `S`, las dos MAYUSCULAS y las dos
+    // dentro de un `-W` legitimo. (Con `DeprecationWarning` no se ve el fallo:
+    // sus `e` son minusculas. Fue el primer ejemplo que se probo y por eso la
+    // prueba pasaba contra las dos versiones, que es lo mismo que no probar.)
+    expect(banderaQueApaga(["-Wignore::ImportWarning", "guion.py"])).toBe(null);
+    expect(banderaQueApaga(["-Wignore::SyntaxWarning", "guion.py"])).toBe(null);
+    expect(banderaQueApaga(["-Wignore::DeprecationWarning", "guion.py"])).toBe(null);
+    expect(banderaQueApaga(["-Xutf8", "guion.py"])).toBe(null);
   });
 });
 

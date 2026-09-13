@@ -15,14 +15,19 @@
  *   - **`node` SI esta contenido.** Lo que el modelo escribe y ejecuta corre
  *     con el modelo de permisos de Node: escribe solo dentro de la caja y no
  *     puede lanzar otros procesos (`banderasDeCaja`). Lo sujeta el runtime.
- *   - **`python`, `pip` y `npx` NO.** Node solo puede sujetar a Node. El
- *     agujero medido del v1 sigue abierto si el comando es `python -c`.
+ *   - **`python` tiene MEDIA caja.** No existe un `--permission` de Python: lo
+ *     que hay es un audit hook inyectado por el entorno (`src/jaula.ts`). Para
+ *     accidentes, pero NO a un adversario: corre dentro del mismo interprete
+ *     que el codigo del modelo y un `ctypes` lo salta. Son garantias distintas
+ *     y se dicen distintas.
+ *   - **`pip` y `npx` NO.** Descargan y ejecutan codigo de fuera, y `pip`
+ *     escribe en sus caches por diseno.
  *   - **`npm`, `tsc` y `vitest` quedan fuera a proposito**, aunque se lancen
  *     con node: necesitan lanzar procesos y escribir en sus caches, y sin eso
  *     el agente no puede correr las pruebas del proyecto en el que trabaja.
  *
- * Asi que la lista blanca sigue protegiendo de ACCIDENTES y no de un agente
- * dirigido. Contener el resto pide aislamiento del sistema operativo (un
+ * Asi que contra un agente DIRIGIDO la lista blanca sigue siendo una barandilla
+ * y no un muro. Contener eso pide aislamiento del sistema operativo (un
  * contenedor, un usuario aparte), y eso sigue sin estar.
  */
 
@@ -39,6 +44,7 @@ import * as lectura from "./lectura.js";
 import {
   comoLanzar, nombreDelPrograma, partirComando, recortarPorElMedio, resolverEjecutable,
 } from "./comando.js";
+import { MARCA, banderaQueApaga, entornoDeJaula } from "./jaula.js";
 
 export const TOPE_SALIDA_COMANDO = 6_000;
 export const ESPERA_COMANDO = 120_000; // ms
@@ -92,6 +98,16 @@ export const PERMITIDOS = new Set([
 // mismo y si funciona. Sigue en `NO_VERIFICAN` (bucle.ts) a proposito: esa
 // lista se declara al reves y quitarlo de ahi solo ganaria un agujero el dia
 // que alguien lo readmita aqui.
+
+/**
+ * Los interpretes cuyo codigo SI se mete en la jaula de Python (`src/jaula.ts`).
+ *
+ * `pip` y `pytest` NO estan, por lo mismo que `npm` y `vitest` se quedan fuera
+ * de la caja de node: son herramientas del proyecto, necesitan escribir en sus
+ * caches y lanzar procesos. Lo que se contiene es el codigo que el modelo acaba
+ * de escribir.
+ */
+const PYTHON = new Set(["python", "python3", "py"]);
 
 /**
  * Lo que el agente no borra ni mueve pase lo que pase. `.git` es el boton de
@@ -659,14 +675,37 @@ export class Caja {
       }
     }
 
+    // Python no trae jaula del runtime, asi que la suya se inyecta por el
+    // entorno (`src/jaula.ts`). Misma linea que con node: se contiene el codigo
+    // que el modelo acaba de escribir, no las herramientas (`pip`, `pytest`).
+    const enJaula = PYTHON.has(ejecutable) && !lanzamiento.previos.length;
+    if (enJaula) {
+      // El equivalente de las `--allow-*` de node: estas banderas apagan el
+      // guard antes de que llegue a instalarse.
+      const apaga = banderaQueApaga(partes.slice(1));
+      if (apaga) {
+        return `ERROR: ${apaga} no se puede pasar: apaga la caja de python --sin \`site\` no se ` +
+          `carga el guard--, y escribir fuera de ${this.raiz} no esta en tu mano. Si el trabajo ` +
+          `lo necesita, diselo al usuario.`;
+      }
+    }
+
     const banderas = enCaja ? banderasDeCaja(this.raiz) : [];
-    const entorno = entornoSinClaves();
+    let entorno = entornoSinClaves();
     if (enCaja) {
       // [medido, 13-09-2026] Con `NODE_OPTIONS=--allow-fs-write=*` en el entorno
       // del usuario, el hijo lo heredaba y escribia fuera con codigo 0: la caja
       // quedaba apagada y nadie se enteraba. El modelo no puede poner esa
       // variable, pero el usuario a veces la tiene puesta.
       delete entorno["NODE_OPTIONS"];
+    }
+    // Si el temporal del guard no se puede escribir se corre SIN jaula, y se
+    // dice abajo en vez de fingirla.
+    let sinJaula = false;
+    if (enJaula) {
+      const conJaula = entornoDeJaula(this.raiz, entorno);
+      if (conJaula) entorno = conJaula;
+      else sinJaula = true;
     }
 
     const hecho = await lanzar(
@@ -697,19 +736,32 @@ export class Caja {
         `lo pruebe y termine. Lo que alcanzo a imprimir:\n${salida || "(nada)"}`;
     }
     const codigo = hecho.codigo ?? `ninguno (lo termino la senal ${hecho.senal ?? "?"})`;
-    // Un error es un paso perdido: Node dice "use --allow-fs-write", y el modelo
-    // no puede pasar banderas. Se le traduce a lo que si puede hacer.
-    const porLaCaja = enCaja && salida.includes("Access to this API has been restricted")
-      ? `\n(Esto lo paro la caja: lo que corres con \`node\` solo puede escribir dentro de ` +
+    // Un error es un paso perdido: Node dice "use --allow-fs-write" y el guard
+    // de python lanza un PermissionError, pero el modelo no puede pasar banderas
+    // ni sabe que hay un hook. Se le traduce a lo que si puede hacer.
+    let porLaCaja = "";
+    if (enCaja && salida.includes("Access to this API has been restricted")) {
+      porLaCaja =
+        `\n(Esto lo paro la caja: lo que corres con \`node\` solo puede escribir dentro de ` +
         `${this.raiz} y no puede lanzar otros programas. Trabaja dentro de la carpeta; si el ` +
-        `encargo de verdad necesita salir de ahi, no busques otra via: diselo al usuario.)`
+        `encargo de verdad necesita salir de ahi, no busques otra via: diselo al usuario.)`;
+    } else if (enJaula && salida.includes(MARCA)) {
+      porLaCaja =
+        `\n(Esto lo paro la caja: lo que corres con \`python\` solo puede escribir dentro de ` +
+        `${this.raiz} y no puede lanzar otros programas. Trabaja dentro de la carpeta; si el ` +
+        `encargo de verdad necesita salir de ahi, no busques otra via: diselo al usuario.)`;
+    } else if (enCaja && !banderas.length) {
       // Un usuario sin caja Y sin saberlo es lo peor de los dos mundos, igual
       // que con el punto de retorno: si este Node no trae los permisos, se dice.
-      : enCaja && !banderas.length
-        ? `\n(Aviso: este Node (v${process.versions.node}) no trae el modelo de permisos estable ` +
-          `--hace falta v22.13 o mas--, asi que esto ha corrido SIN caja: podia escribir fuera de ` +
-          `${this.raiz}. Diselo al usuario.)`
-        : "";
+      porLaCaja =
+        `\n(Aviso: este Node (v${process.versions.node}) no trae el modelo de permisos estable ` +
+        `--hace falta v22.13 o mas--, asi que esto ha corrido SIN caja: podia escribir fuera de ` +
+        `${this.raiz}. Diselo al usuario.)`;
+    } else if (enJaula && sinJaula) {
+      porLaCaja =
+        `\n(Aviso: no pude preparar la caja de python, asi que esto ha corrido SIN ella: podia ` +
+        `escribir fuera de ${this.raiz}. Diselo al usuario.)`;
+    }
     return `${sitio}codigo de salida: ${codigo}\n${salida || "(sin salida)"}${porLaCaja}`;
   }
 }
@@ -797,11 +849,12 @@ function matarArbol(hijo: ChildProcess): void {
  * escribe donde quiera. Cuesta que un guion del modelo no pueda arrancar otro
  * programa; a cambio, la caja se sostiene.
  *
- * Lo que esto NO cubre, y hay que decirlo: `python`, `pip` y `npx` no pasan por
- * aqui --Node solo puede sujetar a Node--, y `npm`/`tsc`/`vitest` se dejan
- * fuera a proposito (necesitan lanzar procesos y escribir en sus caches; sin
- * eso el agente no puede correr las pruebas del proyecto). Contener ESO sigue
- * pidiendo un contenedor o un usuario aparte.
+ * Lo que esto NO cubre, y hay que decirlo: `pip` y `npx` no pasan por aqui
+ * --Node solo puede sujetar a Node--, `python` tiene su propia media caja
+ * (`src/jaula.ts`, mas floja: para accidentes, no contra un adversario), y
+ * `npm`/`tsc`/`vitest` se dejan fuera a proposito (necesitan lanzar procesos y
+ * escribir en sus caches; sin eso el agente no puede correr las pruebas del
+ * proyecto). Contener ESO sigue pidiendo un contenedor o un usuario aparte.
  */
 export function banderasDeCaja(raiz: string, versionNode = process.versions.node): string[] {
   // [VERIFICADO en la documentacion de Node, 13-09-2026] `--permission` es
