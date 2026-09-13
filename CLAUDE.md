@@ -42,6 +42,12 @@ Node v24, npm 11, Windows. Sin Bun.
   `spawnSync` moría el hijo y el nieto (el servidor de `npm start`) quedaba
   vivo. No vuelvas a `spawnSync` ahí. Y el programa no recibe las variables de
   entorno con claves (`entornoSinClaves`).
+- **Lo que el modelo escribe se corre METIDO en la caja.** `node` se lanza con
+  `--permission --allow-fs-read=* --allow-fs-write=<raiz>` (`banderasDeCaja`):
+  lo sujeta el runtime, no una lista. No se le dejan pasar banderas `--allow-*`
+  (se sumarían a las nuestras). `npm`/`npx`/`tsc`/`vitest` quedan FUERA a
+  propósito —necesitan lanzar procesos y escribir en sus cachés— y `python` no
+  lo cubre Node: eso sigue pidiendo contenedor o usuario aparte, y se dice.
 - **Lista blanca de ejecutables, no lista negra.** Lo que no está, no corre. Y
   tocar archivos es una herramienta (`mover`, `borrar`), jamás una entrada de
   la lista: un comando recibe sus rutas ya montadas y se salta `resolver`.

@@ -323,15 +323,20 @@ describe("correr no deja cabos sueltos", () => {
     // colgando de un padre muerto). Un `npm start` lanzado por el agente dejaba
     // el servidor corriendo para siempre con su puerto ocupado, y el siguiente
     // `node server.js` fallaba con EADDRINUSE sin que nadie supiera por que.
-    const lenta = new Caja(path.join(prueba.base, "lenta"), { esperaComando: 3_000 });
+    // Va por `npm start` y no por `node servidor.js` porque ese es el caso que
+    // se midio, y porque desde el 13-09-2026 un `node` del agente ya no puede
+    // lanzar procesos (esta en la caja de permisos): el arbol que hay que matar
+    // es justo el de las herramientas que se quedan fuera de esa caja.
+    const lenta = new Caja(path.join(prueba.base, "lenta"), { esperaComando: 12_000 });
+    const guion =
+      "const c = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });" +
+      "console.log('NIETO=' + c.pid);" +
+      "setInterval(() => {}, 1000);";
     lenta.escribirArchivo(
-      "servidor.js",
-      "const { spawn } = require('node:child_process');\n" +
-        "const nieto = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });\n" +
-        "console.log('NIETO=' + nieto.pid);\n" +
-        "setInterval(() => {}, 1000);\n",
+      "package.json",
+      JSON.stringify({ name: "lenta", scripts: { start: `node -e "${guion}"` } }, null, 2),
     );
-    const salida = await lenta.correr("node servidor.js");
+    const salida = await lenta.correr("npm start");
     const nieto = Number(/NIETO=(\d+)/.exec(salida)?.[1] ?? 0);
     try {
       expect(salida).toMatch(/^ERROR/);
@@ -343,6 +348,62 @@ describe("correr no deja cabos sueltos", () => {
       if (nieto && sigueVivo(nieto)) process.kill(nieto);
     }
   }, 30_000);
+});
+
+describe("lo que corre el agente no escribe fuera de la caja", () => {
+  /**
+   * El agujero mas grande que tenia esto, y el unico que no se cierra con una
+   * lista mejor: [medido en el v1] `python -c open('C:/.../fuera.txt','w')`
+   * escribia fuera y devolvia codigo 0. La caja contenia RUTAS, no ejecucion.
+   *
+   * Ahora `node` corre con el modelo de permisos de Node (estable en v24): lo
+   * sujeta el runtime, no una lista nuestra. [medido, 13-09-2026, sonda] con
+   * `--permission --allow-fs-write=<caja>`, escribir fuera lanza
+   * `Access to this API has been restricted` y el archivo NO aparece.
+   */
+  it("un `node -e` que escribe fuera se queda sin escribir, y el canario sigue intacto", async () => {
+    const fuera = path.join(prueba.base, "canario-comando.txt").replace(/\\/g, "/");
+    writeFileSync(fuera, "intacto", "utf8");
+
+    const salida = await caja().correr(`node -e require('fs').writeFileSync('${fuera}','PISADO')`);
+
+    expect(readFileSync(fuera, "utf8")).toBe("intacto");
+    expect(salida).toContain("Access to this API has been restricted");
+    // Y se le explica, en vez de dejarlo adivinando con un mensaje que le pide
+    // pasar una bandera que no puede pasar.
+    expect(salida).toContain("la caja");
+  });
+
+  it("pero dentro escribe con normalidad, tambien en subcarpetas", async () => {
+    const salida = await caja().correr(
+      "node -e require('fs').mkdirSync('sub');require('fs').writeFileSync('sub/x.txt','ok')",
+    );
+    expect(salida).toContain("codigo de salida: 0");
+    expect(readFileSync(dentro("sub/x.txt"), "utf8")).toBe("ok");
+  });
+
+  it("y no puede lanzar otro programa para salirse por la puerta de al lado", async () => {
+    // Sin esto la caja no valdria nada: el hijo lanza un nieto sin permisos y el
+    // nieto escribe donde quiera.
+    const salida = await caja().correr("node -e require('child_process').execSync('node--v')");
+    expect(salida).toContain("--allow-child-process");
+  });
+
+  it("el modelo no la afloja pasandole banderas de permisos a node", async () => {
+    const salida = await caja().correr("node --allow-fs-write=* -e 1");
+    expect(salida).toMatch(/^ERROR/);
+    expect(salida).toContain("--allow-fs-write");
+  });
+
+  it("las herramientas del proyecto NO van en esa caja, a proposito", async () => {
+    // `npm`, `npx`, `tsc` y `vitest` se lanzan con node, pero necesitan lanzar
+    // procesos y escribir en sus caches: meterlas dentro rompe `npm test`, que
+    // es justo lo que el agente tiene que poder correr. Son herramientas del
+    // proyecto, no codigo que el modelo acaba de escribir. Queda dicho aqui y
+    // en el docstring de `Caja`.
+    const suyo = new Caja(process.cwd());
+    expect(await suyo.correr("npm --version")).toContain("codigo de salida: 0");
+  });
 });
 
 describe("la salida de un comando conserva el final", () => {

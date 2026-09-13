@@ -81,12 +81,21 @@ ocho agujeros. Cada una tiene su porqué escrito al lado del código:
 
 ## Lo que la caja NO contiene
 
-Contiene **rutas**, no ejecución. Toda ruta pasa por `resolver` —también las
-que atraviesan un enlace— y no puede salir, pero `correr` arranca programas de
-verdad y un programa hace lo que quiera. La lista blanca protege de accidentes,
-no de un agente dirigido. Lo que sí hace `correr`: no le pasa las variables de
-entorno con claves, y al cortar un comando que no acaba se lleva todo lo que
-arrancó. Contenerlo de verdad pide aislamiento del sistema operativo.
+Toda ruta pasa por `resolver` —también las que atraviesan un enlace— y no
+puede salir. Y lo que el modelo escribe y ejecuta con `node` corre con el
+modelo de permisos de Node: **solo escribe dentro de la carpeta de trabajo y no
+puede lanzar otros programas**. Eso lo sujeta el runtime, no una lista nuestra.
+
+Lo que **no** cubre, dicho porque una promesa a medias es peor que ninguna:
+
+- `python`, `pip` y `npx` no pasan por ahí: Node solo puede sujetar a Node.
+- `npm`, `tsc` y `vitest` quedan fuera a propósito: necesitan lanzar procesos y
+  escribir en sus cachés, y sin eso el agente no puede correr las pruebas del
+  proyecto.
+
+Contener eso pide aislamiento del sistema operativo (contenedor o usuario
+aparte). `correr` además no le pasa las variables de entorno con claves, y al
+cortar un comando que no acaba se lleva todo lo que arrancó.
 
 ## Pendiente
 

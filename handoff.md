@@ -123,6 +123,88 @@ Cada nota sale de algo medido en estas dos sesiones; lo que no se midió resta.
 
 ---
 
+## 0.2 El banco de 3 tareas (13-09-2026) — manda sobre las tablas de una tarea
+
+Commits: `7ebfae7` (las tres tareas, sus jueces y `medir.js` sobre copias
+temporales) y `7858d41` (juez de `edicion` estricto). Pruebas: **203** en 8
+archivos, 18 de ellas de los jueces.
+
+### Las tareas
+
+| Tarea | Qué mide | El juez (en `banco/tareas.mjs`) |
+|---|---|---|
+| `lectura` | Orientarse: el fallo de caso borde de siempre, en un archivo de 1.132 líneas que no se nombra | Corre el `comprobar.js` **original** copiado encima: "arreglar" el comprobador no vale |
+| `edicion` | Editar con precisión: el IVA del 16 % al 21 % en `src/tarifas.js` (2.118 líneas, 44,8 KB, CRLF), con `RETENCION = 0.16` de trampa | Diff de **una** línea, CRLF intacto, el resto de la carpeta idéntico, y el módulo dando IVA 0.21 / RETENCION 0.16 |
+| `turnos` | Recordar: "escribe `src/slug.js`…" y luego "ahora añádele una prueba…", sin nombrar el archivo | La función con sus casos; la prueba del agente pasa, y **falla** cuando el juez rompe la función |
+
+Cada juez se ve aprobar y suspender en `pruebas/tareas.test.ts` (carpeta de
+partida, solución buena, malas típicas). `banco/generar-tarifas.mjs` rehace el
+archivo grande; `banco/` va byte a byte en git (`.gitattributes`).
+
+**Por qué copias temporales:** el `medir.js` anterior escribía en
+`banco-lectura/` y solo restauraba `carrito.js`. Lo que el agente creaba en la
+corrida 2 seguía en la 3. Con copias, además, dos modelos corren a la vez.
+
+### Resultados — VERIFICADO, N=5 por tarea, código `7ebfae7`
+
+**NVIDIA `nemotron-3-super-120b`:**
+
+| Tarea | Acierta | Cierra | Pasos (de las que aciertan) | Mediana | Seg (mediana) | Lotes |
+|---|---|---|---|---|---|---|
+| lectura | **4/5** | 4/5 | 9, 9, 9, 11 | 9 | 32 | 0 |
+| edicion (juez viejo) | 5/5 | 4/5 | 7, 9, 9, 9, 14 | 9 | 40 | 0 |
+| turnos | 5/5 | 5/5 | 17, 18, 18, 19, 20 | 18 | 130 | 0 |
+
+La corrida fallida de `lectura` se agotó en 14 pasos sin tocar nada
+(`FALLO: descuento 50% -> dio 20, esperaba 10`). En `edicion`, una corrida
+acertó la línea pero no cerró y **tocó 3 archivos** (`escribir_archivo`×2,
+`borrar`×1): destapó que el juez solo miraba `tarifas.js`, aunque la tarea dice
+"sin tocar nada más". Se endureció en `7858d41` (compara la carpeta entera con
+el original; un guion que se crea y se borra sigue valiendo), con dos pruebas
+vistas en rojo contra el juez anterior, y `edicion` se repitió con los dos
+modelos (abajo).
+
+**DeepSeek V4.1 Flash `:free` (Token Harbor):**
+
+| Tarea | Acierta | Cierra | Pasos | Mediana | Seg (mediana) | Lotes |
+|---|---|---|---|---|---|---|
+| lectura | **5/5** | 5/5 | 6, 7, 8, 8, 10 | 8 | 67 | 15 |
+| edicion (juez viejo) | 5/5 | 5/5 | 5, 6, 6, 7, 8 | 6 | 46 | 15 |
+| turnos | 5/5 | 5/5 | 13, 15, 15, 16, 19 | 15 | 148 | 7 |
+
+**`edicion` repetida con el juez estricto (`7858d41`):**
+
+| Modelo | Acierta | Cierra | Pasos | Mediana | Seg (mediana) | Lotes | Toco |
+|---|---|---|---|---|---|---|---|
+| NVIDIA | 5/5 | 5/5 | 6, 8, 9, 9, 11 | 9 | 40 | 0 | 1 en las 5 |
+| DeepSeek | 5/5 | 5/5 | 5, 6, 6, 6, 7 | 6 | 55 | 13 | 1 en las 5 |
+
+Con el juez estricto, NVIDIA no se dejó ningún archivo de más en las 5: la
+corrida de "toco 3" de antes fue una de cinco, no una costumbre. La mediana no
+cambia (9).
+
+### Lectura
+
+- **DeepSeek acierta más (15/15 frente a 14/15) y en menos pasos en las tres
+  tareas** (medianas 8/6/15 frente a 9/9/18). Con N=5 la diferencia de pasos es
+  clara en `edicion` y `turnos`; en `lectura` (8 frente a 9) es ruido.
+- **NVIDIA no agrupó herramientas ni una vez en 15 corridas** (lotes 0).
+  DeepSeek, en 37 respuestas. Es la respuesta a §8.3, y explica buena parte de
+  sus pasos de menos.
+- **En segundos, NVIDIA gana**: 32/40/130 s frente a 67/46/148 s. Lo mismo que
+  en la primera medida: menos pasos no es menos tiempo en un plan gratis con
+  cola.
+- **`turnos` cuesta el doble que las otras dos en los dos modelos** (15–20
+  pasos entre dos turnos). Es la tarea que más margen tiene.
+
+### El score, actualizado: **81 / 100**
+
+Un solo eje cambia: **Medición con modelos reales, de 5 a 8**. Hay tres tareas
+con jueces probados, dos modelos comparados en las tres y los lotes contados.
+Le faltan 2: sigue siendo N=5 con un fixture por tarea, y no hay tokens ni coste.
+
+---
+
 ## 0. Lo que hizo esta sesión
 
 | Commit | Qué |

@@ -9,11 +9,21 @@
  * `python -c open('C:/.../fuera.txt','w').write('x')` escribio fuera de la
  * caja y devolvio codigo 0.
  *
- * Asi que la lista blanca protege de ACCIDENTES --un comando mal escrito, una
- * ruta mal montada-- y no de un agente dirigido ni de un archivo del proyecto
- * que le de ordenes. Contener eso de verdad pide aislamiento del sistema
- * operativo (un contenedor, un usuario aparte), y en Node eso esta a un
- * `spawn` de distancia: es la mejora grande que el v1 no podia hacer.
+ * Eso era todo hasta el 13-09-2026. Desde entonces hay una pieza mas, y esta
+ * es la linea exacta de lo que contiene y lo que no:
+ *
+ *   - **`node` SI esta contenido.** Lo que el modelo escribe y ejecuta corre
+ *     con el modelo de permisos de Node: escribe solo dentro de la caja y no
+ *     puede lanzar otros procesos (`banderasDeCaja`). Lo sujeta el runtime.
+ *   - **`python`, `pip` y `npx` NO.** Node solo puede sujetar a Node. El
+ *     agujero medido del v1 sigue abierto si el comando es `python -c`.
+ *   - **`npm`, `tsc` y `vitest` quedan fuera a proposito**, aunque se lancen
+ *     con node: necesitan lanzar procesos y escribir en sus caches, y sin eso
+ *     el agente no puede correr las pruebas del proyecto en el que trabaja.
+ *
+ * Asi que la lista blanca sigue protegiendo de ACCIDENTES y no de un agente
+ * dirigido. Contener el resto pide aislamiento del sistema operativo (un
+ * contenedor, un usuario aparte), y eso sigue sin estar.
  */
 
 import { spawn, spawnSync } from "node:child_process";
@@ -634,9 +644,26 @@ export class Caja {
         `shell la lista blanca se saltaria con un \`&&\`. Prueba con \`node\` directamente.`;
     }
 
+    // El codigo que el modelo acaba de escribir se corre METIDO en la caja; las
+    // herramientas del proyecto (`npm`, `tsc`, `vitest`... que llegan aqui como
+    // un `.js` en `previos`) no. Ver `banderasDeCaja`.
+    const enCaja = ejecutable === "node" && !lanzamiento.previos.length;
+    if (enCaja) {
+      // Si no, `node --allow-fs-write=* -e ...` abre la caja desde dentro: las
+      // banderas se suman a las nuestras.
+      const suyas = partes.slice(1).filter((a) => a === "--permission" || a.startsWith("--allow-"));
+      if (suyas.length) {
+        return `ERROR: ${suyas.join(", ")} no se puede pasar: los permisos de node los pone la ` +
+          `caja, y escribir fuera de ${this.raiz} no esta en tu mano. Si el trabajo lo necesita, ` +
+          `diselo al usuario.`;
+      }
+    }
+
     const hecho = await lanzar(
       lanzamiento.programa,
-      [...lanzamiento.previos, ...partes.slice(1)],
+      enCaja
+        ? [...banderasDeCaja(this.raiz), ...partes.slice(1)]
+        : [...lanzamiento.previos, ...partes.slice(1)],
       donde,
       this.esperaComando,
     );
@@ -659,7 +686,14 @@ export class Caja {
         `lo pruebe y termine. Lo que alcanzo a imprimir:\n${salida || "(nada)"}`;
     }
     const codigo = hecho.codigo ?? `ninguno (lo termino la senal ${hecho.senal ?? "?"})`;
-    return `${sitio}codigo de salida: ${codigo}\n${salida || "(sin salida)"}`;
+    // Un error es un paso perdido: Node dice "use --allow-fs-write", y el modelo
+    // no puede pasar banderas. Se le traduce a lo que si puede hacer.
+    const porLaCaja = enCaja && salida.includes("Access to this API has been restricted")
+      ? `\n(Esto lo paro la caja: lo que corres con \`node\` solo puede escribir dentro de ` +
+        `${this.raiz} y no puede lanzar otros programas. Trabaja dentro de la carpeta; si el ` +
+        `encargo de verdad necesita salir de ahi, no busques otra via: diselo al usuario.)`
+      : "";
+    return `${sitio}codigo de salida: ${codigo}\n${salida || "(sin salida)"}${porLaCaja}`;
   }
 }
 
@@ -722,6 +756,38 @@ function matarArbol(hijo: ChildProcess): void {
   } catch {
     hijo.kill("SIGKILL");
   }
+}
+
+/**
+ * Con que banderas se lanza el codigo que el modelo acaba de escribir.
+ *
+ * Es el aislamiento de verdad, el que no da una lista blanca: lo sujeta el
+ * runtime. [medido, 13-09-2026, sonda contra Node v24.15.0]
+ *
+ *   escribir dentro de la caja        -> bien
+ *   escribir fuera                    -> Error: Access to this API has been
+ *                                        restricted. Y el archivo NO aparece
+ *   leer fuera (--allow-fs-read=*)    -> bien
+ *   lanzar otro proceso               -> Error: ... --allow-child-process
+ *
+ * **Se lee de todo y se escribe solo dentro.** Cerrar tambien la lectura
+ * sonaba mejor y rompia lo normal: un guion carga sus modulos de
+ * `node_modules`, y el propio Node lee de su instalacion. Y lo que hace dano
+ * es escribir: el agujero medido en el v1 era
+ * `python -c open('C:/.../fuera.txt','w')`.
+ *
+ * **Sin lanzar procesos**, que es la puerta de al lado: un nieto sin permisos
+ * escribe donde quiera. Cuesta que un guion del modelo no pueda arrancar otro
+ * programa; a cambio, la caja se sostiene.
+ *
+ * Lo que esto NO cubre, y hay que decirlo: `python`, `pip` y `npx` no pasan por
+ * aqui --Node solo puede sujetar a Node--, y `npm`/`tsc`/`vitest` se dejan
+ * fuera a proposito (necesitan lanzar procesos y escribir en sus caches; sin
+ * eso el agente no puede correr las pruebas del proyecto). Contener ESO sigue
+ * pidiendo un contenedor o un usuario aparte.
+ */
+export function banderasDeCaja(raiz: string): string[] {
+  return ["--permission", "--allow-fs-read=*", `--allow-fs-write=${raiz}`];
 }
 
 /**
