@@ -1,12 +1,11 @@
 # Handoff — escuadron v2 (TypeScript)
 
-**Fecha: 12 de septiembre de 2026.** Cierre de la segunda sesión: el punto de
-retorno y la auditoría del esqueleto.
+**Fecha: 13 de septiembre de 2026.** Tercera pasada: la media caja de Python.
 
-**Último commit con código: `2e1747c`** (`2e1747c7e0f11ea368e6e369bea884a005563265`),
-rama `master`. Este `handoff.md` va en el commit siguiente, así que no lleva su
-propio hash: `git log` lo enseña. **No hay remoto**: el repositorio solo está en
-esta máquina.
+**Último commit con código: `6267bb6`** ("jaula: el python que escribe el modelo
+corre con media caja"), rama `master`. Este `handoff.md` va en el commit
+siguiente, así que no lleva su propio hash: `git log` lo enseña. **No hay
+remoto**: el repositorio solo está en esta máquina.
 
 **Todo lo de este documento se sacó ejecutando comandos en esta sesión**, no de
 memoria. Lo que no se pudo comprobar así va marcado.
@@ -26,7 +25,152 @@ v1 que este proyecto implementa, con su porqué largo) y `..\escuadron\handoff.m
 
 ---
 
-## 0.0 CIERRE DE LA SESIÓN — 13 de septiembre de 2026
+## 0.0 LA JAULA DE PYTHON — 13 de septiembre de 2026 (tercera pasada)
+
+**Esta sección manda sobre todo lo que venga después, §0.0a incluida.** Donde
+algo de abajo diga que `python` no está contenido, vale lo de aquí. Nada de esta
+sección se escribió de memoria: sale de sondas y de corridas cuya salida literal
+se leyó.
+
+**Commiteado en `6267bb6`**: 5 archivos, +532 −25, con `src/jaula.ts` nuevo.
+Este handoff va en el commit siguiente, como es costumbre aquí.
+
+### Por qué NO fue un contenedor, ni un usuario aparte
+
+El encargo era cerrar el agujero que sobrevivió a la caja de Node: [medido en el
+v1] `python -c open('C:/.../fuera.txt','w')` escribía fuera y devolvía código 0.
+
+§0.0a daba por siguiente paso **un usuario aparte del sistema**. **Queda
+descartado, y lo descartó el usuario con una razón de producto:** el agente es
+para cualquiera que lo baje, y pedirle a un desconocido que sea administrador y
+se cree una cuenta a mano mata la propiedad de "npx y funciona". Por lo mismo se
+descartan **Docker** (4 GB de RAM aquí, y WSL2 se come más de un giga; ojo al
+mito que salió en la conversación: en Windows **Home sí funciona** — el que pide
+Pro es Windows Sandbox) y **Sandboxie-Plus** (solo Windows, driver de kernel,
+admin).
+
+Lo que se hizo: **un audit hook (PEP 578) inyectado por `PYTHONPATH` +
+`sitecustomize.py`**, que `site` importa ANTES del código del modelo. Sin admin,
+sin instalar nada, en cualquier sistema y con cero dependencias. Vive en
+`src/jaula.ts`, **embebido como texto**: `tsc` solo traduce `.ts`, así que un
+`.py` suelto no llegaría a `dist/` sin un paso de copia y otra entrada en
+`files`.
+
+### Lo que la jaula SÍ para — VERIFICADO, sonda contra Python 3.12.5
+
+Cada caso comprueba el **daño** (si el canario aparece en disco), no el mensaje.
+
+| Caso | Resultado |
+|---|---|
+| Escribir **dentro** de la carpeta | bien, código 0 — no rompe el trabajo normal |
+| Escribir **fuera** (`python -c` y `python guion.py`) | `PermissionError`, y el archivo **NO aparece** |
+| `os.open` crudo fuera (saltarse `open()`) | bloqueado: audita también el bajo nivel |
+| Lanzar un **nieto** con `subprocess` | bloqueado en `subprocess.Popen` |
+| El lanzador **`py`** de Windows | **también cubierto** [medido]: el hook saltó, canario intacto |
+| `python -S` | el hook **no carga** → por eso `-S`/`-I`/`-E` se rechazan |
+
+### Y lo que NO es — escrito en el código, el README y `CLAUDE.md`
+
+**Es media caja: para accidentes, NO un muro.** El hook corre dentro del mismo
+intérprete que el código del modelo, así que código dirigido lo salta (`ctypes`
+llama al sistema por debajo). **No es equivalente a la caja de Node**, que la
+sujeta el runtime. Están dichas como garantías distintas a propósito, y esa
+frase está en `CLAUDE.md` para que nadie las iguale luego.
+
+`pip` y `npx` siguen fuera de todo (descargan y ejecutan código de fuera), y
+`pip`/`pytest` quedan fuera de la jaula igual que `npm`/`vitest`: son
+herramientas del proyecto. **`python -m pytest` iría a la jaula y fallaría**; es
+deliberado y el error dice que use `pytest`.
+
+### Las decisiones, con su porqué
+
+1. **Se rechazan `-S`, `-I` y `-E`**, que apagan el guard antes de instalarse.
+   Es el equivalente exacto de las `--allow-*` de node.
+2. **Se miran por LETRA, no por token.** Python deja juntarlas (`-Sc` es `-S` y
+   luego `-c`), y `-W`/`-X` se comen su valor. Ver el fallo de abajo.
+3. **El guard se carga ANTES del código del modelo y el `sitecustomize` del
+   proyecto DESPUÉS del hook**, para que lo que traiga quede dentro de la caja
+   también: un `sitecustomize` puede venir de un repo ajeno, y con `-c` la
+   carpeta actual está en `sys.path`.
+4. **Si el guard no se puede preparar, se dice** en el resultado en vez de
+   fingirlo, igual que hace Node por debajo de v22.13.
+
+### Pruebas: 11 nuevas (210 → **221**), y dos correcciones a mí mismo
+
+**VERIFICADO:** `npm run todo` → **221/221 en verde, 8 archivos, tipos limpios**,
+70,5 s con la máquina sana (618 MB libres, 31 % CPU). Y `dist/` construido
+después del último cambio de `src/`: **13 módulos** (antes 12; el nuevo es
+`jaula.js`).
+
+Las 5 de comportamiento se vieron **en rojo primero y por daño real** (`PISADO`,
+`PISADOo`, `NIETO`, y `-S` corriendo con código 0). Pero dos cosas salieron mal
+y conviene que queden escritas, porque las dos son trampas repetibles:
+
+- **Una prueba unitaria que pasaba contra las DOS versiones**, o sea que no
+  probaba nada. El ejemplo elegido era `-Wignore::DeprecationWarning`, y sus
+  `e` son **minúsculas**: no distinguía. Con `-Wignore::ImportWarning` (`I`
+  mayúscula) salió roja de verdad, y destapó un fallo real: la versión que
+  miraba el token entero **rechazaba una invocación legítima de Python**.
+- **Una sonda contaminada por Git Bash.** MSYS convierte rutas POSIX a Windows
+  para programas nativos, **pero no en una lista separada por `;`**: el
+  `PYTHONPATH` de la sonda era basura y medí lo que no era. Repetida en
+  PowerShell con rutas nativas. *Para sondas de rutas en esta máquina, usa
+  PowerShell.*
+
+### El `sitecustomize` del proyecto: agujero encontrado y ARREGLADO
+
+Nuestro guard va **delante** en el `PYTHONPATH` para que gane, y `site` solo
+importa el **primer** `sitecustomize` que encuentra. [medido] El del usuario
+**dejaba de cargarse en silencio**: un proyecto que lo use para configurarse se
+rompía sin que nadie se enterara. Ahora, tras instalar el hook, se carga el
+siguiente que haya en la ruta. **Tres pruebas**: una vista en rojo (`expected
+'codigo de salida: 0\nfin' to contain 'EL SUYO CARGO'`), otra que vigila que
+recuperarlo **no abra la caja**, y una tercera para cuando **el suyo revienta**.
+Esa última también se vio en rojo: sin el `except` del guard, `site` escribe en
+stderr `Error in sitecustomize; set PYTHONVERBOSE for traceback: RuntimeError:
+el suyo peta`, y eso viaja al modelo como si el comando hubiera fallado — un
+paso perdido por una configuración que no tiene nada que ver con la tarea. La
+caja aguanta igual porque el hook se instala **antes** de cargar el suyo, y la
+prueba lo sujeta.
+
+### Score del esqueleto: **85 / 100** (antes 84)
+
+Sube un solo eje, **Seguridad y contención de 17 a 18**: se cierra contra
+accidentes el agujero medido del v1, el único que no tenía red debajo (el
+deshacer no cubre lo que se escribe FUERA de la carpeta de trabajo). **No sube
+más** porque no es un muro: `ctypes` lo salta, y `pip`/`npx` siguen sin caja. El
+`+2` que falta sigue pidiendo aislamiento del sistema operativo.
+
+### Lo que sigue sin saberse
+
+- **[DESCONOCIDO: si la jaula se comporta igual en Linux y macOS.]** El
+  mecanismo es CPython estándar, pero **solo se ha ejecutado en Windows 11 con
+  Python 3.12.5**. Es la misma incógnita que ya tenía `--permission`.
+- **[SUPUESTO]** que un `sitecustomize` del usuario que escriba fuera de la
+  carpeta al importarse es raro. Si lo hiciera, ahora fallaría: se carga dentro
+  de la caja, y es la decisión 3 de arriba.
+- **Sin banco.** Gasta API y el encargo no lo autorizaba, así que **no se sabe
+  el efecto en pasos ni en segundos**. Las tablas de §0.2 siguen siendo las
+  últimas válidas.
+- **Una trampa que volvió a aparecer:** `caja.test.ts` lanza procesos de verdad
+  y la prueba de las comillas se puso roja por el plazo de 5 s **bajo carga**
+  (sola pasa en 2,24 s; la batería tardó 133 s en vez de 96 s). No es del
+  código. El arreglo ya existe en `puntos.test.ts`
+  (`vi.setConfig({ testTimeout: 30_000 })`) y **aquí no se aplicó** por quedar
+  fuera de lo pedido: es el primer candidato si vuelve a molestar.
+
+### Archivos tocados
+
+| Ruta | Qué |
+|---|---|
+| `src/jaula.ts` | **NUEVO.** El guard embebido, `banderaQueApaga`, `entornoDeJaula`, y el temporal que se limpia al salir |
+| `src/caja.ts` | `correr` mete en la jaula a `python`/`python3`/`py`; rechaza banderas; traduce el error; avisa si corrió sin jaula |
+| `pruebas/caja.test.ts` | 11 pruebas nuevas (9 de comportamiento + 2 unitarias del análisis de banderas) |
+| `CLAUDE.md`, `README.md` | La regla nueva y los límites honestos |
+
+---
+
+## 0.0a CIERRE DE LA SEGUNDA PASADA — 13 de septiembre de 2026
 
 **Esta sección manda sobre todo lo que venga después en el documento.** Lo de
 abajo se conserva porque su *porqué* sigue siendo válido, pero donde los números
@@ -142,8 +286,9 @@ lanzar otro proceso          -> Error: ... Use --allow-child-process
 - **Windows Sandbox:** pide Windows Pro o Enterprise. Esta máquina es **Home**.
 - **Un usuario aparte del sistema con permisos recortados:** es la solución
   correcta a largo plazo, pero es complejo, no se puede probar con una batería
-  determinista y no se midió. Queda como el siguiente paso real (§0.0, próximos
-  pasos).
+  determinista y no se midió. Queda como el siguiente paso real (§0.0a, próximos
+  pasos). **DESCARTADO en §0.0**: pedirle a un desconocido que sea
+  administrador mata la propiedad de "npx y funciona".
 
 **Lo que este aislamiento NO cubre, dicho en el código, el README y `CLAUDE.md`:**
 `python`, `pip` y `npx` (Node solo puede sujetar a Node), y `npm`/`tsc`/`vitest`
@@ -225,7 +370,10 @@ Suben dos ejes:
    pierde todo. **[DESCONOCIDO: ¿dónde lo quiere alojar el usuario y con qué
    cuenta?]**
 2. **Aislar también `python`, `pip` y `npx`** (contenedor o usuario aparte). Es
-   lo que falta del `+3/+4` de seguridad.
+   lo que falta del `+3/+4` de seguridad. **[PARCIAL, 13-09-2026: `python` lleva
+   media caja desde §0.0 —para accidentes, no un muro—. `pip` y `npx` siguen sin
+   nada, y la vía del "contenedor o usuario aparte" quedó DESCARTADA: no encaja
+   en un agente que se reparte.]**
 3. **CI y pruebas de la CLI** (+2 en el score): que la batería corra sola en cada
    commit, y `cli.ts` probado lanzando el proceso de verdad. Hoy `cli.ts` no
    tiene ninguna prueba automática.
@@ -303,7 +451,7 @@ de ellas eran **agujeros de verdad**, arreglados en el commit siguiente a
 
 **Lo de esta sección manda sobre los números viejos del resto del documento**:
 en aquel momento eran **185 pruebas en 7 archivos**, no 179 en 6. (Al cerrar la
-sesión son 210 en 8: §0.0.)
+sesión son 210 en 8: §0.0a. Tras la jaula de Python, 220 en 8: §0.0.)
 
 Commits de esta pasada: `ceec829` (la orden de deshacer se puede copiar),
 `212c378` (`buscar` con regex acotado) y el de `modelo.ts` (reintentos y
@@ -628,7 +776,7 @@ pruebas, en `..\escuadron`.
 | **Interfaz web** | `estudio.py`, `web/estudio.html` | Solo terminal |
 | **`revisar`** | `revisor.py` | — |
 | **`medir`** (maquetación HTML) | `pagina.py` | — |
-| **Aislamiento de `correr` para lo que no es node** | tampoco lo tiene el v1 | Desde `3429ce3` **`node` SÍ está contenido** (§0.0); `python`, `pip` y `npx` no |
+| **Aislamiento de `correr` para lo que no es node** | tampoco lo tiene el v1 | Desde `3429ce3` **`node` SÍ está contenido** (§0.0a); `python` lleva **media caja** desde la tercera pasada (§0.0); `pip` y `npx` no |
 | ~~Un banco con más de una tarea~~ | — | **HECHO** el 13-09-2026: tres tareas con jueces probados (§0.2) |
 | **Contadores de uso (tokens)** | — | No se sabe cuánto cuesta un turno |
 
@@ -1390,11 +1538,13 @@ Son tres tareas con jueces probados (§0.2). No lo rehagas.
 Se queda puesto: el A/B con N=5 dio la misma mediana con y sin él, así que no
 cuesta pasos y ahorra 6× de contexto (§8.1).
 
-### Paso 5 — Y a partir de ahí, la lista de §0.0
+### Paso 5 — Y a partir de ahí, la lista de §0.0a
 
-Lo siguiente por retorno está en **§0.0, "Lo que quedó sin hacer"**: aislar
-también `python`/`pip`/`npx`, CI más pruebas de la CLI, y enseñar el
-razonamiento y contar tokens. No se duplica aquí para que no se desincronice.
+Lo siguiente por retorno está en **§0.0a, "Lo que quedó sin hacer"**, con una
+corrección: **`python` ya lleva media caja** (§0.0), así que de ese punto solo
+quedan `pip`/`npx` y el muro de verdad contra código dirigido. Lo demás sigue
+igual: CI más pruebas de la CLI, y enseñar el razonamiento y contar tokens. No
+se duplica aquí para que no se desincronice.
 
 ---
 
