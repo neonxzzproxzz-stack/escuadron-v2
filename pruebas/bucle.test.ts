@@ -50,6 +50,43 @@ describe("un saludo no es un encargo", () => {
     invariantes(conversacion);
   });
 
+  it("una pregunta que pide leer antes de contestar se cierra con la respuesta", async () => {
+    // [medido por el usuario, 14-09-2026, DeepSeek de verdad] "lee suma.js y
+    // dime en una frase que hace": leyo, contesto bien en el paso 2, y el bucle
+    // abrio un paso 3 empujandole a trabajar, porque solo daba por charla un
+    // texto SIN ninguna herramienta en el turno. Una llamada de mas en la
+    // pregunta mas comun que se le hace a un agente.
+    writeFileSync(path.join(banco.carpeta, "suma.js"), "module.exports = (a, b) => a + b;\n");
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("leer_archivo", { ruta: "suma.js" }), llamada("listar", {})]),
+      contesta("Exporta una funcion que suma dos numeros."),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("que hace suma.js?", {
+      maxPasos: 8,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(salida).toBe("Exporta una funcion que suma dos numeros.");
+    expect(modelo.llamadas).toBe(2); // sin la vuelta de mas
+    expect(banco.tipos()).toContain("charla");
+    invariantes(conversacion);
+  });
+
+  it("pero si ya cambio algo en el disco, el texto no cierra", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "nota.txt", contenido: "hola\n" })]),
+      contesta("Escrita la nota, sigo."),
+      contesta("", [llamada("terminar", { resumen: "Listo." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("escribe una nota", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(salida).toBe("Listo.");
+    expect(modelo.llamadas).toBe(3);
+    invariantes(conversacion);
+  });
+
   it("el encuadre dice 'Mensaje del usuario', no 'Tarea'", async () => {
     // La palabra que se elija aqui decide lo que el modelo cree que le han
     // pedido. Con "Tarea: hola" delante, un saludo llega convertido en encargo.
@@ -526,7 +563,13 @@ describe("no se cierra afirmando lo que no se ha visto correr", () => {
 
 describe("se le devuelve al trabajo, pero solo si ya estaba trabajando", () => {
   it("si se distrae a mitad, se le empuja una vez", async () => {
+    // "Trabajando" es haber hecho `plan` o algo que no sea mirar. Hasta el 14-09
+    // bastaba un `listar`, y esta prueba empezaba asi: se cambio a proposito,
+    // porque con esa regla una pregunta que pedia leer antes de contestar nunca
+    // se cerraba con su respuesta (ver "una pregunta que pide leer antes de
+    // contestar se cierra con la respuesta"). El empujon se sigue exigiendo.
     const modelo = new ModeloDeMentira(
+      contesta("", [llamada("plan", { pasos: [{ texto: "mirar la carpeta", estado: "haciendo" }, { texto: "contarlo", estado: "pendiente" }] })]),
       contesta("", [llamada("listar", {})]),
       contesta("Bueno, ¿que te cuento?"),
       contesta("", [llamada("terminar", { resumen: "Ya voy." })]),

@@ -393,9 +393,11 @@ export class Conversacion {
       });
     }
 
-    // Mientras esto sea false nadie ha tocado nada, y el texto que llegue es
-    // una contestacion, no un agente que se distrae.
-    let tocoHerramientas = false;
+    // Mientras esto sea false, en el turno solo se ha MIRADO: ni `plan`, ni nada
+    // que toque el disco o ejecute. El texto que llegue asi es una respuesta --a
+    // un saludo, o a una pregunta que pedia leer antes--, no un agente que se
+    // distrae.
+    let trabajando = false;
     let avisadoDelFinal = false;
     /** Lo escrito que todavia no ha demostrado que corre. */
     const sinVerificar: string[] = [];
@@ -494,11 +496,13 @@ export class Conversacion {
         // Contestar con texto no adelanta trabajo, pero ha costado una llamada:
         // si no gastara, un modelo callado daria vueltas gratis.
         gastados++;
-        // Si en todo el turno no ha tocado nada, esto no es un agente
-        // distraido: es la contestacion a un saludo, y ya salio por pantalla.
+        // Si en todo el turno solo ha mirado, esto no es un agente distraido: es
+        // la contestacion a un saludo o a una pregunta, y ya salio por pantalla.
         // Empujarlo al trabajo AQUI le obliga a tener una tarea para obedecer,
-        // y si no la hay se la inventa.
-        if (!tocoHerramientas && respuesta.texto.trim()) {
+        // y si no la hay se la inventa. [medido por el usuario, 14-09-2026] Con
+        // "lee suma.js y dime que hace", leer bastaba para contar como trabajo:
+        // contesto bien en el paso 2 y el bucle le abrio un paso 3.
+        if (!trabajando && respuesta.texto.trim()) {
           alEvento({ tipo: "charla", paso, texto: respuesta.texto.trim() });
           return respuesta.texto.trim();
         }
@@ -510,7 +514,12 @@ export class Conversacion {
         continue;
       }
 
-      tocoHerramientas = true;
+      // `plan` cuenta como trabajo aunque no toque nada: el prompt obliga a
+      // llamarlo en cuanto HAY trabajo, asi que es la senal de que no era una
+      // pregunta. Una herramienta desconocida tambien (`soloLee` la da por
+      // escritura): equivocarse hacia aqui cuesta un empujon de mas, no un
+      // turno cerrado a medias.
+      trabajando ||= llamadas.some((ll) => ll.function.name === "plan" || !soloLee(ll.function.name));
       // Gratis solo si en toda la vuelta no hizo mas que planificar. Un `plan`
       // junto a un `escribir_archivo` viaja con el trabajo y se cobra con el.
       const soloPlan = llamadas.every((ll) => ll.function.name === "plan");
