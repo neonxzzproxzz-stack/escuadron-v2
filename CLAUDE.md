@@ -136,6 +136,20 @@ Node v24, npm 11, Windows. Sin Bun.
   usuario; no hay tabla por defecto porque caducaría mintiendo. Y pedir el gasto
   no puede tumbar el agente: si el proveedor rechaza `stream_options` con un
   400, se reintenta una vez sin pedirlo.
+- **Los reintentos viven en `modelo.ts`, y la espera tiene techo por PASO.**
+  `Retry-After` se obedece, pero las esperas de un paso se suman y no pasan de
+  `ESPERA_MAX_POR_PASO` (5 min): con el techo por reintento eran 6 × 5 min.
+  Nunca menos que el primer escalón del retroceso, aunque el proveedor diga 0.
+- **`buscar` con regex corre en otro hilo** (`buscarEnOtroHilo`, con el código
+  como texto en `BUSCADOR`) y se corta entero al acabarse el tiempo: una regex
+  exponencial no la para ningún reloj mirado entre líneas. Tapar y recortar se
+  hace al volver, en `anotar`, el mismo para las dos búsquedas. No la devuelvas
+  al hilo principal.
+- **El razonamiento se enseña y no vuelve.** Sale con el evento `pensando` y
+  nunca entra en `Respuesta` ni en el historial: reenviarlo pagaría sus tokens
+  en cada paso.
+- **Todo Ctrl+C sale por `salirPorCtrlC`** (`cli.ts`), que dice lo gastado con
+  `gastoAlCortar`. Un `process.exit(130)` suelto se lo salta.
 - **Un error es un paso perdido.** Cada mensaje de error lleva lo necesario para
   que el siguiente intento acierte — si sabes cuál es el texto bueno, dáselo.
 - **La ambigüedad no se resuelve, se rechaza.**
@@ -156,6 +170,9 @@ su número, o no vale.
   solo su prueba y restaura: un fallo que la deja en verde es una prueba que no
   prueba eso. Filtra con `--testNamePattern=<nombre>` pegado: con `-t "--plan…"`
   vitest toma el nombre por una opción, sale con 1 y parece un rojo.
+- **Una prueba de algo que cuelga se dimensiona para que el código viejo ACABE.**
+  Vitest no corta una prueba síncrona: si el caso no termina nunca, la corrida
+  en rojo no llega. `(a+)+b` con 27 `a` (28 s en rojo), no con 40.
 - **La tubería se traga el código de salida.** `comando | tee x` devuelve el de
   `tee`. Redirige a un archivo y lee `$?` inmediatamente.
 - **`npm install` puede fallar reportando éxito.** Comprueba `node_modules`.
