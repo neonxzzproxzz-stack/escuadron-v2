@@ -151,9 +151,10 @@ más** porque no es un muro: `ctypes` lo salta, y `pip`/`npx` siguen sin caja. E
 - **[SUPUESTO]** que un `sitecustomize` del usuario que escriba fuera de la
   carpeta al importarse es raro. Si lo hiciera, ahora fallaría: se carga dentro
   de la caja, y es la decisión 3 de arriba.
-- **Sin banco.** Gasta API y el encargo no lo autorizaba, así que **no se sabe
-  el efecto en pasos ni en segundos**. Las tablas de §0.2 siguen siendo las
-  últimas válidas.
+- ~~**Sin banco.**~~ **CORREGIDO al cerrar la pasada:** el banco SÍ se corrió
+  (N=5, DeepSeek), y su tabla —con tokens— está más abajo, en "El banco, con
+  todo lo de hoy dentro". Es esa la última válida, no la de §0.2. Resultado
+  corto: **no costó pasos**.
 - **Una trampa que volvió a aparecer:** `caja.test.ts` lanza procesos de verdad
   y la prueba de las comillas se puso roja por el plazo de 5 s **bajo carga**
   (sola pasa en 2,24 s; la batería tardó 133 s en vez de 96 s). No es del
@@ -267,14 +268,14 @@ puede llegar a llamar al modelo, lánzala desde una carpeta sin `.env`.
 - **CLI y documentación: 4 → 5.** `--plan`, `/comandos` y `escuadron.json`, los
   tres documentados en `README.md` y con su regla en `CLAUDE.md`.
 
-- **Medición con modelos reales: 8 → 9.** Ya se puede saber lo que cuesta un
-  turno, y el banco lo trae en columna: es lo que faltaba para elegir proveedor
-  por dinero y no por intuición. **No sube a 10** porque sigue siendo N=5 con un
-  fixture por tarea, y sobre todo porque **la columna está vacía**: el banco no
-  se ha corrido (gasta API y el encargo no lo autorizaba).
+- **Medición con modelos reales: 8 → 9.** Ya se sabe lo que cuesta un turno, el
+  banco lo trae en columna **y se ha corrido**: la tabla de abajo es la primera
+  con tokens, y de paso demuestra que lo de hoy no costó pasos. **No sube a 10**
+  porque sigue siendo N=5 con un fixture por tarea, y porque los segundos siguen
+  sin poder atribuirse en un plan gratis.
 
-Los demás ejes no se tocan. Y sigue sin saberse **qué le hacen estas cuatro
-cosas a los pasos**: sin banco, eso es opinión.
+Los demás ejes no se tocan. Y lo que esta mañana era opinión ya no lo es: **las
+cuatro cosas de hoy no le hacen nada a los pasos**, medido con N=5 (abajo).
 
 #### Archivos tocados por estas tres
 
@@ -328,15 +329,48 @@ igual sin el arreglo, porque un servidor de mentira manda lo que le digas.
 **Verificado rompiéndolo:** tratar el hueco como un cero pone en rojo **4
 pruebas en las dos capas** (el contador y el cierre del turno).
 
-**Lo que sigue sin saberse:** no se ha corrido el banco, así que **no hay ni un
-número de tokens real todavía** — la columna está, vacía de datos hasta que
-alguien la llene. Y `medir.js` no lo cubre `npm test` (el banco vive fuera a
-propósito): se comprobó con `node --check` y leyéndolo.
+**Medido de verdad al cerrar** (la tabla está más abajo): el banco se corrió con
+N=5 y la columna salió llena, sin un solo total parcial. Lo que sigue fuera de
+`npm test` es `medir.js` mismo (el banco vive fuera a propósito): se comprobó con
+`node --check` y leyéndolo.
+
+#### El banco, con todo lo de hoy dentro — VERIFICADO, N=5
+
+**DeepSeek V4.1 Flash `:free` (Token Harbor), con el `dist/` de `3613660`.**
+52 min 34 s, `exit=0`. Es la primera tabla de este proyecto con tokens.
+
+| Tarea | Acierta | Cierra | Pasos | Mediana | Seg (med) | Lotes | Tokens (med) |
+|---|---|---|---|---|---|---|---|
+| lectura | 5/5 | 5/5 | 6, 7, 7, 8, 9 | **7** | 122 | 12 | **61.407** |
+| edicion | 5/5 | 5/5 | 6, 6, 6, 7, 7 | **6** | 176 | 15 | **75.283** |
+| turnos | 5/5 | 5/5 | 12, 14, 15, 18, 19 | **15** | 361 | 13 | **105.511** |
+| **total** | **15/15** | **15/15** | | | | 40 | **~1,32 M** |
+
+**Lo que contesta esta tabla: las cuatro features de hoy NO costaron pasos.**
+Frente a la de §0.2 (mismo modelo, código `7ebfae7`): `edicion` 6 frente a 6,
+`turnos` 15 frente a 15, y `lectura` 7 frente a 8 —una de menos, que con N=5 es
+ruido, como ya decía §0.2 de esa misma tarea—. Aciertos idénticos: 15/15.
+
+**El contador de tokens aguantó contra un proveedor real: ni un `*` en las 15
+corridas**, o sea que Token Harbor informó el uso en TODOS los pasos y no hubo
+un solo total parcial. Sin `ESCUADRON_PRECIOS` puesto no sale columna de dinero,
+que es exactamente lo que tiene que pasar.
+
+**Un banco entero cuesta ~1,32 millones de tokens.** Es el primer dato que
+permite decidir si repetirlo sale a cuenta, y antes no existía.
+
+**Los segundos suben (122/176/361 frente a 67/46/148 de §0.2) y NO se atribuyen
+a nada.** Están en el mismo rango que el banco de la jaula (174/114/348), y eso
+ya quedó marcado arriba como DESCONOCIDO: el plan gratis dio 26-97 s de
+dispersión en corridas idénticas. Para atribuirlo haría falta repetirlo con la
+máquina en reposo y el proveedor descargado.
 
 #### Lo que queda de esa lista, y por qué no se hizo
 
-1. ~~**Contar tokens y coste**~~ **HECHO** en `3613660` (arriba). Lo que queda
-   de este punto es **usarlo**: correr el banco y llenar la columna.
+1. ~~**Contar tokens y coste**~~ **HECHO** en `3613660`, y **usado**: el banco
+   se corrió con N=5 y la tabla con tokens está arriba. De este punto ya no
+   queda nada salvo ponerle `ESCUADRON_PRECIOS` el día que quieras dinero y no
+   solo tokens.
 2. **Tareas en segundo plano.** Levantaría la limitación de que `correr` mate a
    los 120 s (hoy un servidor o un `watch` no se pueden dejar vivos). La mitad
    difícil ya está hecha (`matarArbol`, `vivos`, el `process.on("exit")`), pero
