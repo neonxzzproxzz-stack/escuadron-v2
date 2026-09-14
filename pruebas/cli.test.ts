@@ -360,6 +360,15 @@ describe("un turno contra el proveedor de mentira", () => {
     expect(JSON.stringify(vistas[1]?.cuerpo["messages"])).not.toContain("Voy a mirar la carpeta.");
   });
 
+  it("una respuesta de texto tambien ensena lo que costo", async () => {
+    guion = [contestaTexto("Hola, dime que necesitas.")];
+    const r = await lanzar(["hola", "--dir", trabajo], CON_CLAVE);
+
+    expect(r.codigo, r.salida + r.errores).toBe(0);
+    expect(r.salida).toContain("Hola, dime que necesitas.");
+    expect(r.salida).toContain("30 tokens");
+  });
+
   it("un error del proveedor sale con 1 y lo pinta, sin reintentar un 401", async () => {
     // Lo que esto NO sujeta: el 127 de Node 24 en Windows (ver el final de
     // `cli.ts`, medido 5 de 5 tras un 403 de un proveedor de verdad). [medido,

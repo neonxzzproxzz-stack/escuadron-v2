@@ -134,7 +134,11 @@ export function pintarEnTerminal(evento: Evento): void {
       console.log(gris(`   · punto de retorno guardado. Para deshacer: ${ordenDeshacer(evento.punto)}`));
       break;
     case "charla":
-      break; // el texto ya salio
+      // El texto ya salio en trozos; lo gastado, no. [medido por el usuario,
+      // 14-09-2026] "lee suma.js y dime que hace" acababa sin decir lo que
+      // costo, y una pregunta asi es de lo mas comun que se le hace.
+      if (evento.uso) console.log(gris(`    ${evento.uso.texto}\n`));
+      break;
     case "fin":
       console.log(verde(`\n  ✓ ${evento.resumen}`));
       if (evento.tocados.length) console.log(gris(`    tocados: ${evento.tocados.join(", ")}`));

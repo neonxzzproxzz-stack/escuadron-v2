@@ -503,7 +503,9 @@ export class Conversacion {
         // "lee suma.js y dime que hace", leer bastaba para contar como trabajo:
         // contesto bien en el paso 2 y el bucle le abrio un paso 3.
         if (!trabajando && respuesta.texto.trim()) {
-          alEvento({ tipo: "charla", paso, texto: respuesta.texto.trim() });
+          // Con lo gastado, como el cierre: una pregunta tambien cuesta, y es de
+          // lo mas comun que se le pide.
+          alEvento({ tipo: "charla", paso, texto: respuesta.texto.trim(), ...gasto() });
           return respuesta.texto.trim();
         }
         if (gastados >= maxPasos) break;

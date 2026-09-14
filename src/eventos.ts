@@ -55,7 +55,7 @@ export type Evento =
    * Contesto con texto sin haber trabajado --como mucho leyo, busco o listo--:
    * no es un agente distraido, es la respuesta a un saludo o a una pregunta.
    */
-  | { tipo: "charla"; paso: number; texto: string }
+  | { tipo: "charla"; paso: number; texto: string; uso?: UsoDelTurno }
   /** Lleva el punto de retorno si lo hubo: sin el, no hay a donde volver. */
   | { tipo: "fin"; resumen: string; tocados: string[]; pasosUsados: number;
       punto?: string; cambios?: ResumenDeCambios; uso?: UsoDelTurno }

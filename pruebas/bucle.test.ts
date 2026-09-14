@@ -73,6 +73,17 @@ describe("un saludo no es un encargo", () => {
     invariantes(conversacion);
   });
 
+  it("la respuesta de texto tambien dice lo que costo", async () => {
+    // [medido por el usuario, 14-09-2026] Tras cerrar las preguntas con su
+    // respuesta, "lee suma.js y dime que hace" acababo sin linea de tokens: la
+    // `charla` no llevaba el gasto, y es de lo mas comun que se le pide.
+    const modelo = new ModeloDeMentira({ ...contesta("Buenas."), uso: { entrada: 10, salida: 20, total: 30 } });
+    await banco.turno("hola", modelo);
+
+    const charla = deTipo(banco.eventos, "charla")[0];
+    expect(charla?.uso?.texto).toContain("30 tokens");
+  });
+
   it("pero si ya cambio algo en el disco, el texto no cierra", async () => {
     const modelo = new ModeloDeMentira(
       contesta("", [llamada("escribir_archivo", { ruta: "nota.txt", contenido: "hola\n" })]),
