@@ -23,7 +23,8 @@ propia** (§1.8): `Retry-After`, lo gastado al cortar con Ctrl+C, la regex de
 del usuario con DeepSeek (§1.9) confirmó el razonamiento y la línea de tokens
 al cortar, y destapó un paso de más al contestar preguntas, arreglado en
 `c136a29`; repetida, ya cerró sola en el paso 2. Y la respuesta de texto pasó
-a decir lo que costó (`be42a68`). El banco de §1.5 es anterior a todo esto.
+a decir lo que costó (`be42a68`). Todo eso se vio después con DeepSeek, en la
+terminal del usuario. El banco de §1.5 es anterior a todo esto.
 
 | Marca | Qué significa |
 |---|---|
@@ -62,11 +63,11 @@ $ git stash list              (vacio)
 $ git branch --show-current   master
 $ git remote -v               (nada)
 $ git log --oneline -5
+01e241a handoff y claude.md: la prueba a repetida y los tokens en la respuesta de texto
 be42a68 charla: la respuesta de texto tambien dice lo que costo
 05da24e handoff y claude.md: la prueba real con deepseek y el cierre tras solo mirar
 c136a29 bucle: contestar despues de solo mirar cierra el turno
 0e810aa handoff y claude.md: la tarde del 14-09, la auditoria y las claves sin rotar
-60a848d varios: retry-after, gasto al cortar, regex en otro hilo y razonamiento
 ```
 
 La historia anterior sale con `git log --oneline`.
@@ -128,7 +129,7 @@ No está roto: no está construido.
 | `revisar` y `medir` de maquetación | Existen en el v1 (`revisor.py`, `pagina.py`) |
 | Un muro contra código dirigido | Node aguanta por runtime; Python cae con `ctypes`; `pip`/`npx`, sin nada |
 | CI | La batería solo corre a mano |
-| Prueba automática de Ctrl+C (en la pregunta de permiso y a mitad de turno) | En Windows no se le puede mandar un Ctrl+C a un proceso de prueba, y la pregunta pide una terminal de verdad. Probado solo a mano: 130 en los dos (§2.5). La línea de tokens, vista a mitad de turno (§1.9); en la pregunta de permiso, sin ver |
+| Prueba automática de Ctrl+C (en la pregunta de permiso y a mitad de turno) | En Windows no se le puede mandar un Ctrl+C a un proceso de prueba, y la pregunta pide una terminal de verdad. Probado solo a mano: 130 en los dos (§2.5), y la línea de tokens vista en los dos (§1.9) |
 | Tareas en segundo plano | Un servidor o un `watch` no se pueden dejar vivos más de 120 s |
 | Hooks del usuario | No empezado; solo si alguien lo pide |
 
@@ -306,8 +307,20 @@ hace" --dir <carpeta con suma.js>`.
   el arreglo:** cerró sola en el paso 2, con código 0.
 - **Esa respuesta no decía lo que costó.** La `charla` no llevaba el gasto, y
   desde `c136a29` es como acaba cualquier pregunta sobre el proyecto. Desde
-  `be42a68` lo lleva y la CLI lo pinta, con dos pruebas vistas en rojo. **Con
-  DeepSeek, sin ver todavía.**
+  `be42a68` lo lleva y la CLI lo pinta, con dos pruebas vistas en rojo. **Visto
+  con DeepSeek** (`dist/` de `be42a68`): debajo de la respuesta salió `7263
+  tokens, 7141 de entrada, 122 de salida, 3456 de cache`, cerró en el paso 2 y
+  salió con código 0.
+- **Ctrl+C en la pregunta de borrar, también con la línea de tokens** (`dist/`
+  de `be42a68`): `✗ Interrumpido…` y `11.540 tokens, 10.728 de entrada, 812 de
+  salida, 10.368 de cache`, sin la marca de petición a medias (en la pregunta no
+  hay ninguna), código 130 y `suma.js` intacto. La pregunta esperó sin que la
+  contestara ninguna tecla. **Con esto, todo lo del 14-09 está visto en una
+  terminal real.**
+- **Dos detalles de aspecto del razonamiento**, sin fallo: a partir de la
+  segunda línea sale pegado al margen en vez de alineado con `(piensa)`, y uno
+  largo llena la pantalla (unas 20 líneas en un paso, para decidir borrar un
+  archivo de 2). Pendiente menor en §3.
 
 ---
 
@@ -393,8 +406,8 @@ conviene deshacerlas sin leer esto:
   modelo en marcha, sale `✗ Interrumpido…`, **130** y el archivo intacto
   [MEDIDO por el usuario, 14-09, una corrida, mismo entorno]. Tampoco sale el
   127. Las dos corridas son de antes de `60a848d`: desde entonces los dos salen
-  por `salirPorCtrlC`, con `✗ Interrumpido…` y la línea de tokens. A mitad de
-  turno ya se vio (§1.9); en la pregunta de permiso, no.
+  por `salirPorCtrlC`, con `✗ Interrumpido…` y la línea de tokens, y así se vio
+  en los dos (§1.9).
 - **Punto de retorno en diferido** (antes del primer cambio del turno, no al
   empezar) y en un git aparte. Los secretos de la raíz entran con `add -f`
   aunque el usuario los ignore. **Descartado:** forzar todo lo ignorado, porque
@@ -470,10 +483,10 @@ reintenta una vez sin pedirlo y se deja de pedir durante el proceso.
    arrancan en 22.13. Pide el remoto antes.
 4. **Probar lo que está escrito y nunca se ejecutó:** la rama POSIX de matar el
    árbol, y `--permission` y la jaula en Linux/macOS. Pide el CI del punto 3.
-5. **Opcional, con API** (el usuario, ~7.000 tokens por prueba): ver la línea de
-   tokens en una respuesta de texto (`be42a68`) y al cortar en la pregunta de
-   permiso. Son los dos caminos que solo se han visto contra el servidor de
-   mentira.
+5. **Cómo se ve el razonamiento** (menor, CLI): a partir de la segunda línea sale
+   pegado al margen en vez de alineado con `(piensa)`, y uno largo llena la
+   pantalla sin forma de ocultarlo ni acortarlo [visto por el usuario el 14-09:
+   unas 20 líneas en un paso].
 6. **Repetir el banco, N=5** (casi una hora de API): la tabla de §1.5 es
    anterior a `60a848d`, y además dirá si el cierre de `c136a29` corta encargos
    a medias (§4).
@@ -637,12 +650,12 @@ OPENAI_BASE_URL=https://tokenharbor.ai/v1 ESCUADRON_MODELO=deepseek-v4.1-flash:f
 
    Si no da 314, para: el estado ya no es el de este documento. Si sale un rojo
    por plazo, mira la RAM libre antes que el código (§5).
-2. **Opcional:** los dos caminos que faltan por ver con API (§3, punto 5).
+2. **Repetir el banco** (§3, punto 6), con `dist/` construido después del último
+   cambio de `src/`.
 3. **Crear el remoto privado** y subir `master`:
    `git remote add origin <url>` y luego `git push -u origin master`.
 4. **CI** en Windows, Linux y macOS, con Node 22.13 y 24 (§3).
-5. **Repetir el banco** (§3, punto 6), con `dist/` construido después del último
-   cambio de `src/`.
+5. **Si se quiere, el aspecto del razonamiento** (§3, punto 5).
 
 ---
 
@@ -651,5 +664,6 @@ OPENAI_BASE_URL=https://tokenharbor.ai/v1 ESCUADRON_MODELO=deepseek-v4.1-flash:f
 y no puede llevar su propio hash. Verificado el 14-09: 314/314 en verde, tipos
 limpios y `dist/` construido después del último cambio de `src/`. Ctrl+C: 130 en
 la pregunta de permiso y a mitad de turno, probado a mano por el usuario. Con
-DeepSeek de verdad: razonamiento visible, línea de tokens al cortar a mitad de
-turno, y una pregunta que pide leer cierra en el paso 2. Las claves no se rotan, por decisión del usuario.*
+DeepSeek de verdad: razonamiento visible, línea de tokens en la respuesta de
+texto y al cortar (a mitad de turno y en la pregunta de borrar), y una pregunta
+que pide leer cierra en el paso 2. Las claves no se rotan, por decisión del usuario.*
