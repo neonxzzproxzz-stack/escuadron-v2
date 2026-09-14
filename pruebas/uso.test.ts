@@ -8,7 +8,44 @@
 
 import { describe, expect, it } from "vitest";
 
-import { Contador, cuestaEnDolares, deLaRespuesta, describir, precioDe } from "../src/uso.js";
+import { Contador, cuestaEnDolares, deLaRespuesta, describir, describirAlCortar, precioDe } from "../src/uso.js";
+
+describe("al cortar con Ctrl+C, lo gastado se dice, y el hueco tambien", () => {
+  /**
+   * [medido por el usuario, 14-09-2026] Los dos Ctrl+C salian sin la linea de
+   * tokens: de las corridas a mano, solo la que cerro dijo lo que gasto. Y
+   * cortar es justo cuando se quiere saber.
+   *
+   * Lo delicado es la peticion que estaba en marcha: el proveedor puede haberla
+   * cobrado y no ha dicho cuanto. Callarlo haria pasar un total incompleto por
+   * uno completo.
+   */
+  const conUnPaso = (): Contador => {
+    const contador = new Contador();
+    contador.anadir({ entrada: 10, salida: 20, total: 30 });
+    return contador;
+  };
+
+  it("sin peticion en marcha (la pregunta de permiso), es la misma linea del cierre", () => {
+    expect(describirAlCortar(conUnPaso(), false)).toBe(describir(conUnPaso()));
+  });
+
+  it("con una peticion en marcha, dice que esa no entra en la cuenta", () => {
+    const linea = describirAlCortar(conUnPaso(), true);
+    expect(linea).toContain("30 tokens");
+    expect(linea).toContain("sin contar la peticion que se corto");
+  });
+
+  it("cortado antes de que llegara ninguna respuesta: no se sabe, y no es un cero", () => {
+    const linea = describirAlCortar(new Contador(), true);
+    expect(linea).not.toMatch(/\b0 tokens/);
+    expect(linea).toContain("no se sabe");
+  });
+
+  it("sin nada contado y sin nada en marcha, lo mismo que diria el cierre", () => {
+    expect(describirAlCortar(new Contador(), false)).toBe("tokens: el proveedor no los dijo");
+  });
+});
 
 describe("leer el `usage` que manda el proveedor", () => {
   it("la forma normal de la API", () => {

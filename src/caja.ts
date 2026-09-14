@@ -569,10 +569,13 @@ export class Caja {
 
   // ── buscar y listar ────────────────────────────────────────────────────────
 
-  buscar(patron: string, opciones: { en?: string; regex?: boolean; ignorarMayusculas?: boolean } = {}): string {
+  async buscar(
+    patron: string,
+    opciones: { en?: string; regex?: boolean; ignorarMayusculas?: boolean } = {},
+  ): Promise<string> {
     try {
-      const resultado = lectura.buscar(this.raiz, patron, opciones);
-      return lectura.formatear(resultado, patron, this.raiz, opciones);
+      const resultado = await lectura.buscar(this.raiz, patron, opciones);
+      return await lectura.formatear(resultado, patron, this.raiz, opciones);
     } catch (error) {
       return `ERROR: ${(error as Error).message}`;
     }

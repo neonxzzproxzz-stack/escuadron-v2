@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Banco, ModeloDeMentira, contesta, deTipo, llamada } from "./banco.js";
 import { eventosRotos } from "../src/eventos.js";
 import { historialRoto } from "../src/historial.js";
-import { normalizarPlan, planesGratis, umbralDeAviso, verificaAlgo } from "../src/bucle.js";
+import { Conversacion, normalizarPlan, planesGratis, umbralDeAviso, verificaAlgo } from "../src/bucle.js";
 import { reglaQueBloquea } from "../src/permisos.js";
 import type { PeticionDePermiso } from "../src/bucle.js";
 
@@ -703,6 +703,72 @@ describe("borrar pide permiso cuando hay a quien preguntar", () => {
 
     expect(existsSync(path.join(banco.carpeta, "vieja"))).toBe(false);
     expect(peticiones[0]?.detalle).toContain("2 archivos");
+  });
+});
+
+describe("lo gastado se puede leer a mitad de turno, para ensenarlo al cortar", () => {
+  /**
+   * La CLI atiende el Ctrl+C fuera del turno, y el contador vivia dentro de
+   * `turno()` como variable local: desde ahi no habia forma de alcanzarlo. Se
+   * prueba en los dos sitios donde de verdad se corta.
+   */
+  const USO = { entrada: 10, salida: 20, total: 30 };
+
+  it("antes de ningun turno no hay nada que ensenar", () => {
+    expect(banco.conversacion(new ModeloDeMentira()).gastoAlCortar()).toBe(null);
+  });
+
+  it("terminado el turno tampoco: nada queda 'en marcha'", async () => {
+    // [auditoria, 14-09-2026] Sin limpiarlo, un Ctrl+C entre dos turnos
+    // ensenaria el gasto del anterior como si fuera el de ahora.
+    const modelo = new ModeloDeMentira({ ...contesta("Hola."), uso: USO });
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("hola", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(conversacion.gastoAlCortar()).toBe(null);
+  });
+
+  it("en la pregunta de permiso: lo de los pasos hechos, sin aviso de nada a medias", async () => {
+    writeFileSync(path.join(banco.carpeta, "x.txt"), "x");
+    let visto: string | null = "(no se llego a preguntar)";
+    const modelo = new ModeloDeMentira(
+      { ...contesta("", [llamada("borrar", { ruta: "x.txt" })]), uso: USO },
+      { ...contesta("", [llamada("terminar", { resumen: "Listo." })]), uso: USO },
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("borra x", {
+      maxPasos: 8,
+      alEvento: (e) => banco.eventos.push(e),
+      permiso: async () => {
+        visto = conversacion.gastoAlCortar();
+        return false;
+      },
+    });
+
+    expect(visto).toContain("30 tokens");
+    expect(visto).not.toContain("se corto");
+    invariantes(conversacion);
+  });
+
+  it("con la peticion al modelo en marcha: lo de antes, y avisa de que esa no entra", async () => {
+    let visto: string | null = "(no se llego a pedir)";
+    let vueltas = 0;
+    const conversacion = new Conversacion(
+      banco.caja,
+      async () => {
+        vueltas++;
+        if (vueltas === 1) return { ...contesta("", [llamada("listar", {})]), uso: USO };
+        // Aqui dentro es "a mitad de la peticion": el proveedor aun no ha contestado.
+        visto = conversacion.gastoAlCortar();
+        return { ...contesta("", [llamada("terminar", { resumen: "Listo." })]), uso: USO };
+      },
+      "(de mentira)",
+    );
+    await conversacion.turno("mira que hay", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(visto).toContain("30 tokens");
+    expect(visto).toContain("sin contar la peticion que se corto");
+    invariantes(conversacion);
   });
 });
 

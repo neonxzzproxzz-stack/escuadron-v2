@@ -35,6 +35,11 @@ export type Evento =
   | { tipo: "plan"; paso: number; pasos: PasoDelPlan[] }
   /** Un trozo de texto segun se genera. Sale antes de que la respuesta acabe. */
   | { tipo: "trozo"; paso: number; texto: string }
+  /**
+   * Un trozo de lo que el modelo razona antes de contestar (DeepSeek lo manda).
+   * Solo se ensena: no vuelve al historial ni se le reenvia al modelo.
+   */
+  | { tipo: "pensando"; paso: number; texto: string }
   /** El parrafo cerrado. La cara sabe que ya no crece. */
   | { tipo: "textoFin"; paso: number; texto: string }
   /** Va SIEMPRE antes de su `resultado`. Ver `eventosRotos`. */

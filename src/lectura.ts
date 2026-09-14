@@ -27,6 +27,7 @@
 
 import { readFileSync, readdirSync, statSync, openSync, readSync, closeSync } from "node:fs";
 import path from "node:path";
+import { Worker } from "node:worker_threads";
 
 // ── Topes ────────────────────────────────────────────────────────────────────
 
@@ -255,9 +256,10 @@ export interface Resultado {
  * persona (ver `TOPE_LINEA_LECTURA`).
  *
  * Con la linea topada, lo que queda es acumulado --muchas lineas medianas-- y
- * eso lo para el presupuesto. Lo que NO para nada es una regex exponencial como
- * `(a+)+b` sobre una linea corta [medido: 26 caracteres, 5.337 ms]: haria falta
- * otro motor o un hilo aparte. [SUPUESTO] que el modelo casi nunca la escribe.
+ * eso lo para el presupuesto. Una regex exponencial como `(a+)+b` sobre una
+ * linea corta [medido: 26 caracteres, 5.337 ms] no la para ningun reloj mirado
+ * entre lineas: por eso la regex se busca en otro hilo, que se corta entero
+ * (ver `buscarEnOtroHilo`).
  */
 export const TOPE_LINEA_REGEX = TOPE_LINEA_LECTURA;
 export const PRESUPUESTO_BUSQUEDA_MS = 5_000;
@@ -271,7 +273,7 @@ function lineasDe(destino: string): string[] | null {
   }
 }
 
-export function buscar(
+export async function buscar(
   raiz: string,
   patron: string,
   opciones: {
@@ -281,13 +283,13 @@ export function buscar(
     /** Milisegundos antes de parar. Existe para probar el corte; el modelo no lo ve. */
     presupuestoMs?: number;
   } = {},
-): Resultado {
+): Promise<Resultado> {
   if (!patron) throw new Error("El patron esta vacio.");
 
   const banderas = opciones.ignorarMayusculas ? "gi" : "g";
+  const cuerpo = opciones.regex ? patron : patron.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   let aguja: RegExp;
   try {
-    const cuerpo = opciones.regex ? patron : patron.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     aguja = new RegExp(cuerpo, banderas);
   } catch (error) {
     throw new Error(
@@ -308,6 +310,10 @@ export function buscar(
   };
   const limite = Date.now() + (opciones.presupuestoMs ?? PRESUPUESTO_BUSQUEDA_MS);
 
+  // La literal se queda en este hilo: escapada, es lineal aunque la linea mida
+  // un mega, y un hilo nuevo por busqueda costaria ~0,1 s para nada.
+  if (opciones.regex) return buscarEnOtroHilo(raiz, archivos, cuerpo, banderas, limite, resultado);
+
   for (const destino of archivos) {
     if (Date.now() > limite) {
       resultado.cortadoPorTiempo = true;
@@ -316,30 +322,17 @@ export function buscar(
     const lineas = lineasDe(destino);
     if (lineas === null) continue;
     const relativa = path.relative(raiz, destino).split(path.sep).join("/");
-    const tapar = esSecreto(relativa);
     let enEste = 0;
 
     for (let numero = 1; numero <= lineas.length; numero++) {
-      const linea = lineas[numero - 1]!;
-      // Solo la regex: la literal es lineal aunque la linea mida un mega.
-      if (opciones.regex && linea.length > TOPE_LINEA_REGEX) {
-        resultado.lineasSaltadas++;
-        continue;
-      }
       // Cada 256 lineas y no en cada una: mirar el reloj tambien cuesta.
       if ((numero & 255) === 0 && Date.now() > limite) {
         resultado.cortadoPorTiempo = true;
         return resultado;
       }
       aguja.lastIndex = 0;
-      if (!aguja.test(linea)) continue;
-
-      // Se tapa ANTES de recortar: recortar primero podria dejar media clave a
-      // la vista, que es media clave de mas.
-      let texto = lineas[numero - 1]!.trim();
-      if (tapar) texto = ocultar(texto);
-      if (texto.length > TOPE_LINEA_BUSQUEDA) texto = texto.slice(0, TOPE_LINEA_BUSQUEDA) + " …";
-      resultado.coincidencias.push({ ruta: relativa, linea: numero, texto });
+      if (!aguja.test(lineas[numero - 1]!)) continue;
+      anotar(resultado, relativa, numero, lineas[numero - 1]!);
 
       enEste++;
       // El tope total se mira ANTES que el del archivo: si caen los dos a la
@@ -356,18 +349,154 @@ export function buscar(
   return resultado;
 }
 
+/** Una coincidencia, lista para el modelo: tapada si sale de un secreto, y recortada. */
+function anotar(resultado: Resultado, ruta: string, linea: number, cruda: string): void {
+  // Se tapa ANTES de recortar: recortar primero podria dejar media clave a la
+  // vista, que es media clave de mas.
+  let texto = cruda.trim();
+  if (esSecreto(ruta)) texto = ocultar(texto);
+  if (texto.length > TOPE_LINEA_BUSQUEDA) texto = texto.slice(0, TOPE_LINEA_BUSQUEDA) + " …";
+  resultado.coincidencias.push({ ruta, linea, texto });
+}
+
+type MensajeDelBuscador =
+  | { tipo: "archivo"; relativa: string; coincidencias: Array<{ linea: number; texto: string }>; saltadas: number }
+  | { tipo: "fin" };
+
+/**
+ * El hilo que busca con regex. Va como TEXTO por lo mismo que el guard de
+ * Python en `jaula.ts`: asi no depende de donde este el archivo compilado, y
+ * corre igual desde `dist/` que desde las pruebas, que leen el fuente.
+ *
+ * Solo busca y cuenta. Tapar secretos y recortar se hace al volver, en
+ * `anotar`, con el mismo codigo que la busqueda literal: dos sitios que tapan
+ * son dos sitios donde olvidarse de tapar.
+ */
+const BUSCADOR = `
+const { parentPort, workerData } = require("node:worker_threads");
+const { readFileSync } = require("node:fs");
+const { archivos, cuerpo, banderas, topeLinea, topeTotal, topePorArchivo } = workerData;
+const aguja = new RegExp(cuerpo, banderas);
+let total = 0;
+for (const { destino, relativa } of archivos) {
+  let lineas;
+  try {
+    lineas = readFileSync(destino, "utf8").split(/\\r?\\n/);
+  } catch {
+    parentPort.postMessage({ tipo: "archivo", relativa, coincidencias: [], saltadas: 0 });
+    continue;
+  }
+  const coincidencias = [];
+  let saltadas = 0;
+  for (let numero = 1; numero <= lineas.length; numero++) {
+    const linea = lineas[numero - 1];
+    if (linea.length > topeLinea) {
+      saltadas++;
+      continue;
+    }
+    aguja.lastIndex = 0;
+    if (!aguja.test(linea)) continue;
+    coincidencias.push({ linea: numero, texto: linea });
+    total++;
+    if (total >= topeTotal || coincidencias.length >= topePorArchivo) break;
+  }
+  parentPort.postMessage({ tipo: "archivo", relativa, coincidencias, saltadas });
+  if (total >= topeTotal) break;
+}
+parentPort.postMessage({ tipo: "fin" });
+`;
+
+/**
+ * La busqueda con regex, en otro hilo que se corta ENTERO al acabarse el tiempo.
+ *
+ * [medido, 14-09-2026, Node v24.15.0] `worker.terminate()` corta `(a+)+b` a
+ * mitad de su vuelta atras en 8-18 ms, y arrancar el hilo cuesta 90-170 ms. En
+ * el mismo hilo no habia forma: el reloj solo se puede mirar entre lineas, y
+ * una sola linea de 40 caracteres no acaba nunca. Lo que llego antes del corte
+ * se devuelve, marcado como parcial.
+ */
+function buscarEnOtroHilo(
+  raiz: string,
+  archivos: string[],
+  cuerpo: string,
+  banderas: string,
+  limite: number,
+  resultado: Resultado,
+): Promise<Resultado> {
+  const deTexto = archivos
+    .filter((destino) => motivoNoTexto(destino) === null)
+    .map((destino) => ({ destino, relativa: path.relative(raiz, destino).split(path.sep).join("/") }));
+  if (Date.now() > limite) {
+    resultado.cortadoPorTiempo = true;
+    return Promise.resolve(resultado);
+  }
+
+  return new Promise((listo, fallo) => {
+    const hilo = new Worker(BUSCADOR, {
+      eval: true,
+      workerData: {
+        archivos: deTexto,
+        cuerpo,
+        banderas,
+        topeLinea: TOPE_LINEA_REGEX,
+        topeTotal: TOPE_COINCIDENCIAS,
+        topePorArchivo: TOPE_POR_ARCHIVO,
+      },
+    });
+    let cerrado = false;
+    const cerrar = (): void => {
+      cerrado = true;
+      clearTimeout(reloj);
+      void hilo.terminate();
+      listo(resultado);
+    };
+    const reloj = setTimeout(() => {
+      if (cerrado) return;
+      resultado.cortadoPorTiempo = true;
+      cerrar();
+    }, Math.max(0, limite - Date.now()));
+
+    hilo.on("message", (mensaje: MensajeDelBuscador) => {
+      if (cerrado) return;
+      if (mensaje.tipo === "fin") return cerrar();
+      resultado.lineasSaltadas += mensaje.saltadas;
+      for (const c of mensaje.coincidencias) {
+        anotar(resultado, mensaje.relativa, c.linea, c.texto);
+        if (resultado.coincidencias.length >= TOPE_COINCIDENCIAS) {
+          resultado.cortado = true;
+          return cerrar();
+        }
+      }
+    });
+    hilo.on("error", (error) => {
+      if (cerrado) return;
+      cerrado = true;
+      clearTimeout(reloj);
+      fallo(error);
+    });
+    // Un hilo que se va sin decir "fin" ni fallar dejaria un resultado a medias
+    // que parece completo. Se dice.
+    hilo.on("exit", () => {
+      if (cerrado) return;
+      cerrado = true;
+      clearTimeout(reloj);
+      fallo(new Error("La busqueda con regex se paro sin terminar. Prueba a buscar el texto literal, sin `regex`."));
+    });
+  });
+}
+
 function plural(cuantos: number, singular: string, muchos: string): string {
   return `${cuantos} ${cuantos === 1 ? singular : muchos}`;
 }
 
 /** El texto que se le devuelve al modelo, con diagnostico si no hay nada. */
-export function formatear(
+export async function formatear(
   resultado: Resultado,
   patron: string,
   raiz: string,
   opciones: { en?: string; ignorarMayusculas?: boolean } = {},
-): string {
-  if (!resultado.coincidencias.length) return porQueNoHayNada(resultado, patron, raiz, opciones);
+): Promise<string> {
+  if (!resultado.coincidencias.length) return await porQueNoHayNada(resultado, patron, raiz, opciones);
 
   const porArchivo = new Map<string, Coincidencia[]>();
   for (const c of resultado.coincidencias) {
@@ -420,12 +549,12 @@ function loQueNoSeMiro(resultado: Resultado): string {
 }
 
 /** Sin esto, un cero le cuesta al modelo un paso entero adivinando. */
-function porQueNoHayNada(
+async function porQueNoHayNada(
   resultado: Resultado,
   patron: string,
   raiz: string,
   opciones: { en?: string; ignorarMayusculas?: boolean },
-): string {
+): Promise<string> {
   if (resultado.filtroSinArchivos) {
     return `Ningun archivo casa con \`en: "${opciones.en}"\`, asi que no se miro nada. ` +
       `Prueba con \`listar\` para ver que hay.`;
@@ -444,7 +573,7 @@ function porQueNoHayNada(
 
   // El fallo mas comun despues de escribirlo mal: la caja de las mayusculas.
   if (!opciones.ignorarMayusculas) {
-    const otra = buscar(raiz, patron, { ...opciones, ignorarMayusculas: true });
+    const otra = await buscar(raiz, patron, { ...opciones, ignorarMayusculas: true });
     if (otra.coincidencias.length) {
       const ejemplos = [...new Set(otra.coincidencias.slice(0, 3).map((c) => c.ruta))].join(", ");
       return `${base}\nPero SI aparece ${otra.coincidencias.length} veces ignorando ` +
@@ -452,7 +581,7 @@ function porQueNoHayNada(
     }
   }
   if (opciones.en) {
-    const sinFiltro = buscar(raiz, patron, { ignorarMayusculas: opciones.ignorarMayusculas });
+    const sinFiltro = await buscar(raiz, patron, { ignorarMayusculas: opciones.ignorarMayusculas });
     if (sinFiltro.coincidencias.length) {
       const ejemplos = [...new Set(sinFiltro.coincidencias.slice(0, 3).map((c) => c.ruta))].join(", ");
       return `${base}\nFuera de ese filtro si aparece: ${ejemplos}. Quita \`en\` o amplialo.`;

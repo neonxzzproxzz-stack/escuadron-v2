@@ -329,6 +329,37 @@ describe("un turno contra el proveedor de mentira", () => {
     expect(vistas).toHaveLength(1);
   });
 
+  it("ensena lo que el modelo razona antes de actuar, y no se lo reenvia", async () => {
+    guion = [
+      (res) =>
+        enStream(res, [
+          { choices: [{ delta: { reasoning_content: "Voy a mirar la carpeta." } }] },
+          {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    { index: 0, id: "call_razona", type: "function", function: { name: "listar", arguments: "{}" } },
+                  ],
+                },
+              },
+            ],
+          },
+          { choices: [], usage: USO },
+        ]),
+      pideHerramientas(["terminar", { resumen: "mirado" }]),
+    ];
+    const r = await lanzar(["mira que hay", "--dir", trabajo], CON_CLAVE);
+
+    expect(r.codigo, r.salida + r.errores).toBe(0);
+    const donde = r.salida.indexOf("Voy a mirar la carpeta.");
+    expect(donde, r.salida).toBeGreaterThan(-1);
+    // Antes de la herramienta: es lo que penso para decidirla.
+    expect(donde).toBeLessThan(r.salida.indexOf("listar"));
+    // Y no vuelve al modelo: reenviarlo cobraria esos tokens otra vez en cada paso.
+    expect(JSON.stringify(vistas[1]?.cuerpo["messages"])).not.toContain("Voy a mirar la carpeta.");
+  });
+
   it("un error del proveedor sale con 1 y lo pinta, sin reintentar un 401", async () => {
     // Lo que esto NO sujeta: el 127 de Node 24 en Windows (ver el final de
     // `cli.ts`, medido 5 de 5 tras un 403 de un proveedor de verdad). [medido,

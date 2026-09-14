@@ -38,6 +38,8 @@ const MARCAS = { pendiente: "○", haciendo: "◐", hecho: "●" } as const;
 const TOPE_EN_PANTALLA = 400;
 
 let enTexto = false;
+/** Lo mismo para el razonamiento, que va en su propio parrafo. */
+let enPensamiento = false;
 /** La carpeta del turno, para poder escribir la orden de deshacer entera. */
 let carpetaDelTurno = "trabajo";
 
@@ -69,6 +71,10 @@ function pintarDeshacer(punto: string | undefined, cambios: string | undefined):
 export function pintarEnTerminal(evento: Evento): void {
   // El texto sale por `trozo` segun se genera; cualquier otro evento cierra el
   // parrafo para que no se peguen dos cosas en la misma linea.
+  if (evento.tipo !== "pensando" && enPensamiento) {
+    process.stdout.write("\n");
+    enPensamiento = false;
+  }
   if (evento.tipo !== "trozo" && enTexto) {
     process.stdout.write("\n");
     enTexto = false;
@@ -91,6 +97,15 @@ export function pintarEnTerminal(evento: Evento): void {
       break;
     case "plan":
       for (const p of evento.pasos) console.log(`   ${MARCAS[p.estado]} ${p.texto}`);
+      break;
+    case "pensando":
+      // En gris y con marca al empezar: sin color (una tuberia, NO_COLOR) la
+      // marca es lo unico que separa lo que piensa de lo que contesta.
+      if (!enPensamiento) {
+        process.stdout.write(gris("   (piensa) "));
+        enPensamiento = true;
+      }
+      process.stdout.write(gris(evento.texto));
       break;
     case "trozo":
       process.stdout.write(evento.texto);
@@ -146,6 +161,25 @@ export function pintarEnTerminal(evento: Evento): void {
   }
 }
 
+/** La conversacion del turno en marcha, para poder decir lo gastado si se corta. */
+let enMarcha: Conversacion | null = null;
+
+/**
+ * La unica salida por Ctrl+C, este donde este el turno.
+ *
+ * Dice lo gastado: [medido por el usuario, 14-09-2026] los dos Ctrl+C salian
+ * con 130 y sin la linea de tokens, y el de la pregunta de permiso ni siquiera
+ * decia que se habia interrumpido. Cortar es justo cuando uno quiere saber lo
+ * que le costo.
+ */
+function salirPorCtrlC(): never {
+  console.log(rojo("\n\n  ✗ Interrumpido. Lo escrito sigue en el disco; si hubo punto, su orden esta arriba."));
+  const gasto = enMarcha?.gastoAlCortar();
+  if (gasto) console.log(gris(`    ${gasto}`));
+  console.log("");
+  process.exit(130);
+}
+
 /**
  * Pregunta en la terminal antes de borrar.
  *
@@ -159,7 +193,7 @@ async function preguntarEnTerminal(peticion: PeticionDePermiso): Promise<boolean
   // se queda esperando para siempre.
   lector.on("SIGINT", () => {
     lector.close();
-    process.exit(130);
+    salirPorCtrlC();
   });
   try {
     const respuesta = await lector.question(`\n   ? ¿Borrar ${peticion.detalle}? [s/N] `);
@@ -270,15 +304,13 @@ async function main(): Promise<number> {
 
   // Un Ctrl+C sale por `process.exit`, y no a pelo: asi corren los `exit` que
   // matan lo que `correr` hubiera dejado arrancado.
-  process.on("SIGINT", () => {
-    console.log(rojo("\n\n  ✗ Interrumpido. Lo escrito sigue en el disco; si hubo punto, su orden esta arriba.\n"));
-    process.exit(130);
-  });
+  process.on("SIGINT", () => salirPorCtrlC());
 
   // La red va aqui y no por defecto en `Conversacion`: las pruebas del bucle
   // no necesitan git, y crear repositorios de verdad en cada una seria lento y
   // ensuciaria la maquina.
   const conversacion = new Conversacion(caja, pedir, modelo, new Puntos(caja.raiz));
+  enMarcha = conversacion;
   const resumen = await conversacion.turno(tarea, {
     maxPasos,
     alEvento: pintarEnTerminal,

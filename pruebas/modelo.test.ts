@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { APIError } from "openai";
 
-import { Ensamblador, crearPedir, esTransitorio, rechazaElUso } from "../src/modelo.js";
+import { Ensamblador, crearPedir, esTransitorio, esperaPedida, rechazaElUso } from "../src/modelo.js";
 import { esquemaParaElModelo, NOMBRES } from "../src/herramientas.js";
 
 /** Un trozo del stream, con la forma que manda la API. */
@@ -79,6 +79,28 @@ describe("Ensamblador", () => {
     expect(e.anadir(trozo(undefined))).toBe("");
     expect(e.respuesta).toEqual({ texto: "", llamadas: [] });
   });
+
+  it("el razonamiento se junta APARTE: ni en el texto ni en la respuesta", () => {
+    // La respuesta es lo que se guarda en el historial y se reenvia en cada
+    // paso. Si el razonamiento entrara ahi, se pagarian sus tokens otra vez en
+    // cada vuelta.
+    const e = new Ensamblador();
+    expect(e.anadir(trozo({ reasoning_content: "Primero miro " }))).toBe("");
+    e.anadir(trozo({ reasoning_content: "el archivo." }));
+    expect(e.anadir(trozo({ content: "Hecho." }))).toBe("Hecho.");
+
+    expect(e.pensado).toBe("Primero miro el archivo.");
+    expect(e.respuesta).toEqual({ texto: "Hecho.", llamadas: [] });
+  });
+
+  it("tambien si el proveedor lo llama `reasoning`", () => {
+    // [SUPUESTO] Hay compatibles con OpenAI que usan ese nombre. Ninguno de los
+    // proveedores medidos en este proyecto lo ha mandado.
+    const e = new Ensamblador();
+    e.anadir(trozo({ reasoning: "pienso" }));
+    expect(e.pensado).toBe("pienso");
+    expect(e.respuesta.texto).toBe("");
+  });
 });
 
 describe("esTransitorio: de que tiene sentido reintentar", () => {
@@ -116,6 +138,42 @@ describe("esTransitorio: de que tiene sentido reintentar", () => {
     expect(esTransitorio(new APIError(401, undefined, "no key", undefined))).toBe(false);
     expect(esTransitorio(new Error("Cannot read properties of undefined"))).toBe(false);
     expect(esTransitorio(new TypeError("x is not a function"))).toBe(false);
+  });
+});
+
+describe("esperaPedida: cuanto pide esperar el proveedor", () => {
+  /**
+   * `Retry-After` es el proveedor diciendo cuando volver. Sin leerlo, el
+   * retroceso reintenta a ciegas: a los 2 s contra un limite por minuto (el plan
+   * gratis de UnoRouter daba 1 peticion por minuto, 12-09) gasta los reintentos
+   * chocando, o espera 64 s cuando le pedian 5.
+   */
+  const conCabeceras = (cabeceras: Record<string, string>) =>
+    new APIError(429, undefined, "too many requests", new Headers(cabeceras));
+
+  it("en segundos", () => {
+    expect(esperaPedida(conCabeceras({ "retry-after": "7" }))).toBe(7_000);
+  });
+
+  it("la de milisegundos manda sobre la de segundos: es la mas precisa", () => {
+    expect(esperaPedida(conCabeceras({ "retry-after-ms": "1500", "retry-after": "7" }))).toBe(1_500);
+  });
+
+  it("como fecha HTTP, contada desde ahora", () => {
+    const ahora = Date.parse("2026-09-14T10:00:00Z");
+    expect(esperaPedida(conCabeceras({ "retry-after": "Mon, 14 Sep 2026 10:00:30 GMT" }), ahora)).toBe(30_000);
+  });
+
+  it("una fecha ya pasada es cero, no una espera negativa", () => {
+    const ahora = Date.parse("2026-09-14T10:00:00Z");
+    expect(esperaPedida(conCabeceras({ "retry-after": "Mon, 14 Sep 2026 09:59:00 GMT" }), ahora)).toBe(0);
+  });
+
+  it("lo que no se entiende, o no esta, es null: entonces vale el retroceso de siempre", () => {
+    expect(esperaPedida(conCabeceras({ "retry-after": "pronto" }))).toBe(null);
+    expect(esperaPedida(conCabeceras({}))).toBe(null);
+    // La saturacion que llega dentro del stream no trae cabeceras.
+    expect(esperaPedida(new Error("Service temporarily overloaded"))).toBe(null);
   });
 });
 
@@ -210,6 +268,110 @@ describe("crearPedir no se cuelga ni reintenta a escondidas", () => {
     expect(avisos).toHaveLength(2);
   }, 20_000);
 
+  it("si el proveedor dice cuanto esperar, se espera eso y no el retroceso", async () => {
+    const llegadas: number[] = [];
+    await levantar((res) => {
+      llegadas.push(Date.now());
+      if (llegadas.length === 1) {
+        res.writeHead(429, { "content-type": "application/json", "retry-after": "1" });
+        res.end('{"error":{"message":"despacio"}}');
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "hola" } }] })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+    const avisos: string[] = [];
+    // Retroceso de 1 ms a proposito: si la cabecera se ignora, el reintento sale
+    // al instante y la diferencia entre llegadas lo delata.
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 2, esperaBaseMs: 1 });
+
+    const respuesta = await pedir([{ role: "user", content: "hola" }], {
+      paso: 1,
+      alEvento: (e) => {
+        if (e.tipo === "aviso") avisos.push(e.texto);
+      },
+    });
+
+    expect(respuesta.texto).toBe("hola");
+    expect(llegadas).toHaveLength(2);
+    expect(llegadas[1]! - llegadas[0]!).toBeGreaterThanOrEqual(900);
+    // Se dice de donde sale la espera: un "reintento en 1s" suelto parece el retroceso.
+    expect(avisos[0]).toContain("lo pide el proveedor");
+  }, 20_000);
+
+  it("si pide esperar mas de lo razonable, no se queda mudo esperando: lo dice y para", async () => {
+    // Una hora no es un atasco, es una cuota. Esperarla con la pantalla quieta
+    // parece un agente colgado, y reintentar antes es gastar para oir lo mismo.
+    await levantar((res) => {
+      res.writeHead(429, { "content-type": "application/json", "retry-after": "3600" });
+      res.end('{"error":{"message":"cuota agotada"}}');
+    });
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 2, esperaBaseMs: 1 });
+
+    const arranque = Date.now();
+    await expect(
+      pedir([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {} }),
+    ).rejects.toThrow(/3600 s/);
+    expect(peticiones).toBe(1);
+    expect(Date.now() - arranque).toBeLessThan(5_000);
+  }, 20_000);
+
+  it("la espera se suma por paso: muchas cortas tampoco pasan del tope", async () => {
+    // [auditoria, 14-09-2026] Con el tope solo por reintento, un proveedor que
+    // contestara siempre `Retry-After: 299` tenia el agente parado 6 x 299 s:
+    // media hora. El tope se baja aqui a 1,5 s para no esperar cinco minutos.
+    await levantar((res) => {
+      res.writeHead(429, { "content-type": "application/json", "retry-after": "1" });
+      res.end('{"error":{"message":"despacio"}}');
+    });
+    const pedir = crearPedir({
+      apiKey: "x",
+      modelo: "m",
+      baseURL: url,
+      reintentos: 5,
+      esperaBaseMs: 1,
+      esperaMaxMs: 1_500,
+    });
+
+    const arranque = Date.now();
+    await expect(
+      pedir([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {} }),
+    ).rejects.toThrow(/ya se llevan 1 s esperando/);
+    expect(peticiones).toBe(2); // la primera, y un reintento tras 1 s; el segundo ya no cabe
+    expect(Date.now() - arranque).toBeLessThan(5_000);
+  }, 20_000);
+
+  it("si se acaban los reintentos y el proveedor dijo cuanto esperar, el error lo dice", async () => {
+    // Un error es un paso perdido: si se sabe cuando volver, se da ese dato.
+    await levantar((res) => {
+      res.writeHead(429, { "content-type": "application/json", "retry-after": "42" });
+      res.end('{"error":{"message":"despacio"}}');
+    });
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 0 });
+
+    await expect(
+      pedir([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {} }),
+    ).rejects.toThrow(/esperar 42 s/);
+    expect(peticiones).toBe(1);
+  }, 20_000);
+
+  it("los segundos del mensaje se redondean hacia arriba: 300,4 no se presenta como 300", async () => {
+    // Redondeando al mas cercano salia "pide esperar 300 s ... no se espera mas
+    // de 300 s", que parece contradecirse.
+    await levantar((res) => {
+      res.writeHead(429, { "content-type": "application/json", "retry-after-ms": "300400" });
+      res.end('{"error":{"message":"despacio"}}');
+    });
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 2, esperaBaseMs: 1 });
+
+    await expect(
+      pedir([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {} }),
+    ).rejects.toThrow(/pide esperar 301 s/);
+    expect(peticiones).toBe(1);
+  }, 20_000);
+
   it("un proveedor que manda las cabeceras y se calla se corta, y lo dice", async () => {
     // El `timeout` del SDK solo vigila hasta las cabeceras
     // (`fetchWithTimeout`: `clearTimeout` en el `finally` del fetch); el cuerpo
@@ -297,6 +459,36 @@ describe("crearPedir no se cuelga ni reintenta a escondidas", () => {
     const respuesta = await pedir([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {} });
     expect(respuesta.texto).toBe("hola");
     expect(respuesta.uso ?? null).toBe(null);
+  }, 20_000);
+
+  it("el razonamiento sale en vivo por su propio evento, y no se mezcla con la respuesta", async () => {
+    // DeepSeek manda lo que piensa en `reasoning_content`, y se tiraba: solo se
+    // contaban sus tokens. Con un modelo que piensa antes de contestar, la
+    // pantalla se quedaba quieta justo cuando mas estaba pasando.
+    await levantar((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const manda = (obj: unknown) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+      manda({ choices: [{ delta: { reasoning_content: "Miro " } }] });
+      manda({ choices: [{ delta: { reasoning_content: "primero." } }] });
+      manda({ choices: [{ delta: { content: "hola" } }] });
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+    const pensado: string[] = [];
+    const trozos: string[] = [];
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 0 });
+
+    const respuesta = await pedir([{ role: "user", content: "hola" }], {
+      paso: 1,
+      alEvento: (e) => {
+        if (e.tipo === "pensando") pensado.push(e.texto);
+        if (e.tipo === "trozo") trozos.push(e.texto);
+      },
+    });
+
+    expect(pensado.join("")).toBe("Miro primero.");
+    expect(trozos.join("")).toBe("hola");
+    expect(respuesta.texto).toBe("hola");
   }, 20_000);
 });
 

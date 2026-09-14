@@ -197,3 +197,24 @@ export function describir(contador: Contador, modelo = "", entorno: NodeJS.Proce
   }
   return linea;
 }
+
+/**
+ * La linea para cuando se corta con Ctrl+C a mitad de turno.
+ *
+ * La de `describir`, con una diferencia que no es cosmetica: si habia una
+ * peticion al modelo en marcha, el proveedor puede haberla cobrado y no ha
+ * dicho cuanto. Se dice que esa no entra, porque si no un total incompleto
+ * pasa por completo. Y si no llego a contestar nada, "no se sabe": nunca un 0.
+ */
+export function describirAlCortar(
+  contador: Contador,
+  pidiendo: boolean,
+  modelo = "",
+  entorno: NodeJS.ProcessEnv = process.env,
+): string {
+  if (!pidiendo) return describir(contador, modelo, entorno);
+  if (!contador.total && contador.sinDatos === 0) {
+    return "tokens: no se sabe; se corto antes de que el proveedor contestara nada";
+  }
+  return `${describir(contador, modelo, entorno)}  (sin contar la peticion que se corto)`;
+}

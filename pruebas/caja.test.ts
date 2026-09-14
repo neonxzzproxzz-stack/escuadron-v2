@@ -789,8 +789,16 @@ describe("las claves de la carpeta no salen", () => {
     expect(salida).toContain("# claves"); // los comentarios se quedan
   });
 
-  it("buscar tampoco la ensena", () => {
-    expect(caja().buscar("nvapi-")).not.toContain("nvapi-secreto-de-verdad");
+  it("buscar tampoco la ensena", async () => {
+    expect(await caja().buscar("nvapi-")).not.toContain("nvapi-secreto-de-verdad");
+  });
+
+  it("ni buscando con regex, que va por otro camino", async () => {
+    // La regex se busca en un hilo aparte y el tapado se hace al volver: si ese
+    // camino se lo saltara, la clave saldria justo por la busqueda mas precisa.
+    const salida = await caja().buscar("nvapi-\\w+", { regex: true });
+    expect(salida).toContain(".env");
+    expect(salida).not.toContain("nvapi-secreto-de-verdad");
   });
 
   it("y no se puede reescribir con lo que no ha visto", () => {

@@ -9,7 +9,9 @@
  *    que no hay que hacer con un servidor saturado. [medido] 3 reintentos son
  *    14 segundos, y una caida de red dura mas que eso; por eso son 6, con
  *    retroceso: 2+4+8+16+32+64, poco mas de dos minutos. Y el SDK trae los
- *    suyos, callados: se apagan (ver `crearPedir`).
+ *    suyos, callados: se apagan (ver `crearPedir`). Si el proveedor dice cuanto
+ *    esperar (`Retry-After`), se espera eso en vez del retroceso; y en un paso
+ *    nunca se esperan mas de 5 minutos en total, pida lo que pida.
  *
  * 2. **En streaming, y no por lucirse.** Un modelo grande tarda de 1,5 a 3
  *    minutos por paso: sin esto son tres minutos de pantalla quieta, y una app
@@ -48,6 +50,24 @@ export const ESPERA_BASE = 2_000; // ms
  */
 export const SILENCIO_MAX = 180_000; // ms
 
+/**
+ * Lo mas que se espera en UN paso entre reintentos, sumando todas las esperas:
+ * lo que pida el proveedor con `Retry-After` y el retroceso.
+ *
+ * Cinco minutos. Un limite por minuto pide del orden de 60 s --el plan gratis
+ * de UnoRouter daba 1 peticion por minuto (12-09, ver el handoff)-- y esperar
+ * eso es lo correcto. Lo que pase de minutos es una cuota, no un atasco:
+ * esperarlo con la pantalla quieta parece un agente colgado, y reintentar
+ * antes es gastar para oir lo mismo. El retroceso de siempre (126 s) cabe
+ * entero. [DESCONOCIDO: que cabeceras mandan de verdad Token Harbor, NVIDIA y
+ * UnoRouter; esto solo se ha visto contra un servidor de mentira.]
+ *
+ * Se suma y no se mira reintento a reintento: [auditoria, 14-09-2026] con el
+ * tope solo por reintento, un proveedor que contestara siempre
+ * `Retry-After: 299` tenia el agente parado 6 x 299 s, media hora.
+ */
+export const ESPERA_MAX_POR_PASO = 300_000; // ms
+
 export interface OpcionesDeModelo {
   apiKey: string;
   modelo: string;
@@ -57,6 +77,7 @@ export interface OpcionesDeModelo {
   /** Existen para poder probar reintentos y cortes sin esperar minutos. */
   reintentos?: number;
   esperaBaseMs?: number;
+  esperaMaxMs?: number;
   silencioMaxMs?: number;
 }
 
@@ -105,12 +126,39 @@ export function rechazaElUso(error: unknown): boolean {
   return !(error instanceof APIError) || (error.status ?? 400) === 400;
 }
 
+/**
+ * Cuanto pide esperar el proveedor antes de volver a intentarlo, en ms, o null
+ * si no lo dice o dice algo que no se entiende.
+ *
+ * `retry-after-ms` es la de OpenAI y manda por precisa; `retry-after` es la del
+ * estandar HTTP, en segundos o como fecha. Una saturacion que llega DENTRO del
+ * stream no trae cabeceras: ahi sigue valiendo el retroceso.
+ */
+export function esperaPedida(error: unknown, ahora = Date.now()): number | null {
+  if (!(error instanceof APIError) || !error.headers) return null;
+  const numero = /^\d+(\.\d+)?$/;
+  const enMs = error.headers.get("retry-after-ms")?.trim();
+  if (enMs && numero.test(enMs)) return Math.round(Number(enMs));
+  const crudo = error.headers.get("retry-after")?.trim();
+  if (!crudo) return null;
+  // Los segundos se miran antes que la fecha: `Date.parse("7")` da el ano 2001.
+  if (numero.test(crudo)) return Math.round(Number(crudo) * 1000);
+  const cuando = Date.parse(crudo);
+  return Number.isNaN(cuando) ? null : Math.max(0, cuando - ahora);
+}
+
 function motivo(error: unknown): string {
   if (error instanceof APIError) return `${error.status ?? "?"} ${error.name}`;
   return (error as Error).name;
 }
 
 const esperar = (ms: number) => new Promise((listo) => setTimeout(listo, ms));
+
+/**
+ * Milisegundos a segundos para una persona, hacia ARRIBA: redondeando al mas
+ * cercano, 300,4 s salia "300 s" junto a "no se espera mas de 300 s".
+ */
+const segundos = (ms: number): number => Math.ceil(ms / 1000);
 
 /**
  * Junta los trozos del streaming en una respuesta completa.
@@ -125,12 +173,20 @@ const esperar = (ms: number) => new Promise((listo) => setTimeout(listo, ms));
  */
 export class Ensamblador {
   texto = "";
+  /**
+   * Lo que el modelo razona antes de contestar. Va APARTE y no entra en
+   * `respuesta`: la respuesta vuelve al historial y se reenvia en cada paso, y
+   * reenviar el razonamiento pagaria sus tokens otra vez en cada vuelta.
+   */
+  pensado = "";
   private readonly porIndice = new Map<number, LlamadaDeHerramienta>();
 
   anadir(trozo: {
     choices?: Array<{
       delta?: {
         content?: string | null;
+        reasoning_content?: string | null;
+        reasoning?: string | null;
         tool_calls?: Array<{
           index: number;
           id?: string;
@@ -141,6 +197,11 @@ export class Ensamblador {
   }): string {
     const delta = trozo.choices?.[0]?.delta;
     if (!delta) return "";
+
+    // DeepSeek lo manda en `reasoning_content`; [SUPUESTO] otros compatibles con
+    // OpenAI, en `reasoning`. No se ha medido con ninguno de los dos todavia.
+    const pensado = delta.reasoning_content ?? delta.reasoning;
+    if (pensado) this.pensado += pensado;
 
     let nuevo = "";
     if (delta.content) {
@@ -178,6 +239,7 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
   const reintentos = opciones.reintentos ?? REINTENTOS;
   const esperaBase = opciones.esperaBaseMs ?? ESPERA_BASE;
   const silencioMax = opciones.silencioMaxMs ?? SILENCIO_MAX;
+  const esperaMax = opciones.esperaMaxMs ?? ESPERA_MAX_POR_PASO;
 
   const cliente = new OpenAI({
     apiKey: opciones.apiKey,
@@ -200,6 +262,8 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
 
   return async (mensajes, { paso, alEvento }) => {
     let intentos = 0;
+    /** Lo esperado entre reintentos en ESTE paso. Ver `ESPERA_MAX_POR_PASO`. */
+    let esperado = 0;
 
     for (;;) {
       const ensamblador = new Ensamblador();
@@ -245,7 +309,13 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
           vigilar();
           const suyo = deLaRespuesta((trozo as { usage?: unknown }).usage);
           if (suyo) usoVisto = suyo;
+          const antes = ensamblador.pensado.length;
           const nuevo = ensamblador.anadir(trozo as never);
+          // El razonamiento se ensena pero NO marca `emitido`: si el proveedor se
+          // cae mientras piensa, se reintenta aunque ese texto gris salga dos
+          // veces. Perder el paso por no repetirlo seria peor.
+          const pensadoNuevo = ensamblador.pensado.slice(antes);
+          if (pensadoNuevo) alEvento({ tipo: "pensando", paso, texto: pensadoNuevo });
           if (nuevo) {
             emitido = true;
             alEvento({ tipo: "trozo", paso, texto: nuevo });
@@ -277,12 +347,36 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
         }
         // Si ya salio texto en pantalla no se reintenta: volver a empezar lo
         // escribiria dos veces, y eso confunde mas que el propio fallo.
-        if (emitido || !esTransitorio(error) || intentos >= reintentos) throw error;
+        if (emitido || !esTransitorio(error)) throw error;
+        const pedida = esperaPedida(error);
+        if (intentos >= reintentos) {
+          // Un error es un paso perdido: si el proveedor dijo cuando volver, ese
+          // es justo el dato que necesita quien lo vuelva a lanzar.
+          if (pedida === null) throw error;
+          throw new Error(
+            `${motivo(error)}: se agotaron los ${reintentos} reintentos, y el proveedor pide esperar ` +
+            `${segundos(pedida)} s antes de volver a intentarlo.`,
+          );
+        }
+        // Lo que pida el proveedor si lo dice, pero nunca menos que el primer
+        // escalon del retroceso: uno que conteste "0" no se martillea.
+        const espera = pedida !== null ? Math.max(pedida, esperaBase) : esperaBase * 2 ** intentos;
+        if (esperado + espera > esperaMax) {
+          throw new Error(
+            `${motivo(error)}: ${pedida !== null ? "el proveedor pide esperar" : "tocaria esperar"} ` +
+            `${segundos(pedida ?? espera)} s antes de volver a intentarlo` +
+            (esperado ? `, y ya se llevan ${segundos(esperado)} s esperando en este paso` : "") +
+            `. Aqui no se esperan mas de ${segundos(esperaMax)} s por paso: tanto no es un atasco, ` +
+            `suele ser una cuota. Vuelve a lanzar el encargo pasado ese tiempo.`,
+          );
+        }
         intentos++;
-        const espera = esperaBase * 2 ** (intentos - 1);
+        esperado += espera;
         alEvento({
           tipo: "aviso",
-          texto: `${motivo(error)}; reintento ${intentos}/${reintentos} en ${espera / 1000}s`,
+          texto:
+            `${motivo(error)}; reintento ${intentos}/${reintentos} en ${espera / 1000}s` +
+            (pedida !== null ? " (lo pide el proveedor)" : ""),
         });
         await esperar(espera);
       } finally {

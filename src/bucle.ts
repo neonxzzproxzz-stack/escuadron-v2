@@ -28,7 +28,7 @@ import { leerNotas, paraElSistema } from "./notas.js";
 import { NOMBRE_REGLAS, leerReglas, reglaQueBloquea } from "./permisos.js";
 import type { Reglas } from "./permisos.js";
 import type { Uso } from "./uso.js";
-import { Contador, describir } from "./uso.js";
+import { Contador, describir, describirAlCortar } from "./uso.js";
 import type { UsoDelTurno } from "./eventos.js";
 import { describirCambios } from "./puntos.js";
 import type { RedDeSeguridad } from "./puntos.js";
@@ -237,6 +237,14 @@ export class Conversacion {
    * conversacion. Solo restringen: ver `permisos.ts`.
    */
   private reglas: Reglas | null = null;
+  /**
+   * El contador del turno en marcha, y si hay una peticion al modelo a medias.
+   *
+   * Existe para `gastoAlCortar`: la CLI atiende el Ctrl+C FUERA del turno, y
+   * con el contador como variable local de `turno()` no habia forma de decir
+   * lo gastado al cortar.
+   */
+  private enCurso: { contador: Contador; pidiendo: boolean } | null = null;
 
   constructor(
     readonly caja: Caja,
@@ -254,6 +262,18 @@ export class Conversacion {
 
   private get empezada(): boolean {
     return this.mensajes.length > 1;
+  }
+
+  /**
+   * Lo gastado hasta ahora, para ensenarlo si se corta a mitad de turno. null si
+   * no ha empezado ninguno.
+   *
+   * [medido por el usuario, 14-09-2026] Los dos Ctrl+C de la CLI salian sin la
+   * linea de tokens, y cortar es justo cuando uno quiere saber lo que costo.
+   */
+  gastoAlCortar(): string | null {
+    if (!this.enCurso) return null;
+    return describirAlCortar(this.enCurso.contador, this.enCurso.pidiendo, this.modelo);
   }
 
   /**
@@ -299,6 +319,17 @@ export class Conversacion {
 
   /** Un turno del usuario. Devuelve el resumen final, o null si no cerro. */
   async turno(texto: string, opciones: OpcionesDeTurno = {}): Promise<string | null> {
+    try {
+      return await this.turnoEnMarcha(texto, opciones);
+    } finally {
+      // Terminado el turno no queda nada "en marcha", salga por donde salga.
+      // [auditoria, 14-09-2026] Sin esto, un Ctrl+C entre dos turnos ensenaria
+      // el gasto del anterior como si fuera el de ahora.
+      this.enCurso = null;
+    }
+  }
+
+  private async turnoEnMarcha(texto: string, opciones: OpcionesDeTurno): Promise<string | null> {
     const maxPasos = opciones.maxPasos ?? MAX_PASOS;
     const alEvento = opciones.alEvento ?? alVacio;
 
@@ -379,6 +410,8 @@ export class Conversacion {
     // Lo que cuesta el turno. Cuenta aparte los pasos que el proveedor no
     // informo: un total al que le faltan pasos no es un total.
     const contador = new Contador();
+    const enCurso = { contador, pidiendo: false };
+    this.enCurso = enCurso;
     let gastados = 0;
     let regalados = 0;
     let ultimoPlan = "";
@@ -414,6 +447,9 @@ export class Conversacion {
       alEvento({ tipo: "paso", n: paso, de: maxPasos });
 
       let respuesta: Respuesta;
+      // Mientras esto es true, lo que se lleve un Ctrl+C no entra en la cuenta:
+      // el proveedor puede cobrar esta peticion y aun no ha dicho cuanto.
+      enCurso.pidiendo = true;
       try {
         respuesta = await this.pedir(this.mensajes, { paso, alEvento });
         // `null` no es cero: es "el proveedor no lo dijo", y el contador lo
@@ -429,6 +465,8 @@ export class Conversacion {
           ...deshacer(),
         });
         return null;
+      } finally {
+        enCurso.pidiendo = false;
       }
 
       // Las llamadas de una misma respuesta son una tanda, sin orden entre
