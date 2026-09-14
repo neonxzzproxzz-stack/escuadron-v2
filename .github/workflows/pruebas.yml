@@ -1,0 +1,71 @@
+# La bateria entera en cada push, sin gastar API: ninguna prueba sale de
+# 127.0.0.1. Lo que contesta, y hasta el 14-09-2026 no se sabia: si lo que solo
+# se ha corrido en Windows 11 con Node 24 aguanta en Linux y macOS (la rama
+# POSIX de matar el arbol, `--permission`, la jaula de Python), y si arranca en
+# el suelo de `engines`, Node 22.13 (las pruebas de la CLI usan
+# `--experimental-transform-types`).
+#
+# macOS va aparte y solo a mano: en un repo privado sus minutos cuentan varias
+# veces mas que los de Linux, y con cada push se comeria el cupo gratis.
+# Windows con Node 24 solo, porque es la maquina donde ya corre todo a diario.
+
+name: pruebas
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pruebas-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  todo:
+    name: ${{ matrix.os }} · node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      # Que caiga uno no apaga los demas: lo que se busca es saber EN CUAL falla.
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            node: "22.13.0"
+          - os: ubuntu-latest
+            node: "24"
+          - os: windows-latest
+            node: "24"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      # Sin `python` en el PATH, las pruebas de la jaula se SALTAN solas
+      # (`describe.skipIf` en pruebas/caja.test.ts) y el verde no diria nada de
+      # ella. En ubuntu-latest `python` a secas no esta garantizado.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: npm run todo
+
+  macos:
+    if: github.event_name == 'workflow_dispatch'
+    name: macos-latest · node 24
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: npm run todo
