@@ -1,9 +1,8 @@
 # Handoff — escuadron v2 (TypeScript)
 
 **Cierre: 14 de septiembre de 2026, tarde.** Último commit con código:
-**`60a848d`** ("varios: retry-after, gasto al cortar, regex en otro hilo y
-razonamiento"), rama `master`. **No hay remoto**: el repositorio solo está en
-esta máquina.
+**`c136a29`** ("bucle: contestar despues de solo mirar cierra el turno"), rama
+`master`. **No hay remoto**: el repositorio solo está en esta máquina.
 
 **Este documento se reescribió entero el 13-09-2026** para que diga solo la
 verdad de hoy. El anterior (1.809 líneas, con secciones apiladas que se
@@ -20,8 +19,10 @@ añadió en `pruebas/`.
 
 **Pasada del 14-09-2026, tarde: cuatro cambios en `src/` y una auditoría
 propia** (§1.8): `Retry-After`, lo gastado al cortar con Ctrl+C, la regex de
-`buscar` en otro hilo y el razonamiento en pantalla. Nada de eso se ha visto
-contra un proveedor de verdad, y el banco de §1.5 es anterior.
+`buscar` en otro hilo y el razonamiento en pantalla. Después, una prueba real
+del usuario con DeepSeek (§1.9) confirmó el razonamiento y la línea de tokens
+al cortar, y destapó un paso de más al contestar preguntas, arreglado en
+`c136a29`. El banco de §1.5 es anterior a todo esto.
 
 | Marca | Qué significa |
 |---|---|
@@ -42,8 +43,8 @@ v1 que este proyecto implementa) y `..\escuadron\handoff.md` (el estado del v1).
 
 | Qué | Comando | Resultado |
 |---|---|---|
-| Tipos + pruebas | `npm run todo` | **310/310 en verde, 11 archivos**, tipos limpios (14-09 tarde, el mismo código que `60a848d`). 133 s de pruebas y 151 s en total con 585 MB de RAM libres. Por la mañana, con 285 pruebas, 107 s con 1.060 MB libres y 237 s con 324 MB: el tiempo lo manda la RAM libre |
-| `dist/` al día | fechas de `dist/*.js` frente a `src/` | **16 módulos**, construidos el 14-09 a las 13:02; el último cambio de `src/` es de las 12:59 |
+| Tipos + pruebas | `npm run todo` | **312/312 en verde, 11 archivos**, tipos limpios (14-09 tarde, el mismo código que `c136a29`). 210 s de pruebas y 237 s en total con 463 MB de RAM libres; con 310 pruebas y 585 MB, 151 s. Por la mañana, con 285 pruebas, 107 s con 1.060 MB libres y 237 s con 324 MB: el tiempo lo manda la RAM libre |
+| `dist/` al día | fechas de `dist/*.js` frente a `src/` | **16 módulos**, construidos el 14-09 a las 13:30; el último cambio de `src/` es de las 13:25 |
 | Fixture del banco | `node banco/lectura/comprobar.js` | Falla como debe: `2 caso(s) mal`, código 1 (también el 14-09) |
 | Las pruebas de la CLI se ven en rojo | 14 fallos metidos a mano en `cli.ts`, uno por vez (14-09) | 13 las tumban por su aserción; uno sobrevive (§1.7) |
 | CLI sin API | `node dist/cli.js --ayuda` | Código 0 |
@@ -60,11 +61,11 @@ $ git stash list              (vacio)
 $ git branch --show-current   master
 $ git remote -v               (nada)
 $ git log --oneline -5
+c136a29 bucle: contestar despues de solo mirar cierra el turno
+0e810aa handoff y claude.md: la tarde del 14-09, la auditoria y las claves sin rotar
 60a848d varios: retry-after, gasto al cortar, regex en otro hilo y razonamiento
 fab241c handoff: ctrl+c sale sin decir lo gastado, apuntado como pendiente
 c4fafce handoff: ctrl+c a mitad de turno tambien sale con 130
-48d6e6b handoff: ctrl+c en la pregunta de permiso sale con 130
-93a974f handoff: las pruebas de la cli, lo que sujetan y lo que no
 ```
 
 La historia anterior sale con `git log --oneline`.
@@ -75,7 +76,8 @@ Una línea por capacidad. El porqué está en §2 y la regla, en `CLAUDE.md`.
 
 - **Bucle** (`src/bucle.ts`): presupuesto de pasos con techo duro, `plan` gratis
   con cupo, aviso al acercarse al final, un `terminar` que no cierra si lo
-  escrito no se ejecutó, y salida sin trabajo para un saludo.
+  escrito no se ejecutó, y cierre con la respuesta cuando es un saludo o una
+  pregunta que solo pidió mirar (leer, buscar, listar), sin `plan`.
 - **10 herramientas** (`src/herramientas.ts`): `plan`, `leer_archivo` (con
   índice), `escribir_archivo`, `editar_archivo`, `mover`, `borrar`, `buscar`,
   `listar`, `correr`, `terminar`.
@@ -124,7 +126,7 @@ No está roto: no está construido.
 | `revisar` y `medir` de maquetación | Existen en el v1 (`revisor.py`, `pagina.py`) |
 | Un muro contra código dirigido | Node aguanta por runtime; Python cae con `ctypes`; `pip`/`npx`, sin nada |
 | CI | La batería solo corre a mano |
-| Prueba automática de Ctrl+C (en la pregunta de permiso y a mitad de turno) | En Windows no se le puede mandar un Ctrl+C a un proceso de prueba, y la pregunta pide una terminal de verdad. Probado solo a mano: 130 en los dos (§2.5). La línea de tokens que imprime desde `60a848d`, sin ver (§1.8) |
+| Prueba automática de Ctrl+C (en la pregunta de permiso y a mitad de turno) | En Windows no se le puede mandar un Ctrl+C a un proceso de prueba, y la pregunta pide una terminal de verdad. Probado solo a mano: 130 en los dos (§2.5). La línea de tokens, vista a mitad de turno (§1.9); en la pregunta de permiso, sin ver |
 | Tareas en segundo plano | Un servidor o un `watch` no se pueden dejar vivos más de 120 s |
 | Hooks del usuario | No empezado; solo si alguien lo pide |
 
@@ -201,12 +203,12 @@ Sobre lo que es: un esqueleto de agente, no un producto terminado.
 | Eje | Peso | Nota | Por qué no tiene más |
 |---|---|---|---|
 | Seguridad y contención | 20 | 19 | No hay muro contra código dirigido: Python cae con `ctypes` y `pip`/`npx` no tienen caja |
-| Bucle e historial | 15 | 14 | La CLI es de un turno; el razonamiento se pinta entero, sin forma de ocultarlo |
+| Bucle e historial | 15 | 14 | La CLI es de un turno; el razonamiento se pinta entero, sin forma de ocultarlo; un encargo que empiece leyendo sin `plan` puede cerrarse con un texto a medias (§4) |
 | Herramientas | 15 | 14 | El índice no baja pasos; la búsqueda literal bloquea el hilo hasta 5 s |
 | Deshacer | 10 | 9 | Secretos solo de la raíz |
 | Pruebas y verificabilidad | 15 | 14 | Sin CI; nada corrido en Linux/macOS; Ctrl+C en el permiso y el 127 de Node sin prueba que los vea |
 | Medición con modelos reales | 10 | 8 | N=5 con un fixture por tarea; segundos sin atribuir; la tabla es anterior a `60a848d` |
-| Operación con proveedores | 10 | 8 | `Retry-After` y el razonamiento solo vistos contra un servidor de mentira; GLM por UnoRouter no se pudo medir |
+| Operación con proveedores | 10 | 8 | `Retry-After` solo visto contra un servidor de mentira; GLM por UnoRouter no se pudo medir |
 | CLI y documentación | 5 | 5 | — |
 
 ### 1.7 Las pruebas de la CLI — [MEDIDO en `ab78a46`; la del razonamiento, en `60a848d`]
@@ -267,9 +269,9 @@ Todo sin gastar API.
 | Qué | Cómo quedó | Lo medido |
 |---|---|---|
 | **`Retry-After`** (`modelo.ts`) | Se obedece en segundos, en ms (`retry-after-ms`) o como fecha. Las esperas de un paso se **suman** y no pasan de 5 min (`ESPERA_MAX_POR_PASO`); si no caben, para y dice cuánto pidió el proveedor. Al agotarse los reintentos, el error también lo dice | Contra el servidor de mentira: con `Retry-After: 1` y un retroceso de 1 ms, el reintento sale a los ≥900 ms (sin el arreglo, a los 25 ms). Con `3600`, para a la primera sin reintentar |
-| **Lo gastado al cortar con Ctrl+C** (`bucle.ts`, `uso.ts`, `cli.ts`) | Los dos Ctrl+C salen por `salirPorCtrlC`: `✗ Interrumpido…` y la línea de tokens. Con una petición a medias añade `(sin contar la peticion que se corto)`; si no llegó ninguna respuesta, "no se sabe", nunca un 0 | La línea, probada desde `Conversacion` en la pregunta de permiso y a mitad de petición. **Lo que imprime la CLI no lo ha visto nadie en una terminal** |
+| **Lo gastado al cortar con Ctrl+C** (`bucle.ts`, `uso.ts`, `cli.ts`) | Los dos Ctrl+C salen por `salirPorCtrlC`: `✗ Interrumpido…` y la línea de tokens. Con una petición a medias añade `(sin contar la peticion que se corto)`; si no llegó ninguna respuesta, "no se sabe", nunca un 0 | La línea, probada desde `Conversacion` en la pregunta de permiso y a mitad de petición. En una terminal real, vista a mitad de turno (§1.9) |
 | **La regex de `buscar` en otro hilo** (`lectura.ts`) | Con `regex: true` busca un `Worker` con el código como texto (`BUSCADOR`), que se corta entero al acabarse el presupuesto; lo encontrado hasta ahí sale como PARCIAL. Tapar secretos y recortar se hace al volver (`anotar`). `buscar`, `formatear` y `caja.buscar` pasan a async | Sonda con Node v24.15.0: `worker.terminate()` corta `(a+)+b` en 8-18 ms, y arrancar el hilo cuesta 90-170 ms. `(a+)+b` sobre 27 `a` tardó **28 s** en el mismo hilo, con la batería corriendo; ahora se corta con el presupuesto de la prueba, 500 ms |
-| **El razonamiento en pantalla** (`modelo.ts`, `eventos.ts`, `cli.ts`) | `reasoning_content` (o `reasoning`) se junta aparte en `Ensamblador.pensado`, sale con el evento `pensando` y la CLI lo pinta en gris tras `(piensa)`. No entra en la respuesta ni en el historial | Contra el servidor de mentira y con la CLI lanzada de verdad. **Con DeepSeek real, sin ver** |
+| **El razonamiento en pantalla** (`modelo.ts`, `eventos.ts`, `cli.ts`) | `reasoning_content` (o `reasoning`) se junta aparte en `Ensamblador.pensado`, sale con el evento `pensando` y la CLI lo pinta en gris tras `(piensa)`. No entra en la respuesta ni en el historial | Contra el servidor de mentira, con la CLI lanzada de verdad y con DeepSeek real (§1.9) |
 
 **Auditoría propia antes de cerrar**, sobre el primer diff de la tarde: 5
 hallazgos de código y 1 de documentación. Se arreglaron cuatro, cada uno con su
@@ -279,8 +281,27 @@ prueba en rojo:
 - `gastoAlCortar` seguía dando el gasto de un turno ya terminado;
 - 300,4 s se redondeaba a "300 s".
 
-El quinto no se puede probar aquí: que la línea de tokens se vea de verdad al
-cortar. La documentación se corrige en este cierre.
+El quinto no se podía probar aquí, que la línea de tokens se viera de verdad al
+cortar: lo vio el usuario después (§1.9).
+
+### 1.9 La prueba real del usuario — [MEDIDO por el usuario, 14-09]
+
+Una corrida en su PowerShell, con `dist/` de `60a848d` y DeepSeek V4.1 Flash
+`:free` por Token Harbor: `node dist/cli.js "lee suma.js y dime en una frase que
+hace" --dir <carpeta con suma.js>`.
+
+- **El razonamiento se ve.** Salió `(piensa) The user asks to read suma.js…` en
+  gris, antes de `leer_archivo`. Token Harbor lo manda; no se sabe con cuál de
+  los dos nombres de campo.
+- **La línea de tokens al cortar se ve.** Ctrl+C con una petición en marcha:
+  `✗ Interrumpido…` y `7287 tokens, 7141 de entrada, 146 de salida, 3456 de
+  cache  (sin contar la peticion que se corto)`, código 130.
+- **Destapó un paso de más.** Contestó bien en el paso 2 ("`suma.js` exporta una
+  función…") y el bucle abrió un paso 3: solo contaba como charla un texto sin
+  NINGUNA herramienta en el turno, y leer ya contaba como trabajo. La marca "sin
+  contar la petición que se cortó" prueba que ya estaba pidiendo otra vuelta.
+  Arreglado en `c136a29` (§2.8), con la prueba vista en rojo. **Tras el
+  arreglo, sin repetir con DeepSeek.**
 
 ---
 
@@ -366,8 +387,8 @@ conviene deshacerlas sin leer esto:
   modelo en marcha, sale `✗ Interrumpido…`, **130** y el archivo intacto
   [MEDIDO por el usuario, 14-09, una corrida, mismo entorno]. Tampoco sale el
   127. Las dos corridas son de antes de `60a848d`: desde entonces los dos salen
-  por `salirPorCtrlC`, con `✗ Interrumpido…` y la línea de tokens, y eso no se
-  ha visto en una terminal (§1.8).
+  por `salirPorCtrlC`, con `✗ Interrumpido…` y la línea de tokens. A mitad de
+  turno ya se vio (§1.9); en la pregunta de permiso, no.
 - **Punto de retorno en diferido** (antes del primer cambio del turno, no al
   empezar) y en un git aparte. Los secretos de la raíz entran con `add -f`
   aunque el usuario los ignore. **Descartado:** forzar todo lo ignorado, porque
@@ -415,13 +436,19 @@ reintenta una vez sin pedirlo y se deja de pedir durante el proceso.
   paso sería peor.
 - **El razonamiento no vuelve al modelo:** reenviarlo pagaría sus tokens en cada
   paso.
+- **Un texto sin herramientas cierra el turno si en el turno solo se miró**
+  (`c136a29`). Leer, buscar y listar no cuentan como trabajo; `plan` sí, porque
+  el prompt obliga a llamarlo en cuanto hay trabajo, y una herramienta
+  desconocida también. Coste aceptado: un encargo que empiece leyendo sin `plan`
+  y suelte un texto a mitad se cierra a medias (§4). Lo decidió el usuario sin
+  medirlo antes; la recomendación era pasar primero el banco.
 
 ---
 
 ## 3. Trabajo en progreso
 
 **Nada quedó a medias.** [VERIFICADO el 14-09 por la tarde: árbol limpio tras
-`60a848d`, sin stash y 310/310 en verde]
+`c136a29`, sin stash y 312/312 en verde]
 
 ### Qué falta, por prioridad
 
@@ -437,12 +464,13 @@ reintenta una vez sin pedirlo y se deja de pedir durante el proceso.
    arrancan en 22.13. Pide el remoto antes.
 4. **Probar lo que está escrito y nunca se ejecutó:** la rama POSIX de matar el
    árbol, y `--permission` y la jaula en Linux/macOS. Pide el CI del punto 3.
-5. **Una prueba real y corta con DeepSeek.** La hace el usuario y gasta unos
-   miles de tokens. Hay que ver las líneas `(piensa)`, y cortar con Ctrl+C a
-   mitad de turno para ver la línea de tokens. Es lo único de §1.8 que no se
-   puede comprobar sin API.
+5. **Repetir la prueba real tras `c136a29`** (el usuario, ~7.000 tokens): "lee
+   suma.js y dime en una frase que hace" tiene que cerrar en el paso 2, sin
+   cortar. Si se quiere, ver también la línea de tokens al cortar en la
+   pregunta de permiso, el único camino de Ctrl+C sin ver.
 6. **Repetir el banco, N=5** (casi una hora de API): la tabla de §1.5 es
-   anterior a `60a848d`.
+   anterior a `60a848d`, y además dirá si el cierre de `c136a29` corta encargos
+   a medias (§4).
 7. **Si vuelve el rojo por carga en `caja.test.ts`:** ponerle el mismo
    `vi.setConfig({ testTimeout: 30_000 })` que ya tiene `puntos.test.ts`. No se
    aplicó por quedar fuera de lo pedido.
@@ -466,6 +494,7 @@ Los arreglados, con su error literal y su prueba, están en
 | **Argumentos JSON cortados** | Se detectan y se dice cómo partir el archivo. [SUPUESTO: que pase con estos modelos; el banco no escribe archivos grandes] |
 | **Una pregunta de permiso se contestó "no" sin Ctrl+C** | [DESCONOCIDO: por qué] Primera corrida a mano del 14-09: nada más salir `¿Borrar suma.js? [s/N]`, se negó y el turno siguió hasta cerrar. En la segunda, sin tocar el teclado, esperó como debe. [SUPUESTO: una tecla pulsada o texto seleccionado mientras el agente trabajaba] Si fue eso, lo tecleado de antemano contesta la pregunta, y una `s` autorizaría borrar sin llegar a verla. Si vuelve a pasar sin tocar nada, es un fallo |
 | **Ninguna prueba ve el 127 de Node 24** | Arreglado con `exitCode` [MEDIDO el 12-09 contra un proveedor de verdad], pero quitar el arreglo deja la batería en verde (§1.7). No lo quites fiándote de las pruebas |
+| **Un encargo puede cerrarse a medias con un texto** | Desde `c136a29`: si el modelo empieza leyendo sin llamar a `plan` y suelta un texto sin herramientas, el turno se da por respuesta y se cierra. [DESCONOCIDO: cuántas veces se salta DeepSeek el `plan`] Lo dirá el banco (§3) |
 
 ---
 
@@ -556,8 +585,11 @@ OPENAI_BASE_URL=https://tokenharbor.ai/v1 ESCUADRON_MODELO=deepseek-v4.1-flash:f
 - **[DESCONOCIDO: qué cabeceras de espera mandan de verdad Token Harbor, NVIDIA y
   UnoRouter.]** `Retry-After` solo se ha visto contra un servidor de mentira.
 - **[DESCONOCIDO: si DeepSeek por Token Harbor manda el razonamiento en
-  `reasoning_content`, en `reasoning` o no lo manda.]** El nombre viene de la
-  pasada anterior, sin marca de medido.
+  `reasoning_content` o en `reasoning`.]** Que lo manda, sí [MEDIDO por el
+  usuario, 14-09]; el agente acepta los dos nombres y no dice cuál llegó.
+- **[DESCONOCIDO: cuántas veces empieza DeepSeek un encargo sin llamar a
+  `plan`.]** Desde `c136a29` es lo que decide si un texto a mitad cierra el turno
+  (§4).
 - **[DESCONOCIDO: cuánto cambia el hilo de `buscar` los segundos del banco.]**
   Cuesta 90-170 ms por búsqueda con regex.
 - **[DESCONOCIDO: dónde alojar la copia del repositorio y con qué cuenta.]**
@@ -593,14 +625,14 @@ OPENAI_BASE_URL=https://tokenharbor.ai/v1 ESCUADRON_MODELO=deepseek-v4.1-flash:f
    ```
    cd C:\Users\samuel\escuadron-v2
    git status --short; git log --oneline -3   # arbol limpio; arriba, el commit de este handoff
-   npm run todo                                # Tests 310 passed (310), sin "error TS"
+   npm run todo                                # Tests 312 passed (312), sin "error TS"
    node banco/lectura/comprobar.js             # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
 
-   Si no da 310, para: el estado ya no es el de este documento. Si sale un rojo
+   Si no da 312, para: el estado ya no es el de este documento. Si sale un rojo
    por plazo, mira la RAM libre antes que el código (§5).
-2. **La prueba real y corta** (§3, punto 5): un encargo con DeepSeek para ver las
-   líneas `(piensa)`, y un Ctrl+C a mitad de turno para ver la línea de tokens.
+2. **Repetir la prueba real** (§3, punto 5): "lee suma.js y dime en una frase que
+   hace" tiene que cerrar en el paso 2, sin cortar.
 3. **Crear el remoto privado** y subir `master`:
    `git remote add origin <url>` y luego `git push -u origin master`.
 4. **CI** en Windows, Linux y macOS, con Node 22.13 y 24 (§3).
@@ -610,8 +642,9 @@ OPENAI_BASE_URL=https://tokenharbor.ai/v1 ESCUADRON_MODELO=deepseek-v4.1-flash:f
 ---
 
 *Cierre: **14 de septiembre de 2026, tarde**. Último commit con código:
-**`60a848d`**, en `master`, sin remoto. Este documento va en el commit siguiente
-y no puede llevar su propio hash. Verificado el 14-09: 310/310 en verde, tipos
+**`c136a29`**, en `master`, sin remoto. Este documento va en el commit siguiente
+y no puede llevar su propio hash. Verificado el 14-09: 312/312 en verde, tipos
 limpios y `dist/` construido después del último cambio de `src/`. Ctrl+C: 130 en
-la pregunta de permiso y a mitad de turno, probado a mano por el usuario antes de
-`60a848d`. Las claves no se rotan, por decisión del usuario.*
+la pregunta de permiso y a mitad de turno, probado a mano por el usuario. Con
+DeepSeek de verdad: razonamiento visible y línea de tokens al cortar a mitad de
+turno. Las claves no se rotan, por decisión del usuario.*

@@ -11,7 +11,7 @@ estado, lo que ya se probó, lo que falló y el porqué largo de casi todo está
 
 ```
 npm run todo          tipos + todas las comprobaciones. Antes de dar nada por bueno
-npm test              solo las comprobaciones (~95-150 s en esta maquina segun la RAM libre, ninguna gasta API)
+npm test              solo las comprobaciones (~95-210 s en esta maquina segun la RAM libre, ninguna gasta API)
 npm test -- caja      una suite suelta
 npm run construir     tsc -> dist/
 node medir.js 5       el banco real: 3 tareas x 5 corridas. SÍ gasta API, y EXIGE construir antes
@@ -150,6 +150,11 @@ Node v24, npm 11, Windows. Sin Bun.
   en cada paso.
 - **Todo Ctrl+C sale por `salirPorCtrlC`** (`cli.ts`), que dice lo gastado con
   `gastoAlCortar`. Un `process.exit(130)` suelto se lo salta.
+- **Un texto sin herramientas cierra el turno solo si en el turno solo se ha
+  MIRADO** (`trabajando` en `bucle.ts`). `plan` y cualquier herramienta que no
+  sea de solo lectura cuentan como trabajo, y entonces se le empuja a seguir. No
+  hagas que leer cuente como trabajo: una pregunta que pide leer antes de
+  contestar volvería a costar un paso de más [medido por el usuario, 14-09].
 - **Un error es un paso perdido.** Cada mensaje de error lleva lo necesario para
   que el siguiente intento acierte — si sabes cuál es el texto bueno, dáselo.
 - **La ambigüedad no se resuelve, se rechaza.**
