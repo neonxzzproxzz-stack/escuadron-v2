@@ -32,9 +32,11 @@ Node v24, npm 11, Windows. Sin Bun.
 
 ## Reglas del código
 
-- **La caja (`Caja` en `src/caja.ts`) contiene RUTAS, no ejecución.** Cualquier
-  cambio ahí lleva prueba antes que código, en `pruebas/caja.test.ts`. `correr`
-  arranca programas: protege de accidentes, no de un agente dirigido.
+- **La caja (`Caja` en `src/caja.ts`) contiene las RUTAS de las herramientas,
+  pero lo que arranca `correr` solo lo sujeta en parte:** `node` por el runtime,
+  `python` con media caja (los dos puntos de abajo) y el resto de ejecutables,
+  nada. Protege de accidentes, no de un agente dirigido. Cualquier cambio ahí
+  lleva prueba antes que código, en `pruebas/caja.test.ts`.
 - **`resolver` mira la ruta REAL**, con enlaces y uniones resueltos, y rechaza
   el primer tramo `..`, no el prefijo (`..foo.txt` es de dentro).
 - **`correr` NUNCA usa shell.** Con `exec()` la lista blanca se salta con un
@@ -72,8 +74,8 @@ Node v24, npm 11, Windows. Sin Bun.
 - **Toda llamada de una tanda lleva su `tool`**, y `terminar` va la ÚLTIMA de
   la tanda. Unos argumentos que no son JSON no se ejecutan como `{}`: se dice
   que llegaron cortados.
-- **El orden antes de ejecutar es: modo plan → permiso → punto de retorno →
-  herramienta.** El punto se crea una vez por turno, con la condición al revés
+- **El orden antes de ejecutar es: modo plan → reglas del proyecto → permiso →
+  punto de retorno → herramienta.** El punto se crea una vez por turno, con la condición al revés
   (`!soloLee`), y se anuncia con el evento `punto` en cuanto existe.
 - **El modo plan (`--plan`) rechaza toda herramienta con `soloLee: false`**, y
   va el PRIMERO de esa cadena: si no se va a tocar nada, no hay permiso que
