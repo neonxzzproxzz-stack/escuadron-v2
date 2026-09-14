@@ -374,10 +374,18 @@ stash y 285/285 en verde]
    árbol, y `--permission` y la jaula en Linux/macOS. Pide el CI del punto 3.
 5. **Enseñar el razonamiento** (Bucle): DeepSeek manda `reasoning_content` y hoy
    se tira.
-6. **Si vuelve el rojo por carga en `caja.test.ts`:** ponerle el mismo
+6. **Enseñar lo gastado al cortar con Ctrl+C** (CLI). Hoy los dos Ctrl+C salen
+   con `process.exit(130)` sin la línea de tokens, que sí sale al cerrar, al
+   agotarse el turno y con un error del proveedor. [MEDIDO por el usuario el
+   14-09: de las corridas a mano, solo la que cerró dijo su gasto, 32.140 tokens;
+   las cortadas no dijeron nada.] Ojo al hacerlo: el contador es una variable
+   local de `Conversacion.turno()` y el `SIGINT` se atiende en `cli.ts`, así que
+   desde ahí no se alcanza. Y la regla de siempre: si falta el dato, se dice, no
+   se enseña un 0.
+7. **Si vuelve el rojo por carga en `caja.test.ts`:** ponerle el mismo
    `vi.setConfig({ testTimeout: 30_000 })` que ya tiene `puntos.test.ts`. No se
    aplicó por quedar fuera de lo pedido.
-7. **Lo grande, solo si se decide:** tareas en segundo plano (la más arriesgada,
+8. **Lo grande, solo si se decide:** tareas en segundo plano (la más arriesgada,
    con procesos vivos entre turnos), hooks, hilos en disco e interfaz web.
 
 ---
