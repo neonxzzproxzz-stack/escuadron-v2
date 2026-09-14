@@ -188,7 +188,7 @@ Sobre lo que es: un esqueleto de agente, no un producto terminado.
 | Seguridad y contención | 20 | 19 | No hay muro contra código dirigido: Python cae con `ctypes` y `pip`/`npx` no tienen caja |
 | Bucle e historial | 15 | 13 | El razonamiento no se enseña; la CLI es de un turno |
 | Herramientas | 15 | 13 | El índice no baja pasos; `buscar` bloquea el hilo hasta 5 s; queda la regex exponencial |
-| Deshacer | 10 | 9 | Secretos solo de la raíz; Ctrl+C a mitad sin probar |
+| Deshacer | 10 | 9 | Secretos solo de la raíz |
 | Pruebas y verificabilidad | 15 | 14 | Sin CI; nada corrido en Linux/macOS; Ctrl+C en el permiso y el 127 de Node sin prueba que los vea |
 | Medición con modelos reales | 10 | 9 | N=5 con un fixture por tarea; segundos sin atribuir |
 | Operación con proveedores | 10 | 7 | `Retry-After` no se respeta; GLM por UnoRouter no se pudo medir |
@@ -319,8 +319,10 @@ conviene deshacerlas sin leer esto:
   deja el archivo intacto, sin punto de retorno (el permiso va antes)
   [MEDIDO por el usuario, 14-09, una corrida: Windows PowerShell, Node v24.15.0,
   `dist/`, DeepSeek por Token Harbor]. No sale el 127 que se temía. Sale sin el
-  mensaje "Interrumpido": ese es del Ctrl+C fuera de la pregunta, que sigue sin
-  probar.
+  mensaje "Interrumpido", que es del Ctrl+C a mitad de turno. **Ese también se
+  probó:** pulsado en el paso 1, con la petición al modelo en marcha, sale
+  `✗ Interrumpido…`, **130** y el archivo intacto [MEDIDO por el usuario, 14-09,
+  una corrida, mismo entorno]. Tampoco sale el 127.
 - **Punto de retorno en diferido** (antes del primer cambio del turno, no al
   empezar) y en un git aparte. Los secretos de la raíz entran con `add -f`
   aunque el usuario los ignore. **Descartado:** forzar todo lo ignorado, porque
@@ -368,9 +370,8 @@ stash y 285/285 en verde]
    con Node 22.13 y 24. De paso contestaría casi todo §7: la rama POSIX,
    `--permission` y la jaula fuera de Windows, y si las pruebas de la CLI
    arrancan en 22.13. Pide el remoto antes.
-4. **Probar lo que está escrito y nunca se ejecutó:** Ctrl+C a mitad de turno
-   (fuera de la pregunta de permiso), la rama POSIX de matar el árbol, y
-   `--permission` y la jaula en Linux/macOS.
+4. **Probar lo que está escrito y nunca se ejecutó:** la rama POSIX de matar el
+   árbol, y `--permission` y la jaula en Linux/macOS. Pide el CI del punto 3.
 5. **Enseñar el razonamiento** (Bucle): DeepSeek manda `reasoning_content` y hoy
    se tira.
 6. **Si vuelve el rojo por carga en `caja.test.ts`:** ponerle el mismo
@@ -394,7 +395,6 @@ Los arreglados, con su error literal y su prueba, están en
 | **Un `content` de `"\n\n"` deja líneas en blanco** | DeepSeek lo manda [MEDIDO el 12-09]. Cosmético |
 | **Un `.env` en una subcarpeta ignorada no entra en el punto** | Solo entran los secretos de la raíz. `borrar` y `mover` sí los protegen. [SUPUESTO: poco común] |
 | **Argumentos JSON cortados** | Se detectan y se dice cómo partir el archivo. [SUPUESTO: que pase con estos modelos; el banco no escribe archivos grandes] |
-| **Ctrl+C a mitad de turno sale con `process.exit(130)`** | [SUPUESTO: ahí puede salir el 127 de Node 24 en Windows] (ver `CLAUDE.md`). En la pregunta de permiso no pasó: salió con 130 (§2.5) |
 | **Una pregunta de permiso se contestó "no" sin Ctrl+C** | [DESCONOCIDO: por qué] Primera corrida a mano del 14-09: nada más salir `¿Borrar suma.js? [s/N]`, se negó y el turno siguió hasta cerrar. En la segunda, sin tocar el teclado, esperó como debe. [SUPUESTO: una tecla pulsada o texto seleccionado mientras el agente trabajaba] Si fue eso, lo tecleado de antemano contesta la pregunta, y una `s` autorizaría borrar sin llegar a verla. Si vuelve a pasar sin tocar nada, es un fallo |
 | **Ninguna prueba ve el 127 de Node 24** | Arreglado con `exitCode` [MEDIDO el 12-09 contra un proveedor de verdad], pero quitar el arreglo deja la batería en verde (§1.7). No lo quites fiándote de las pruebas |
 
@@ -536,5 +536,5 @@ OPENAI_BASE_URL=https://tokenharbor.ai/v1 ESCUADRON_MODELO=deepseek-v4.1-flash:f
 (pruebas; el último que tocó `src/` es `3613660`), en `master`, sin remoto. Este
 documento va en el commit siguiente y no puede llevar su propio hash. Verificado
 el 14-09: 285/285 en verde, tipos limpios y `dist/` con el contenido de `src/`
-(la fecha de `src/cli.ts`, no: §8). Ctrl+C en la pregunta de permiso: 130,
-probado a mano por el usuario.*
+(la fecha de `src/cli.ts`, no: §8). Ctrl+C en la pregunta de permiso y a mitad
+de turno: 130 los dos, probados a mano por el usuario.*
