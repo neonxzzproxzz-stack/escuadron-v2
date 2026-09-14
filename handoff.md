@@ -38,7 +38,7 @@ v1 que este proyecto implementa) y `..\escuadron\handoff.md` (el estado del v1).
 | Qué | Comando | Resultado |
 |---|---|---|
 | Tipos + pruebas | `npm run todo` | **285/285 en verde, 11 archivos**, tipos limpios (14-09, ya con `cli`). 94 s de pruebas y 107 s en total con 1.060 MB de RAM libres. Antes de añadirlas dio 272/272 en 237 s con 324 MB libres, y el 13-09 en 114 s con 436 MB: el tiempo lo manda la RAM libre |
-| `dist/` al día | fechas de `dist/*.js` frente a `src/` | **16 módulos**, construidos a las 18:29; el último cambio de `src/` es de las 18:05 |
+| `dist/` al día | fechas de `dist/*.js` frente a `src/` | **16 módulos**, construidos el 13-09 a las 18:29; el último cambio de contenido de `src/` es de las 18:05. **Ojo:** `src/cli.ts` tiene fecha del 14-09 01:07 porque se reescribió al restaurarlo tras los fallos a mano (§1.7). El contenido es el mismo (`git status` limpio), pero `medir.js` compara fechas y se negará (§8) |
 | Fixture del banco | `node banco/lectura/comprobar.js` | Falla como debe: `2 caso(s) mal`, código 1 (también el 14-09) |
 | Las pruebas de la CLI se ven en rojo | 14 fallos metidos a mano en `cli.ts`, uno por vez (14-09) | 13 las tumban por su aserción; uno sobrevive (§1.7) |
 | CLI sin API | `node dist/cli.js --ayuda` | Código 0 |
@@ -112,7 +112,7 @@ No está roto: no está construido.
 | `revisar` y `medir` de maquetación | Existen en el v1 (`revisor.py`, `pagina.py`) |
 | Un muro contra código dirigido | Node aguanta por runtime; Python cae con `ctypes`; `pip`/`npx`, sin nada |
 | CI | La batería solo corre a mano |
-| Prueba automática de Ctrl+C en la pregunta de permiso | Pide una terminal de verdad: con la entrada redirigida no se puede provocar. Solo a mano, y aún sin hacer |
+| Prueba automática de Ctrl+C en la pregunta de permiso | Pide una terminal de verdad: con la entrada redirigida no se puede provocar. Probado solo a mano: sale con 130 (§2.5) |
 | Razonamiento en pantalla | [VERIFICADO: `reasoning_content` no aparece en `src/`] Se tira; solo se cuentan `reasoning_tokens` |
 | Respetar `Retry-After` | [VERIFICADO: no aparece en `src/`] |
 | Tareas en segundo plano | Un servidor o un `watch` no se pueden dejar vivos más de 120 s |
@@ -232,7 +232,8 @@ está en el repo.
 - **El 127 de Node 24 en Windows.** Con `process.exit()` en lugar de `exitCode`,
   contra `127.0.0.1` sale con 1 igual: ese fallo sobrevive. El arreglo solo está
   medido contra un proveedor de verdad (§4).
-- **Ctrl+C en la pregunta de permiso:** necesita una terminal de verdad.
+- **Ctrl+C en la pregunta de permiso:** necesita una terminal de verdad. Se
+  probó a mano (§2.5).
 - **Pegar la orden de deshacer tal cual.** La llamada impresa es
   `node ".../cli.ts"`, que sin las banderas de la prueba no arranca; la prueba
   saca de ella el punto y la carpeta.
@@ -313,7 +314,13 @@ conviene deshacerlas sin leer esto:
 
 - **El permiso es solo para `borrar`, solo con TTY y NO por defecto.** Escribir
   y editar tienen deshacer, y preguntar por todo enseña a decir que sí sin leer.
-  Negar y conceder [MEDIDO por el usuario en su terminal, 13-09].
+  Negar y conceder [MEDIDO por el usuario en su terminal, 13-09]. **Ctrl+C
+  durante la pregunta** corta en el acto, sale con **130**, no da un paso más y
+  deja el archivo intacto, sin punto de retorno (el permiso va antes)
+  [MEDIDO por el usuario, 14-09, una corrida: Windows PowerShell, Node v24.15.0,
+  `dist/`, DeepSeek por Token Harbor]. No sale el 127 que se temía. Sale sin el
+  mensaje "Interrumpido": ese es del Ctrl+C fuera de la pregunta, que sigue sin
+  probar.
 - **Punto de retorno en diferido** (antes del primer cambio del turno, no al
   empezar) y en un git aparte. Los secretos de la raíz entran con `add -f`
   aunque el usuario los ignore. **Descartado:** forzar todo lo ignorado, porque
@@ -361,8 +368,8 @@ stash y 285/285 en verde]
    con Node 22.13 y 24. De paso contestaría casi todo §7: la rama POSIX,
    `--permission` y la jaula fuera de Windows, y si las pruebas de la CLI
    arrancan en 22.13. Pide el remoto antes.
-4. **Probar lo que está escrito y nunca se ejecutó:** Ctrl+C durante la pregunta
-   de permiso (tiene que salir con 130), la rama POSIX de matar el árbol, y
+4. **Probar lo que está escrito y nunca se ejecutó:** Ctrl+C a mitad de turno
+   (fuera de la pregunta de permiso), la rama POSIX de matar el árbol, y
    `--permission` y la jaula en Linux/macOS.
 5. **Enseñar el razonamiento** (Bucle): DeepSeek manda `reasoning_content` y hoy
    se tira.
@@ -387,7 +394,8 @@ Los arreglados, con su error literal y su prueba, están en
 | **Un `content` de `"\n\n"` deja líneas en blanco** | DeepSeek lo manda [MEDIDO el 12-09]. Cosmético |
 | **Un `.env` en una subcarpeta ignorada no entra en el punto** | Solo entran los secretos de la raíz. `borrar` y `mover` sí los protegen. [SUPUESTO: poco común] |
 | **Argumentos JSON cortados** | Se detectan y se dice cómo partir el archivo. [SUPUESTO: que pase con estos modelos; el banco no escribe archivos grandes] |
-| **Ctrl+C sale con `process.exit(130)`** | [SUPUESTO: ahí también puede salir el 127 de Node 24 en Windows] (ver `CLAUDE.md`) |
+| **Ctrl+C a mitad de turno sale con `process.exit(130)`** | [SUPUESTO: ahí puede salir el 127 de Node 24 en Windows] (ver `CLAUDE.md`). En la pregunta de permiso no pasó: salió con 130 (§2.5) |
+| **Una pregunta de permiso se contestó "no" sin Ctrl+C** | [DESCONOCIDO: por qué] Primera corrida a mano del 14-09: nada más salir `¿Borrar suma.js? [s/N]`, se negó y el turno siguió hasta cerrar. En la segunda, sin tocar el teclado, esperó como debe. [SUPUESTO: una tecla pulsada o texto seleccionado mientras el agente trabajaba] Si fue eso, lo tecleado de antemano contesta la pregunta, y una `s` autorizaría borrar sin llegar a verla. Si vuelve a pasar sin tocar nada, es un fallo |
 | **Ninguna prueba ve el 127 de Node 24** | Arreglado con `exitCode` [MEDIDO el 12-09 contra un proveedor de verdad], pero quitar el arreglo deja la batería en verde (§1.7). No lo quites fiándote de las pruebas |
 
 ---
@@ -428,6 +436,11 @@ Los arreglados, con su error literal y su prueba, están en
 - **El primer mensaje de usuario no es el encargo tal cual.** El bucle lo
   encuadra como `Carpeta de trabajo: …\n\nMensaje del usuario: …`. Una prueba
   que compare el `content` entero sale en rojo sin que la CLI falle.
+- **Probar la CLI a mano en la consola de Windows.** Con texto seleccionado,
+  Ctrl+C copia en vez de cortar. No toques el teclado mientras el agente trabaja:
+  puede contestar la pregunta de permiso (§4). Y lánzala desde la carpeta del
+  repo: desde `System32` sale `MODULE_NOT_FOUND` por `dist\cli.js`, y el `.env`
+  se lee de la carpeta desde la que se lanza.
 
 ---
 
@@ -514,14 +527,14 @@ OPENAI_BASE_URL=https://tokenharbor.ai/v1 ESCUADRON_MODELO=deepseek-v4.1-flash:f
 3. **Crear el remoto privado** y subir `master`:
    `git remote add origin <url>` y luego `git push -u origin master`.
 4. **CI** en Windows, Linux y macOS, con Node 22.13 y 24 (§3).
-5. **Ctrl+C en la pregunta de permiso**, en una terminal de verdad:
-   `node dist/cli.js "borra suma.js" --dir trabajo`, pulsar Ctrl+C, y tiene que
-   salir con 130 sin quedarse colgado.
+5. **Antes de medir, `npm run construir`.** `src/cli.ts` tiene fecha más nueva
+   que `dist/` (§1.1) y `medir.js` se negará aunque el contenido sea el mismo.
 
 ---
 
 *Cierre: **14 de septiembre de 2026**. Último commit con código: **`ab78a46`**
 (pruebas; el último que tocó `src/` es `3613660`), en `master`, sin remoto. Este
 documento va en el commit siguiente y no puede llevar su propio hash. Verificado
-el 14-09: 285/285 en verde, tipos limpios y `dist/` con 16 módulos posterior al
-último cambio de `src/`.*
+el 14-09: 285/285 en verde, tipos limpios y `dist/` con el contenido de `src/`
+(la fecha de `src/cli.ts`, no: §8). Ctrl+C en la pregunta de permiso: 130,
+probado a mano por el usuario.*
