@@ -1,7 +1,7 @@
 # Handoff — escuadron v2 (TypeScript)
 
 **Cierre: 14 de septiembre de 2026, tarde.** Último commit con código:
-**`c136a29`** ("bucle: contestar despues de solo mirar cierra el turno"), rama
+**`be42a68`** ("charla: la respuesta de texto tambien dice lo que costo"), rama
 `master`. **No hay remoto**: el repositorio solo está en esta máquina.
 
 **Este documento se reescribió entero el 13-09-2026** para que diga solo la
@@ -22,7 +22,8 @@ propia** (§1.8): `Retry-After`, lo gastado al cortar con Ctrl+C, la regex de
 `buscar` en otro hilo y el razonamiento en pantalla. Después, una prueba real
 del usuario con DeepSeek (§1.9) confirmó el razonamiento y la línea de tokens
 al cortar, y destapó un paso de más al contestar preguntas, arreglado en
-`c136a29`. El banco de §1.5 es anterior a todo esto.
+`c136a29`; repetida, ya cerró sola en el paso 2. Y la respuesta de texto pasó
+a decir lo que costó (`be42a68`). El banco de §1.5 es anterior a todo esto.
 
 | Marca | Qué significa |
 |---|---|
@@ -43,8 +44,8 @@ v1 que este proyecto implementa) y `..\escuadron\handoff.md` (el estado del v1).
 
 | Qué | Comando | Resultado |
 |---|---|---|
-| Tipos + pruebas | `npm run todo` | **312/312 en verde, 11 archivos**, tipos limpios (14-09 tarde, el mismo código que `c136a29`). 210 s de pruebas y 237 s en total con 463 MB de RAM libres; con 310 pruebas y 585 MB, 151 s. Por la mañana, con 285 pruebas, 107 s con 1.060 MB libres y 237 s con 324 MB: el tiempo lo manda la RAM libre |
-| `dist/` al día | fechas de `dist/*.js` frente a `src/` | **16 módulos**, construidos el 14-09 a las 13:30; el último cambio de `src/` es de las 13:25 |
+| Tipos + pruebas | `npm run todo` | **314/314 en verde, 11 archivos**, tipos limpios (14-09 tarde, el mismo código que `be42a68`). 215 s de pruebas y 242 s en total con 445 MB de RAM libres; con 310 pruebas y 585 MB, 151 s. Por la mañana, con 285 pruebas, 107 s con 1.060 MB libres y 237 s con 324 MB: el tiempo lo manda la RAM libre |
+| `dist/` al día | fechas de `dist/*.js` frente a `src/` | **16 módulos**, construidos el 14-09 a las 13:50; el último cambio de `src/` es de las 13:45 |
 | Fixture del banco | `node banco/lectura/comprobar.js` | Falla como debe: `2 caso(s) mal`, código 1 (también el 14-09) |
 | Las pruebas de la CLI se ven en rojo | 14 fallos metidos a mano en `cli.ts`, uno por vez (14-09) | 13 las tumban por su aserción; uno sobrevive (§1.7) |
 | CLI sin API | `node dist/cli.js --ayuda` | Código 0 |
@@ -61,11 +62,11 @@ $ git stash list              (vacio)
 $ git branch --show-current   master
 $ git remote -v               (nada)
 $ git log --oneline -5
+be42a68 charla: la respuesta de texto tambien dice lo que costo
+05da24e handoff y claude.md: la prueba real con deepseek y el cierre tras solo mirar
 c136a29 bucle: contestar despues de solo mirar cierra el turno
 0e810aa handoff y claude.md: la tarde del 14-09, la auditoria y las claves sin rotar
 60a848d varios: retry-after, gasto al cortar, regex en otro hilo y razonamiento
-fab241c handoff: ctrl+c sale sin decir lo gastado, apuntado como pendiente
-c4fafce handoff: ctrl+c a mitad de turno tambien sale con 130
 ```
 
 La historia anterior sale con `git log --oneline`.
@@ -105,7 +106,8 @@ Una línea por capacidad. El porqué está en §2 y la regla, en `CLAUDE.md`.
 - **Tokens** (`src/uso.ts`): se piden al proveedor; un hueco no es un cero; el
   total va PARCIAL si falta algún paso; los precios salen solo de
   `ESCUADRON_PRECIOS`. Al cortar con Ctrl+C también se dice lo gastado, avisando
-  si una petición quedó a medias (`gastoAlCortar`).
+  si una petición quedó a medias (`gastoAlCortar`), y lo dice la respuesta de
+  texto a un saludo o a una pregunta.
 - **Proveedor** (`src/modelo.ts`): streaming, reintentos propios con retroceso,
   `Retry-After` obedecido con un techo de 5 min de espera por paso, y el
   razonamiento (`reasoning_content`) en pantalla con el evento `pensando`, sin
@@ -300,8 +302,12 @@ hace" --dir <carpeta con suma.js>`.
   función…") y el bucle abrió un paso 3: solo contaba como charla un texto sin
   NINGUNA herramienta en el turno, y leer ya contaba como trabajo. La marca "sin
   contar la petición que se cortó" prueba que ya estaba pidiendo otra vuelta.
-  Arreglado en `c136a29` (§2.8), con la prueba vista en rojo. **Tras el
-  arreglo, sin repetir con DeepSeek.**
+  Arreglado en `c136a29` (§2.8), con la prueba vista en rojo. **Repetida tras
+  el arreglo:** cerró sola en el paso 2, con código 0.
+- **Esa respuesta no decía lo que costó.** La `charla` no llevaba el gasto, y
+  desde `c136a29` es como acaba cualquier pregunta sobre el proyecto. Desde
+  `be42a68` lo lleva y la CLI lo pinta, con dos pruebas vistas en rojo. **Con
+  DeepSeek, sin ver todavía.**
 
 ---
 
@@ -448,7 +454,7 @@ reintenta una vez sin pedirlo y se deja de pedir durante el proceso.
 ## 3. Trabajo en progreso
 
 **Nada quedó a medias.** [VERIFICADO el 14-09 por la tarde: árbol limpio tras
-`c136a29`, sin stash y 312/312 en verde]
+`be42a68`, sin stash y 314/314 en verde]
 
 ### Qué falta, por prioridad
 
@@ -464,10 +470,10 @@ reintenta una vez sin pedirlo y se deja de pedir durante el proceso.
    arrancan en 22.13. Pide el remoto antes.
 4. **Probar lo que está escrito y nunca se ejecutó:** la rama POSIX de matar el
    árbol, y `--permission` y la jaula en Linux/macOS. Pide el CI del punto 3.
-5. **Repetir la prueba real tras `c136a29`** (el usuario, ~7.000 tokens): "lee
-   suma.js y dime en una frase que hace" tiene que cerrar en el paso 2, sin
-   cortar. Si se quiere, ver también la línea de tokens al cortar en la
-   pregunta de permiso, el único camino de Ctrl+C sin ver.
+5. **Opcional, con API** (el usuario, ~7.000 tokens por prueba): ver la línea de
+   tokens en una respuesta de texto (`be42a68`) y al cortar en la pregunta de
+   permiso. Son los dos caminos que solo se han visto contra el servidor de
+   mentira.
 6. **Repetir el banco, N=5** (casi una hora de API): la tabla de §1.5 es
    anterior a `60a848d`, y además dirá si el cierre de `c136a29` corta encargos
    a medias (§4).
@@ -625,14 +631,13 @@ OPENAI_BASE_URL=https://tokenharbor.ai/v1 ESCUADRON_MODELO=deepseek-v4.1-flash:f
    ```
    cd C:\Users\samuel\escuadron-v2
    git status --short; git log --oneline -3   # arbol limpio; arriba, el commit de este handoff
-   npm run todo                                # Tests 312 passed (312), sin "error TS"
+   npm run todo                                # Tests 314 passed (314), sin "error TS"
    node banco/lectura/comprobar.js             # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
 
-   Si no da 312, para: el estado ya no es el de este documento. Si sale un rojo
+   Si no da 314, para: el estado ya no es el de este documento. Si sale un rojo
    por plazo, mira la RAM libre antes que el código (§5).
-2. **Repetir la prueba real** (§3, punto 5): "lee suma.js y dime en una frase que
-   hace" tiene que cerrar en el paso 2, sin cortar.
+2. **Opcional:** los dos caminos que faltan por ver con API (§3, punto 5).
 3. **Crear el remoto privado** y subir `master`:
    `git remote add origin <url>` y luego `git push -u origin master`.
 4. **CI** en Windows, Linux y macOS, con Node 22.13 y 24 (§3).
@@ -642,9 +647,9 @@ OPENAI_BASE_URL=https://tokenharbor.ai/v1 ESCUADRON_MODELO=deepseek-v4.1-flash:f
 ---
 
 *Cierre: **14 de septiembre de 2026, tarde**. Último commit con código:
-**`c136a29`**, en `master`, sin remoto. Este documento va en el commit siguiente
-y no puede llevar su propio hash. Verificado el 14-09: 312/312 en verde, tipos
+**`be42a68`**, en `master`, sin remoto. Este documento va en el commit siguiente
+y no puede llevar su propio hash. Verificado el 14-09: 314/314 en verde, tipos
 limpios y `dist/` construido después del último cambio de `src/`. Ctrl+C: 130 en
 la pregunta de permiso y a mitad de turno, probado a mano por el usuario. Con
-DeepSeek de verdad: razonamiento visible y línea de tokens al cortar a mitad de
-turno. Las claves no se rotan, por decisión del usuario.*
+DeepSeek de verdad: razonamiento visible, línea de tokens al cortar a mitad de
+turno, y una pregunta que pide leer cierra en el paso 2. Las claves no se rotan, por decisión del usuario.*

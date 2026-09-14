@@ -155,6 +155,7 @@ Node v24, npm 11, Windows. Sin Bun.
   sea de solo lectura cuentan como trabajo, y entonces se le empuja a seguir. No
   hagas que leer cuente como trabajo: una pregunta que pide leer antes de
   contestar volvería a costar un paso de más [medido por el usuario, 14-09].
+  Y esa `charla` lleva lo gastado, igual que `fin`.
 - **Un error es un paso perdido.** Cada mensaje de error lleva lo necesario para
   que el siguiente intento acierte — si sabes cuál es el texto bueno, dáselo.
 - **La ambigüedad no se resuelve, se rechaza.**
