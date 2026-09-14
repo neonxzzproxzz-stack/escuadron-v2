@@ -11,7 +11,7 @@ estado, lo que ya se probó, lo que falló y el porqué largo de casi todo está
 
 ```
 npm run todo          tipos + todas las comprobaciones. Antes de dar nada por bueno
-npm test              solo las comprobaciones (~70-100 s en esta maquina, ninguna gasta API)
+npm test              solo las comprobaciones (~95-150 s en esta maquina segun la RAM libre, ninguna gasta API)
 npm test -- caja      una suite suelta
 npm run construir     tsc -> dist/
 node medir.js 5       el banco real: 3 tareas x 5 corridas. SÍ gasta API, y EXIGE construir antes
@@ -151,7 +151,11 @@ su número, o no vale.
 
 - **Una prueba que pasa a la primera no ha probado nada.** Antes de darla por
   buena, córrela contra el código viejo: `git stash push -- src`, `npx vitest
-  run`, `git stash pop`. Tiene que salir en rojo.
+  run`, `git stash pop`. Tiene que salir en rojo. Si el código ya existía y no
+  hay versión vieja, rómpelo a propósito (un fallo por vez en `src/`), corre
+  solo su prueba y restaura: un fallo que la deja en verde es una prueba que no
+  prueba eso. Filtra con `--testNamePattern=<nombre>` pegado: con `-t "--plan…"`
+  vitest toma el nombre por una opción, sale con 1 y parece un rojo.
 - **La tubería se traga el código de salida.** `comando | tee x` devuelve el de
   `tee`. Redirige a un archivo y lee `$?` inmediatamente.
 - **`npm install` puede fallar reportando éxito.** Comprueba `node_modules`.
@@ -176,6 +180,11 @@ su número, o no vale.
 - **`medir.js` no lee el `.env`** (la CLI sí). Para medir otro proveedor, las
   variables van en la línea de órdenes; la cabecera de la tabla dice qué modelo
   se midió, míralo.
+- **Una prueba que lance la CLI arranca en una carpeta temporal y con
+  `OPENAI_BASE_URL` en `127.0.0.1`.** La CLI carga el `.env` de la carpeta desde
+  la que se lanza, y el del repo tiene una clave de verdad. Se lanza
+  `src/cli.ts`, no `dist/`, con `--experimental-transform-types` y
+  `pruebas/desde-fuente.mjs` (ver `pruebas/cli.test.ts`).
 - **Un error del proveedor no es un fallo del agente.** Si una fila del banco
   sale `NO NO 14` con un motivo detrás (`403`, `401`), no llegó a hablar con el
   modelo.

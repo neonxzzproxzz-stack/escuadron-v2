@@ -1,8 +1,9 @@
 # Handoff — escuadron v2 (TypeScript)
 
-**Cierre: 13 de septiembre de 2026.** Último commit con código: **`3613660`**
-("uso: contar lo que cuesta un turno, y decirlo cuando no se sabe"), rama
-`master`. **No hay remoto**: el repositorio solo está en esta máquina.
+**Cierre: 14 de septiembre de 2026.** Último commit con código: **`ab78a46`**
+("pruebas: la cli lanzada de verdad, contra un proveedor de mentira"), rama
+`master`. El último que tocó `src/` sigue siendo **`3613660`**. **No hay
+remoto**: el repositorio solo está en esta máquina.
 
 **Este documento se reescribió entero el 13-09-2026** para que diga solo la
 verdad de hoy. El anterior (1.809 líneas, con secciones apiladas que se
@@ -14,9 +15,12 @@ no era falso en su momento; se quitó porque ya no sirve para decidir nada.
 **La reescritura no tocó código.** Lo marcado VERIFICADO se volvió a correr al
 reescribir; lo marcado MEDIDO viene de las pasadas anteriores y no se repitió.
 
+**Pasada del 14-09-2026: las pruebas de `cli.ts`** (§1.7). Solo se añadió en
+`pruebas/`; `src/` no se tocó.
+
 | Marca | Qué significa |
 |---|---|
-| **[VERIFICADO]** | Corrido al reescribir este documento. Trae el comando y el número |
+| **[VERIFICADO]** | Corrido al reescribir este documento (13-09) o en la pasada del 14-09. Trae el comando y el número |
 | **[MEDIDO en …]** | Medido en una pasada anterior, contra ese commit o en esa pasada. No se repitió |
 | **[SUPUESTO]** | Se cree por buenas razones; nadie lo comprobó |
 | **[DESCONOCIDO: …]** | No se sabe. La pregunta va tal cual |
@@ -33,36 +37,32 @@ v1 que este proyecto implementa) y `..\escuadron\handoff.md` (el estado del v1).
 
 | Qué | Comando | Resultado |
 |---|---|---|
-| Tipos + pruebas | `npm run todo` | **272/272 en verde, 10 archivos**, tipos limpios. 90 s de pruebas, 114 s en total, con 436 MB de RAM libres al empezar |
+| Tipos + pruebas | `npm run todo` | **285/285 en verde, 11 archivos**, tipos limpios (14-09, ya con `cli`). 94 s de pruebas y 107 s en total con 1.060 MB de RAM libres. Antes de añadirlas dio 272/272 en 237 s con 324 MB libres, y el 13-09 en 114 s con 436 MB: el tiempo lo manda la RAM libre |
 | `dist/` al día | fechas de `dist/*.js` frente a `src/` | **16 módulos**, construidos a las 18:29; el último cambio de `src/` es de las 18:05 |
-| Fixture del banco | `node banco/lectura/comprobar.js` | Falla como debe: `2 caso(s) mal`, código 1 |
+| Fixture del banco | `node banco/lectura/comprobar.js` | Falla como debe: `2 caso(s) mal`, código 1 (también el 14-09) |
+| Las pruebas de la CLI se ven en rojo | 14 fallos metidos a mano en `cli.ts`, uno por vez (14-09) | 13 las tumban por su aserción; uno sobrevive (§1.7) |
 | CLI sin API | `node dist/cli.js --ayuda` | Código 0 |
 | Dependencias de producción | `npm ls --omit=dev --depth=0` | Dos: `openai@7.15.0`, `zod@4.6.2` |
 | Runtime | `node --version` · `npm --version` · `python --version` | v24.15.0 · 11.12.1 · Python 3.12.5. `engines` pide `>=22.13.0` |
 | Máquina | | Windows 11 Home, 3,7 GB de RAM |
 | Marcas de trabajo a medias | buscar `[pendiente]`, `TODO`, `FIXME` en `src/` y `pruebas/` | Ninguna. Los `TODO` que salen son la palabra española (`puntos.ts:236`, `caja.ts:863`, `caja.test.ts:321` y `:423`) |
 
-Estado del repo antes de escribir este documento, salida literal:
+Estado del repo antes de escribir la pasada del 14-09, salida literal:
 
 ```
 $ git status --short          (vacio)
 $ git stash list              (vacio)
 $ git branch --show-current   master
 $ git remote -v               (nada)
-$ git log --oneline -12
+$ git log --oneline -5
+ab78a46 pruebas: la cli lanzada de verdad, contra un proveedor de mentira
+fb63ec5 handoff: reescrito con solo la verdad de hoy, y dos reglas viejas de claude.md
 3669ab7 handoff: el banco con todo lo de hoy dentro, y la primera tabla con tokens
 09d6bb0 handoff: la clave de token harbor se volvio a exponer, y por que
 7618224 handoff: contar tokens, y lo que no se deja fingir
-3613660 uso: contar lo que cuesta un turno, y decirlo cuando no se sabe
-d5c0d3b handoff: lo que se le copio a claude code, y donde se fue mas estricto
-405da7f comandos: encargos guardados que se invocan con /nombre
-a3ca440 permisos: reglas del proyecto que solo pueden restringir
-2ed4af8 bucle: modo plan, que mira el proyecto y no toca nada
-7f98ac9 handoff: la jaula de python, con lo que para y lo que no
-6267bb6 jaula: el python que escribe el modelo corre con media caja
-6d00b00 claude.md: que trae un buen encargo y que hacer si falta algo
-511a0d6 handoff: cuadrar los numeros y arreglar un rojo falso por carga de la maquina
 ```
+
+La historia anterior sale con `git log --oneline`.
 
 ### 1.2 Qué hace hoy el agente
 
@@ -112,7 +112,7 @@ No está roto: no está construido.
 | `revisar` y `medir` de maquetación | Existen en el v1 (`revisor.py`, `pagina.py`) |
 | Un muro contra código dirigido | Node aguanta por runtime; Python cae con `ctypes`; `pip`/`npx`, sin nada |
 | CI | La batería solo corre a mano |
-| Pruebas automáticas de `cli.ts` | Solo comprobada a mano |
+| Prueba automática de Ctrl+C en la pregunta de permiso | Pide una terminal de verdad: con la entrada redirigida no se puede provocar. Solo a mano, y aún sin hacer |
 | Razonamiento en pantalla | [VERIFICADO: `reasoning_content` no aparece en `src/`] Se tira; solo se cuentan `reasoning_tokens` |
 | Respetar `Retry-After` | [VERIFICADO: no aparece en `src/`] |
 | Tareas en segundo plano | Un servidor o un `watch` no se pueden dejar vivos más de 120 s |
@@ -141,10 +141,12 @@ No está roto: no está construido.
 | `eventos.ts` | El contrato tipado de eventos |
 | `cli.ts` | La cara de terminal: pinta, pregunta el permiso, `--plan`, `/nombre`, `--puntos`, `--deshacer` |
 
-**`pruebas/`:** 10 archivos de prueba (`bucle`, `caja`, `comandos`, `historial`,
-`lectura`, `modelo`, `notas`, `puntos`, `tareas`, `uso`) y el arnés `banco.ts`
-(`ModeloDeMentira`, `CajaDePrueba`, `deTipo`). Ninguna prueba sale a la red salvo
-a `127.0.0.1` [MEDIDO en `3613660`].
+**`pruebas/`:** 11 archivos de prueba (`bucle`, `caja`, `cli`, `comandos`,
+`historial`, `lectura`, `modelo`, `notas`, `puntos`, `tareas`, `uso`), el arnés
+`banco.ts` (`ModeloDeMentira`, `CajaDePrueba`, `deTipo`) y `desde-fuente.mjs`,
+el gancho que deja lanzar `src/cli.ts` sin `dist/`. Ninguna prueba sale a la red
+salvo a `127.0.0.1` [MEDIDO en `3613660`; en `cli`, porque `OPENAI_BASE_URL`
+apunta siempre ahí y cada proceso arranca en una carpeta sin `.env`].
 
 **Raíz:** `medir.js` (el banco: lee `dist/` y se niega si está viejo), `banco/`
 (`lectura/`, `edicion/`, `turnos/`, más `tareas.mjs` con los jueces,
@@ -177,7 +179,7 @@ dependencias, `files`), `tsconfig.json` y `tsconfig.pruebas.json`, `README.md` y
 - **Los segundos no se atribuyen:** 122/176/361 frente a 67/46/148 en `7ebfae7`,
   con los mismos pasos. Ver §7.
 
-### 1.6 Score: 88/100
+### 1.6 Score: 89/100
 
 Sobre lo que es: un esqueleto de agente, no un producto terminado.
 
@@ -187,10 +189,54 @@ Sobre lo que es: un esqueleto de agente, no un producto terminado.
 | Bucle e historial | 15 | 13 | El razonamiento no se enseña; la CLI es de un turno |
 | Herramientas | 15 | 13 | El índice no baja pasos; `buscar` bloquea el hilo hasta 5 s; queda la regex exponencial |
 | Deshacer | 10 | 9 | Secretos solo de la raíz; Ctrl+C a mitad sin probar |
-| Pruebas y verificabilidad | 15 | 13 | Sin CI; `cli.ts` sin pruebas; nada corrido en Linux/macOS |
+| Pruebas y verificabilidad | 15 | 14 | Sin CI; nada corrido en Linux/macOS; Ctrl+C en el permiso y el 127 de Node sin prueba que los vea |
 | Medición con modelos reales | 10 | 9 | N=5 con un fixture por tarea; segundos sin atribuir |
 | Operación con proveedores | 10 | 7 | `Retry-After` no se respeta; GLM por UnoRouter no se pudo medir |
 | CLI y documentación | 5 | 5 | — |
+
+### 1.7 Las pruebas de la CLI — [MEDIDO en `ab78a46`]
+
+`pruebas/cli.test.ts`: 13 pruebas, ~40 s sola. Cada una lanza `src/cli.ts` como
+proceso aparte (`node --experimental-transform-types --import
+pruebas/desde-fuente.mjs`) contra un proveedor de mentira en `127.0.0.1`, desde
+una carpeta temporal sin `.env` y con `LOCALAPPDATA`/`XDG_DATA_HOME` de usar y
+tirar. Lee el fuente, no `dist/`, como el resto de `npm test`.
+
+**Lo que sujetan:**
+
+- Los códigos de salida. 0: cerró. 1: turno agotado, error del proveedor, sin
+  clave o `--deshacer` fallido. 2: mal llamada (sin encargo, `--pasos`
+  inválido, `/comando` que no existe).
+- Que la ayuda, los errores de llamada, `--puntos` y `--deshacer` no hacen ni una
+  petición, y que `--pasos` se mira antes que la clave.
+- La clave del `.env` de la carpeta desde la que se lanza, `--base-url` por
+  encima del entorno, `--modelo` y `--dir`.
+- La orden de deshacer impresa: lleva `--dir`, su punto sale en `--puntos` y
+  `--deshacer` con él quita lo escrito.
+- `--plan` (lo dice, no enseña programas, no escribe), `/fallo` con `$ARGS`,
+  nada de color en una tubería, y que sin terminal `borrar` no pregunte ni se
+  cuelgue.
+
+**Cómo se vieron en rojo.** El código ya existía, así que no había versión vieja
+contra la que correrlas. Se metieron 14 fallos a mano en `cli.ts`, uno por vez,
+cada uno contra su prueba, y se restauró el archivo: `exit()` en vez de
+`exitCode`, sin encargo con 0, la clave antes que `--pasos`, preguntar sin
+terminal, `--plan` sin pasar al bucle, sin leer `.env`, sin `--base-url`, color
+siempre, `/comando` sin lo de detrás, turno agotado con 0, la orden sin `--dir`,
+`--deshacer` fallido con 0, sin `--dir` y `/comando` inexistente que sigue.
+**13 tumbaron su prueba por la aserción.** El guion era de usar y tirar y no
+está en el repo.
+
+**Lo que NO sujetan:**
+
+- **El 127 de Node 24 en Windows.** Con `process.exit()` en lugar de `exitCode`,
+  contra `127.0.0.1` sale con 1 igual: ese fallo sobrevive. El arreglo solo está
+  medido contra un proveedor de verdad (§4).
+- **Ctrl+C en la pregunta de permiso:** necesita una terminal de verdad.
+- **Pegar la orden de deshacer tal cual.** La llamada impresa es
+  `node ".../cli.ts"`, que sin las banderas de la prueba no arranca; la prueba
+  saca de ella el punto y la carpeta.
+- **Node 22.13 y Linux/macOS:** solo corrido en Windows con v24.15.0 (§7).
 
 ---
 
@@ -299,8 +345,8 @@ reintenta una vez sin pedirlo y se deja de pedir durante el proceso.
 
 ## 3. Trabajo en progreso
 
-**Nada quedó a medias.** [VERIFICADO: árbol limpio antes de esta reescritura,
-sin stash, sin marcas `[pendiente]` y 272/272 en verde]
+**Nada quedó a medias.** [VERIFICADO el 14-09: árbol limpio tras `ab78a46`, sin
+stash y 285/285 en verde]
 
 ### Qué falta, por prioridad
 
@@ -311,8 +357,10 @@ sin stash, sin marcas `[pendiente]` y 272/272 en verde]
    devolver 401, es esto.
 2. **Una copia fuera de esta máquina.** Sin remoto, un disco roto se lo lleva
    todo. [DESCONOCIDO: dónde lo quiere alojar el usuario y con qué cuenta]
-3. **CI y pruebas de `cli.ts`** (+2 en Pruebas): la batería en cada commit y la
-   CLI probada lanzando el proceso de verdad.
+3. **CI** (+1 en Pruebas): la batería en cada commit, en Windows, Linux y macOS,
+   con Node 22.13 y 24. De paso contestaría casi todo §7: la rama POSIX,
+   `--permission` y la jaula fuera de Windows, y si las pruebas de la CLI
+   arrancan en 22.13. Pide el remoto antes.
 4. **Probar lo que está escrito y nunca se ejecutó:** Ctrl+C durante la pregunta
    de permiso (tiene que salir con 130), la rama POSIX de matar el árbol, y
    `--permission` y la jaula en Linux/macOS.
@@ -340,6 +388,7 @@ Los arreglados, con su error literal y su prueba, están en
 | **Un `.env` en una subcarpeta ignorada no entra en el punto** | Solo entran los secretos de la raíz. `borrar` y `mover` sí los protegen. [SUPUESTO: poco común] |
 | **Argumentos JSON cortados** | Se detectan y se dice cómo partir el archivo. [SUPUESTO: que pase con estos modelos; el banco no escribe archivos grandes] |
 | **Ctrl+C sale con `process.exit(130)`** | [SUPUESTO: ahí también puede salir el 127 de Node 24 en Windows] (ver `CLAUDE.md`) |
+| **Ninguna prueba ve el 127 de Node 24** | Arreglado con `exitCode` [MEDIDO el 12-09 contra un proveedor de verdad], pero quitar el arreglo deja la batería en verde (§1.7). No lo quites fiándote de las pruebas |
 
 ---
 
@@ -371,6 +420,14 @@ Los arreglados, con su error literal y su prueba, están en
 - **`readline` sin oyente de `SIGINT`** [SUPUESTO, documentación de Node]: un
   Ctrl+C en `question()` no resuelve la promesa. Por eso `cli.ts` cierra y sale
   con 130.
+- **Node no arranca `src/` solo borrando tipos.** [MEDIDO el 14-09, v24.15.0]
+  `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX` en `bucle.ts:242`, por las propiedades en
+  el constructor; y el fuente importa `./x.js`, que solo existe tras `tsc`. Por
+  eso `--experimental-transform-types` más `pruebas/desde-fuente.mjs`. Un grep de
+  `constructor(private` no las encuentra: el constructor está partido en líneas.
+- **El primer mensaje de usuario no es el encargo tal cual.** El bucle lo
+  encuadra como `Carpeta de trabajo: …\n\nMensaje del usuario: …`. Una prueba
+  que compare el `content` entero sale en rojo sin que la CLI falle.
 
 ---
 
@@ -430,6 +487,11 @@ OPENAI_BASE_URL=https://tokenharbor.ai/v1 ESCUADRON_MODELO=deepseek-v4.1-flash:f
 - **[SUPUESTO: que un `sitecustomize` del usuario que escriba fuera de la carpeta
   al importarse es raro.]** Si pasa, ahora falla, porque se carga dentro de la
   caja.
+- **[DESCONOCIDO: si `--experimental-transform-types` existe y se porta igual en
+  Node 22.13, el suelo de `engines`.]** Las pruebas de la CLI solo se han corrido
+  en v24.15.0. Si falta, salen en rojo, no en falso verde.
+- **[DESCONOCIDO: si el 127 de Node 24 se puede provocar sin un proveedor de
+  verdad.]** Contra un servidor HTTP en `127.0.0.1` no sale.
 
 ---
 
@@ -441,24 +503,25 @@ OPENAI_BASE_URL=https://tokenharbor.ai/v1 ESCUADRON_MODELO=deepseek-v4.1-flash:f
    ```
    cd C:\Users\samuel\escuadron-v2
    git status --short; git log --oneline -3   # arbol limpio; arriba, el commit de este handoff
-   npm run todo                                # Tests 272 passed (272), sin "error TS"
+   npm run todo                                # Tests 285 passed (285), sin "error TS"
    node banco/lectura/comprobar.js             # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
 
-   Si no da 272, para: el estado ya no es el de este documento. Si sale un rojo
+   Si no da 285, para: el estado ya no es el de este documento. Si sale un rojo
    por plazo, mira la RAM libre antes que el código (§5).
 2. **Rotar las claves** (lo hace el usuario) y comprobar con una tarea mínima que
    el `.env` nuevo contesta. Gasta una llamada.
 3. **Crear el remoto privado** y subir `master`:
    `git remote add origin <url>` y luego `git push -u origin master`.
-4. **CI y pruebas de `cli.ts`.**
+4. **CI** en Windows, Linux y macOS, con Node 22.13 y 24 (§3).
 5. **Ctrl+C en la pregunta de permiso**, en una terminal de verdad:
    `node dist/cli.js "borra suma.js" --dir trabajo`, pulsar Ctrl+C, y tiene que
    salir con 130 sin quedarse colgado.
 
 ---
 
-*Cierre: **13 de septiembre de 2026**. Último commit con código: **`3613660`**,
-en `master`, sin remoto. Este documento va en el commit siguiente y no puede
-llevar su propio hash. Verificado al reescribir: 272/272 en verde, tipos limpios
-y `dist/` con 16 módulos posterior al último cambio de `src/`.*
+*Cierre: **14 de septiembre de 2026**. Último commit con código: **`ab78a46`**
+(pruebas; el último que tocó `src/` es `3613660`), en `master`, sin remoto. Este
+documento va en el commit siguiente y no puede llevar su propio hash. Verificado
+el 14-09: 285/285 en verde, tipos limpios y `dist/` con 16 módulos posterior al
+último cambio de `src/`.*
