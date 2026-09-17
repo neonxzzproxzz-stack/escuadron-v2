@@ -5,7 +5,7 @@
  * un bug real en el v1.
  */
 
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
 /**
@@ -145,10 +145,26 @@ export function resolverEjecutable(
     ...(process.env["PATH"] ?? "").split(path.delimiter).filter(Boolean),
   ];
 
+  // Al buscar por nombre, un archivo sin permiso de ejecucion no es un
+  // programa: el shell lo salta y sigue por el PATH, y aqui igual. [medido, CI
+  // del 17-09-2026, Linux con Node 22.13 y 24] sin esto se elegia, y `spawn`
+  // fallaria con EACCES aunque el bueno estuviera mas adelante. En
+  // Windows `X_OK` se porta como `F_OK`, asi que ahi no cambia nada. Una RUTA
+  // (arriba) no pasa por esto: ahi no hay otro que buscar, y un EACCES es la
+  // respuesta verdadera.
+  const ejecutable = (candidato: string): boolean => {
+    try {
+      accessSync(candidato, constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   for (const carpeta of carpetas) {
     for (const extension of extensiones) {
       const candidato = path.join(carpeta, nombre + extension.toLowerCase());
-      if (esArchivo(candidato)) return candidato;
+      if (esArchivo(candidato) && ejecutable(candidato)) return candidato;
     }
   }
   return null;
