@@ -242,12 +242,34 @@ describe("el agente alcanza las herramientas del proyecto", () => {
   it("las carpetas que se le pasan ganan al PATH", () => {
     const propia = path.join(prueba.base, "bin-propio");
     mkdirSync(propia, { recursive: true });
-    const mio = path.join(propia, "node.cmd");
-    writeFileSync(mio, "@ECHO off\r\n", "utf8");
+    // Con el nombre que tendria en cada sistema. [medido, CI del 16-09-2026]
+    // Con `node.cmd` a secas fallaba en Linux: fuera de Windows no se prueban
+    // extensiones y ganaba el `node` del PATH, sin que el orden estuviera mal.
+    const windows = process.platform === "win32";
+    const mio = path.join(propia, windows ? "node.cmd" : "node");
+    writeFileSync(mio, windows ? "@ECHO off\r\n" : "#!/bin/sh\n", { encoding: "utf8", mode: 0o755 });
     // `node` esta en el PATH seguro, y aun asi tiene que ganar el local.
     expect(resolverEjecutable("node", [propia])).toBe(mio);
     expect(resolverEjecutable("node", [])).not.toBe(mio);
   });
+
+  // En Windows no hay bit de ejecucion (`X_OK` se porta como `F_OK`): ahi esta
+  // prueba no distingue nada y se salta. La contesta el CI de Linux.
+  it.skipIf(process.platform === "win32")(
+    "fuera de Windows, un archivo sin permiso de ejecucion no gana: se sigue buscando, como hace el shell",
+    () => {
+      const propia = path.join(prueba.base, "bin-sin-permiso");
+      mkdirSync(propia, { recursive: true });
+      const muerto = path.join(propia, "node");
+      writeFileSync(muerto, "#!/bin/sh\n", { encoding: "utf8", mode: 0o644 });
+
+      const elegido = resolverEjecutable("node", [propia]);
+      // Si ganara, `spawn` fallaria con EACCES y el agente veria un error de
+      // permisos sobre un programa que si esta instalado mas adelante en el PATH.
+      expect(elegido).not.toBe(muerto);
+      expect(elegido).not.toBeNull();
+    },
+  );
 
   // Las dos de verdad. Dependen de esta maquina a proposito: son las que
   // dicen si el agente puede trabajar aqui.
@@ -387,7 +409,13 @@ describe("lo que corre el agente no escribe fuera de la caja", () => {
     // Sin esto la caja no valdria nada: el hijo lanza un nieto sin permisos y el
     // nieto escribe donde quiera.
     const salida = await caja().correr("node -e require('child_process').execSync('node--v')");
-    expect(salida).toContain("--allow-child-process");
+    // Se mira el codigo y el permiso, no la frase. [medido, CI del 16-09-2026]
+    // Node 24 anade "Use --allow-child-process to manage permissions" y Node
+    // 22.13 no: buscar esa pista dejaba la prueba en rojo en el suelo de
+    // `engines` con la caja cerrando bien. Y el comando no existe a proposito:
+    // si la caja no corta, falla por otra cosa y aqui no aparece nada de esto.
+    expect(salida).toContain("ERR_ACCESS_DENIED");
+    expect(salida).toContain("permission: 'ChildProcess'");
   });
 
   it("el modelo no la afloja pasandole banderas de permisos a node", async () => {
