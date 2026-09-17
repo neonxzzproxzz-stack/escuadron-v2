@@ -64,7 +64,16 @@ export type Evento =
    * escrito en el disco, y es justo cuando mas falta hace el boton de deshacer.
    */
   | { tipo: "error"; texto: string; tocados?: string[]; pasosUsados?: number;
-      punto?: string; cambios?: ResumenDeCambios; uso?: UsoDelTurno };
+      punto?: string; cambios?: ResumenDeCambios; uso?: UsoDelTurno }
+  /**
+   * La persona corto el turno (el Ctrl+C del chat). No es un `error`: nada
+   * fallo, y pintarlo como fallo haria dudar de un agente que obedecio. Lleva
+   * lo mismo que un cierre, porque lo escrito hasta el corte sigue en el disco.
+   * `gasto` va siempre y en palabras: si se corto pidiendo, esa peticion puede
+   * estar cobrada sin que el proveedor dijera cuanto (ver `describirAlCortar`).
+   */
+  | { tipo: "cancelado"; tocados: string[]; pasosUsados: number; gasto: string;
+      punto?: string; cambios?: ResumenDeCambios };
 
 /**
  * Lo que cambio en el disco durante el turno, contado por el punto de retorno.

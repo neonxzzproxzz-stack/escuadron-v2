@@ -16,6 +16,7 @@
  */
 
 import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server, ServerResponse } from "node:http";
@@ -126,13 +127,23 @@ function entorno(extra: Record<string, string>): NodeJS.ProcessEnv {
  * CLI cuando la llama un guion, y si se pusiera a leer de ahi se quedaria
  * esperando -- que es justo lo que tiene que poder fallar.
  */
-function lanzar(args: string[], extra: Record<string, string> = {}): Promise<Salida> {
+function lanzar(
+  args: string[],
+  extra: Record<string, string> = {},
+  /**
+   * `entrada`: lo que se escribe en su stdin, que luego se CIERRA (el chat lee
+   * hasta el final). `alArrancar`: para mandarle senales mientras trabaja.
+   */
+  como: { entrada?: string; alArrancar?: (hijo: ChildProcess) => void } = {},
+): Promise<Salida> {
   return new Promise((listo, fallo) => {
     const hijo = spawn(
       process.execPath,
       ["--experimental-transform-types", "--disable-warning=ExperimentalWarning", "--import", GANCHO, CLI, ...args],
       { cwd, env: entorno(extra), stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
     );
+    if (como.entrada !== undefined) hijo.stdin.end(como.entrada);
+    como.alArrancar?.(hijo);
     let salida = "";
     let errores = "";
     hijo.stdout.setEncoding("utf8").on("data", (trozo: string) => (salida += trozo));
@@ -425,4 +436,81 @@ describe("un turno contra el proveedor de mentira", () => {
     expect(r.salida).not.toContain("¿Borrar");
     expect(existsSync(path.join(trabajo, "viejo.txt"))).toBe(false);
   });
+});
+
+describe("el modo chat: varios mensajes, una conversacion", () => {
+  /**
+   * `--chat` (o sin encargo con una terminal delante) no sale al cerrar el
+   * turno: espera el mensaje siguiente con la memoria del hilo. Aqui se prueba
+   * por una tuberia --cada linea es un mensaje, y el final de la entrada cierra
+   * el chat--, que es lo unico que se puede lanzar sin una terminal de verdad.
+   * Las teclas (Ctrl+C en el `>`, flechas) no se pueden probar asi.
+   */
+  it("cada linea es un turno de la MISMA conversacion, y la cabecera sale una vez", async () => {
+    guion = [contestaTexto("Hola, dime."), contestaTexto("Sigo aqui.")];
+    const r = await lanzar(["--chat", "--dir", trabajo], CON_CLAVE, { entrada: "hola\nsigues?\n" });
+
+    expect(r.codigo, r.salida + r.errores).toBe(0);
+    expect(vistas).toHaveLength(2);
+    // La memoria del hilo: lo de antes viaja en la segunda peticion.
+    const segunda = mensajesDe(vistas[1]);
+    expect(segunda.map((m) => m.role)).toEqual(["system", "user", "assistant", "user"]);
+    expect(segunda[2]?.content).toBe("Hola, dime.");
+    expect(segunda[3]?.content).toBe("sigues?");
+    expect(r.salida).toContain("Sigo aqui.");
+    // Repetir modelo, carpeta y programas en cada mensaje es ruido.
+    expect(r.salida.split("puede correr:").length - 1).toBe(1);
+  });
+
+  it("/salir cierra aunque quede entrada detras, y un /comando que no existe no llega al modelo", async () => {
+    const r = await lanzar(["--chat", "--dir", trabajo], CON_CLAVE, {
+      entrada: "/noexiste\n/salir\nesto no se manda\n",
+    });
+    expect(r.codigo, r.salida + r.errores).toBe(0);
+    expect(vistas).toHaveLength(0);
+    expect(r.salida + r.errores).toContain("No hay ningun comando '/noexiste'");
+  });
+
+  it("un /comando guardado tambien vale dentro del chat", async () => {
+    guardarComando("fallo", "Corri $ARGS. Arreglalo.");
+    guion = [contestaTexto("Entendido.")];
+    const r = await lanzar(["--chat", "--dir", trabajo], CON_CLAVE, { entrada: "/fallo npm test\n" });
+    expect(r.codigo, r.salida + r.errores).toBe(0);
+    expect(encargoDe(vistas[0])).toBe("Corri npm test. Arreglalo.");
+  });
+
+  // En Windows no se le puede mandar un Ctrl+C a un proceso de prueba: `kill`
+  // lo mata sin pasar por su manejador. Esta la contesta el CI de Linux.
+  it.skipIf(process.platform === "win32")(
+    "Ctrl+C corta el turno en marcha y NO el programa: el chat sigue con el mensaje siguiente",
+    async () => {
+      guion = [
+        // Se queda pensando: cabeceras y nada mas.
+        (res) => {
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.flushHeaders();
+        },
+        contestaTexto("Vale, sigo."),
+      ];
+      let mirar: NodeJS.Timeout | undefined;
+      const r = await lanzar(["--chat", "--dir", trabajo], CON_CLAVE, {
+        entrada: "tarda mucho\nsigue\n",
+        alArrancar: (hijo) => {
+          mirar = setInterval(() => {
+            if (vistas.length !== 1) return;
+            clearInterval(mirar);
+            hijo.kill("SIGINT");
+          }, 100);
+        },
+      });
+      clearInterval(mirar);
+
+      expect(r.codigo, r.salida + r.errores).toBe(0);
+      expect(r.salida).toContain("Interrumpido");
+      expect(vistas).toHaveLength(2);
+      const ultimo = String(mensajesDe(vistas[1]).at(-1)?.content);
+      expect(ultimo).toContain("interrumpio");
+      expect(ultimo).toContain("sigue");
+    },
+  );
 });

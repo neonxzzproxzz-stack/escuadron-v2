@@ -15,7 +15,9 @@ import { eventosRotos } from "../src/eventos.js";
 import { historialRoto } from "../src/historial.js";
 import { Conversacion, normalizarPlan, planesGratis, umbralDeAviso, verificaAlgo } from "../src/bucle.js";
 import { reglaQueBloquea } from "../src/permisos.js";
-import type { PeticionDePermiso } from "../src/bucle.js";
+import type { Pedir, PeticionDePermiso, Respuesta } from "../src/bucle.js";
+import type { Evento } from "../src/eventos.js";
+import type { Mensaje } from "../src/historial.js";
 
 let banco: Banco;
 beforeEach(() => (banco = new Banco()));
@@ -895,6 +897,158 @@ describe("el turno de verdad, de principio a fin", () => {
     // El plan se pinta, y el `plan` que viaja con trabajo se cobra con el.
     expect(banco.tipos()).toContain("plan");
     expect(banco.eventos.find((e) => e.tipo === "fin")).toMatchObject({ pasosUsados: 3 });
+    invariantes(conversacion);
+  });
+});
+
+describe("cortar un turno: el Ctrl+C del chat", () => {
+  /**
+   * En el chat, Ctrl+C corta el turno y NO el programa, como en Claude Code.
+   * Lo que hace falta que aguante, y es lo que se mira aqui: que cortar no sea
+   * un error, que lo hecho se quede y lo de detras no se ejecute, que cada
+   * llamada siga teniendo su `tool` (o el turno siguiente es un 400) y que la
+   * conversacion siga despues sabiendo que se le corto.
+   */
+
+  /** Como `ModeloDeMentira`, pero `"colgar"` se queda pidiendo hasta el corte y `"fallar"` lanza. */
+  function modeloQueSeCuelga(...guion: Array<Respuesta | "colgar" | "fallar">) {
+    const vistos: Mensaje[][] = [];
+    const pedir: Pedir = async (mensajes, { senal }) => {
+      vistos.push(JSON.parse(JSON.stringify(mensajes)) as Mensaje[]);
+      const siguiente = guion.shift();
+      if (siguiente === undefined) throw new Error("el bucle pidio mas vueltas de las previstas");
+      if (siguiente === "fallar") throw new Error("Connection error.");
+      if (siguiente === "colgar") {
+        return new Promise<Respuesta>((_, fallo) => {
+          if (senal?.aborted) return fallo(new Error("cortado"));
+          senal?.addEventListener("abort", () => fallo(new Error("cortado")), { once: true });
+        });
+      }
+      return siguiente;
+    };
+    return { pedir, vistos };
+  }
+
+  /** Dos mensajes de usuario seguidos: hay proveedores que los rechazan. */
+  const usuariosSeguidos = (mensajes: Mensaje[]): boolean =>
+    mensajes.some((m, i) => i > 0 && m.role === "user" && mensajes[i - 1]!.role === "user");
+
+  const alEvento = (e: Evento) => banco.eventos.push(e);
+
+  it("cortado mientras el modelo contesta: no es un error, y la conversacion sigue sabiendolo", async () => {
+    const modelo = modeloQueSeCuelga("colgar", contesta("Vale, sigo."));
+    const conversacion = new Conversacion(banco.caja, modelo.pedir, "(de mentira)");
+    const control = new AbortController();
+    setTimeout(() => control.abort(), 50);
+
+    const salida = await conversacion.turno("haz algo largo", { maxPasos: 8, alEvento, senal: control.signal });
+    expect(salida).toBeNull();
+    expect(banco.tipos()).toContain("cancelado");
+    expect(banco.tipos()).not.toContain("error");
+    // Cortado pidiendo: el proveedor puede cobrar esa peticion y no ha dicho cuanto.
+    expect(deTipo(banco.eventos, "cancelado")[0]?.gasto).toContain("no se sabe");
+    invariantes(conversacion);
+
+    expect(await conversacion.turno("sigue", { maxPasos: 8, alEvento })).toBe("Vale, sigo.");
+    const visto = modelo.vistos[1]!;
+    expect(usuariosSeguidos(visto)).toBe(false);
+    const ultimoUsuario = String(visto.filter((m) => m.role === "user").at(-1)?.content);
+    expect(ultimoUsuario).toContain("interrumpio");
+    expect(ultimoUsuario).toContain("sigue");
+    invariantes(conversacion);
+  }, 10_000);
+
+  it("cortado a mitad de una tanda: lo hecho se queda, lo de detras no se ejecuta, y todo tiene su respuesta", async () => {
+    const modelo = modeloQueSeCuelga(
+      contesta("", [
+        llamada("escribir_archivo", { ruta: "a.txt", contenido: "a\n" }),
+        llamada("correr", { comando: "node -e setInterval(()=>{},1000)" }),
+        llamada("escribir_archivo", { ruta: "b.txt", contenido: "b\n" }),
+      ]),
+      contesta("Vale."),
+    );
+    const conversacion = new Conversacion(banco.caja, modelo.pedir, "(de mentira)");
+    const control = new AbortController();
+    const arranque = Date.now();
+    const salida = await conversacion.turno("escribe y corre", {
+      maxPasos: 8,
+      senal: control.signal,
+      alEvento: (e) => {
+        banco.eventos.push(e);
+        if (e.tipo === "herramienta" && e.nombre === "correr") setTimeout(() => control.abort(), 500);
+      },
+    });
+
+    expect(salida).toBeNull();
+    expect(Date.now() - arranque).toBeLessThan(15_000); // no los 120 s del plazo de `correr`
+    expect(existsSync(path.join(banco.carpeta, "a.txt"))).toBe(true);
+    expect(existsSync(path.join(banco.carpeta, "b.txt"))).toBe(false);
+    const corrida = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "correr");
+    expect(corrida?.texto).toContain("interrumpio");
+    expect(banco.tipos()).toContain("cancelado");
+    invariantes(conversacion);
+
+    // Y el turno siguiente no es un 400: el historial que ve el modelo es valido.
+    expect(await conversacion.turno("y ahora?", { maxPasos: 8, alEvento })).toBe("Vale.");
+    expect(historialRoto(modelo.vistos[1]!)).toBe("");
+  }, 30_000);
+
+  it("cortado mientras pregunta si borrar: no borra, y no lo cuenta como un 'no'", async () => {
+    writeFileSync(path.join(banco.carpeta, "vieja.txt"), "adios\n");
+    const modelo = modeloQueSeCuelga(contesta("", [llamada("borrar", { ruta: "vieja.txt" })]));
+    const conversacion = new Conversacion(banco.caja, modelo.pedir, "(de mentira)");
+    const control = new AbortController();
+    setTimeout(() => control.abort(), 50);
+
+    const salida = await conversacion.turno("borra vieja.txt", {
+      maxPasos: 8,
+      alEvento,
+      senal: control.signal,
+      // Nadie contesta: la persona pulso Ctrl+C con la pregunta delante.
+      permiso: () => new Promise<boolean>(() => {}),
+    });
+
+    expect(salida).toBeNull();
+    expect(existsSync(path.join(banco.carpeta, "vieja.txt"))).toBe(true);
+    expect(banco.tipos()).toContain("cancelado");
+    const respuesta = conversacion.mensajes.find((m) => m.role === "tool");
+    expect(respuesta?.content).not.toContain("no ha dado permiso");
+    invariantes(conversacion);
+  }, 10_000);
+
+  it("si el corte llega con la respuesta ya en la mano, no se ejecuta nada de ella", async () => {
+    const modelo = modeloQueSeCuelga(contesta("", [llamada("escribir_archivo", { ruta: "tarde.txt", contenido: "x\n" })]));
+    const conversacion = new Conversacion(banco.caja, modelo.pedir, "(de mentira)");
+    const control = new AbortController();
+    const salida = await conversacion.turno("escribe", {
+      maxPasos: 8,
+      senal: control.signal,
+      // El corte llega mientras se pide: el modelo de mentira contesta igual.
+      alEvento: (e) => {
+        banco.eventos.push(e);
+        if (e.tipo === "paso") control.abort();
+      },
+    });
+
+    expect(salida).toBeNull();
+    expect(existsSync(path.join(banco.carpeta, "tarde.txt"))).toBe(false);
+    expect(banco.tipos()).toContain("cancelado");
+    invariantes(conversacion);
+  });
+
+  it("un fallo del proveedor tampoco deja dos mensajes de usuario seguidos para el turno siguiente", async () => {
+    const modelo = modeloQueSeCuelga("fallar", contesta("Aqui estoy."));
+    const conversacion = new Conversacion(banco.caja, modelo.pedir, "(de mentira)");
+
+    expect(await conversacion.turno("hola", { maxPasos: 8, alEvento })).toBeNull();
+    expect(banco.tipos()).toContain("error");
+    expect(await conversacion.turno("sigues?", { maxPasos: 8, alEvento })).toBe("Aqui estoy.");
+
+    const visto = modelo.vistos[1]!;
+    expect(usuariosSeguidos(visto)).toBe(false);
+    const ultimoUsuario = String(visto.filter((m) => m.role === "user").at(-1)?.content);
+    expect(ultimoUsuario).toContain("hola");
+    expect(ultimoUsuario).toContain("sigues?");
     invariantes(conversacion);
   });
 });

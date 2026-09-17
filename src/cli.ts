@@ -4,6 +4,8 @@
  *
  *   npx escuadron "arregla el bug de bot.js, falla al leer un JSON vacio"
  *   npx escuadron "escribe un script que renombre fotos por fecha" --dir trabajo
+ *   npx escuadron --dir trabajo              (en una terminal: modo chat)
+ *   npx escuadron --chat --dir trabajo
  *   npx escuadron --puntos --dir trabajo
  *   npx escuadron --deshacer <punto> --dir trabajo
  *
@@ -21,7 +23,7 @@ import { Caja } from "./caja.js";
 import { resolverEjecutable } from "./comando.js";
 import { expandir, leerComando, noExiste, nombreInvocado } from "./comandos.js";
 import { Conversacion, MAX_PASOS } from "./bucle.js";
-import type { PeticionDePermiso } from "./bucle.js";
+import type { OpcionesDeTurno, Permiso, PeticionDePermiso } from "./bucle.js";
 import { crearPedir } from "./modelo.js";
 import { Puntos } from "./puntos.js";
 import type { Evento } from "./eventos.js";
@@ -30,6 +32,7 @@ const COLOR = process.stdout.isTTY && !process.env["NO_COLOR"];
 const gris = (t: string) => (COLOR ? `\x1b[90m${t}\x1b[0m` : t);
 const verde = (t: string) => (COLOR ? `\x1b[32m${t}\x1b[0m` : t);
 const rojo = (t: string) => (COLOR ? `\x1b[31m${t}\x1b[0m` : t);
+const amarillo = (t: string) => (COLOR ? `\x1b[33m${t}\x1b[0m` : t);
 const negrita = (t: string) => (COLOR ? `\x1b[1m${t}\x1b[0m` : t);
 
 const MARCAS = { pendiente: "○", haciendo: "◐", hecho: "●" } as const;
@@ -42,6 +45,12 @@ let enTexto = false;
 let enPensamiento = false;
 /** La carpeta del turno, para poder escribir la orden de deshacer entera. */
 let carpetaDelTurno = "trabajo";
+/**
+ * En el chat la cabecera sale una vez: modelo, carpeta y programas no cambian
+ * de un mensaje a otro, y repetirlos en cada uno es ruido entre respuestas.
+ */
+let modoChat = false;
+let cabeceraPintada = false;
 
 /**
  * La orden exacta para deshacer, lista para copiar.
@@ -83,6 +92,8 @@ export function pintarEnTerminal(evento: Evento): void {
   switch (evento.tipo) {
     case "inicio":
       carpetaDelTurno = evento.carpeta;
+      if (modoChat && cabeceraPintada) break;
+      cabeceraPintada = true;
       console.log(negrita(`\n  ${evento.modelo}`) + gris(`  ·  ${evento.carpeta}  ·  ${evento.pasos} pasos`));
       // En modo plan NO se ensena la lista de programas: no puede correr
       // ninguno, y ensenarla invitaria a creer que si.
@@ -155,6 +166,15 @@ export function pintarEnTerminal(evento: Evento): void {
       if (evento.uso) console.log(gris(`    ${evento.uso.texto}`));
       console.log("");
       break;
+    case "cancelado":
+      // En amarillo y sin la ✗ de los fallos: nada fallo, la persona pidio
+      // parar. Con lo mismo que un cierre, porque lo escrito sigue en el disco.
+      console.log(amarillo("\n  ■ Interrumpido. Lo hecho hasta el corte sigue en el disco."));
+      if (evento.tocados.length) console.log(gris(`    tocados: ${evento.tocados.join(", ")}`));
+      pintarDeshacer(evento.punto, evento.cambios?.texto);
+      console.log(gris(`    ${evento.gasto}`));
+      console.log(gris(`    ${evento.pasosUsados} pasos\n`));
+      break;
     default: {
       // Lo que hace verdad que "anadir un evento y no pintarlo no compila": sin
       // esto, un `switch` sin el caso nuevo compila igual y el evento se pierde
@@ -184,6 +204,9 @@ function salirPorCtrlC(): never {
   process.exit(130);
 }
 
+/** Lo unico que cuenta como "si" al preguntar antes de borrar. Lo demas, un Enter incluido, es no. */
+const SI = /^s[ií]?$/i;
+
 /**
  * Pregunta en la terminal antes de borrar.
  *
@@ -201,10 +224,165 @@ async function preguntarEnTerminal(peticion: PeticionDePermiso): Promise<boolean
   });
   try {
     const respuesta = await lector.question(`\n   ? ¿Borrar ${peticion.detalle}? [s/N] `);
-    return /^s[ií]?$/i.test(respuesta.trim());
+    return SI.test(respuesta.trim());
   } finally {
     lector.close();
   }
+}
+
+/**
+ * El modo chat: varios mensajes, una conversacion. Cada linea es un turno, con
+ * la memoria de los anteriores.
+ *
+ * **Ctrl+C, como en Claude Code:** con un turno en marcha lo corta y vuelve al
+ * `>` (el motor emite `cancelado` con lo gastado y la orden de deshacer); en el
+ * `>` borra lo escrito, y con la linea vacia avisa y un segundo antes de 2 s
+ * sale. **Un Ctrl+C mas mientras se corta sale del programa**: si algo no
+ * suelta, la persona no se queda atrapada.
+ *
+ * **Un solo lector para toda la sesion**, y no uno por mensaje: por una tuberia
+ * un lector se traga varias lineas de golpe y, al cerrarlo, las que no leyo se
+ * pierden. Lo que se escribe mientras trabaja se queda en cola y sale como el
+ * mensaje siguiente. Y la pregunta de borrar solo acepta lineas escritas
+ * DESPUES de hacerla: un mensaje adelantado nunca contesta una pregunta
+ * destructiva (la trampa del 14-09: una tecla suelta contestaba el permiso).
+ */
+async function chatear(
+  conversacion: Conversacion,
+  primero: string,
+  base: Pick<OpcionesDeTurno, "maxPasos" | "soloPlan">,
+): Promise<number> {
+  const terminal = process.stdin.isTTY === true;
+  const lector = createInterface({ input: process.stdin, output: process.stdout, terminal, historySize: 200 });
+  const PROMPT = negrita("> ");
+
+  const cola: string[] = [];
+  let cerrada = false;
+  /** Quien espera el mensaje siguiente en el `>`. */
+  let esperaMensaje: ((linea: string | null) => void) | null = null;
+  /** Quien espera la respuesta a la pregunta de borrar. */
+  let esperaRespuesta: ((linea: string | null) => void) | null = null;
+  const soltar = (quien: "mensaje" | "respuesta", linea: string | null): boolean => {
+    const espera = quien === "mensaje" ? esperaMensaje : esperaRespuesta;
+    if (!espera) return false;
+    if (quien === "mensaje") esperaMensaje = null;
+    else esperaRespuesta = null;
+    espera(linea);
+    return true;
+  };
+
+  lector.on("line", (linea) => {
+    if (soltar("respuesta", linea) || soltar("mensaje", linea)) return;
+    cola.push(linea);
+  });
+  lector.on("close", () => {
+    cerrada = true;
+    soltar("respuesta", null);
+    soltar("mensaje", null);
+  });
+
+  const siguienteMensaje = (): Promise<string | null> => {
+    if (cola.length) return Promise.resolve(cola.shift()!);
+    if (cerrada) return Promise.resolve(null);
+    lector.setPrompt(PROMPT);
+    if (terminal) lector.prompt();
+    return new Promise((listo) => (esperaMensaje = listo));
+  };
+
+  const preguntar: Permiso = (peticion) => {
+    if (cerrada) return Promise.resolve(false);
+    process.stdout.write(`\n   ? ¿Borrar ${peticion.detalle}? [s/N] `);
+    return new Promise((listo) => {
+      esperaRespuesta = (linea) => listo(linea !== null && SI.test(linea.trim()));
+    });
+  };
+
+  let turnoEnMarcha: AbortController | null = null;
+  let ultimoCtrlC = 0;
+  const alCtrlC = (): void => {
+    if (turnoEnMarcha) {
+      if (turnoEnMarcha.signal.aborted) salirPorCtrlC();
+      turnoEnMarcha.abort();
+      soltar("respuesta", null);
+      return;
+    }
+    if (lector.line) {
+      // Con algo escrito, se borra: al final de la linea y todo hacia atras.
+      lector.write(null, { ctrl: true, name: "e" });
+      lector.write(null, { ctrl: true, name: "u" });
+      return;
+    }
+    const ahora = Date.now();
+    if (ahora - ultimoCtrlC < 2_000) {
+      lector.close();
+      return;
+    }
+    ultimoCtrlC = ahora;
+    process.stdout.write(gris("\n  (Ctrl+C otra vez para salir, o escribe /salir)\n"));
+    lector.prompt();
+  };
+  // Con terminal, readline recibe el Ctrl+C como tecla; sin ella (una tuberia,
+  // otro programa que manda la senal), llega al proceso.
+  lector.on("SIGINT", alCtrlC);
+  process.on("SIGINT", alCtrlC);
+
+  console.log(
+    gris(
+      "\n  Modo chat: escribe y pulsa Enter. Ctrl+C corta lo que este haciendo;" +
+      " /salir, o Ctrl+C dos veces en el >, para salir.",
+    ),
+  );
+
+  // El primero llega ya resuelto desde la linea de ordenes (un /comando ya
+  // expandido): no se vuelve a interpretar.
+  let pendiente: string | null = primero.trim() || null;
+  for (;;) {
+    let encargo: string;
+    if (pendiente !== null) {
+      encargo = pendiente;
+      pendiente = null;
+    } else {
+      const crudo = await siguienteMensaje();
+      if (crudo === null) break;
+      const linea = crudo.trim();
+      if (!linea) continue;
+      // Por una tuberia no hay eco: sin esto no se sabe a que contesta cada cosa.
+      if (!terminal) console.log(gris(`\n> ${linea}`));
+      if (linea === "/salir") break;
+      encargo = linea;
+      const primera = linea.split(/\s+/, 1)[0];
+      const invocado = nombreInvocado(primera);
+      if (invocado !== null) {
+        const guardado = leerComando(invocado);
+        if (!guardado) {
+          // Como en la linea de ordenes: no se gasta una llamada con un comando que no hay.
+          console.log(rojo(`\n  ✗ ${noExiste(invocado)}\n`));
+          continue;
+        }
+        encargo = expandir(guardado.texto, linea.slice(primera!.length));
+        console.log(gris(`\n  /${guardado.nombre}`));
+      }
+    }
+
+    const control = new AbortController();
+    turnoEnMarcha = control;
+    // Sin prompt mientras trabaja: lo que se escriba se pintaria detras de "> ".
+    lector.setPrompt("");
+    try {
+      await conversacion.turno(encargo, {
+        ...base,
+        alEvento: pintarEnTerminal,
+        senal: control.signal,
+        ...(terminal ? { permiso: preguntar } : {}),
+      });
+    } finally {
+      turnoEnMarcha = null;
+    }
+  }
+
+  process.off("SIGINT", alCtrlC);
+  lector.close();
+  return 0;
 }
 
 async function main(): Promise<number> {
@@ -218,6 +396,7 @@ async function main(): Promise<number> {
       deshacer: { type: "string" },
       puntos: { type: "boolean" },
       plan: { type: "boolean" },
+      chat: { type: "boolean" },
       ayuda: { type: "boolean", short: "h" },
     },
   });
@@ -268,9 +447,17 @@ async function main(): Promise<number> {
     console.log(gris(`\n  /${guardado.nombre}`));
   }
 
-  if (values.ayuda || !tarea) {
+  // Sin encargo y con una terminal delante, se conversa. Sin terminal (un
+  // guion, una tuberia) sigue siendo una llamada mal hecha y sale con 2: quedarse
+  // esperando lineas que nadie va a escribir es colgarse. `--chat` lo fuerza.
+  const chat =
+    values.chat === true ||
+    (!tarea && !values.ayuda && process.stdin.isTTY === true && process.stdout.isTTY === true);
+
+  if (values.ayuda || (!tarea && !chat)) {
     console.log(
       `\n  ${LLAMADA} "lo que quieres que haga" [--dir carpeta] [--pasos 24] [--modelo id]\n` +
+      `  ${LLAMADA} [--dir carpeta]                       en una terminal: modo chat (tambien --chat)\n` +
       `  ${LLAMADA} "lo que quieres que haga" --plan    mira y dice que haria, SIN tocar nada\n` +
       `  ${LLAMADA} /fallo "lo que paso"                 usa un comando guardado tuyo\n` +
       `  ${LLAMADA} --puntos [--dir carpeta]\n` +
@@ -278,7 +465,9 @@ async function main(): Promise<number> {
       `  El modelo pide herramientas y esta maquina las ejecuta, dentro de --dir\n` +
       `  y solo ahi. La clave sale de OPENAI_API_KEY (o de un .env al lado).\n\n` +
       `  Con --plan solo puede leer, buscar y listar: no escribe, no borra y no\n` +
-      `  ejecuta programas. Para ver que haria antes de dejarle tocar el proyecto.\n`,
+      `  ejecuta programas. Para ver que haria antes de dejarle tocar el proyecto.\n\n` +
+      `  En el chat, Ctrl+C corta lo que este haciendo y vuelves a escribir; /salir,\n` +
+      `  o Ctrl+C dos veces seguidas en el >, cierra.\n`,
     );
     return values.ayuda ? 0 : 2;
   }
@@ -306,19 +495,25 @@ async function main(): Promise<number> {
   const baseURL = values["base-url"] ?? process.env["OPENAI_BASE_URL"];
   const pedir = crearPedir({ apiKey, modelo, ...(baseURL ? { baseURL } : {}) });
 
-  // Un Ctrl+C sale por `process.exit`, y no a pelo: asi corren los `exit` que
-  // matan lo que `correr` hubiera dejado arrancado.
-  process.on("SIGINT", () => salirPorCtrlC());
-
   // La red va aqui y no por defecto en `Conversacion`: las pruebas del bucle
   // no necesitan git, y crear repositorios de verdad en cada una seria lento y
   // ensuciaria la maquina.
   const conversacion = new Conversacion(caja, pedir, modelo, new Puntos(caja.raiz));
   enMarcha = conversacion;
+  const base = { maxPasos, ...(values.plan ? { soloPlan: true } : {}) };
+
+  if (chat) {
+    modoChat = true;
+    return chatear(conversacion, tarea, base);
+  }
+
+  // Un turno suelto: Ctrl+C sale por `process.exit`, y no a pelo: asi corren
+  // los `exit` que matan lo que `correr` hubiera dejado arrancado. En el chat,
+  // en cambio, corta el turno y no el programa (ver `chatear`).
+  process.on("SIGINT", () => salirPorCtrlC());
   const resumen = await conversacion.turno(tarea, {
-    maxPasos,
+    ...base,
     alEvento: pintarEnTerminal,
-    ...(values.plan ? { soloPlan: true } : {}),
     ...(process.stdin.isTTY ? { permiso: preguntarEnTerminal } : {}),
   });
 

@@ -371,6 +371,49 @@ describe("correr no deja cabos sueltos", () => {
       if (nieto && sigueVivo(nieto)) process.kill(nieto);
     }
   }, 30_000);
+
+  it("un corte del usuario se lleva el arbol entero en el acto, sin esperar al plazo", async () => {
+    // El Ctrl+C del chat corta el turno y NO el programa: si `correr` siguiera
+    // hasta su plazo (dos minutos), el agente pareceria colgado justo despues
+    // de que la persona pidiera parar, y el nieto seguiria vivo con su puerto.
+    const larga = new Caja(path.join(prueba.base, "cortada"), { esperaComando: 60_000 });
+    const guion =
+      "const c = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });" +
+      "require('fs').writeFileSync('nieto.pid', String(c.pid));" +
+      "setInterval(() => {}, 1000);";
+    larga.escribirArchivo(
+      "package.json",
+      JSON.stringify({ name: "cortada", scripts: { start: `node -e "${guion}"` } }, null, 2),
+    );
+    const control = new AbortController();
+    const enCurso = larga.correr("npm start", undefined, control.signal);
+
+    // Se corta cuando el nieto YA existe: cortar antes no probaria el arbol.
+    const marca = path.join(larga.raiz, "nieto.pid");
+    for (let i = 0; i < 200 && !existsSync(marca); i++) await new Promise((listo) => setTimeout(listo, 100));
+    const nieto = Number(readFileSync(marca, "utf8"));
+    const cortadoEn = Date.now();
+    control.abort();
+    const salida = await enCurso;
+    try {
+      expect(Date.now() - cortadoEn).toBeLessThan(8_000); // no el plazo de 60 s
+      expect(salida).toMatch(/^ERROR/);
+      expect(salida).toContain("interrumpio");
+      await new Promise((listo) => setTimeout(listo, 1_000));
+      expect(sigueVivo(nieto)).toBe(false);
+    } finally {
+      if (nieto && sigueVivo(nieto)) process.kill(nieto);
+    }
+  }, 45_000);
+
+  it("y si ya estaba cortado, ni se lanza", async () => {
+    const control = new AbortController();
+    control.abort();
+    const salida = await caja().correr("node -e require('fs').writeFileSync('lanzado.txt','si')", undefined, control.signal);
+    expect(salida).toMatch(/^ERROR/);
+    expect(salida).toContain("interrumpio");
+    expect(existsSync(dentro("lanzado.txt"))).toBe(false);
+  });
 });
 
 describe("lo que corre el agente no escribe fuera de la caja", () => {

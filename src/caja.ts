@@ -630,7 +630,7 @@ export class Caja {
    * hasta dos minutos --ni un trozo de texto en pantalla, ni un Ctrl+C
    * atendido-- y, al cortar, solo moria el hijo. Ver `lanzar`.
    */
-  async correr(comando: string, carpeta?: string): Promise<string> {
+  async correr(comando: string, carpeta?: string, senal?: AbortSignal): Promise<string> {
     const donde = carpeta ? this.resolver(carpeta) : this.raiz;
     if (!existsSync(donde) || !statSync(donde).isDirectory()) {
       return `ERROR: '${carpeta}' no es una carpeta de la caja. Usa \`listar\` para ver las que hay.`;
@@ -719,6 +719,7 @@ export class Caja {
       donde,
       this.esperaComando,
       entorno,
+      senal,
     );
     if (hecho.error) return `ERROR al ejecutar: ${hecho.error.message}`;
 
@@ -730,6 +731,12 @@ export class Caja {
     // ejecuta en la carpeta equivocada da un error que no se entiende sin ver
     // el sitio.
     const sitio = donde === this.raiz ? "" : `en ${carpeta}/ -- `;
+    if (hecho.interrumpido) {
+      // Lo lee el modelo en el turno siguiente: tiene que saber que no fallo el
+      // programa, que lo paro la persona, y que lo que arranco ya no esta vivo.
+      return `ERROR: ${sitio}el usuario interrumpio el turno y el comando se corto, con todo lo ` +
+        `que habia arrancado. Lo que alcanzo a imprimir:\n${salida || "(nada)"}`;
+    }
     if (hecho.cortado) {
       // Lo que alcanzo a imprimir va detras: "escuchando en el puerto 3000" es
       // justo lo que dice que el servidor SI arrancaba.
@@ -776,7 +783,10 @@ interface Terminado {
   senal: string | null;
   stdout: string;
   stderr: string;
+  /** Se paso del plazo. */
   cortado: boolean;
+  /** Lo corto la persona (la senal), no el plazo. */
+  interrumpido: boolean;
   error?: Error;
 }
 
@@ -889,22 +899,36 @@ function lanzar(
   cwd: string,
   espera: number,
   entorno: NodeJS.ProcessEnv,
+  corte?: AbortSignal,
 ): Promise<Terminado> {
   return new Promise((listo) => {
     const stdout = new Tuberia();
     const stderr = new Tuberia();
     let cortado = false;
+    let interrumpido = false;
     let acabado = false;
     let reloj: NodeJS.Timeout | undefined;
     let gracia: NodeJS.Timeout | undefined;
+    let alCortar: (() => void) | undefined;
 
     const acabar = (codigo: number | null, senal: string | null, error?: Error): void => {
       if (acabado) return;
       acabado = true;
       clearTimeout(reloj);
       clearTimeout(gracia);
-      listo({ codigo, senal, stdout: stdout.texto, stderr: stderr.texto, cortado, ...(error ? { error } : {}) });
+      if (alCortar) corte?.removeEventListener("abort", alCortar);
+      listo({
+        codigo, senal, stdout: stdout.texto, stderr: stderr.texto, cortado, interrumpido,
+        ...(error ? { error } : {}),
+      });
     };
+
+    // Cortado antes de empezar: no se arranca nada que haya que matar despues.
+    if (corte?.aborted) {
+      interrumpido = true;
+      acabar(null, null);
+      return;
+    }
 
     let hijo: ChildProcess;
     try {
@@ -951,5 +975,14 @@ function lanzar(
       matarArbol(hijo);
       soltar(null, "SIGKILL", 5_000);
     }, espera);
+
+    // El Ctrl+C del chat: lo mismo que el plazo, pero ya. Sin esto el turno se
+    // quedaba hasta dos minutos esperando a un programa que nadie queria.
+    alCortar = () => {
+      interrumpido = true;
+      matarArbol(hijo);
+      soltar(null, "SIGKILL", 5_000);
+    };
+    corte?.addEventListener("abort", alCortar, { once: true });
   });
 }

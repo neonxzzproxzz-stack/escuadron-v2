@@ -64,10 +64,16 @@ export interface Respuesta {
   uso?: Uso | null;
 }
 
-/** Una vuelta contra el modelo. Se inyecta para poder probar el bucle sin API. */
+/**
+ * Una vuelta contra el modelo. Se inyecta para poder probar el bucle sin API.
+ *
+ * `senal` es el Ctrl+C del chat: quien la reciba tiene que LANZAR al cortarse,
+ * tambien durante sus esperas. Devolver una respuesta vacia se cobraria como un
+ * paso sin nada.
+ */
 export type Pedir = (
   mensajes: Mensaje[],
-  contexto: { paso: number; alEvento: AlEvento },
+  contexto: { paso: number; alEvento: AlEvento; senal?: AbortSignal },
 ) => Promise<Respuesta>;
 
 /** Lo que se le pregunta a la persona antes de algo que no tiene vuelta atras. */
@@ -180,6 +186,32 @@ export function codigoDeSalida(resultado: string): number | null {
   return encontrado ? Number(encontrado[1]) : null;
 }
 
+/**
+ * La promesa, o un rechazo en cuanto se corte.
+ *
+ * Para lo que espera a una persona (la pregunta de permiso): quien pregunta
+ * puede no enterarse del corte, y el turno no puede quedarse colgado de una
+ * respuesta que ya no va a llegar.
+ */
+function hastaElCorte<T>(promesa: Promise<T>, senal?: AbortSignal): Promise<T> {
+  if (!senal) return promesa;
+  return new Promise<T>((listo, fallo) => {
+    const alCortar = (): void => fallo(new Error("Interrumpido por el usuario."));
+    if (senal.aborted) return alCortar();
+    senal.addEventListener("abort", alCortar, { once: true });
+    promesa.then(
+      (valor) => {
+        senal.removeEventListener("abort", alCortar);
+        listo(valor);
+      },
+      (error: unknown) => {
+        senal.removeEventListener("abort", alCortar);
+        fallo(error);
+      },
+    );
+  });
+}
+
 /** Lo que se le ensena a la persona antes de borrar: que y cuanto. */
 function peticionDeBorrar(caja: Caja, args: Record<string, unknown>): PeticionDePermiso {
   const ruta = String(args["ruta"] ?? "");
@@ -226,7 +258,29 @@ export interface OpcionesDeTurno {
    * un error de categoria con forma de agujero.
    */
   soloPlan?: boolean;
+  /**
+   * Corta el turno en marcha: el Ctrl+C del chat, que para el turno y no el
+   * programa. Se atiende pidiendo al modelo (tambien en sus esperas), entre
+   * herramienta y herramienta, durante un `correr` (se lleva el arbol) y con
+   * la pregunta de permiso delante. Una escritura a medias no se corta: la
+   * escritura atomica existe para que no haya "a medias".
+   */
+  senal?: AbortSignal;
 }
+
+/**
+ * Lo que se le antepone al mensaje siguiente cuando el turno anterior no acabo.
+ * Sin esto el modelo ve su trabajo a medias y lo da por hecho, o repite desde
+ * el principio lo que ya estaba en el disco.
+ */
+const TRAS_UN_CORTE = {
+  usuario:
+    "(El usuario interrumpio tu turno anterior antes de que acabara. Lo que llegaste a " +
+    "hacer sigue en el disco, pero no lo cerraste ni lo verificaste: no lo des por hecho.)",
+  error:
+    "(Tu turno anterior se corto por un fallo al hablar con el modelo antes de que " +
+    "acabara. Lo que llegaste a hacer sigue en el disco.)",
+} as const;
 
 export class Conversacion {
   readonly mensajes: Mensaje[];
@@ -245,6 +299,8 @@ export class Conversacion {
    * lo gastado al cortar.
    */
   private enCurso: { contador: Contador; pidiendo: boolean } | null = null;
+  /** Como acabo el turno anterior, si no acabo bien. Lo lee el siguiente. */
+  private corte: keyof typeof TRAS_UN_CORTE | null = null;
 
   constructor(
     readonly caja: Caja,
@@ -354,11 +410,21 @@ export class Conversacion {
     // lo que el modelo cree que le han pedido. Con "Tarea: hola" delante, un
     // saludo llega convertido en encargo y el modelo se inventa uno para poder
     // cumplirlo. [medido en el v1: costo un `saludo.py` en disco.]
-    const encuadrado = primero
-      ? `Carpeta de trabajo: ${this.caja.raiz}\n\nMensaje del usuario: ${texto}`
-      : texto;
-
-    this.mensajes.push({ role: "user", content: encuadrado });
+    const nota = this.corte ? `${TRAS_UN_CORTE[this.corte]}\n\n` : "";
+    this.corte = null;
+    const ultimo = this.mensajes.at(-1);
+    if (primero) {
+      this.mensajes.push({ role: "user", content: `Carpeta de trabajo: ${this.caja.raiz}\n\nMensaje del usuario: ${texto}` });
+    } else if (ultimo?.role === "user") {
+      // El turno anterior murio antes de que el modelo contestara (un corte, un
+      // fallo del proveedor): su mensaje se quedo el ultimo. Otro detras serian
+      // dos de usuario seguidos [SUPUESTO: hay plantillas de chat que exigen
+      // alternar usuario y assistant y los rechazan; no se ha comprobado con el
+      // proveedor de aqui]. Se junta en ese mismo, sin borrar lo que dijo.
+      ultimo.content += `\n\n${nota}Mensaje nuevo del usuario: ${texto}`;
+    } else {
+      this.mensajes.push({ role: "user", content: `${nota}${texto}` });
+    }
     podar(this.mensajes);
 
     alEvento({
@@ -444,7 +510,25 @@ export class Conversacion {
       return { punto, cambios: { ...cambios, texto: describirCambios(cambios) } };
     };
 
+    const cortado = (): boolean => opciones.senal?.aborted === true;
+    /**
+     * Cierra el turno porque la persona lo corto. Solo se llama con el historial
+     * valido: toda llamada de la tanda ya con su `tool`.
+     */
+    const cancelar = (pidiendo: boolean): null => {
+      this.corte = "usuario";
+      alEvento({
+        tipo: "cancelado",
+        tocados: this.caja.listaTocados(),
+        pasosUsados: gastados,
+        gasto: describirAlCortar(contador, pidiendo, this.modelo),
+        ...deshacer(),
+      });
+      return null;
+    };
+
     for (let vuelta = 0; vuelta < maxPasos + gratis; vuelta++) {
+      if (cortado()) return cancelar(false);
       const paso = gastados + 1;
       alEvento({ tipo: "paso", n: paso, de: maxPasos });
 
@@ -453,11 +537,18 @@ export class Conversacion {
       // el proveedor puede cobrar esta peticion y aun no ha dicho cuanto.
       enCurso.pidiendo = true;
       try {
-        respuesta = await this.pedir(this.mensajes, { paso, alEvento });
+        respuesta = await this.pedir(this.mensajes, {
+          paso,
+          alEvento,
+          ...(opciones.senal ? { senal: opciones.senal } : {}),
+        });
         // `null` no es cero: es "el proveedor no lo dijo", y el contador lo
         // apunta como hueco en vez de sumarle un 0 que parece un dato.
         contador.anadir(respuesta.uso ?? null);
       } catch (error) {
+        // Cortar no es fallar: nada se rompio, la persona pidio parar.
+        if (cortado()) return cancelar(true);
+        this.corte = "error";
         // Lo escrito SIGUE en el disco aunque el API se caiga, asi que el punto
         // viaja tambien aqui: es cuando mas falta hace el boton de deshacer.
         alEvento({
@@ -470,6 +561,9 @@ export class Conversacion {
       } finally {
         enCurso.pidiendo = false;
       }
+      // La respuesta llego, pero la persona ya habia cortado: no se guarda ni se
+      // ejecuta nada de ella. Lo que costo, si ya esta contado.
+      if (cortado()) return cancelar(false);
 
       // Las llamadas de una misma respuesta son una tanda, sin orden entre
       // ellas, y `terminar` va la ULTIMA. Delante cerraba el turno con lo de
@@ -534,6 +628,8 @@ export class Conversacion {
       };
 
       for (const llamada of llamadas) {
+        // Entre herramienta y herramienta: lo de detras del corte no se ejecuta.
+        if (cortado()) break;
         const nombre = llamada.function.name;
         let args: unknown = {};
         let argsRotos = "";
@@ -649,7 +745,16 @@ export class Conversacion {
         // persona dice que no, no se va a tocar nada y el punto sobraria.
         if (nombre === "borrar" && opciones.permiso && crudos["ruta"]) {
           const peticion = peticionDeBorrar(this.caja, crudos);
-          if (!(await opciones.permiso(peticion))) {
+          let permitido = false;
+          try {
+            permitido = await hastaElCorte(opciones.permiso(peticion), opciones.senal);
+          } catch (error) {
+            if (!cortado()) throw error;
+          }
+          // Un Ctrl+C con la pregunta delante corta el turno: no es un "no", y
+          // contarlo como tal le diria al modelo que busque otra forma de seguir.
+          if (cortado()) break;
+          if (!permitido) {
             // Un ERROR, y no un "vale": para el modelo es lo mismo que una
             // herramienta que se niega, y ya sabe seguir sin ella.
             const negado =
@@ -682,7 +787,7 @@ export class Conversacion {
         }
         alEvento({ tipo: "herramienta", paso, nombre, pista });
 
-        const resultado = await ejecutarHerramienta(this.caja, nombre, args);
+        const resultado = await ejecutarHerramienta(this.caja, nombre, args, opciones.senal);
         alEvento({
           tipo: "resultado",
           paso,
@@ -728,6 +833,20 @@ export class Conversacion {
           ...deshacer(),
         });
         return cerro;
+      }
+
+      if (cortado()) {
+        // Lo que quedo detras del corte tambien necesita su `tool`: el turno
+        // siguiente manda el historial entero, y una llamada sin respuesta es un
+        // 400. Dicho para el modelo, que lo leera al volver.
+        for (const llamada of llamadas) {
+          if (!respondidas.has(llamada.id)) {
+            responder(llamada.id, "No ejecutado: el usuario interrumpio el turno antes de llegar aqui.");
+          }
+        }
+        // Tambien cobrado: la vuelta se pidio y se hizo en parte.
+        gastados++;
+        return cancelar(false);
       }
 
       // El cobro, con la vuelta ya entera: hasta aqui no se sabe si ademas del

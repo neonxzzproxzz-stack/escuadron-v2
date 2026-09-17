@@ -42,10 +42,15 @@ export interface Herramienta {
    * una promesa: `correr` espera a un programa que puede tardar dos minutos, y
    * con el hilo bloqueado ni se pinta nada ni se puede cortar lo que arranco.
    */
-  ejecutar?: (caja: Caja, args: never) => string | Promise<string>;
+  ejecutar?: (caja: Caja, args: never, corte?: AbortSignal) => string | Promise<string>;
 }
 
-const cualquiera = (f: (caja: Caja, args: never) => string | Promise<string>) => f;
+/**
+ * `corte` es el Ctrl+C del chat. Solo lo usa `correr`: las demas acaban en
+ * milisegundos, y cortar una escritura a medias es justo lo que la escritura
+ * atomica esta para impedir.
+ */
+const cualquiera = (f: (caja: Caja, args: never, corte?: AbortSignal) => string | Promise<string>) => f;
 
 export const HERRAMIENTAS = {
   plan: {
@@ -241,8 +246,8 @@ export const HERRAMIENTAS = {
         ),
     }),
     soloLee: false,
-    ejecutar: cualquiera((caja, a: { comando: string; carpeta?: string }) =>
-      caja.correr(a.comando, a.carpeta),
+    ejecutar: cualquiera((caja, a: { comando: string; carpeta?: string }, corte) =>
+      caja.correr(a.comando, a.carpeta, corte),
     ),
   },
 
@@ -300,7 +305,12 @@ export function esquemaParaElModelo(): Array<{
  * lee y con el que corrige. Contra un modelo a minutos por paso, "argumentos
  * invalidos" a secas quema un paso entero; hay que decirle QUE campo y COMO.
  */
-export async function ejecutarHerramienta(caja: Caja, nombre: string, argsCrudos: unknown): Promise<string> {
+export async function ejecutarHerramienta(
+  caja: Caja,
+  nombre: string,
+  argsCrudos: unknown,
+  corte?: AbortSignal,
+): Promise<string> {
   const herramienta = HERRAMIENTAS[nombre as NombreDeHerramienta] as Herramienta | undefined;
   if (!herramienta) {
     // Inventarse un nombre plausible (`crear_carpeta`, `renombrar`) es de los
@@ -324,7 +334,7 @@ export async function ejecutarHerramienta(caja: Caja, nombre: string, argsCrudos
   try {
     // Todo lo que vuelve pasa por el marco: un README, la salida de un guion
     // que se descargo algo, un resultado de `buscar`. Es la misma puerta.
-    return enmarcarSiDaOrdenes(await herramienta.ejecutar(caja, revisado.data as never));
+    return enmarcarSiDaOrdenes(await herramienta.ejecutar(caja, revisado.data as never, corte));
   } catch (error) {
     // Una herramienta que revienta no puede tumbar el turno: se le devuelve
     // como resultado y el agente decide.

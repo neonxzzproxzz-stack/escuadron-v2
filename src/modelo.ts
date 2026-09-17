@@ -152,7 +152,26 @@ function motivo(error: unknown): string {
   return (error as Error).name;
 }
 
-const esperar = (ms: number) => new Promise((listo) => setTimeout(listo, ms));
+/** Lo que lanza la peticion cuando la corta la persona. Nunca se reintenta. */
+const interrumpida = (): Error => new Error("Interrumpido por el usuario.");
+
+/**
+ * Espera, salvo que la corten. Una espera de reintento puede ser de minutos, y
+ * un Ctrl+C que no se atiende hasta que acaba es un Ctrl+C que no funciona.
+ */
+const esperar = (ms: number, corte?: AbortSignal) =>
+  new Promise<void>((listo, fallo) => {
+    if (corte?.aborted) return fallo(interrumpida());
+    const alCortar = (): void => {
+      clearTimeout(reloj);
+      fallo(interrumpida());
+    };
+    const reloj = setTimeout(() => {
+      corte?.removeEventListener("abort", alCortar);
+      listo();
+    }, ms);
+    corte?.addEventListener("abort", alCortar, { once: true });
+  });
 
 /**
  * Milisegundos a segundos para una persona, hacia ARRIBA: redondeando al mas
@@ -260,12 +279,13 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
   // 400 por paso.
   let pedirUso = true;
 
-  return async (mensajes, { paso, alEvento }) => {
+  return async (mensajes, { paso, alEvento, senal: corte }) => {
     let intentos = 0;
     /** Lo esperado entre reintentos en ESTE paso. Ver `ESPERA_MAX_POR_PASO`. */
     let esperado = 0;
 
     for (;;) {
+      if (corte?.aborted) throw interrumpida();
       const ensamblador = new Ensamblador();
       let emitido = false;
       // El uso llega en el ULTIMO trozo, y ese viene SIN `choices` (por eso el
@@ -284,6 +304,10 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
           control.abort();
         }, silencioMax);
       };
+      // El corte de la persona usa el mismo interruptor que el vigilante: es la
+      // unica forma de soltar un stream a medias.
+      const alCortar = (): void => control.abort();
+      corte?.addEventListener("abort", alCortar, { once: true });
 
       try {
         vigilar();
@@ -325,9 +349,13 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
         // NO lanza: termina como si el modelo hubiera acabado, y esto devolvia
         // `{ texto: "", llamadas: [] }`. Peor que colgarse: el bucle lo cobraria
         // como un paso sin nada y seguiria gastando presupuesto en silencio.
+        if (corte?.aborted) throw interrumpida();
         if (callado) throw new Error("abortado por silencio");
         return { ...ensamblador.respuesta, uso: usoVisto };
       } catch (original) {
+        // Antes que nada: un corte no es una caida. Reintentarlo seria volver a
+        // llamar justo despues de que la persona pidiera parar.
+        if (corte?.aborted) throw interrumpida();
         // Un aborto nuestro llega del SDK como "Request was aborted", que no
         // dice nada. Se cambia por lo que paso de verdad, y con "timeout"
         // dentro para que `esTransitorio` lo reintente.
@@ -378,9 +406,10 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
             `${motivo(error)}; reintento ${intentos}/${reintentos} en ${espera / 1000}s` +
             (pedida !== null ? " (lo pide el proveedor)" : ""),
         });
-        await esperar(espera);
+        await esperar(espera, corte);
       } finally {
         clearTimeout(reloj);
+        corte?.removeEventListener("abort", alCortar);
       }
     }
   };

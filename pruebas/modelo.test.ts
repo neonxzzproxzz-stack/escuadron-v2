@@ -391,6 +391,54 @@ describe("crearPedir no se cuelga ni reintenta a escondidas", () => {
     expect(Date.now() - arranque).toBeLessThan(5_000);
   }, 20_000);
 
+  it("un corte del usuario a mitad del stream lanza en el acto, y no se reintenta", async () => {
+    // El Ctrl+C del chat. [medido, 12-09-2026, ver abajo en `crearPedir`] el
+    // iterador del SDK abortado NO lanza: sin mirar la senal, un corte seria
+    // una respuesta vacia cobrada como paso. Y un corte no es una caida: si se
+    // reintentara, la persona pediria parar y el agente volveria a llamar.
+    await levantar((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: "pensando..." } }] })}\n\n`);
+    });
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 3, esperaBaseMs: 50, silencioMaxMs: 8_000 });
+    const control = new AbortController();
+    setTimeout(() => control.abort(), 300);
+
+    const arranque = Date.now();
+    await expect(
+      pedir([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {}, senal: control.signal }),
+    ).rejects.toThrow(/nterrumpi/);
+    expect(Date.now() - arranque).toBeLessThan(3_000);
+    expect(peticiones).toBe(1);
+  }, 20_000);
+
+  it("y tambien corta la espera entre reintentos, que puede ser de minutos", async () => {
+    await levantar((res) => {
+      res.writeHead(503, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "saturado" } }));
+    });
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 3, esperaBaseMs: 60_000 });
+    const control = new AbortController();
+    const avisos: string[] = [];
+    const enCurso = pedir([{ role: "user", content: "hola" }], {
+      paso: 1,
+      // Se corta en cuanto avisa del reintento: es decir, ya esperando.
+      alEvento: (e) => {
+        if (e.tipo === "aviso") {
+          avisos.push(e.texto);
+          setTimeout(() => control.abort(), 100);
+        }
+      },
+      senal: control.signal,
+    });
+
+    const arranque = Date.now();
+    await expect(enCurso).rejects.toThrow(/nterrumpi/);
+    expect(Date.now() - arranque).toBeLessThan(5_000);
+    expect(avisos).toHaveLength(1);
+    expect(peticiones).toBe(1);
+  }, 20_000);
+
   it("trae de vuelta los tokens que gasto, y los pide en la peticion", async () => {
     // En streaming, un proveedor compatible con OpenAI NO manda `usage` a menos
     // que se le pida con `stream_options: { include_usage: true }`. Sin esa
