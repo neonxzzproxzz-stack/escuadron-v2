@@ -15,7 +15,7 @@
  *
  * **Dos formas de engancharse, segun el Node.** `registerHooks` (sincrono, en el
  * mismo hilo) existe desde v23.5.0 y v22.15.0 [VERIFICADO en la documentacion
- * de Node, 16-09-2026]. [medido, CI del 16-09-2026] Importarlo con nombre en
+ * de Node, 16-09-2026]. [medido, CI #1 del 14-09-2026] Importarlo con nombre en
  * Node 22.13 --el suelo de `engines`-- era un SyntaxError al cargar: el hijo
  * moria antes de arrancar y caian las 15 pruebas de la CLI a la vez. Por eso se
  * mira si esta y, si no, se usa `module.register` (v20.6.0), que corre la regla

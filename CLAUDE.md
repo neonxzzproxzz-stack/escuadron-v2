@@ -27,13 +27,15 @@ node dist/cli.js /fallo "X"               un comando guardado tuyo (ver abajo)
 
 **La batería corre también en GitHub en cada push** (`.github/workflows/pruebas.yml`):
 Linux con Node 22.13 y con 24, y Windows con 24. macOS solo a mano, desde la
-pestaña Actions. El remoto es privado.
+pestaña Actions. El remoto es privado. **Para leerlo no hay `gh`:** el registro
+en bruto de un trabajo está en `github.com/<dueño>/escuadron-v2/commit/<sha>/checks/<id del trabajo>/logs`
+y pide la sesión de GitHub en el navegador. Cada push, con un sí del usuario.
 
 **`npm test` lee el fuente; `medir.js` lee `dist/`.** Editar `src/` y medir sin
 construir mide el código viejo: no falla, miente. `medir.js` compara fechas y se
 niega, pero acuérdate igual.
 
-Node v24, npm 11, Windows. Sin Bun.
+Node v24, npm 11, Windows. Sin Bun y sin `gh`.
 
 ## Reglas del código
 
@@ -71,6 +73,11 @@ Node v24, npm 11, Windows. Sin Bun.
 - **Lista blanca de ejecutables, no lista negra.** Lo que no está, no corre. Y
   tocar archivos es una herramienta (`mover`, `borrar`), jamás una entrada de
   la lista: un comando recibe sus rutas ya montadas y se salta `resolver`.
+- **Al buscar un ejecutable por nombre, fuera de Windows se salta lo que no
+  tiene permiso de ejecución**, como el shell (`resolverEjecutable`,
+  `src/comando.ts`). Una ruta directa no se salta: ahí un `EACCES` es la
+  respuesta verdadera. En Windows `X_OK` es `F_OK` y su prueba se salta: eso
+  solo lo prueba el CI de Linux.
 - **Lo que entra al contexto lleva tope en los tres ejes** (líneas, caracteres,
   largo de línea) y el historial se frena también DENTRO del turno: se encogen
   resultados viejos, **nunca se borra un mensaje** — un `tool` sin su
@@ -208,6 +215,22 @@ su número, o no vale.
 - **`medir.js` no lee el `.env`** (la CLI sí). Para medir otro proveedor, las
   variables van en la línea de órdenes; la cabecera de la tabla dice qué modelo
   se midió, míralo.
+- **Una prueba mira el `code` y los campos de un error de Node, no su frase.**
+  [medido, CI #1 del 14-09] Node 24 añade "Use --allow-child-process to manage
+  permissions" y 22.13 no: la prueba salía en rojo en el suelo de `engines` con
+  la caja cortando bien.
+- **Una prueba que crea un ejecutable usa el nombre de cada sistema:**
+  `node.cmd` en Windows, `node` con modo `0o755` fuera. Un `.cmd` en Linux no se
+  busca, y la prueba falla sin que el código esté mal.
+- **Las pruebas tienen que arrancar en el suelo de `engines`, Node 22.13**, y
+  eso incluye el gancho de la CLI. Antes de usar una API de Node, mira en qué
+  versión entró. [medido, CI #1] `registerHooks` (v22.15.0) tumbó las 15
+  pruebas de la CLI a la vez.
+- **Lo que solo pasa fuera de Windows se ve en rojo en el CI, no aquí.** Se sube
+  la prueba sin el arreglo, se mira el rojo en Linux y luego se sube el arreglo
+  (`c523370` → `746fdc9`).
+- **El resumen de GitHub no cuenta las pruebas saltadas:** Windows dice 314 de
+  314 con 315 pruebas. Compáralo con el `skipped` de `npm run todo`.
 - **Una prueba que lance la CLI arranca en una carpeta temporal y con
   `OPENAI_BASE_URL` en `127.0.0.1`.** La CLI carga el `.env` de la carpeta desde
   la que se lanza, y el del repo tiene una clave de verdad. Se lanza

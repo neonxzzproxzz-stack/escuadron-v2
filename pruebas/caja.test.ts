@@ -242,7 +242,7 @@ describe("el agente alcanza las herramientas del proyecto", () => {
   it("las carpetas que se le pasan ganan al PATH", () => {
     const propia = path.join(prueba.base, "bin-propio");
     mkdirSync(propia, { recursive: true });
-    // Con el nombre que tendria en cada sistema. [medido, CI del 16-09-2026]
+    // Con el nombre que tendria en cada sistema. [medido, CI #1 del 14-09-2026]
     // Con `node.cmd` a secas fallaba en Linux: fuera de Windows no se prueban
     // extensiones y ganaba el `node` del PATH, sin que el orden estuviera mal.
     const windows = process.platform === "win32";
@@ -409,7 +409,7 @@ describe("lo que corre el agente no escribe fuera de la caja", () => {
     // Sin esto la caja no valdria nada: el hijo lanza un nieto sin permisos y el
     // nieto escribe donde quiera.
     const salida = await caja().correr("node -e require('child_process').execSync('node--v')");
-    // Se mira el codigo y el permiso, no la frase. [medido, CI del 16-09-2026]
+    // Se mira el codigo y el permiso, no la frase. [medido, CI #1 del 14-09-2026]
     // Node 24 anade "Use --allow-child-process to manage permissions" y Node
     // 22.13 no: buscar esa pista dejaba la prueba en rojo en el suelo de
     // `engines` con la caja cerrando bien. Y el comando no existe a proposito:
