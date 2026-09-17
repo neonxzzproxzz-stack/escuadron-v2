@@ -22,6 +22,7 @@ node banco/generar-tarifas.mjs            rehace el archivo grande de la tarea e
 node dist/cli.js --puntos --dir X         los puntos de retorno de una carpeta
 node dist/cli.js --deshacer <punto> --dir X
 node dist/cli.js "X" --plan --dir Y       modo plan: solo lee, no toca nada
+node dist/cli.js --dir Y                  en una terminal: modo chat (tambien --chat)
 node dist/cli.js /fallo "X"               un comando guardado tuyo (ver abajo)
 ```
 
@@ -160,8 +161,21 @@ Node v24, npm 11, Windows. Sin Bun y sin `gh`.
 - **El razonamiento se enseña y no vuelve.** Sale con el evento `pensando` y
   nunca entra en `Respuesta` ni en el historial: reenviarlo pagaría sus tokens
   en cada paso.
-- **Todo Ctrl+C sale por `salirPorCtrlC`** (`cli.ts`), que dice lo gastado con
-  `gastoAlCortar`. Un `process.exit(130)` suelto se lo salta.
+- **Todo Ctrl+C que CIERRA el programa sale por `salirPorCtrlC`** (`cli.ts`),
+  que dice lo gastado con `gastoAlCortar`. Un `process.exit(130)` suelto se lo
+  salta. Con un encargo en la línea de órdenes, Ctrl+C cierra; en el chat, no.
+- **En el chat, Ctrl+C corta el TURNO, no el programa** (`chatear` en `cli.ts`,
+  `senal` en `OpcionesDeTurno`), como en Claude Code. Un segundo Ctrl+C mientras
+  se corta sí cierra: nada que no suelte deja a la persona atrapada. **Todo lo
+  que espera atiende la señal y LANZA**: la petición al modelo y sus esperas de
+  reintento, `correr` (se lleva el árbol) y la pregunta de borrar. Devolver una
+  respuesta vacía se cobraría como un paso. **Cortar no es un `error`, es
+  `cancelado`**, y antes de cerrar por corte toda llamada de la tanda lleva su
+  `tool`. Algo nuevo que espere (un hilo, una red, una persona) entra en la
+  misma regla, con su prueba en `bucle.test.ts` vista en rojo.
+- **Nunca dos mensajes de usuario seguidos.** Si el turno anterior murió sin
+  respuesta del modelo (un corte, un fallo del proveedor), el mensaje nuevo se
+  junta con el suyo y se le dice al modelo qué pasó.
 - **Un texto sin herramientas cierra el turno solo si en el turno solo se ha
   MIRADO** (`trabajando` en `bucle.ts`). `plan` y cualquier herramienta que no
   sea de solo lectura cuentan como trabajo, y entonces se le empuja a seguir. No

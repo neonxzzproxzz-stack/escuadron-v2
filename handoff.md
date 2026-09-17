@@ -1,14 +1,15 @@
 # Handoff — escuadron v2 (TypeScript)
 
-**Cierre: 17 de septiembre de 2026.** Último commit: **`746fdc9`**, que es
-también el último que tocó `src/`. Rama `master`, árbol limpio y sin stash
-[VERIFICADO: `git status --short` vacío, `git stash list` vacío].
+**Cierre: 17 de septiembre de 2026.** El último que tocó `src/`: **`ad996d1`**,
+el modo chat (§1.7). Detrás va el commit de este handoff, que no puede llevar
+su propio hash. Rama `master`, sin stash.
 
-**Subido y con el CI en verde:** `origin` es
-`https://github.com/neonxzzproxzz-stack/escuadron-v2.git`, **privado**, y
-`master` está en `746fdc9` [VERIFICADO: `git ls-remote origin refs/heads/master`].
-La ejecución `pruebas #4` sobre ese commit dio **Success** en los tres
-trabajos (§1.6).
+**Subido con un sí del usuario:** `origin` es
+`https://github.com/neonxzzproxzz-stack/escuadron-v2.git`, **privado**. El push
+lleva `4eca903`, `ad996d1` y el de este handoff. **El CI de ese push NO se había
+visto al escribir esto**: es lo primero que hay que mirar (§8). El último CI
+verde visto es `pruebas #4`, sobre `746fdc9`, **Success** en los tres trabajos
+(§1.6).
 
 **No hubo compactación de contexto en la sesión que escribe esto.**
 
@@ -36,6 +37,7 @@ trabajos (§1.6).
 | Punto de partida, antes de tocar nada | `npm run todo` sobre `c22c4c1` | 314/314, sin `error TS`, código 0, 264 s, con 225 MB libres |
 | Batería con los arreglos | `npm run todo` | **314 passed, 1 skipped (315)**, sin `error TS`, código 0, 142 s (115 s de pruebas). La saltada es la del permiso de ejecución, que en Windows no aplica. Corrida con el código de `746fdc9`; después solo cambiaron comentarios |
 | CI | `pruebas #4` sobre `746fdc9` | Ubuntu 22.13: 315/315 · Ubuntu 24: 315/315 · Windows 24: 314/314 |
+| **Batería con el modo chat (`ad996d1`)** | `npm run todo` | **326 passed, 2 skipped (328)**, sin `error TS`, código 0, 157 s, con 874 MB libres. Saltadas: el permiso de ejecución y el Ctrl+C por señal, las dos solo de Linux |
 | Fixture de `lectura` | `node banco/lectura/comprobar.js` | Falla como debe: `2 caso(s) mal`, código 1 |
 | **`dist/` DESFASADO** | fechas | `dist/comando.js` del 14-09 13:50; `src/comando.ts` del 17-09 00:41. **Construir antes de medir** |
 | Máquina | | 225 MB de RAM libres al empezar, 481 MB al cerrar |
@@ -53,6 +55,9 @@ Una línea por capacidad; el porqué está en §2 o en los comentarios del códi
 - **Resolver ejecutables** (`src/comando.ts`): carpetas del proyecto antes que
   el PATH, `PATHEXT` en Windows, y **fuera de Windows se salta lo que no tiene
   permiso de ejecución** al buscar por nombre (nuevo hoy).
+- **Modo chat** (`src/cli.ts`, `ad996d1`): varios mensajes en una misma
+  conversación, y Ctrl+C que corta el turno en marcha sin cerrar el programa
+  (§1.7).
 - **Punto de retorno** (`src/puntos.ts`), **modo plan**, **reglas del proyecto**
   (`src/permisos.ts`, solo `deny`), **permiso solo para `borrar`**, **comandos
   guardados** (`src/comandos.ts`), **notas del proyecto** (`src/notas.ts`).
@@ -76,13 +81,15 @@ Una línea por capacidad; el porqué está en §2 o en los comentarios del códi
 | `pruebas/desde-fuente-hilo.mjs` (nuevo) | La regla `.js` → `.ts` (`aTs`), compartida por las dos vías, y el `resolve` asíncrono que pide `module.register` | `c523370` |
 | `pruebas/caja.test.ts` | "no puede lanzar otro programa" mira `ERR_ACCESS_DENIED` y `permission: 'ChildProcess'`; "ganan al PATH" crea `node.cmd` en Windows y `node` fuera; prueba nueva del permiso de ejecución, que se salta en Windows | `c523370` |
 | `src/comando.ts` | `resolverEjecutable` salta, al buscar por nombre, lo que no pasa `accessSync(…, X_OK)` | `746fdc9` |
-| `pruebas/caja.test.ts`, `pruebas/desde-fuente.mjs` | Solo comentarios: la fecha de las marcas `[medido]` pasa a "CI #1 del 14-09-2026" (decía 16-09, mal) | el de este handoff |
+| `pruebas/caja.test.ts`, `pruebas/desde-fuente.mjs` | Solo comentarios: la fecha de las marcas `[medido]` pasa a "CI #1 del 14-09-2026" (decía 16-09, mal) | `4eca903` |
+| 6 de `src/` y 4 de `pruebas/` | El modo chat y el corte del turno (§1.7) | `ad996d1` |
 
 ### 1.4 Qué no existe
 
 | Falta | Consecuencia |
 |---|---|
-| Varios turnos en la CLI / hilos guardados | Un turno por ejecución. `Conversacion` aguanta varios en memoria |
+| Hilos guardados en disco | El chat vive en memoria: al cerrar el programa, la conversación se pierde (§3) |
+| El plan a la vista en el chat | Se pinta cada `plan` como hasta ahora, en líneas sueltas; no hay una lista fija que se vaya tachando. No se pidió |
 | Interfaz web | Solo terminal |
 | Un muro contra código dirigido | Node lo sujeta el runtime; Python cae con `ctypes`; `pip`/`npx`, sin nada |
 | Tareas en segundo plano | Nada vive más de 120 s |
@@ -135,6 +142,49 @@ pasa la batería entera. Eso incluye cortar el árbol de procesos por la rama
 POSIX, `--permission` y la jaula de Python. [VERIFICADO: 315 pasan de 315, y el
 resumen de GitHub no cuenta las saltadas, así que en Linux no se saltó ninguna.]
 
+### 1.7 Modo chat — `ad996d1` [VERIFICADO en local; su CI no se había visto al cerrar]
+
+**Qué es.** `node dist/cli.js --dir X` en una terminal (o `--chat`, que lo
+fuerza también con la entrada redirigida): cada línea es un turno de la MISMA
+conversación. `/salir` cierra; los `/comandos` guardados valen igual que en la
+línea de órdenes; la cabecera sale una vez. Con un encargo en la línea de
+órdenes todo sigue como antes: un turno y fuera.
+
+| Ctrl+C… | Qué hace |
+|---|---|
+| con un turno en marcha | Lo corta: la petición al modelo (también en su espera de reintento), el `correr` con su árbol, o la pregunta de borrar. Pinta `■ Interrumpido` con lo gastado y la orden de deshacer, y vuelve al `>` |
+| otra vez mientras se corta | Cierra el programa por `salirPorCtrlC` |
+| en el `>` con texto escrito | Lo borra |
+| en el `>` vacío | Avisa; un segundo Ctrl+C antes de 2 s cierra |
+
+Lo escrito mientras trabaja se queda en cola y sale como el mensaje siguiente;
+la pregunta de borrar solo acepta lo escrito después de hacerla. Al siguiente
+mensaje, el modelo recibe una nota: le interrumpieron y lo hecho no está
+verificado.
+
+**Archivos:** `src/cli.ts` (el chat), `src/bucle.ts` (`senal`, `cancelado`, la
+nota y no dejar dos mensajes de usuario seguidos), `src/modelo.ts` (la señal en
+el stream y en las esperas), `src/caja.ts` y `src/herramientas.ts` (la señal
+hasta `correr`), `src/eventos.ts` (el evento `cancelado`) y sus pruebas en
+`pruebas/{caja,modelo,bucle,cli}.test.ts`.
+
+**13 pruebas nuevas:**
+- **9 del corte** (caja 2, modelo 2, bucle 5): **las 9 en rojo** contra el `src/`
+  anterior con `git stash push -- src`, y en verde con el nuevo. En ese rojo,
+  la de `npm start` dejó vivos el `npm` y su nieto al vencer el plazo con el
+  código viejo; se cerraron a mano (`Stop-Process`, 2 procesos).
+- **3 del chat por tubería** (turnos seguidos con memoria y cabecera única;
+  `/salir` y `/comando` inexistente sin llamar al modelo; `/comando` guardado):
+  **las 3 en rojo** contra el código anterior.
+- **1, Ctrl+C por señal con el chat siguiendo después:** solo en Linux (en
+  Windows `kill` no pasa por el manejador). **Nadie la ha visto correr, ni en
+  rojo ni en verde**: la contestará el CI al subir.
+
+**Sin demostrar:** las teclas en una terminal de verdad (todo el cuadro de
+arriba salvo el corte por señal, §7); si el proveedor de aquí acepta dos
+mensajes de usuario seguidos (§7); el banco con este código (gasta API).
+`dist/` sin reconstruir.
+
 ---
 
 ## 2. Decisiones
@@ -163,6 +213,27 @@ resumen de GitHub no cuenta las saltadas, así que en Linux no se saltó ninguna
   `--permission`, y con el PATH antes que las carpetas del proyecto.
 - **El mensaje de `c523370` dice "el ci del 16-09" y es el del 14-09.** No se
   reescribió (ya estaba subido); los comentarios del código sí se corrigieron.
+- **Ctrl+C en el chat corta el turno, no el programa, "como Claude Code o
+  mejor"** (decisión del usuario, 17-09). Lo que se añadió sobre Claude Code:
+  el corte dice lo gastado y la orden de deshacer, y en el turno siguiente se
+  le avisa al modelo de que le cortaron y de que lo hecho no está verificado.
+  **Un Ctrl+C más mientras se corta sale del programa**, para que nada que no
+  suelte deje a la persona atrapada.
+- **Cortar no es un error:** evento propio (`cancelado`), en amarillo y sin la
+  ✗ de los fallos. Un Ctrl+C con la pregunta de borrar delante tampoco cuenta
+  como "no": contárselo así al modelo le mandaría a buscar otra vía.
+- **El chat entra con `--chat`, o sin encargo con una terminal delante.** Sin
+  encargo y con la entrada redirigida sigue saliendo con 2: la prueba de ese
+  contrato no se tocó.
+- **Un solo lector de líneas para toda la sesión.** Lo escrito mientras trabaja
+  queda en cola y sale como el mensaje siguiente; la pregunta de borrar solo
+  acepta líneas escritas DESPUÉS de hacerla.
+- **Tras un turno que murió sin respuesta del modelo** (corte o fallo del
+  proveedor), el mensaje nuevo se junta con el anterior en vez de dejar dos de
+  usuario seguidos [SUPUESTO: hay plantillas que los rechazan; no se comprobó
+  con Token Harbor, y la documentación actual de DeepSeek no dice nada].
+- **La parte 2 del chat (el plan a la vista, tachándose) no se hizo:** el
+  usuario pidió la 1 y anotar la 3.
 
 ### 2.2 De sesiones anteriores, siguen en pie
 
@@ -183,16 +254,23 @@ resumen de GitHub no cuenta las saltadas, así que en Linux no se saltó ninguna
 
 ## 3. Qué falta, por prioridad
 
+0. **Mirar el CI del push del chat y probarlo a mano en una terminal** (§1.7):
+   lo que se hace con teclas no lo prueba ninguna prueba automática, y la
+   prueba del Ctrl+C por señal solo la corre el CI de Linux.
 1. **Repetir el banco** con el equipo despierto y **construyendo antes**:
    `dist/` está desfasado (§1.1) y `medir.js` se negaría. La tabla de §1.5 no
    describe el código actual. Gasta API y casi una hora: confirmar con el
    usuario.
 2. **macOS, a mano**, si el usuario quiere gastar esos minutos: es lo único de
    la caja sin probar fuera de Windows y Linux.
-3. **Modo chat en la CLI** (varios turnos, plan a la vista) y luego hilos
-   guardados en disco. Es el salto grande de uso. Antes hay que decidir qué
-   hace Ctrl+C: ¿cancela el turno o cierra el programa?
-4. **Menor:** el razonamiento se pinta entero (uno largo llenó la pantalla con
+3. **Hilos guardados en disco** (la parte 3 del chat, anotada por el usuario el
+   17-09): que la conversación sobreviva al cerrar el programa y se pueda
+   retomar. Hoy vive en memoria. Preguntas antes de construir: dónde se guarda
+   (junto a los puntos, en `%LOCALAPPDATA%\escuadron\`, sería lo coherente),
+   cómo se elige cuál retomar, y qué pasa si la carpeta cambió desde entonces
+   (la skill: "cambiar la carpeta de trabajo abre hilo nuevo").
+4. **El plan a la vista en el chat** (la parte 2): no pedida todavía.
+5. **Menor:** el razonamiento se pinta entero (uno largo llenó la pantalla con
    ~20 líneas para borrar un archivo de 2), y a partir de la segunda línea sale
    pegado al margen en vez de alineado con `(piensa)`.
 
@@ -234,6 +312,14 @@ total: 5/15 aciertan          exit=1 en 205315 s
 
 ### 5.1 Nuevas de esta sesión
 
+- **La suspensión del equipo también tumba la batería local, no solo el banco.**
+  [VERIFICADO, 17-09] Un `npm run todo` lanzado a la 01:44 acabó a las 09:53
+  con código 1: 3 rojos en `caja.test.ts`, uno con plazo de 30 s que marcó
+  29.050.496 ms. Con el equipo despierto, esa suite pasó entera (88 + 1
+  saltada) y la batería también (§1.1). Una batería que cruza una suspensión
+  no vale: se repite entera.
+- **Una interrupción del chat de Claude Code no mata lo lanzado en segundo
+  plano:** esa batería siguió viva después.
 - **En esta máquina no hay `gh` ni Claude in Chrome** [VERIFICADO: `gh: command
   not found`; `list_connected_browsers` devuelve `[]`]. El CI se lee en el
   navegador integrado de la app, con la sesión de GitHub iniciada **por el
@@ -315,33 +401,43 @@ total: 5/15 aciertan          exit=1 en 205315 s
   hilo de `buscar` los cambia]**.
 - **[DESCONOCIDO: si el 127 de Node 24 se puede provocar sin un proveedor de
   verdad.]** Contra `127.0.0.1` no sale.
+- **[DESCONOCIDO: si el chat se porta bien con las teclas en una terminal de
+  verdad]:** Ctrl+C a mitad de turno, en el `>` con y sin texto, con la
+  pregunta de borrar delante, las flechas y lo escrito mientras trabaja.
+  Ninguna prueba automática tiene una terminal; hay que probarlo a mano.
+- **[DESCONOCIDO: si el proveedor de aquí acepta dos mensajes de usuario
+  seguidos.]** El código los evita igual (§2.1).
 
 ---
 
 ## 8. Próximos pasos
 
-1. **Verificar el punto de partida, sin gastar API**, con la máquina en reposo:
+1. **Verificar el punto de partida, sin gastar API**, con la máquina en reposo
+   y **sin que se suspenda** (§5.1):
 
    ```
    cd C:\Users\samuel\escuadron-v2
-   git status --short; git log --oneline -3     # limpio; arriba, el commit de este handoff
-   npm run todo                                  # Tests 314 passed | 1 skipped (315), sin "error TS"
+   git status --short; git log --oneline -3     # limpio; arriba, el commit de este handoff y ad996d1
+   npm run todo                                  # Tests 326 passed | 2 skipped (328), sin "error TS"
    node banco/lectura/comprobar.js               # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
 
-   Si no da eso, para: el estado ya no es el de este documento. El CI de
-   GitHub del último push tiene que estar en verde en los tres trabajos.
-2. **Construir y repetir el banco** con el equipo despierto:
-   `npm run construir` y luego `node --env-file=.env medir.js 5`. Comparar con
-   §1.5. Gasta API y casi una hora: confirmar antes con el usuario.
-3. **macOS a mano** (Actions → pruebas → Run workflow), si el usuario acepta el
+   Si no da eso, para: el estado ya no es el de este documento.
+2. **El CI del push del chat** (Actions → la ejecución sobre el commit de este
+   handoff): tiene que dar Ubuntu 22.13 y 24 con 328/328, y Windows 326 + 2
+   saltadas (el resumen de GitHub no las cuenta). Si la del Ctrl+C por señal
+   falla en Linux, es la única que nadie había visto correr.
+3. **Probar el chat a mano en una terminal** (§7): `npm run construir` y luego
+   `node dist/cli.js --dir <una carpeta de prueba>`.
+4. **Construir y repetir el banco** con el equipo despierto:
+   `node --env-file=.env medir.js 5`. Comparar con §1.5. Gasta API y casi una
+   hora: confirmar antes con el usuario.
+5. **macOS a mano** (Actions → pruebas → Run workflow), si el usuario acepta el
    coste en minutos.
-4. **Empezar el modo chat de la CLI** (§3.3), preguntando antes lo de Ctrl+C.
+6. **Hilos guardados** (§3.3), con sus preguntas antes.
 
 ---
 
-*Cierre: **17 de septiembre de 2026**. Último commit: **`746fdc9`**, también el
-último que tocó `src/`. En `master`, subido a un GitHub privado, con el CI en
-verde en Linux (Node 22.13 y 24) y Windows. Este documento va en el commit
-siguiente, junto con la corrección de fechas de tres comentarios, y no puede
-llevar su propio hash. **Ese commit no está subido.***
+*Cierre: **17 de septiembre de 2026**. El último que tocó `src/`: **`ad996d1`**,
+el modo chat, subido junto con este handoff. El último CI verde visto es el de
+`746fdc9`; **el de este push, pendiente de mirar** (§8.2).*
