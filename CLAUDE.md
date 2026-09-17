@@ -15,6 +15,7 @@ npm test              solo las comprobaciones (~95-210 s en esta maquina segun l
 npm test -- caja      una suite suelta
 npm run construir     tsc -> dist/
 node medir.js 5       el banco real: 3 tareas x 5 corridas. SÍ gasta API, y EXIGE construir antes
+node --env-file=.env medir.js 5           lo mismo, con la clave del .env (medir.js no lo lee solo)
 node medir.js 5 edicion                   una tarea suelta (lectura, edicion, turnos)
 ESCUADRON_SIN_INDICE=1 node medir.js 5    el mismo banco sin el indice (el A/B)
 node banco/generar-tarifas.mjs            rehace el archivo grande de la tarea edicion
@@ -23,6 +24,10 @@ node dist/cli.js --deshacer <punto> --dir X
 node dist/cli.js "X" --plan --dir Y       modo plan: solo lee, no toca nada
 node dist/cli.js /fallo "X"               un comando guardado tuyo (ver abajo)
 ```
+
+**La batería corre también en GitHub en cada push** (`.github/workflows/pruebas.yml`):
+Linux con Node 22.13 y con 24, y Windows con 24. macOS solo a mano, desde la
+pestaña Actions. El remoto es privado.
 
 **`npm test` lee el fuente; `medir.js` lee `dist/`.** Editar `src/` y medir sin
 construir mide el código viejo: no falla, miente. `medir.js` compara fechas y se
@@ -208,6 +213,9 @@ su número, o no vale.
   la que se lanza, y el del repo tiene una clave de verdad. Se lanza
   `src/cli.ts`, no `dist/`, con `--experimental-transform-types` y
   `pruebas/desde-fuente.mjs` (ver `pruebas/cli.test.ts`).
+- **El banco no mide si el equipo se suspende.** [medido el 14-09] Una corrida
+  de 3 tareas × 5 duró 57 horas y 10 de las 15 murieron con `Connection error.`
+  sin hablar con el modelo. Antes de medir, deja el equipo despierto.
 - **Un error del proveedor no es un fallo del agente.** Si una fila del banco
   sale `NO NO 14` con un motivo detrás (`403`, `401`), no llegó a hablar con el
   modelo.
