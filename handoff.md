@@ -1,10 +1,10 @@
 # Handoff — escuadron v2 (TypeScript)
 
 **22 de septiembre de 2026.** Último commit con código: **`ad996d1`** (el modo
-chat). Encima va `0e89508` (documentación) y detrás, este handoff. Rama
-`master`, árbol limpio, sin stash y subido [VERIFICADO: `git status --short` y
-`git stash list` vacíos; `git ls-remote origin refs/heads/master` = `0e89508` =
-`HEAD`].
+chat). Encima solo hay commits de documentación, y este handoff va en el
+último. Rama `master`, árbol limpio y sin stash [VERIFICADO: `git status
+--short` y `git stash list` vacíos], y **subido al cerrar** [VERIFICADO tras el
+push: `git ls-remote origin refs/heads/master` = `HEAD`].
 
 **No hubo compactación de contexto en la sesión que escribe esto.**
 
@@ -28,7 +28,7 @@ repiten. **Historia:** `git log`; el handoff anterior en
 | Qué | Comando | Resultado |
 |---|---|---|
 | Repo | `git status --short` · `git stash list` | Los dos vacíos |
-| Subido | `git ls-remote origin refs/heads/master` | `0e89508`, igual que `HEAD` |
+| Subido | `git ls-remote origin refs/heads/master` | Igual que `HEAD` tras el push de cierre. Si `git status -sb` dice `ahead`, es que el cierre se quedó a medias |
 | Lo que cambió desde el handoff anterior | `git diff --stat 4eca903..HEAD` | 12 archivos, 903 líneas añadidas y 65 quitadas |
 | Batería | `npm run todo` | **325 pasan, 1 falla, 2 saltadas (328)**, sin `error TS`, código 1, 290 s, con 379 MB libres. **El rojo es un plazo agotado por carga, no una regresión** (§4.1) |
 | La suite del rojo, sola | `npx vitest run pruebas/puntos.test.ts` | **35/35**, código 0, 51,6 s |
@@ -246,7 +246,8 @@ H
 ola. ¿En qué quieres que te ayude?
 ```
 
-- **Causa** [leída en el código, `src/cli.ts:80-116`]: el pintor alterna
+- **Causa** [leída en el código, `src/cli.ts:80-124`: `pintarEnTerminal`, con
+  los casos `pensando` y `trozo`]: el pintor alterna
   párrafos. Si llega un trozo de razonamiento **después** de que empiece la
   respuesta, cierra el párrafo del texto con un salto de línea, pinta
   `(piensa) .` y el trozo siguiente de la respuesta vuelve a empezar línea. La

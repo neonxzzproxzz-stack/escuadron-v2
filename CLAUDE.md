@@ -167,9 +167,12 @@ problema. Desde Git Bash, `npm` normal funciona.
 - **El razonamiento se enseña y no vuelve.** Sale con el evento `pensando` y
   nunca entra en `Respuesta` ni en el historial: reenviarlo pagaría sus tokens
   en cada paso.
-- **Todo Ctrl+C que CIERRA el programa sale por `salirPorCtrlC`** (`cli.ts`),
-  que dice lo gastado con `gastoAlCortar`. Un `process.exit(130)` suelto se lo
-  salta. Con un encargo en la línea de órdenes, Ctrl+C cierra; en el chat, no.
+- **Un Ctrl+C que cierra el programa CON UN TURNO EN MARCHA sale por
+  `salirPorCtrlC`** (`cli.ts`), que dice lo gastado con `gastoAlCortar`. Un
+  `process.exit(130)` suelto se lo salta. Con un encargo en la línea de órdenes,
+  Ctrl+C cierra siempre así. **La excepción es el `>` vacío del chat:** ahí dos
+  Ctrl+C cierran con `lector.close()` y código 0, sin esa línea, porque no hay
+  turno ni gasto que contar.
 - **En el chat, Ctrl+C corta el TURNO, no el programa** (`chatear` en `cli.ts`,
   `senal` en `OpcionesDeTurno`), como en Claude Code. Un segundo Ctrl+C mientras
   se corta sí cierra: nada que no suelte deja a la persona atrapada. **Todo lo
@@ -249,13 +252,14 @@ su número, o no vale.
 - **Lo que solo pasa fuera de Windows se ve en rojo en el CI, no aquí.** Se sube
   la prueba sin el arreglo, se mira el rojo en Linux y luego se sube el arreglo
   (`c523370` → `746fdc9`).
-- **El resumen de GitHub no cuenta las pruebas saltadas:** Windows dice 314 de
-  314 con 315 pruebas. Compáralo con el `skipped` de `npm run todo`.
+- **El resumen de GitHub no cuenta las pruebas saltadas:** Windows dice 326 de
+  326 con 328 pruebas. Compáralo con el `skipped` de `npm run todo`.
 - **Una prueba que lance la CLI arranca en una carpeta temporal y con
   `OPENAI_BASE_URL` en `127.0.0.1`.** La CLI carga el `.env` de la carpeta desde
   la que se lanza, y el del repo tiene una clave de verdad. Se lanza
-  `src/cli.ts`, no `dist/`, con `--experimental-transform-types` y
-  `pruebas/desde-fuente.mjs` (ver `pruebas/cli.test.ts`).
+  `src/cli.ts`, no `dist/`, con `--experimental-transform-types` y el gancho
+  `pruebas/desde-fuente.mjs`, que se apoya en `pruebas/desde-fuente-hilo.mjs`
+  cuando el Node no trae `registerHooks` (ver `pruebas/cli.test.ts`).
 - **El banco no mide si el equipo se suspende.** [medido el 14-09] Una corrida
   de 3 tareas × 5 duró 57 horas y 10 de las 15 murieron con `Connection error.`
   sin hablar con el modelo. Antes de medir, deja el equipo despierto.
