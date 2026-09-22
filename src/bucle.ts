@@ -292,13 +292,14 @@ export class Conversacion {
    */
   private reglas: Reglas | null = null;
   /**
-   * El contador del turno en marcha, y si hay una peticion al modelo a medias.
+   * El contador del turno en marcha, si hay una peticion al modelo a medias y
+   * si ya se ejecuto algo que no solo lee.
    *
-   * Existe para `gastoAlCortar`: la CLI atiende el Ctrl+C FUERA del turno, y
-   * con el contador como variable local de `turno()` no habia forma de decir
-   * lo gastado al cortar.
+   * Existe para `gastoAlCortar` y `pudoTocarAlCortar`: la CLI atiende el Ctrl+C
+   * FUERA del turno, y con esto como variables locales de `turno()` no habia
+   * forma de decir lo gastado ni lo que quedo en el disco al cortar.
    */
-  private enCurso: { contador: Contador; pidiendo: boolean } | null = null;
+  private enCurso: { contador: Contador; pidiendo: boolean; pudoTocar: boolean } | null = null;
   /** Como acabo el turno anterior, si no acabo bien. Lo lee el siguiente. */
   private corte: keyof typeof TRAS_UN_CORTE | null = null;
 
@@ -330,6 +331,15 @@ export class Conversacion {
   gastoAlCortar(): string | null {
     if (!this.enCurso) return null;
     return describirAlCortar(this.enCurso.contador, this.enCurso.pidiendo, this.modelo);
+  }
+
+  /**
+   * Si el turno en marcha llego a ejecutar algo que no solo lee: lo que decide
+   * si al cortar se puede decir que lo hecho sigue en el disco. false si no hay
+   * turno en marcha --el que acabo ya lo dijo en su cierre--.
+   */
+  pudoTocarAlCortar(): boolean {
+    return this.enCurso?.pudoTocar ?? false;
   }
 
   /**
@@ -478,7 +488,8 @@ export class Conversacion {
     // Lo que cuesta el turno. Cuenta aparte los pasos que el proveedor no
     // informo: un total al que le faltan pasos no es un total.
     const contador = new Contador();
-    const enCurso = { contador, pidiendo: false };
+    // `pudoTocar` va aparte del punto: sin git no hay punto y se escribe igual.
+    const enCurso = { contador, pidiendo: false, pudoTocar: false };
     this.enCurso = enCurso;
     let gastados = 0;
     let regalados = 0;
@@ -490,6 +501,10 @@ export class Conversacion {
     // en uno grande, y se lo cobraba tambien a quien solo decia "hola".
     let punto: string | null = null;
     let puntoIntentado = false;
+    // Lo tocado es de ESTE turno, como el punto y los cambios que viajan con el.
+    // La caja vive toda la sesion del chat: sin esto, cortar el segundo mensaje
+    // listaba lo escrito en el primero.
+    this.caja.tocados.clear();
     const etiquetaDelPunto = `antes de: ${texto.slice(0, 70)}`;
     /**
      * Lo que viaja en el cierre sobre el gasto. Vacio si NINGUN paso lo dijo:
@@ -520,6 +535,7 @@ export class Conversacion {
       alEvento({
         tipo: "cancelado",
         tocados: this.caja.listaTocados(),
+        pudoTocar: enCurso.pudoTocar,
         pasosUsados: gastados,
         gasto: describirAlCortar(contador, pidiendo, this.modelo),
         ...deshacer(),
@@ -787,6 +803,7 @@ export class Conversacion {
         }
         alEvento({ tipo: "herramienta", paso, nombre, pista });
 
+        enCurso.pudoTocar ||= !soloLee(nombre);
         const resultado = await ejecutarHerramienta(this.caja, nombre, args, opciones.senal);
         alEvento({
           tipo: "resultado",

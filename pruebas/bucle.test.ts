@@ -828,6 +828,73 @@ describe("lo gastado se puede leer a mitad de turno, para ensenarlo al cortar", 
   });
 });
 
+describe("al cortar se sabe si el turno en marcha pudo tocar el disco", () => {
+  /**
+   * El Ctrl+C que cierra el programa (`salirPorCtrlC`) se atiende FUERA del
+   * turno, igual que el gasto: sin leerlo de aqui, decia "lo escrito sigue en
+   * el disco" tambien tras un turno que solo habia mirado.
+   */
+  it("antes de ningun turno, no", () => {
+    expect(banco.conversacion(new ModeloDeMentira()).pudoTocarAlCortar()).toBe(false);
+  });
+
+  it("en la pregunta de borrar sin nada ejecutado antes, no: el borrado aun no ha pasado", async () => {
+    writeFileSync(path.join(banco.carpeta, "x.txt"), "x");
+    let visto: boolean | string = "(no se llego a preguntar)";
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("borrar", { ruta: "x.txt" })]),
+      contesta("", [llamada("terminar", { resumen: "Listo." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("borra x", {
+      maxPasos: 8,
+      alEvento: (e) => banco.eventos.push(e),
+      permiso: async () => {
+        visto = conversacion.pudoTocarAlCortar();
+        return false;
+      },
+    });
+
+    expect(visto).toBe(false);
+  });
+
+  it("en la pregunta de borrar con algo escrito antes en el turno, si", async () => {
+    writeFileSync(path.join(banco.carpeta, "x.txt"), "x");
+    let visto: boolean | string = "(no se llego a preguntar)";
+    const modelo = new ModeloDeMentira(
+      contesta("", [
+        llamada("escribir_archivo", { ruta: "a.txt", contenido: "a\n" }),
+        llamada("borrar", { ruta: "x.txt" }),
+      ]),
+      contesta("", [llamada("terminar", { resumen: "Listo." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("escribe a y borra x", {
+      maxPasos: 8,
+      alEvento: (e) => banco.eventos.push(e),
+      permiso: async () => {
+        visto = conversacion.pudoTocarAlCortar();
+        return false;
+      },
+    });
+
+    expect(visto).toBe(true);
+  });
+
+  it("terminado el turno, no: lo que toco ya lo dijo su cierre", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [
+        llamada("escribir_archivo", { ruta: "a.txt", contenido: "a\n" }),
+        llamada("terminar", { resumen: "escrito" }),
+      ]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("escribe a.txt", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(conversacion.pudoTocarAlCortar()).toBe(false);
+  });
+});
+
 describe("las notas del proyecto entran en el sistema", () => {
   it("un AGENTS.md entra enmarcado, y se avisa en el hilo de que se leyo", async () => {
     writeFileSync(path.join(banco.carpeta, "AGENTS.md"), "Las pruebas se corren con `node --test`.\n");
@@ -991,6 +1058,48 @@ describe("cortar un turno: el Ctrl+C del chat", () => {
     // Y el turno siguiente no es un 400: el historial que ve el modelo es valido.
     expect(await conversacion.turno("y ahora?", { maxPasos: 8, alEvento })).toBe("Vale.");
     expect(historialRoto(modelo.vistos[1]!)).toBe("");
+  }, 30_000);
+
+  it("un corte que no toco nada no carga con lo tocado en un turno anterior del chat", async () => {
+    // La caja vive toda la sesion: sin vaciar la lista en cada turno, el corte
+    // del segundo mensaje decia "tocados: a.txt" y "sigue en el disco" sin
+    // haber escrito una letra.
+    const modelo = modeloQueSeCuelga(
+      contesta("", [
+        llamada("escribir_archivo", { ruta: "a.txt", contenido: "a\n" }),
+        llamada("terminar", { resumen: "escrito" }),
+      ]),
+      "colgar",
+    );
+    const conversacion = new Conversacion(banco.caja, modelo.pedir, "(de mentira)");
+    expect(await conversacion.turno("escribe a.txt", { maxPasos: 8, alEvento })).toBe("escrito");
+
+    const control = new AbortController();
+    setTimeout(() => control.abort(), 50);
+    expect(await conversacion.turno("y ahora que?", { maxPasos: 8, alEvento, senal: control.signal })).toBeNull();
+
+    expect(deTipo(banco.eventos, "cancelado")[0]).toMatchObject({ tocados: [], pudoTocar: false });
+    invariantes(conversacion);
+  }, 10_000);
+
+  it("un corte con solo `correr` en marcha pudo tocar el disco aunque la lista de tocados este vacia", async () => {
+    // `tocados` solo cuenta las herramientas de archivos: `node guion.js`
+    // escribe sin pasar por ahi. Decir "no toco nada" con eso en marcha seria mentir.
+    const modelo = modeloQueSeCuelga(contesta("", [llamada("correr", { comando: "node -e setInterval(()=>{},1000)" })]));
+    const conversacion = new Conversacion(banco.caja, modelo.pedir, "(de mentira)");
+    const control = new AbortController();
+    const salida = await conversacion.turno("corre algo", {
+      maxPasos: 8,
+      senal: control.signal,
+      alEvento: (e) => {
+        banco.eventos.push(e);
+        if (e.tipo === "herramienta" && e.nombre === "correr") setTimeout(() => control.abort(), 500);
+      },
+    });
+
+    expect(salida).toBeNull();
+    expect(deTipo(banco.eventos, "cancelado")[0]).toMatchObject({ tocados: [], pudoTocar: true });
+    invariantes(conversacion);
   }, 30_000);
 
   it("cortado mientras pregunta si borrar: no borra, y no lo cuenta como un 'no'", async () => {

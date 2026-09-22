@@ -43,6 +43,12 @@ const TOPE_EN_PANTALLA = 400;
 let enTexto = false;
 /** Lo mismo para el razonamiento, que va en su propio parrafo. */
 let enPensamiento = false;
+/**
+ * Razonamiento que llego con la respuesta ya empezada. Sale cuando la respuesta
+ * cierra su parrafo: [medido por el usuario, 17-09-2026] pintado en el acto,
+ * un "." de razonamiento partia "Hola." en "H" y "ola." con una linea en medio.
+ */
+let pensadoTarde = "";
 /** La carpeta del turno, para poder escribir la orden de deshacer entera. */
 let carpetaDelTurno = "trabajo";
 /**
@@ -79,7 +85,12 @@ function pintarDeshacer(punto: string | undefined, cambios: string | undefined):
 
 export function pintarEnTerminal(evento: Evento): void {
   // El texto sale por `trozo` segun se genera; cualquier otro evento cierra el
-  // parrafo para que no se peguen dos cosas en la misma linea.
+  // parrafo para que no se peguen dos cosas en la misma linea. Menos el
+  // razonamiento: con la respuesta a medias, espera a que acabe.
+  if (evento.tipo === "pensando" && enTexto) {
+    pensadoTarde += evento.texto;
+    return;
+  }
   if (evento.tipo !== "pensando" && enPensamiento) {
     process.stdout.write("\n");
     enPensamiento = false;
@@ -87,6 +98,10 @@ export function pintarEnTerminal(evento: Evento): void {
   if (evento.tipo !== "trozo" && enTexto) {
     process.stdout.write("\n");
     enTexto = false;
+    if (pensadoTarde) {
+      process.stdout.write(gris(`   (piensa) ${pensadoTarde}`) + "\n");
+      pensadoTarde = "";
+    }
   }
 
   switch (evento.tipo) {
@@ -169,7 +184,11 @@ export function pintarEnTerminal(evento: Evento): void {
     case "cancelado":
       // En amarillo y sin la ✗ de los fallos: nada fallo, la persona pidio
       // parar. Con lo mismo que un cierre, porque lo escrito sigue en el disco.
-      console.log(amarillo("\n  ■ Interrumpido. Lo hecho hasta el corte sigue en el disco."));
+      // Y eso solo si se llego a ejecutar algo que escribe: tras un corte que
+      // solo miro o pensaba, la frase es falsa.
+      console.log(
+        amarillo(`\n  ■ Interrumpido.${evento.pudoTocar ? " Lo hecho hasta el corte sigue en el disco." : ""}`),
+      );
       if (evento.tocados.length) console.log(gris(`    tocados: ${evento.tocados.join(", ")}`));
       pintarDeshacer(evento.punto, evento.cambios?.texto);
       console.log(gris(`    ${evento.gasto}`));
@@ -197,7 +216,12 @@ let enMarcha: Conversacion | null = null;
  * que le costo.
  */
 function salirPorCtrlC(): never {
-  console.log(rojo("\n\n  ✗ Interrumpido. Lo escrito sigue en el disco; si hubo punto, su orden esta arriba."));
+  // Lo del disco, solo si el turno llego a ejecutar algo que escribe: como en
+  // `cancelado`, tras un turno que solo miro la frase es falsa.
+  const tocado = enMarcha?.pudoTocarAlCortar() ?? false;
+  console.log(
+    rojo(`\n\n  ✗ Interrumpido.${tocado ? " Lo escrito sigue en el disco; si hubo punto, su orden esta arriba." : ""}`),
+  );
   const gasto = enMarcha?.gastoAlCortar();
   if (gasto) console.log(gris(`    ${gasto}`));
   console.log("");

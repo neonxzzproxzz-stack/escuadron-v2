@@ -371,6 +371,28 @@ describe("un turno contra el proveedor de mentira", () => {
     expect(JSON.stringify(vistas[1]?.cuerpo["messages"])).not.toContain("Voy a mirar la carpeta.");
   });
 
+  it("un razonamiento que llega con la respuesta ya empezada no la parte: sale detras, entero", async () => {
+    // El orden de la terminal del usuario [medido el 17-09]: la respuesta salia
+    // partida en tres lineas, "H", "(piensa) ." y "ola. ¿En que...".
+    guion = [
+      (res) =>
+        enStream(res, [
+          { choices: [{ delta: { reasoning_content: "El usuario solo saluda. Respondo con texto" } }] },
+          { choices: [{ delta: { content: "H" } }] },
+          { choices: [{ delta: { reasoning_content: "." } }] },
+          { choices: [{ delta: { content: "ola. ¿En que quieres que te ayude?" } }] },
+          { choices: [], usage: USO },
+        ]),
+    ];
+    const r = await lanzar(["hola", "--dir", trabajo], CON_CLAVE);
+
+    expect(r.codigo, r.salida + r.errores).toBe(0);
+    const respuesta = r.salida.indexOf("Hola. ¿En que quieres que te ayude?");
+    expect(respuesta, r.salida).toBeGreaterThan(-1);
+    // Lo que penso tarde no se tira: sale detras de la respuesta, con su marca.
+    expect(r.salida.indexOf("(piensa) .", respuesta), r.salida).toBeGreaterThan(respuesta);
+  });
+
   it("una respuesta de texto tambien ensena lo que costo", async () => {
     guion = [contestaTexto("Hola, dime que necesitas.")];
     const r = await lanzar(["hola", "--dir", trabajo], CON_CLAVE);
@@ -436,6 +458,34 @@ describe("un turno contra el proveedor de mentira", () => {
     expect(r.salida).not.toContain("¿Borrar");
     expect(existsSync(path.join(trabajo, "viejo.txt"))).toBe(false);
   });
+
+  // Como el Ctrl+C del chat: en Windows `kill` no pasa por el manejador.
+  it.skipIf(process.platform === "win32")(
+    "Ctrl+C en un encargo suelto sale con 130, y sin decir que dejo algo en el disco si solo pensaba",
+    async () => {
+      guion = [
+        (res) => {
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.flushHeaders();
+        },
+      ];
+      let mirar: NodeJS.Timeout | undefined;
+      const r = await lanzar(["tarda mucho", "--dir", trabajo], CON_CLAVE, {
+        alArrancar: (hijo) => {
+          mirar = setInterval(() => {
+            if (vistas.length !== 1) return;
+            clearInterval(mirar);
+            hijo.kill("SIGINT");
+          }, 100);
+        },
+      });
+      clearInterval(mirar);
+
+      expect(r.codigo, r.salida + r.errores).toBe(130);
+      expect(r.salida).toContain("Interrumpido");
+      expect(r.salida).not.toContain("sigue en el disco");
+    },
+  );
 });
 
 describe("el modo chat: varios mensajes, una conversacion", () => {
@@ -507,6 +557,8 @@ describe("el modo chat: varios mensajes, una conversacion", () => {
 
       expect(r.codigo, r.salida + r.errores).toBe(0);
       expect(r.salida).toContain("Interrumpido");
+      // Se corto pensando, sin ejecutar nada: no hay nada suyo en el disco.
+      expect(r.salida).not.toContain("sigue en el disco");
       expect(vistas).toHaveLength(2);
       const ultimo = String(mensajesDe(vistas[1]).at(-1)?.content);
       expect(ultimo).toContain("interrumpio");

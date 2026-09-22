@@ -71,8 +71,12 @@ export type Evento =
    * lo mismo que un cierre, porque lo escrito hasta el corte sigue en el disco.
    * `gasto` va siempre y en palabras: si se corto pidiendo, esa peticion puede
    * estar cobrada sin que el proveedor dijera cuanto (ver `describirAlCortar`).
+   *
+   * `pudoTocar` dice si en el turno llego a ejecutarse algo que no solo lee.
+   * No sale de `tocados`: esa lista solo cuenta las herramientas de archivos, y
+   * `correr` escribe sin pasar por ella.
    */
-  | { tipo: "cancelado"; tocados: string[]; pasosUsados: number; gasto: string;
+  | { tipo: "cancelado"; tocados: string[]; pudoTocar: boolean; pasosUsados: number; gasto: string;
       punto?: string; cambios?: ResumenDeCambios };
 
 /**
