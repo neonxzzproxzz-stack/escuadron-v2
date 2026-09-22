@@ -11,7 +11,7 @@ estado, lo que ya se probó, lo que falló y el porqué largo de casi todo está
 
 ```
 npm run todo          tipos + todas las comprobaciones. Antes de dar nada por bueno
-npm test              solo las comprobaciones (~95-210 s en esta maquina segun la RAM libre, ninguna gasta API)
+npm test              solo las comprobaciones (~95-290 s en esta maquina segun la RAM libre, ninguna gasta API)
 npm test -- caja      una suite suelta
 npm run construir     tsc -> dist/
 node medir.js 5       el banco real: 3 tareas x 5 corridas. SÍ gasta API, y EXIGE construir antes
@@ -37,6 +37,12 @@ construir mide el código viejo: no falla, miente. `medir.js` compara fechas y s
 niega, pero acuérdate igual.
 
 Node v24, npm 11, Windows. Sin Bun y sin `gh`.
+
+**En PowerShell, `npm` está bloqueado** [medido, 17-09-2026, en la terminal del
+usuario]: se lanza por `npm.ps1` y la política de ejecución lo rechaza con
+`No se puede cargar el archivo C:\Program Files\nodejs\npm.ps1 ... SecurityError`.
+Ahí se escribe **`npm.cmd run <lo que sea>`**; `node dist/cli.js …` no tiene ese
+problema. Desde Git Bash, `npm` normal funciona.
 
 ## Reglas del código
 
@@ -256,6 +262,10 @@ su número, o no vale.
 - **Un error del proveedor no es un fallo del agente.** Si una fila del banco
   sale `NO NO 14` con un motivo detrás (`403`, `401`), no llegó a hablar con el
   modelo.
+- **Un rojo por PLAZO AGOTADO con poca RAM libre es carga, no código.** Pasa en
+  las pruebas que lanzan `git` o programas de verdad (`puntos.test.ts`,
+  `caja.test.ts`): córrelas solas antes de tocar nada, y mira los MB libres.
+  Una aserción fallida sí es un fallo; un `Test timed out` no lo dice.
 - **Una prueba de `correr` que revienta a medias puede dejar procesos `node`
   vivos.** Si algo temporizado se pone rojo sin motivo, míralos antes de tocar
   código: `Get-CimInstance Win32_Process -Filter "Name='node.exe'"`.
