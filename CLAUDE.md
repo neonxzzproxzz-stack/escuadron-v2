@@ -166,7 +166,10 @@ problema. Desde Git Bash, `npm` normal funciona.
   al hilo principal.
 - **El razonamiento se enseña y no vuelve.** Sale con el evento `pensando` y
   nunca entra en `Respuesta` ni en el historial: reenviarlo pagaría sus tokens
-  en cada paso.
+  en cada paso. **Y no parte la respuesta:** el que llega con la respuesta a
+  medias espera a que ella cierre su párrafo (`pensadoTarde`, `cli.ts`). [medido
+  por el usuario, 17-09] Pintado en el acto, un "." partía "Hola." en `H` /
+  `(piensa) .` / `ola.`.
 - **Un Ctrl+C que cierra el programa CON UN TURNO EN MARCHA sale por
   `salirPorCtrlC`** (`cli.ts`), que dice lo gastado con `gastoAlCortar`. Un
   `process.exit(130)` suelto se lo salta. Con un encargo en la línea de órdenes,
@@ -182,6 +185,13 @@ problema. Desde Git Bash, `npm` normal funciona.
   `cancelado`**, y antes de cerrar por corte toda llamada de la tanda lleva su
   `tool`. Algo nuevo que espere (un hilo, una red, una persona) entra en la
   misma regla, con su prueba en `bucle.test.ts` vista en rojo.
+- **"Lo hecho sigue en el disco" solo se dice con `pudoTocar`**, en `cancelado`
+  y en `salirPorCtrlC` (esta lo lee con `pudoTocarAlCortar()`, como el gasto).
+  Se enciende justo ANTES de ejecutar una herramienta que no es `soloLee`. No lo
+  saques de `tocados` —no ve lo que escribe `correr`— ni del punto —sin git no
+  hay punto—. Y **`tocados` es del turno**, no de la sesión: la caja vive todo
+  el chat y se vacía al empezar cada turno; sin eso, cortar el segundo mensaje
+  listaba lo escrito en el primero [medido, prueba en rojo, 22-09].
 - **Nunca dos mensajes de usuario seguidos.** Si el turno anterior murió sin
   respuesta del modelo (un corte, un fallo del proveedor), el mensaje nuevo se
   junta con el suyo y se le dice al modelo qué pasó.
@@ -209,7 +219,11 @@ su número, o no vale.
   run`, `git stash pop`. Tiene que salir en rojo. Si el código ya existía y no
   hay versión vieja, rómpelo a propósito (un fallo por vez en `src/`), corre
   solo su prueba y restaura: un fallo que la deja en verde es una prueba que no
-  prueba eso. Filtra con `--testNamePattern=<nombre>` pegado: con `-t "--plan…"`
+  prueba eso. Una prueba que sale en rojo solo porque el método aún no existe
+  tampoco dice mucho: rómpelo igual. **Copia antes y restaura con `cp`:**
+  `sed -i` de Git Bash deja el archivo en LF [medido, 22-09]. Y si te cortan a
+  mitad, el script sigue en segundo plano: compara con la copia (`cmp`) al
+  volver. Filtra con `--testNamePattern=<nombre>` pegado: con `-t "--plan…"`
   vitest toma el nombre por una opción, sale con 1 y parece un rojo.
 - **Una prueba de algo que cuelga se dimensiona para que el código viejo ACABE.**
   Vitest no corta una prueba síncrona: si el caso no termina nunca, la corrida
@@ -232,6 +246,8 @@ su número, o no vale.
   solución buena (aprueba) y las malas típicas (suspenden).
 - **`banco/` se guarda byte a byte** (`.gitattributes`): sin eso git le cambia
   los CRLF a `tarifas.js` y la tarea `edicion` mide otra cosa.
+- **Los CR se cuentan con `tr -cd '\r' < x | wc -c`.** [medido, 22-09] En Git
+  Bash, `grep -c $'\r$'` dio "todas CRLF" en archivos que no tenían ninguno.
 - **`process.exit()` tras una llamada HTTP revienta en Windows** (Node 24:
   `Assertion failed ... src\win\async.c`, código 127 en vez de 1). Se sale con
   `process.exitCode`. Si ves un 127, no es tu código: es esto.
@@ -270,6 +286,12 @@ su número, o no vale.
   las pruebas que lanzan `git` o programas de verdad (`puntos.test.ts`,
   `caja.test.ts`): córrelas solas antes de tocar nada, y mira los MB libres.
   Una aserción fallida sí es un fallo; un `Test timed out` no lo dice.
+- **`Worker exited unexpectedly with exit code 3221226505` es un aborto nativo**
+  (`0xC0000409`) del proceso de vitest, no una aserción: las pruebas que no
+  llegó a correr ni cuentan como falladas, y el `Tests` del resumen engaña; mira
+  `Test Files` y `Errors`. [medido, 22-09] Salió en `modelo.test.ts` 2 de 5
+  veces con 535 MB libres o menos, y la suite sola pasa. La causa no se sabe
+  (handoff): córrela sola, repite la batería y no toques código por esto.
 - **Una prueba de `correr` que revienta a medias puede dejar procesos `node`
   vivos.** Si algo temporizado se pone rojo sin motivo, míralos antes de tocar
   código: `Get-CimInstance Win32_Process -Filter "Name='node.exe'"`.

@@ -1,10 +1,12 @@
 # Handoff — escuadron v2 (TypeScript)
 
-**22 de septiembre de 2026.** Último commit con código: **`ad996d1`** (el modo
-chat). Encima solo hay commits de documentación, y este handoff va en el
-último. Rama `master`, árbol limpio y sin stash [VERIFICADO: `git status
---short` y `git stash list` vacíos], y **subido al cerrar** [VERIFICADO tras el
-push: `git ls-remote origin refs/heads/master` = `HEAD`].
+**22 de septiembre de 2026, tarde.** Último commit con código: **`d5e7a91`**
+(el razonamiento que partía la respuesta y el "sigue en el disco" de los
+cortes). Encima solo va el commit de este handoff. Rama `master`, árbol limpio y
+sin stash antes de ese commit [VERIFICADO: `git status --short` y
+`git stash list` vacíos]. **No está subido:** al cerrar, `master` va 2 commits
+por delante de `origin` (`git status -sb` → `ahead 2`). Subir necesita un sí del
+usuario y no se pidió.
 
 **No hubo compactación de contexto en la sesión que escribe esto.**
 
@@ -17,7 +19,7 @@ push: `git ls-remote origin refs/heads/master` = `HEAD`].
 
 **Reglas permanentes, comandos y convenciones: `CLAUDE.md`.** Aquí no se
 repiten. **Historia:** `git log`; el handoff anterior en
-`git show 0e89508:handoff.md`.
+`git show 0654d1d:handoff.md`.
 
 ---
 
@@ -27,19 +29,19 @@ repiten. **Historia:** `git log`; el handoff anterior en
 
 | Qué | Comando | Resultado |
 |---|---|---|
-| Repo | `git status --short` · `git stash list` | Los dos vacíos |
-| Subido | `git ls-remote origin refs/heads/master` | Igual que `HEAD` tras el push de cierre. Si `git status -sb` dice `ahead`, es que el cierre se quedó a medias |
-| Lo que cambió desde el handoff anterior | `git diff --stat 4eca903..HEAD` | 12 archivos, 903 líneas añadidas y 65 quitadas |
-| Batería | `npm run todo` | **325 pasan, 1 falla, 2 saltadas (328)**, sin `error TS`, código 1, 290 s, con 379 MB libres. **El rojo es un plazo agotado por carga, no una regresión** (§4.1) |
-| La suite del rojo, sola | `npx vitest run pruebas/puntos.test.ts` | **35/35**, código 0, 51,6 s |
+| Repo al empezar | `git status` · `git log` · `git stash list` · `git ls-remote` | Coincidía con el handoff anterior: limpio, sin stash, `HEAD` = `origin/master` = `0654d1d` |
+| Lo que cambió en la sesión | `git diff --stat 0654d1d..d5e7a91` | 5 archivos, 216 líneas añadidas y 10 quitadas |
+| Batería | `npm run todo` | **333 pasan, 3 saltadas (336)**, sin `error TS`, código 0. **Dos veces seguidas:** 127 s con 697 MB libres y 136 s con 789 MB |
+| Batería, antes de esas dos | `npm run todo` ×3 con el cambio | 1 verde (750 MB) y **2 abortos nativos** en `modelo.test.ts` (535 y 501 MB libres): §4.2 |
+| `HEAD` sin el cambio | `npm run todo` al empezar, y `npx vitest run` ×2 con el cambio apartado en un `git stash` | **3 de 3 verdes**, 326 pasan y 2 saltadas (328), con 498, 705 y 720 MB libres |
 | Fixture de `lectura` | `node banco/lectura/comprobar.js` | Falla como debe: `2 caso(s) mal`, código 1 |
-| `dist/` al día | fechas | Construido el 17-09 a las 10:05; el último cambio de `src/`, a la 01:44 |
+| `dist/` al día | fechas | Construido el 22-09 a las 15:51; el último cambio de `src/`, a las 15:45 |
 
-**CI:** la ejecución `pruebas #5` sobre `0e89508` dio **Success** en los tres
-trabajos: Ubuntu con Node 22.13 y con 24, **328/328**; Windows con 24,
-**326/326** (el resumen de GitHub no cuenta las 2 saltadas) [MEDIDO el 17-09,
-leído en GitHub; hoy no se volvió a mirar, y nadie ha subido nada desde
-entonces].
+**CI:** la última ejecución leída es `pruebas #5` sobre `0e89508`, verde en los
+tres trabajos [MEDIDO el 17-09]. `bf3be3d` y `0654d1d` (solo documentación) sí
+se subieron, y el workflow corre en cada push, pero **su resultado no se miró**.
+**`d5e7a91` no ha pasado por el CI**, y es ahí donde corren las dos pruebas del
+Ctrl+C por señal (§1.5).
 
 ### 1.2 Qué hace el agente
 
@@ -50,7 +52,8 @@ Una línea por capacidad; el porqué está en §2 o en los comentarios del códi
   se ejecutó, cierre con la respuesta cuando en el turno **solo se miró**, y
   **corte del turno por señal** (§1.4).
 - **Modo chat** (`src/cli.ts`): varios mensajes en una misma conversación,
-  Ctrl+C que corta el turno y no el programa (§1.4).
+  Ctrl+C que corta el turno y no el programa, y al cortar solo dice que algo
+  quedó en el disco si se llegó a ejecutar algo que escribe (§1.4).
 - **10 herramientas** (`src/herramientas.ts`), **caja** (`src/caja.ts`) y
   **media caja de Python** (`src/jaula.ts`).
 - **Resolver ejecutables** (`src/comando.ts`): las carpetas del proyecto antes
@@ -61,7 +64,7 @@ Una línea por capacidad; el porqué está en §2 o en los comentarios del códi
   guardados** (`src/comandos.ts`), **notas del proyecto** (`src/notas.ts`).
 - **Proveedor** (`src/modelo.ts`): streaming, reintentos propios, `Retry-After`
   con techo de 5 min por paso, y el razonamiento en pantalla con el evento
-  `pensando`, sin volver al historial (lo pinta mal: §4.2).
+  `pensando`, sin volver al historial y sin partir la respuesta.
 - **Tokens** (`src/uso.ts`): un hueco no es un cero; PARCIAL si falta un paso;
   precios solo de `ESCUADRON_PRECIOS`.
 - **`buscar` con regex** (`src/lectura.ts`) en otro hilo que se corta entero al
@@ -70,23 +73,16 @@ Una línea por capacidad; el porqué está en §2 o en los comentarios del códi
 
 ### 1.3 Lo que cambió en esta sesión
 
-**`ad996d1` — el modo chat y el corte del turno** (6 archivos de `src/`, 4 de
-`pruebas/`):
+**`d5e7a91` — el razonamiento no parte la respuesta, y un corte solo dice que
+tocó el disco si tocó algo** (3 archivos de `src/`, 2 de `pruebas/`). Cierra los
+antiguos §4.2 y §4.3.
 
 | Archivo | Qué hace ahora |
 |---|---|
-| `src/cli.ts` | `chatear()`: un solo lector de líneas para toda la sesión, cola de lo que se escribe mientras trabaja, `/salir`, `/comandos` guardados, cabecera una vez, y el reparto de Ctrl+C (§1.4). Pinta el evento `cancelado` |
-| `src/bucle.ts` | `senal` en `OpcionesDeTurno`; corta antes de cada vuelta, tras pedir, entre herramientas y en la pregunta de permiso (`hastaElCorte`); responde con su `tool` a lo que quedó detrás; nota al modelo en el turno siguiente; nunca dos mensajes de usuario seguidos |
-| `src/modelo.ts` | La señal corta el stream y la espera entre reintentos (`esperar(ms, corte)`), y un corte **no** se reintenta |
-| `src/caja.ts` | `correr(comando, carpeta, senal)`: al cortar mata el árbol en el acto, en vez de esperar sus 120 s |
-| `src/herramientas.ts` | La señal llega hasta `correr`; las demás herramientas no la usan |
-| `src/eventos.ts` | Evento `cancelado` (con lo gastado, lo tocado y el punto de retorno) |
-| `pruebas/{bucle,caja,modelo,cli}.test.ts` | 13 pruebas nuevas (§1.5) |
-
-**`0e89508`** actualizó `handoff.md` y `CLAUDE.md`. Antes, en la misma sesión:
-`c523370` (la batería arranca en Node 22.13 y en Linux), `746fdc9` (sin permiso
-de ejecución no se elige) y `4eca903` (documentación). El CI pasó de 17 rojos en
-Linux a verde en los tres trabajos.
+| `src/cli.ts` | `pensadoTarde`: el razonamiento que llega con la respuesta a medias se guarda y sale, en su línea, cuando la respuesta cierra su párrafo. `cancelado` y `salirPorCtrlC` dicen "sigue en el disco" solo si el turno pudo tocarlo |
+| `src/bucle.ts` | `this.caja.tocados.clear()` al empezar cada turno. `pudoTocar` en `enCurso`, que se enciende justo antes de ejecutar cualquier herramienta que no sea `soloLee`. `pudoTocarAlCortar()` para la CLI, al lado de `gastoAlCortar()` |
+| `src/eventos.ts` | `cancelado` lleva `pudoTocar: boolean` |
+| `pruebas/{bucle,cli}.test.ts` | 8 pruebas nuevas y una aserción más (§1.5) |
 
 ### 1.4 El modo chat, en concreto
 
@@ -97,8 +93,8 @@ un turno y fuera.
 
 | Ctrl+C… | Qué hace | Probado |
 |---|---|---|
-| con un turno en marcha | Lo corta (la petición al modelo y sus esperas, `correr` con su árbol, o la pregunta de borrar), pinta `■ Interrumpido` con lo gastado y vuelve al `>` | **Sí**: por señal en el CI de Linux, y a mano por el usuario el 17-09 |
-| otra vez mientras corta | Cierra el programa por `salirPorCtrlC` | No |
+| con un turno en marcha | Lo corta (la petición al modelo y sus esperas, `correr` con su árbol, o la pregunta de borrar), pinta `■ Interrumpido.` con lo gastado y vuelve al `>`. "Lo hecho hasta el corte sigue en el disco" solo sale si llegó a ejecutar algo que escribe | **Sí**, por señal en el CI de Linux y a mano por el usuario el 17-09, las dos veces con el código de **antes** de `d5e7a91`. La frase nueva, solo en pruebas (§1.5) |
+| otra vez mientras corta | Cierra el programa por `salirPorCtrlC`, con la misma condición para la frase del disco | No |
 | en el `>` con texto escrito | Lo borra | No |
 | en el `>` vacío | Avisa; otro antes de 2 s cierra | No |
 | en la pregunta `[s/N]` | Corta el turno sin borrar, y no cuenta como "no" | Solo en la prueba del bucle, con la señal; con el teclado, no |
@@ -106,16 +102,34 @@ un turno y fuera.
 Lo escrito mientras trabaja queda en cola y sale como el mensaje siguiente; la
 pregunta de borrar solo acepta líneas escritas **después** de hacerla.
 
-### 1.5 Las 13 pruebas del chat y del corte
+### 1.5 Las pruebas del chat y del corte
 
-- **9 del corte** (caja 2, modelo 2, bucle 5): **las 9 vistas en rojo** contra
-  el `src/` anterior con `git stash push -- src` [MEDIDO el 17-09].
-- **3 del chat por tubería** (turnos con memoria y cabecera única; `/salir` y
-  `/comando` inexistente sin llamar al modelo; `/comando` guardado): **las 3 en
-  rojo** contra el código anterior [MEDIDO el 17-09].
-- **1 del Ctrl+C por señal**, solo en Linux (en Windows `kill` no pasa por el
-  manejador): **nunca se vio en rojo**; pasó en el CI a la primera
-  (`✓ … 956ms` en el registro de Node 22.13) [MEDIDO el 17-09].
+**De `ad996d1` (13):** 12 vistas en rojo contra el `src/` anterior con
+`git stash push -- src` [MEDIDO el 17-09]; la del Ctrl+C por señal solo corre en
+Linux y pasó en el CI a la primera, sin verse nunca en rojo.
+
+**De `d5e7a91` (8 nuevas y una aserción más):**
+
+- **4.2** (`cli.test.ts`, por tubería, corre en Windows): en rojo contra el
+  código sin arreglar, con la salida literal de la terminal del 17-09 (`H` /
+  `(piensa) .` / `ola.`) [VERIFICADO].
+- **`tocados` por turno y `pudoTocar` en `cancelado`** (`bucle.test.ts`, 2):
+  en rojo contra el código sin arreglar. La primera recibió `tocados: ["a.txt"]`
+  del turno anterior [VERIFICADO].
+- **`pudoTocarAlCortar`** (`bucle.test.ts`, 4): en rojo contra el código sin
+  arreglar, pero solo porque el método no existía. Por eso, además, se rompió
+  cada pieza a propósito, una por vez [VERIFICADO]:
+
+  | Rotura | Rojas |
+  |---|---|
+  | No marcar al ejecutar algo que escribe | 2 (la de "con algo escrito antes, sí" y la de solo `correr`) |
+  | `true` con cualquier turno en marcha | 1 |
+  | Siempre `true` | 3 |
+  | Sin vaciar `tocados` al empezar el turno | 1 |
+
+- **Solo en Linux, nunca vistas en rojo:** la prueba nueva del Ctrl+C en un
+  encargo suelto (sale con 130 y sin la frase del disco) y la aserción añadida a
+  la del Ctrl+C del chat (sin la frase). Cómo verlas en rojo: §3.3.
 
 ### 1.6 Qué no existe
 
@@ -127,6 +141,7 @@ pregunta de borrar solo acepta líneas escritas **después** de hacerla.
 | Un muro contra código dirigido | Node lo sujeta el runtime; Python cae con `ctypes`; `pip`/`npx`, sin nada |
 | Tareas en segundo plano | Nada vive más de 120 s |
 | Prueba automática de las teclas | Ninguna prueba tiene una terminal: §1.4 se completa a mano |
+| Un pintor que se pueda importar | `cli.ts` arranca `main()` al cargarse, así que lo que pinta solo se prueba lanzando la CLI; y lo que pasa con un Ctrl+C, solo en Linux |
 
 ### 1.7 El banco
 
@@ -140,7 +155,7 @@ pregunta de borrar solo acepta líneas escritas **después** de hacerla.
 | turnos | 5/5 | 15 | 361 | 105.511 |
 
 Es anterior a todo lo del 14-09 en adelante. La corrida del 14-09 para
-repetirla no valió (§4.4).
+repetirla no valió (§4.3).
 
 **Lo que cuesta el suelo:** un "hola" en el chat gastó **3.563 tokens** (3.530
 de entrada, 33 de salida, 3.072 de caché) [MEDIDO por el usuario, 17-09, en su
@@ -150,74 +165,88 @@ terminal]. Casi todo es el prompt de sistema.
 
 ## 2. Decisiones de esta sesión
 
-- **El gancho de las pruebas usa `registerHooks` si existe y `module.register`
-  si no** (`pruebas/desde-fuente.mjs`). **Descartado:** subir `engines` a 22.15
-  (lo necesitan las pruebas, no el agente), subir el CI a 22.15 (dejaría de
-  probar el suelo de `engines`, que es para lo que está ese trabajo) y usar
-  solo `module.register` (obsoleto desde v25.9.0, con aviso en tiempo de
-  ejecución desde v26.0.0 [VERIFICADO en la documentación de Node, 16-09]).
-- **Las pruebas miran el `code` y los campos de un error de Node, no su frase**,
-  y una prueba que crea un ejecutable usa el nombre de cada sistema. Las dos
-  salen de fallos reales del CI en Linux, ya cerrados.
-- **El permiso de ejecución solo se mira al buscar por nombre** (`src/comando.ts`).
-  Una ruta directa no se salta: ahí no hay otro que buscar, y un `EACCES` es la
-  respuesta verdadera en vez de un "no está instalado".
-- **Ctrl+C en el chat corta el turno, no el programa, "como Claude Code o
-  mejor"** (decisión del usuario, 17-09). Lo añadido sobre Claude Code: el corte
-  dice lo gastado y la orden de deshacer, en el turno siguiente se le avisa al
-  modelo de que le cortaron y de que lo hecho no está verificado, y **un Ctrl+C
-  más mientras corta sale del programa**, para que nada que no suelte deje a la
-  persona atrapada.
-- **Cortar no es un error:** evento propio (`cancelado`), en amarillo y sin la
-  ✗ de los fallos. **Descartado** reutilizar `error`: pintar como fallo lo que
-  hizo la persona hace dudar de un agente que obedeció.
-- **El chat entra con `--chat` o sin encargo con una terminal delante.** Sin
-  encargo y con la entrada redirigida **sigue saliendo con 2**: quedarse
-  esperando líneas que nadie va a escribir es colgarse, y esa prueba no se tocó.
-- **Un solo lector de líneas para toda la sesión.** **Descartado** uno por
-  mensaje: por una tubería un lector se traga varias líneas de golpe y, al
-  cerrarlo, las que no leyó se pierden — y con eso no habría forma de probar el
-  chat sin una terminal.
-- **Tras un turno que murió sin respuesta del modelo** (corte o fallo del
-  proveedor), el mensaje nuevo se junta con el anterior en vez de dejar dos de
-  usuario seguidos.
-- **Subir en dos pasos para ver el rojo:** la prueba del permiso de ejecución se
-  subió sola (`c523370`, roja en el CI) y su arreglo después (`746fdc9`). **Lo
-  eligió el usuario** frente a subirlo todo junto.
-- **De sesiones anteriores, siguen en pie:** las pruebas de la CLI lanzan el
-  fuente y no `dist/`; el techo de espera del proveedor es por paso; la regex de
-  `buscar` va en un `Worker`; el razonamiento se enseña y no vuelve al modelo;
-  un texto sin herramientas cierra el turno si solo se miró (`c136a29`, decidido
-  por el usuario sin medir); **las claves de Token Harbor y UnoRouter no se
-  rotan** (decisión del usuario, 14-09, aun estando expuestas en un chat); y el
-  CI no corre macOS en cada push, por los minutos de un repo privado [SUPUESTO:
-  los multiplicadores de GitHub siguen siendo ×2 Windows y ×10 macOS].
+- **El razonamiento que llega con la respuesta a medias se guarda y sale
+  detrás, no se tira.** **Descartado** pintarlo por stderr (en una terminal
+  stdout y stderr van a la misma pantalla: la frase se seguiría partiendo) y
+  tirarlo (la regla es que el razonamiento se enseña). Lo que se ve en el caso
+  del 17-09: `(piensa) .` en su línea, debajo de la respuesta entera.
+- **`tocados` es del turno, no de la sesión.** La caja vive todo el chat y la
+  lista se acumulaba. Se vacía al empezar cada turno, y eso cambia también lo
+  que enseñan `fin` y `error` en el chat: ahora cuadran con el punto de retorno
+  y los cambios, que ya eran por turno. Se le dijo al usuario al entregarlo, y
+  pidió el commit.
+- **"Sigue en el disco" depende de `pudoTocar`, no de `tocados` ni del punto.**
+  `tocados` solo cuenta las herramientas de archivos, y `correr` escribe sin
+  pasar por ahí; y sin git no hay punto. **Descartado** lo que proponía el
+  handoff anterior (decirlo solo si `tocados` no está vacío): fallaba por las
+  dos cosas. `pudoTocar` se enciende **antes** de ejecutar (una herramienta
+  cortada a mitad puede haber escrito); no lo encienden `plan` ni `terminar`,
+  que salen antes, ni una herramienta rechazada (modo plan, `deny`, permiso
+  negado).
+- **`salirPorCtrlC` lo lee con `pudoTocarAlCortar()`**, igual que el gasto con
+  `gastoAlCortar()`: la CLI atiende ese Ctrl+C fuera del turno. Lo pidió el
+  usuario después de arreglar 4.3.
+- **No se sacó el pintor a su propio módulo** para poder probarlo sin lanzar la
+  CLI: no se pidió, y habría movido unas 150 líneas. Queda en §1.6.
+- **Dos commits, código y documentación**, como en las sesiones anteriores. Sin
+  push: no se pidió.
+- **De sesiones anteriores, siguen en pie:** Ctrl+C en el chat corta el turno y
+  no el programa, "como Claude Code o mejor" (usuario, 17-09); cortar es el
+  evento `cancelado` y no un `error`; el chat entra con `--chat` o sin encargo
+  con una terminal delante, y sin encargo con la entrada redirigida sale con 2;
+  un solo lector de líneas para toda la sesión; tras un turno que murió sin
+  respuesta, el mensaje nuevo se junta con el anterior; subir en dos pasos para
+  ver un rojo que solo sale en Linux (lo eligió el usuario); el gancho de las pruebas
+  usa `registerHooks` si existe y `module.register` si no; las pruebas miran el
+  `code` de un error de Node y no su frase; el permiso de ejecución solo se mira
+  al buscar por nombre; las pruebas de la CLI lanzan el fuente y no `dist/`; el
+  techo de espera del proveedor es por paso; la regex de `buscar` va en un
+  `Worker`; un texto sin herramientas cierra el turno si solo se miró
+  (`c136a29`, decidido por el usuario sin medir); **las claves de Token Harbor y
+  UnoRouter no se rotan** (decisión del usuario, 14-09, aun estando expuestas en
+  un chat); y el CI no corre macOS en cada push, por los minutos de un repo
+  privado [SUPUESTO: los multiplicadores de GitHub siguen siendo ×2 Windows y
+  ×10 macOS].
 
 ---
 
 ## 3. Qué quedó a medias y qué falta, por prioridad
 
-1. **Terminar de probar el chat a mano**, que es lo único que cierra §1.4:
-   quedan las tres filas sin probar y la pregunta de borrar con el teclado.
-2. **Arreglar el razonamiento que parte la respuesta** (§4.2). Es lo primero
-   que se ve al usar el chat.
-3. **Hilos guardados en disco** (la parte 3, anotada por el usuario el 17-09):
+1. **Terminar de probar el chat a mano** (§1.4): las tres filas sin probar, la
+   pregunta de borrar con el teclado, y ahora también lo de `d5e7a91` en una
+   terminal de verdad: que un saludo no salga partido, y que un corte que solo
+   pensaba diga `■ Interrumpido.` sin la frase del disco. **Gasta API:** cada
+   mensaje llama al modelo.
+2. **El aborto de `modelo.test.ts`** (§4.2). Si vuelve a salir, repetir antes de
+   tocar nada. Para saber si `d5e7a91` lo hace más probable: varias baterías con
+   y sin el cambio, con la misma RAM libre.
+3. **Subir y mirar el CI**, con el sí del usuario: `d5e7a91` no ha pasado por
+   Linux. **Para ver antes en rojo las dos del Ctrl+C:** una rama con el
+   `src/cli.ts` de `0654d1d` y todo lo demás de `d5e7a91`, y push de esa rama
+   (el workflow corre en cualquier rama). En Linux tienen que salir rojas la
+   prueba de 4.2, la del encargo suelto y la del chat. Después se borra la rama.
+   Esa mezcla compila: la CLI vieja no construye eventos (§8, paso 2).
+4. **Hilos guardados en disco** (la parte 3, anotada por el usuario el 17-09):
    que la conversación sobreviva al cerrar el programa. Preguntas antes de
    construir: dónde se guarda (junto a los puntos, en
    `%LOCALAPPDATA%\escuadron\`, sería lo coherente), cómo se elige cuál retomar,
    y qué pasa si la carpeta de trabajo cambió (la regla de la skill: cambiar de
    carpeta abre hilo nuevo).
-4. **Repetir el banco** con el equipo despierto: la tabla de §1.7 no describe el
+5. **Repetir el banco** con el equipo despierto: la tabla de §1.7 no describe el
    código de ahora. Gasta API y casi una hora, **y hay que confirmarlo con el
    usuario antes**. Contestaría también cuántas veces se salta `plan` (§7).
-5. **macOS a mano** (Actions → pruebas → Run workflow), si el usuario acepta el
+6. **macOS a mano** (Actions → pruebas → Run workflow), si el usuario acepta el
    coste en minutos: es lo único de la caja sin probar fuera de Windows y Linux.
-6. **Menor:** el plan a la vista en el chat (la parte 2, no pedida) y el
+7. **Menor:** el plan a la vista en el chat (la parte 2, no pedida) y el
    razonamiento largo, que llena la pantalla.
 
 ---
 
 ## 4. Bugs abiertos
+
+**Cerrados en esta sesión, en `d5e7a91`:** el razonamiento que partía la
+respuesta en el chat, y el "lo hecho sigue en el disco" de un corte que no había
+tocado nada (antes §4.2 y §4.3).
 
 ### 4.1 Un rojo falso por carga de la máquina
 
@@ -228,46 +257,43 @@ Error: Test timed out in 30000ms.
 
 - **Causa [SUPUESTO]:** esa prueba lanza varios `git` de verdad y el archivo
   tiene `testTimeout: 30_000` (`pruebas/puntos.test.ts:37`). Con 379 MB libres
-  no llegó.
+  no llegó [MEDIDO el 22-09, en la sesión anterior].
 - **Qué se probó:** correr la suite sola, con el resto parado. **Qué dio:**
   35/35 en 51,6 s, código 0.
-- **No es nuevo:** ya hubo un arreglo de la misma clase (`511a0d6`, "arreglar un
-  rojo falso por carga de la maquina"). **Si sale este rojo, córrela sola antes
-  de tocar nada.**
+- **Hoy no salió** en ninguna de las 8 baterías de la tarde.
+- **No es nuevo:** ya hubo un arreglo de la misma clase (`511a0d6`). **Si sale
+  este rojo, córrela sola antes de tocar nada.**
 
-### 4.2 El razonamiento parte la respuesta en el chat
-
-Literal, de la terminal del usuario [MEDIDO el 17-09]:
+### 4.2 El aborto nativo en `modelo.test.ts`
 
 ```
-(piensa) El usuario solo saluda. No hay encargo. Respondo con texto, sin herramientas
-H
-   (piensa) .
-ola. ¿En qué quieres que te ayude?
+Error: Worker exited unexpectedly with exit code 3221226505 during started state
+while running test file C:/Users/samuel/escuadron-v2/pruebas/modelo.test.ts
 ```
 
-- **Causa** [leída en el código, `src/cli.ts:80-124`: `pintarEnTerminal`, con
-  los casos `pensando` y `trozo`]: el pintor alterna
-  párrafos. Si llega un trozo de razonamiento **después** de que empiece la
-  respuesta, cierra el párrafo del texto con un salto de línea, pinta
-  `(piensa) .` y el trozo siguiente de la respuesta vuelve a empezar línea. La
-  frase queda partida en tres.
-- **Sin arreglar.** Ideas sin probar: retener el razonamiento en cuanto empieza
-  la respuesta, o pintarlo por stderr.
+- **Qué es:** 3221226505 es `0xC0000409`, un aborto nativo del proceso de
+  vitest, no una aserción. Las pruebas de esa suite que no llegaron a correr no
+  salen ni como falladas: el resumen dice `10 passed (11)` y cuadra solo con
+  `Errors 1`. Vitest no enseña lo que el proceso escribió al morir.
+- **Cuándo** [VERIFICADO]: 2 de 5 baterías con `d5e7a91`, con 535 y 501 MB
+  libres; las 3 verdes, con 697 a 789 MB. `HEAD` sin el cambio: 3 de 3 verdes,
+  una de ellas con 498 MB.
+- **La suite sola:** 37/37, código 0, 6,6 s.
+- **Causa [DESCONOCIDO].** `modelo.test.ts` no importa nada de lo que cambió.
+  Candidatos sin probar: memoria (4 GB, y las pruebas nuevas lanzan procesos:
+  un `node` por `correr` y otra CLI), o el fallo de libuv de Node 24 en Windows
+  al salir tras HTTP (`CLAUDE.md`; esa suite levanta servidores HTTP).
+- **Si sale:** la suite sola, y la batería entera otra vez. No se toca código
+  por esto sin saber más.
 
-### 4.3 Al cortar dice "lo hecho sigue en el disco" aunque no haya tocado nada
-
-`src/cli.ts`, evento `cancelado`. Cosmético: el evento ya trae `tocados`, así
-que basta con decirlo solo si la lista no está vacía.
-
-### 4.4 El banco del 14-09 no midió nada útil
+### 4.3 El banco del 14-09 no midió nada útil
 
 `edicion` y `turnos`, 0/5, todas con `Connection error.` sin llegar a hablar con
 el modelo; la corrida duró ~57 h. **Causa [SUPUESTO]:** el equipo se suspendió
 (eventos Kernel-Power 42/107 del 14-09). Lo único válido: `lectura`, 5/5,
 mediana 8 pasos. **Qué falta:** repetirlo con el equipo despierto.
 
-### 4.5 Abiertos de antes
+### 4.4 Abiertos de antes
 
 | Qué | Estado |
 |---|---|
@@ -279,24 +305,35 @@ mediana 8 pasos. **Qué falta:** repetirlo con el equipo despierto.
 
 ---
 
-## 5. Trampas nuevas
+## 5. Trampas
 
-- **En PowerShell, `npm` está bloqueado:** `No se puede cargar el archivo
-  C:\Program Files\nodejs\npm.ps1 ... SecurityError`. Se usa `npm.cmd`. Ya está
-  en `CLAUDE.md`, que es donde vive.
+**Nuevas de esta sesión:**
+
+- **`sed -i` de Git Bash deja el archivo en LF.** [VERIFICADO el 22-09] Tras una
+  mutación de prueba, `cmp` con la copia difería en la línea 1, carácter 4: el
+  `\r`. Para romper código a propósito: copia antes y restaura con `cp`, nunca
+  con otro `sed`. Ya está en `CLAUDE.md`.
+- **`grep -c $'\r$'` no cuenta los CR en Git Bash.** Dio "todas las líneas
+  CRLF" en dos archivos de `pruebas/` que no tenían ni uno. Se cuentan con
+  `tr -cd '\r' < archivo | wc -c`. El aviso de git `LF will be replaced by
+  CRLF` sí era verdad: esos archivos estaban en LF. Al commitear da igual (git
+  los normaliza con `core.autocrlf=true`); en `banco/`, no (`.gitattributes`).
+- **Un script en segundo plano sigue aunque se corte el turno.** Uno de
+  mutaciones dejó `src/bucle.ts` roto (`return true;`) hasta que acabó solo y lo
+  restauró. Al volver de un corte, compara con la copia (`cmp`) antes de seguir.
+- **Correr `HEAD` con `git stash` deja los cambios fuera mientras dura.** Copia
+  aparte antes y avisa al usuario de que no toque `src/`. Al volver, `git stash
+  pop` los devuelve en CRLF aunque estuvieran en LF: compáralos con
+  `diff --strip-trailing-cr`.
+
+**De antes, siguen valiendo** (lo demás ya vive en `CLAUDE.md`):
+
 - **Una suspensión del equipo tumba la batería local, no solo el banco.**
-  [VERIFICADO el 17-09] Un `npm run todo` lanzado a la 01:44 acabó a las 09:53
-  con 3 rojos, uno con plazo de 30 s que marcó **29.050.496 ms**. Despierto,
-  todo pasó. Una batería que cruza una suspensión no vale: se repite entera.
-- **Los registros del CI se leen en el navegador**, con la sesión de GitHub
-  iniciada por el usuario: aquí no hay `gh` ni extensión de Chrome conectada. El
-  registro en bruto de un trabajo está en
-  `github.com/<dueño>/escuadron-v2/commit/<sha>/checks/<id del trabajo>/logs`.
-- **El resumen de GitHub no cuenta las saltadas:** Windows dice "326 total" con
-  328 pruebas.
+  [MEDIDO el 17-09] Un `npm run todo` que cruzó una suspensión acabó con 3
+  rojos, uno con un plazo de 30 s que marcó 29.050.496 ms. Se repite entera.
 - **El aviso de una tarea en segundo plano da el código del envoltorio, no el
-  del programa:** la batería salió con 1 y el aviso decía "exit code 0". Mira el
-  archivo de salida.
+  del programa.** [VERIFICADO otra vez el 22-09] La batería salió con 1 y el
+  aviso decía "exit code 0". Mira el archivo de salida.
 - **En Windows, `import` de una ruta absoluta necesita `file:///C:/…`**; con
   `C:/…` da `ERR_UNSUPPORTED_ESM_URL_SCHEME`.
 - **Simular Linux con `Object.defineProperty(process, "platform", …)`** sirve
@@ -325,11 +362,16 @@ mediana 8 pasos. **Qué falta:** repetirlo con el equipo despierto.
   avisar. La cabecera de la tabla dice qué modelo midió: míralo.
 - **Puntos de retorno y comandos guardados:** `%LOCALAPPDATA%\escuadron\`.
 - **GitHub:** `origin` privado; git guarda la sesión con Git Credential Manager.
+- **La máquina:** 3,7 GB de RAM visibles; hoy la batería corrió con entre 498 y
+  789 MB libres.
 
 ---
 
 ## 7. Preguntas abiertas
 
+- **[DESCONOCIDO: qué provoca el aborto `0xC0000409` de `modelo.test.ts`, y si
+  `d5e7a91` lo hace más probable.]** (§4.2)
+- **[DESCONOCIDO: qué dio el CI sobre `bf3be3d` y `0654d1d`.]** No se miró.
 - **[DESCONOCIDO: si las teclas del chat se portan bien en una terminal de
   verdad]**, salvo el corte a mitad de turno, que sí se probó (§1.4).
 - **[DESCONOCIDO: cuánto acierta el agente con el código de hoy.]** El banco del
@@ -356,23 +398,27 @@ mediana 8 pasos. **Qué falta:** repetirlo con el equipo despierto.
 
    ```
    cd C:\Users\samuel\escuadron-v2
-   git status --short; git log --oneline -3   # limpio; arriba, el commit de este handoff
-   npm run todo                                # 326 passed | 2 skipped (328), sin "error TS"
-   node banco/lectura/comprobar.js             # TIENE que fallar: 2 caso(s) mal, codigo 1
+   git status -sb; git log --oneline -3   # limpio; arriba, el commit de este handoff; "ahead 2" si no se subio
+   npm run todo                            # 333 passed | 3 skipped (336), sin "error TS"
+   node banco/lectura/comprobar.js         # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
 
-   Si `puntos.test.ts` sale en rojo por plazo, córrela sola antes de tocar nada
-   (§4.1). Si falla otra cosa, para: el estado ya no es el de este documento.
-2. **Terminar de probar el chat a mano** (§1.4), con `node dist/cli.js --dir
-   trabajo/chat`. `dist/` está al día; si se toca `src/`, `npm run construir`
-   antes (y en PowerShell, `npm.cmd`).
-3. **Arreglar el razonamiento que parte la respuesta** (§4.2), con su prueba
-   vista en rojo antes del arreglo, y de paso §4.3.
-4. **Empezar los hilos guardados** (§3.3), preguntando antes las tres cosas que
+   Si sale el aborto de §4.2, corre `npx vitest run pruebas/modelo.test.ts` sola
+   y repite la batería antes de tocar nada. Si `puntos.test.ts` sale en rojo por
+   plazo, §4.1. Si falla otra cosa, para: el estado ya no es el de este
+   documento.
+2. **Subir, con el sí del usuario**, y mirar el CI de `d5e7a91`. Si se quieren
+   ver antes en rojo las dos del Ctrl+C, la rama de §3.3. Que esa mezcla compila
+   está comprobado (`npm run tipos` sin `error TS`, con el `src/cli.ts` de
+   `0654d1d` sobre `d5e7a91`).
+3. **Terminar de probar el chat a mano** (§1.4 y §3.1), con `node dist/cli.js
+   --dir trabajo/chat`. `dist/` está al día; si se toca `src/`,
+   `npm run construir` antes (y en PowerShell, `npm.cmd`).
+4. **Empezar los hilos guardados** (§3.4), preguntando antes las tres cosas que
    quedan por decidir.
 5. **Repetir el banco**, solo con el sí del usuario: gasta API y casi una hora.
 
 ---
 
-*22 de septiembre de 2026. Último commit con código: **`ad996d1`**. Este
+*22 de septiembre de 2026. Último commit con código: **`d5e7a91`**. Este
 documento va en el commit siguiente y no puede llevar su propio hash.*
