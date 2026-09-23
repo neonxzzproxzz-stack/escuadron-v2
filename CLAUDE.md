@@ -6,8 +6,10 @@ ejecuta en la carpeta de trabajo. Reescritura del v1 (`..\escuadron`, Python).
 **El destino es una app de escritorio para Windows**, como la app de Claude
 (decisión del usuario, 23-09). La terminal (`src/cli.ts`) es la primera cara del
 motor, no el producto: lo que acerque a esa app va por delante de pulir la
-terminal. Y la app tiene que caber en el equipo del usuario, que tiene 4 GB de
-RAM.
+terminal. **Se prueba primero con un servidor local y una ventana de Edge en modo
+app; la app final se hace con Electron, como la de Claude. Todo en TypeScript.**
+La interfaz no puede depender de Edge, para que pase a Electron sin cambios. Y la
+app tiene que caber en el equipo del usuario, que tiene 4 GB de RAM.
 
 **Esto son solo las reglas que hay que obedecer mientras se trabaja.** El
 estado, lo que ya se probó, lo que falló y el porqué largo de casi todo está en

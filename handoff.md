@@ -13,7 +13,8 @@ pidió push, y cada push lleva un sí del usuario (`CLAUDE.md`).
 **Rumbo (usuario, 23-09): escuadron v2 va a ser una app de escritorio para
 Windows, como la app de Claude.** La terminal (`src/cli.ts`) es la primera cara
 del motor, no el producto. Lo siguiente: preparar el motor para una segunda cara
-(§3.2) y que el usuario elija con qué se hace la ventana (§3.3).
+(§3.2) y la ventana: primero de prueba con Edge en modo app, y la final con
+Electron como la de Claude, todo en TypeScript (§3.3).
 
 | Marca | Qué significa |
 |---|---|
@@ -210,17 +211,31 @@ DeepSeek por Token Harbor]. Casi todo es el prompt de sistema.
    que seguir en verde sin tocarlas**; lo nuevo, con prueba en rojo primero.
    [SUPUESTO] la forma (una `Sesion` con `enviar`, `cortar` y
    `responderPermiso`, que emite los mismos eventos): no está decidida.
-3. **Paso 2: la ventana. La elige el usuario**, mejor con el paso 1 hecho.
+3. **Paso 2: la ventana.** **Decidido por el usuario (23-09): se prueba primero
+   con un servidor local y una ventana de Edge en modo app, y la app final se
+   hace con lo mismo que la app de Claude, que es Electron.** Que es Electron
+   está [VERIFICADO en su equipo]: `app.asar`, los `.pak` de Chromium y procesos
+   `--type=gpu-process`. **El lenguaje es el mismo en todo: TypeScript**, como
+   el motor; la ventana es HTML y CSS con TypeScript.
 
-   | Opción | A favor | En contra |
-   |---|---|---|
-   | **Servidor local + ventana de Edge en modo app** (la recomendada) | Ligera: nada nuevo que instalar, usa el Edge que ya tiene. Se puede empaquetar como `.exe` | Es un Edge sin barras: parece menos «app» que Electron |
-   | **Electron** (así está hecho VS Code) | Lo más parecido a una app de verdad | Lleva su propio navegador dentro; con 4 GB se arrastraría |
-   | **Tauri** | Ligera | Hay que instalar Rust para compilarla |
+   **Consecuencia de diseño:** la interfaz del prototipo no puede depender de
+   Edge. Tiene que poder meterse tal cual dentro de Electron, y el motor hablar
+   con ella por un canal que valga en los dos casos: eventos que van de un lado a
+   otro.
 
-   [SUPUESTO] lo de ligera y pesada: no se ha medido en su equipo. [SUPUESTO] el
-   v1 (`..\escuadron`) ya se empaquetaba como `.exe`; se sabe de sesiones
-   anteriores, no se comprobó hoy.
+   **La RAM** [VERIFICADO el 23-09]: la app de Claude gastaba 1.327 MB (suma de
+   14 procesos; cuenta dos veces lo compartido e incluye el navegador integrado)
+   con 292 MB libres en el equipo. Que Electron «se arrastraría» era una
+   suposición: la de Claude corre en su equipo. **[DESCONOCIDO: cuánto gastaría
+   una app Electron pequeña como esta.]** Tauri se descartó: hay que instalar Rust
+   para compilarla. [SUPUESTO] el v1 (`..\escuadron`) ya se empaquetaba como
+   `.exe`; se sabe de sesiones anteriores, no se comprobó hoy.
+
+   **Traer cosas de Codex** (el usuario lo quiere, 23-09): el CLI de Codex es
+   Apache-2.0 [VERIFICADO en github.com/openai/codex], que permite reutilizar
+   código citando la licencia. [SUPUESTO] su núcleo está en Rust (tiene
+   `codex-rs`): lo que se traiga de ahí se traduce a TypeScript, no se pega.
+   **[DESCONOCIDO: qué se quiere traer de Codex.]**
 
    **Lo que tiene que tener la interfaz** (lo ha pedido para cualquier
    interfaz de agente): un chat como el de Claude (sus mensajes a la derecha,
@@ -359,7 +374,7 @@ rama de usar y tirar). Aquí, lo de esta sesión que no es una regla:
   la misma cuenta que `NVIDIA_API_KEY_MUSE`, y si se regeneró.]**
 - **GitHub:** `origin` privado, con Git Credential Manager. Para leer el CI, el
   usuario inicia la sesión de GitHub en el panel del navegador de la app.
-- **La máquina:** 3,7 GB de RAM; en la sesión, 339-789 MB libres.
+- **La máquina:** 3,7 GB de RAM; en la sesión, 292-789 MB libres.
 
 ---
 
@@ -367,9 +382,9 @@ rama de usar y tirar). Aquí, lo de esta sesión que no es una regla:
 
 Las de los bugs (el aborto, el 127) están en §4.
 
-- **[DESCONOCIDO: con qué se hace la ventana de la app.]** Lo decide el usuario
-  (§3.3).
-- **[DESCONOCIDO: cuánta RAM gasta cada opción de ventana en su equipo.]**
+- **[DESCONOCIDO: cuánto gastaría una app Electron pequeña en su equipo]**, y
+  cuánto el prototipo con Edge (§3.3).
+- **[DESCONOCIDO: qué se quiere traer de Codex]** (§3.3).
 - **[DESCONOCIDO: si los hilos funcionan con un modelo de verdad]** y en Linux.
 - **[DESCONOCIDO: si el agente acierta en tareas más difíciles que las del
   banco.]** Con estas, 15/15.
@@ -402,10 +417,10 @@ Las de los bugs (el aborto, el 127) están en §4.
    red. Hoy son 26 pruebas, 2 saltadas en Windows (las del Ctrl+C por señal).
    Al acabar tienen que dar lo mismo sin haberlas tocado, y `npm run todo` en
    verde.
-4. **Preguntar al usuario con qué se hace la ventana** (§3.3), enseñándole la
-   tabla, y empezar por la que elija. Primer hito que se pueda ver: una ventana
-   con un chat que manda un mensaje y pinta la respuesta y el plan desde los
-   eventos del motor.
+4. **La ventana de prueba** (§3.3): servidor local + Edge en modo app, con la
+   interfaz hecha para meterla después en Electron sin cambios. Primer hito que
+   se pueda ver: una ventana con un chat que manda un mensaje y pinta la
+   respuesta y el plan desde los eventos del motor.
 5. **Probar los hilos con un modelo de verdad** (§3.4), en la terminal o ya en
    la ventana. Si falla, pedir la salida literal y reproducirlo con una prueba
    antes de tocar nada.
