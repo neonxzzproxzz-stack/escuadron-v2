@@ -1,7 +1,7 @@
 # Handoff — escuadron v2 (TypeScript)
 
 **23 de septiembre de 2026, madrugada.** Último commit con código:
-**`8ece607`** (los hilos guardados). Encima solo va el commit de este handoff.
+**`8ece607`** (los hilos guardados). Encima solo van commits de documentación.
 Rama `master`, árbol limpio y sin stash antes de ese commit [VERIFICADO:
 `git status --short` y `git stash list` vacíos]. **Sin subir:** `origin/master`
 está en `f0b471f`; `8ece607` y este handoff solo existen en local. El cierre no
@@ -398,7 +398,7 @@ Las de los bugs (el aborto, el 127) están en §4.
 
    ```
    cd C:\Users\samuel\escuadron-v2
-   git status -sb; git log --oneline -3   # limpio; arriba el commit de este handoff; "ahead 2" si no se subio
+   git status -sb; git log --oneline -4   # limpio; por encima de 8ece607, solo documentacion; "ahead" si no se subio
    npm run todo                            # 359 passed | 3 skipped (362), sin "error TS"
    node banco/lectura/comprobar.js         # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
