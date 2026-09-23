@@ -3,6 +3,12 @@
 Agente de código en TypeScript: el modelo pide herramientas y la máquina las
 ejecuta en la carpeta de trabajo. Reescritura del v1 (`..\escuadron`, Python).
 
+**El destino es una app de escritorio para Windows**, como la app de Claude
+(decisión del usuario, 23-09). La terminal (`src/cli.ts`) es la primera cara del
+motor, no el producto: lo que acerque a esa app va por delante de pulir la
+terminal. Y la app tiene que caber en el equipo del usuario, que tiene 4 GB de
+RAM.
+
 **Esto son solo las reglas que hay que obedecer mientras se trabaja.** El
 estado, lo que ya se probó, lo que falló y el porqué largo de casi todo está en
 `handoff.md`. Si algo no hace falta en el paso 12 de una tarea, va allí.
@@ -155,6 +161,10 @@ problema. Desde Git Bash, `npm` normal funciona.
 - **El bucle no imprime: emite eventos** (`src/eventos.ts`). Añadir un evento y
   no pintarlo no compila: lo sujeta el `default` con `never` de `cli.ts`. Y un
   `resultado` va SIEMPRE detrás de su `herramienta`: pasa `eventosRotos()`.
+- **Una cara solo pinta, lee teclas y pregunta.** Lo que no es pintar (guardar
+  el hilo, la cola de mensajes, cortar el turno) no se escribe en una cara: la
+  ventana de la app sería otra y tendría que copiarlo. Hoy `cli.ts` todavía lo
+  lleva; sacarlo a algo compartido es lo primero del handoff.
 - **`pedir` se inyecta**, no se importa. Es lo que permite probar el bucle
   entero sin gastar una llamada.
 - **Lo que el modelo necesita saber de sí mismo va en el esquema de la
