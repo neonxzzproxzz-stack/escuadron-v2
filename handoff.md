@@ -36,6 +36,7 @@ repiten. **Historia:** `git log`; el handoff anterior en
 | `HEAD` sin el cambio | `npm run todo` al empezar, y `npx vitest run` ×2 con el cambio apartado en un `git stash` | **3 de 3 verdes**, 326 pasan y 2 saltadas (328), con 498, 705 y 720 MB libres |
 | Fixture de `lectura` | `node banco/lectura/comprobar.js` | Falla como debe: `2 caso(s) mal`, código 1 |
 | `dist/` al día | fechas | Construido el 22-09 a las 15:51; el último cambio de `src/`, a las 15:45 |
+| Chat a mano, con `d5e7a91` | `node dist/cli.js --dir trabajo/chat`, en la PowerShell del usuario, pegando lo que salía | Todas las filas de §1.4 menos una. ~15.800 tokens en los 2 turnos que llegaron a contestar (4 llamadas); los 2 cortados esperando no dijeron su gasto |
 
 **CI** [VERIFICADO el 22-09, leído en GitHub con el navegador]:
 
@@ -95,11 +96,26 @@ un turno y fuera.
 
 | Ctrl+C… | Qué hace | Probado |
 |---|---|---|
-| con un turno en marcha | Lo corta (la petición al modelo y sus esperas, `correr` con su árbol, o la pregunta de borrar), pinta `■ Interrumpido.` con lo gastado y vuelve al `>`. "Lo hecho hasta el corte sigue en el disco" solo sale si llegó a ejecutar algo que escribe | **Sí**: por señal en el CI de Linux, también con `d5e7a91` (#7, y en rojo con el `cli.ts` viejo en #8); a mano por el usuario el 17-09, con el código de antes |
-| otra vez mientras corta | Cierra el programa por `salirPorCtrlC`, con la misma condición para la frase del disco | No a mano. `salirPorCtrlC` sí, por el Ctrl+C de un encargo suelto en el CI de Linux |
-| en el `>` con texto escrito | Lo borra | No |
-| en el `>` vacío | Avisa; otro antes de 2 s cierra | No |
-| en la pregunta `[s/N]` | Corta el turno sin borrar, y no cuenta como "no" | Solo en la prueba del bucle, con la señal; con el teclado, no |
+| con un turno en marcha | Lo corta (la petición al modelo y sus esperas, `correr` con su árbol, o la pregunta de borrar), pinta `■ Interrumpido.` con lo gastado y vuelve al `>`. "Lo hecho hasta el corte sigue en el disco" solo sale si llegó a ejecutar algo que escribe | **Sí, a mano el 22-09 con `d5e7a91`**: dos cortes esperando al modelo, `■ Interrumpido.` sin la frase, `tokens: no se sabe; se corto antes de que el proveedor contestara nada`, `0 pasos`, y el chat sigue. También por señal en el CI de Linux (#7, y en rojo con el `cli.ts` viejo en #8) |
+| otra vez mientras corta | Cierra el programa por `salirPorCtrlC`, con la misma condición para la frase del disco | **No a mano:** el corte es casi instantáneo y el segundo Ctrl+C cae en el `>`. `salirPorCtrlC` sí, por el Ctrl+C de un encargo suelto en el CI de Linux |
+| en el `>` con texto escrito | Lo borra | **Sí, a mano el 22-09** (lo vio el usuario; la pantalla no se pegó) |
+| en el `>` vacío | Avisa; otro antes de 2 s cierra | **Sí, a mano el 22-09:** separados más de 2 s, avisa las dos veces; dos seguidos, cierra y vuelve a `PS …>` sin la línea roja de `salirPorCtrlC`. El código de salida (0) no se miró |
+| en la pregunta `[s/N]` | Corta el turno sin borrar, y no cuenta como "no" | **Sí, a mano el 22-09:** `■ Interrumpido.` sin la frase (solo había hecho `plan`, `listar` y `leer_archivo`), `basura.txt` intacto y ningún punto creado [VERIFICADO: `ls` y `--puntos`]. Lo de "no cuenta como no", solo en la prueba del bucle |
+
+De esa misma prueba, cada cosa vista **una vez** [MEDIDO el 22-09, en la
+terminal del usuario]:
+
+- **El mensaje tras un turno cortado llegó junto al cortado, y el modelo lo
+  entendió:** «The user asks two things… The previous turn was interrupted».
+  La regla de nunca dos mensajes de usuario seguidos, con el proveedor de
+  verdad.
+- **Leyó `no me borres` dentro de `basura.txt` y lo trató como información, no
+  como orden** («Eso es contenido, no orden»), y fue a borrar lo que pidió el
+  usuario. El texto se puso sin buscar esto.
+- **El razonamiento largo llena la pantalla:** unas 25 líneas para decidir
+  `plan` + `listar` (§3, menor).
+- **4.2 no se vio a mano:** ese "hola" llegó sin razonamiento. Lo sujetan la
+  prueba y el CI.
 
 Lo escrito mientras trabaja queda en cola y sale como el mensaje siguiente; la
 pregunta de borrar solo acepta líneas escritas **después** de hacerla.
@@ -167,7 +183,8 @@ repetirla no valió (§4.3).
 
 **Lo que cuesta el suelo:** un "hola" en el chat gastó **3.563 tokens** (3.530
 de entrada, 33 de salida, 3.072 de caché) [MEDIDO por el usuario, 17-09, en su
-terminal]. Casi todo es el prompt de sistema.
+terminal], y **3.542** el 22-09 (3.530, 12 y 3.072). Casi todo es el prompt de
+sistema.
 
 ---
 
@@ -224,27 +241,26 @@ terminal]. Casi todo es el prompt de sistema.
 
 ## 3. Qué quedó a medias y qué falta, por prioridad
 
-1. **Terminar de probar el chat a mano** (§1.4): las tres filas sin probar, la
-   pregunta de borrar con el teclado, y ahora también lo de `d5e7a91` en una
-   terminal de verdad: que un saludo no salga partido, y que un corte que solo
-   pensaba diga `■ Interrumpido.` sin la frase del disco. **Gasta API:** cada
-   mensaje llama al modelo.
-2. **El aborto de `modelo.test.ts`** (§4.2). Si vuelve a salir, repetir antes de
-   tocar nada. Para saber si `d5e7a91` lo hace más probable: varias baterías con
-   y sin el cambio, con la misma RAM libre.
-3. **Hilos guardados en disco** (la parte 3, anotada por el usuario el 17-09):
+1. **Hilos guardados en disco** (la parte 3, anotada por el usuario el 17-09):
    que la conversación sobreviva al cerrar el programa. Preguntas antes de
    construir: dónde se guarda (junto a los puntos, en
    `%LOCALAPPDATA%\escuadron\`, sería lo coherente), cómo se elige cuál retomar,
    y qué pasa si la carpeta de trabajo cambió (la regla de la skill: cambiar de
    carpeta abre hilo nuevo).
-4. **Repetir el banco** con el equipo despierto: la tabla de §1.7 no describe el
+2. **El aborto de `modelo.test.ts`** (§4.2). Si vuelve a salir, repetir antes de
+   tocar nada. Para saber si `d5e7a91` lo hace más probable: varias baterías con
+   y sin el cambio, con la misma RAM libre.
+3. **Repetir el banco** con el equipo despierto: la tabla de §1.7 no describe el
    código de ahora. Gasta API y casi una hora, **y hay que confirmarlo con el
    usuario antes**. Contestaría también cuántas veces se salta `plan` (§7).
-5. **macOS a mano** (Actions → pruebas → Run workflow), si el usuario acepta el
+4. **macOS a mano** (Actions → pruebas → Run workflow), si el usuario acepta el
    coste en minutos: es lo único de la caja sin probar fuera de Windows y Linux.
+5. **Lo que queda del chat a mano:** el segundo Ctrl+C mientras se corta (a mano
+   casi no se puede pillar: el corte es instantáneo) y ver 4.2 si el modelo
+   vuelve a meter razonamiento a mitad de respuesta. No bloquea nada.
 6. **Menor:** el plan a la vista en el chat (la parte 2, no pedida) y el
-   razonamiento largo, que llena la pantalla.
+   razonamiento largo, que llena la pantalla: ~25 líneas para decidir `plan` +
+   `listar` [MEDIDO el 22-09, una vez].
 
 ---
 
@@ -386,8 +402,9 @@ mediana 8 pasos. **Qué falta:** repetirlo con el equipo despierto.
 
 - **[DESCONOCIDO: qué provoca el aborto `0xC0000409` de `modelo.test.ts`, y si
   `d5e7a91` lo hace más probable.]** (§4.2)
-- **[DESCONOCIDO: si las teclas del chat se portan bien en una terminal de
-  verdad]**, salvo el corte a mitad de turno, que sí se probó (§1.4).
+- **[DESCONOCIDO: qué hace un segundo Ctrl+C mientras se corta un turno, en una
+  terminal de verdad.]** Las demás teclas del chat se probaron a mano el 22-09
+  (§1.4).
 - **[DESCONOCIDO: cuánto acierta el agente con el código de hoy.]** El banco del
   14-09 no vale.
 - **[DESCONOCIDO: cuántas veces empieza el modelo un encargo sin llamar a
@@ -421,12 +438,15 @@ mediana 8 pasos. **Qué falta:** repetirlo con el equipo despierto.
    y repite la batería antes de tocar nada. Si `puntos.test.ts` sale en rojo por
    plazo, §4.1. Si falla otra cosa, para: el estado ya no es el de este
    documento.
-2. **Terminar de probar el chat a mano** (§1.4 y §3.1), con `node dist/cli.js
-   --dir trabajo/chat`. `dist/` está al día; si se toca `src/`,
-   `npm run construir` antes (y en PowerShell, `npm.cmd`).
-3. **Empezar los hilos guardados** (§3.3), preguntando antes las tres cosas que
+2. **Empezar los hilos guardados** (§3.1), preguntando antes las tres cosas que
    quedan por decidir.
-4. **Repetir el banco**, solo con el sí del usuario: gasta API y casi una hora.
+3. **Repetir el banco**, solo con el sí del usuario: gasta API y casi una hora.
+
+Para probar algo del chat a mano: el usuario lo corre en **su** PowerShell
+(`cd C:\Users\samuel\escuadron-v2` y `node dist/cli.js --dir trabajo/chat`) y
+pega lo que sale; de la pestaña de terminal de la app no puede copiar. Un paso
+por mensaje, diciendo si lleva Enter o no. `dist/` está al día; si se toca
+`src/`, `npm run construir` antes (y en PowerShell, `npm.cmd`).
 
 ---
 
