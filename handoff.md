@@ -29,12 +29,12 @@ porqué de cada cambio de código está en su mensaje de commit.
 
 | Qué | Comando | Resultado |
 |---|---|---|
-| Repo al cerrar | `git status --short` · `git stash list` · `git log` | Limpio, sin stash, `HEAD` = `8ece607` |
+| Repo al cerrar | `git status --short` · `git stash list` · `git log` | Limpio y sin stash. `8ece607` es el último commit con código; encima, solo documentación |
 | Lo que cambió en la sesión | `git diff --stat 0654d1d..8ece607` | 9 archivos, 1.198 líneas añadidas y 178 quitadas. Código en `d5e7a91` y `8ece607`; lo demás, documentación |
 | Batería, con el código de `8ece607` | `npm run todo` | **359 pasan, 3 saltadas (362)**, 12 archivos, sin `error TS`, código 0, 208 s, 409 MB libres |
 | Fixture de `lectura` | `node banco/lectura/comprobar.js` | Falla como debe: `2 caso(s) mal`, código 1 |
 | `dist/` al día | fechas | Construido el 23-09 a las 00:05; el último cambio de `src/`, a las 00:00 |
-| Banco | `ESCUADRON_MODELO=nvidia/nemotron-3-ultra-550b-a55b node medir.js 5` | **15/15 aciertan**, con el código de `f0b471f` (§1.7) |
+| Banco | `ESCUADRON_MODELO=nvidia/nemotron-3-ultra-550b-a55b node medir.js 5`, en Git Bash | **15/15 aciertan**, con el código de `f0b471f` (§1.7) |
 | Chat a mano | `node dist/cli.js --dir trabajo/chat`, en la PowerShell del usuario | Cuatro de las cinco filas de Ctrl+C (§1.4) |
 
 **CI** [VERIFICADO, leído en GitHub con el navegador integrado]: `pruebas #7`
@@ -62,22 +62,19 @@ trabajos: Ubuntu 22.13 y 24, 336/336; Windows 24, 333 pasan y 3 saltadas.
   (`src/permisos.ts`, solo `deny`), **permiso solo para `borrar`**, **comandos
   guardados** (`src/comandos.ts`), **notas del proyecto** (`src/notas.ts`).
 - **Proveedor** (`src/modelo.ts`): streaming, reintentos, `Retry-After` con
-  techo por paso, y el razonamiento en pantalla sin partir la respuesta y sin
-  volver al historial.
+  techo por paso, y el razonamiento como evento `pensando`, sin volver al
+  historial. Lo que evita que parta la respuesta en pantalla es `pensadoTarde`,
+  en `src/cli.ts`.
 - **Tokens** (`src/uso.ts`): un hueco no es un cero; PARCIAL si falta un paso;
   precios solo de `ESCUADRON_PRECIOS` (sin precio de caché: §4.4).
 - **Banco** (`medir.js`, `banco/`): 3 tareas con jueces probados.
 
 ### 1.3 Lo que cambió en esta sesión
 
-**`d5e7a91`** — el razonamiento no parte la respuesta y un corte solo dice que
-tocó el disco si tocó algo:
-
-| Archivo | Qué hace ahora |
-|---|---|
-| `src/cli.ts` | `pensadoTarde`: el razonamiento que llega con la respuesta a medias sale cuando ella cierra su párrafo. `cancelado` y `salirPorCtrlC` dicen "sigue en el disco" solo con `pudoTocar` |
-| `src/bucle.ts` | `caja.tocados` se vacía al empezar cada turno (era de toda la sesión del chat). `pudoTocar` en `enCurso`, que se enciende antes de ejecutar algo que no es `soloLee`; `pudoTocarAlCortar()` |
-| `src/eventos.ts` | `cancelado` lleva `pudoTocar` |
+**`d5e7a91`** — `src/cli.ts` (`pensadoTarde`; la frase del disco con
+`pudoTocar`), `src/bucle.ts` (`tocados` por turno, `pudoTocar`,
+`pudoTocarAlCortar()`) y `src/eventos.ts` (`cancelado` lleva `pudoTocar`). El
+detalle, en su mensaje de commit y en las reglas de `CLAUDE.md`.
 
 **`8ece607`** — los hilos:
 
@@ -119,10 +116,15 @@ y el razonamiento para decidir `plan` + `listar` ocupó ~25 líneas en pantalla.
   vistas en rojo contra el código sin arreglar; las de `pudoTocar` y `tocados`,
   además, rompiendo cada pieza (4 roturas). Las 2 del Ctrl+C por señal, en rojo
   en el CI #8, cada una por su frase.
-- **`8ece607`, 26 nuevas** (15 del almacén, 6 del bucle, 5 de la CLI): en rojo
-  antes del código y **13 roturas a propósito, una por vez, las 13 en rojo**
-  [VERIFICADO]. La prueba del chat que no guarda, repetida sola, tumba solo la
-  suya; en el lote tumbó dos más, por carga (339 MB libres).
+- **`8ece607`, 26 nuevas** (15 del almacén, 6 del bucle, 5 de la CLI). **24 se
+  vieron en rojo antes del código**; las 15 del almacén, solo porque el módulo
+  no existía. **Dos se escribieron después y solo se vieron en rojo rompiendo el
+  código:** la de `estado()` a mitad de turno (rotura B4) y la de `--seguir` con
+  `--hilo` a la vez, reescrita (C3). **13 roturas a propósito, una por vez, las
+  13 en rojo** [VERIFICADO]. La C1 (el chat no guarda), repetida sola, tumba
+  solo su prueba; en el lote tumbó dos más. **[DESCONOCIDO: por qué.]** El
+  registro de aquel lote se sobrescribió, y los 339 MB libres se midieron
+  después, no durante.
 - **Lo que ninguna prueba mira:** que un hilo se escriba de verdad de golpe (la
   prueba solo comprueba que no quede el temporal), y los permisos del archivo.
 
@@ -135,7 +137,6 @@ y el razonamiento para decidir `plan` + `listar` ocupó ~25 líneas en pantalla.
 | Dos terminales con el mismo hilo | Gana el último que guarda |
 | Un pintor que se pueda importar | `cli.ts` arranca `main()` al cargarse: lo que pinta solo se prueba lanzando la CLI, y un Ctrl+C solo en Linux |
 | Interfaz web, tareas en segundo plano, plan a la vista | Solo terminal; nada vive más de 120 s; cada `plan` en líneas sueltas |
-| Un muro contra código dirigido | Node lo sujeta el runtime; Python cae con `ctypes`; `pip`/`npx`, sin nada |
 
 ### 1.7 El banco
 
@@ -149,9 +150,13 @@ y el razonamiento para decidir `plan` + `listar` ocupó ~25 líneas en pantalla.
 | edicion | 5/5 | 5/5 | 11 (7, 9, 11, 12, 13) | 69 | 114.195 | 0 |
 | turnos | 5/5 | 5/5 | 6 (6, 6, 6, 8, 11) | 78 | 55.283 | 0 |
 
+- **«Cierra» es la columna de `medir.js`: que el turno no se agotó.** Un cierre
+  por texto también cuenta (`CLAUDE.md`, «Medir»). Lo que dice que el encargo se
+  hizo es «acierta».
 - **Solo se compara con el mismo modelo y proveedor.** La tabla vieja
   (`3613660`, DeepSeek V4.1 Flash por Token Harbor: 7, 6 y 15 pasos) es de otro
-  modelo y ya no se puede repetir: ese proveedor está saturado (§5).
+  modelo, y el 22-09 por la noche no se pudo repetir porque ese proveedor estaba
+  saturado (§5). **[DESCONOCIDO: si a otra hora contesta.]**
 - **En `edicion` el freno de `terminar` saltó 5 de 5**: el modelo quiso cerrar
   sin ejecutar lo que editó (`terminar×5` en la lista de herramientas de esa
   tarea; `terminar` solo sale ahí cuando se frena, `src/bucle.ts`). El esquema de
@@ -182,9 +187,11 @@ DeepSeek por Token Harbor]. Casi todo es el prompt de sistema.
   el agente funcionaba con el código de hoy, y construir encima de eso era
   construir sobre un DESCONOCIDO.
 - **Medir con NVIDIA gratis y otro modelo** en vez de DeepSeek. Token Harbor
-  tardaba 65-105 s por respuesta; el DeepSeek de NVIDIA no contestaba; pagar la
-  API (~0,08-0,16 $ el banco, estimado) quedó fuera porque el usuario no tiene
-  dinero para ello. Precio: la tabla nueva no se compara con la vieja.
+  tardaba 65-105 s por respuesta y el DeepSeek de NVIDIA no contestaba. Pagar
+  la API (~0,08-0,16 $ el banco, estimado) quedó fuera: el usuario dijo que se
+  había quedado sin dinero («token harbor me kede sin money») y pidió
+  alternativas gratis. El precio de esto: la tabla nueva no se compara con la
+  vieja.
 - **Los hilos:**
   - **Se guarda solo al acabar el turno**, salga como salga; `estado()` es null
     a mitad de turno. Descartado guardar a mitad: una llamada sin su `tool` es
@@ -208,15 +215,10 @@ DeepSeek por Token Harbor]. Casi todo es el prompt de sistema.
     que ellos (el porqué está en `src/comandos.ts`).
 - **Código y documentación en commits aparte.** `8ece607` se commiteó en el
   cierre para que este handoff pudiera citar su hash.
-- **De sesiones anteriores, siguen en pie:** Ctrl+C en el chat corta el turno
-  (usuario, 17-09); cortar es `cancelado`, no `error`; el chat entra con `--chat`
-  o sin encargo con terminal; un solo lector de líneas; tras un turno muerto, el
-  mensaje nuevo se junta con el anterior; subir en dos pasos para ver un rojo de
-  Linux (lo eligió el usuario); el gancho de pruebas con `registerHooks` o
-  `module.register`; las pruebas miran el `code` de un error; la regex de
-  `buscar` en un `Worker`; un texto sin herramientas cierra si solo se miró
-  (`c136a29`, usuario, sin medir); **las claves de Token Harbor y UnoRouter no se
-  rotan** (usuario, 14-09); macOS no corre en cada push.
+- **De sesiones anteriores siguen en pie** las que ya son reglas en `CLAUDE.md`,
+  y estas, que son del usuario: **las claves de Token Harbor y UnoRouter no se
+  rotan** (14-09); un texto sin herramientas cierra si solo se miró (`c136a29`,
+  sin medir); y macOS no corre en cada push.
 
 ---
 
@@ -228,7 +230,8 @@ DeepSeek por Token Harbor]. Casi todo es el prompt de sistema.
    cerrar, `--seguir`, y preguntarle qué se le dijo. 2 llamadas. Con Token
    Harbor tardan; con NVIDIA la CLI necesita la clave en el `.env`, y la pone el
    usuario.
-3. **Los dos fallos pequeños de §4.3 y §4.4**, cada uno con su prueba en rojo.
+3. **Los fallos pequeños de §4.3 y §4.4**, cada uno con su prueba en rojo, y
+   el comentario de `medir.js:16` (§4.5).
 4. **Tareas más difíciles para el banco**: con 15/15 no hay margen. Una tarea
    en la que hoy falle es lo que dirá si un cambio hace mejor al agente.
 5. **Eficiencia**, medible con el banco gratis: el freno de `terminar` 5/5 en
@@ -250,13 +253,16 @@ Error: Worker exited unexpectedly with exit code 3221226505 during started state
 while running test file C:/Users/samuel/escuadron-v2/pruebas/modelo.test.ts
 ```
 
-- **Qué es:** `0xC0000409`, un aborto nativo del proceso de vitest. Sus pruebas
-  ni se cuentan; el resumen dice `10 passed (11)` y `Errors 1`.
+- **Qué es:** `0xC0000409`, un aborto nativo del proceso de vitest. Las
+  pruebas de esa suite que no llegaron a correr entran en el total, pero ni como
+  pasadas ni como falladas (`Tests 316 passed | 2 skipped (331)`); el resumen
+  dice `Test Files 10 passed (11)` y `Errors 1`.
 - **Cuándo** [VERIFICADO]: 2 de 6 baterías con `d5e7a91` o posterior (con 535 y
   501 MB libres); las otras 4, verdes con 409 a 789 MB. El código de antes de
   `d5e7a91` (`0654d1d`): 3 de 3 verdes (498, 705 y 720 MB). La suite sola: 37/37
   en 6,6 s.
-- **Causa [DESCONOCIDO].** No es solo RAM: hubo una verde con 409 MB. Sin
+- **Causa [DESCONOCIDO].** [SUPUESTO] no es solo la RAM: hubo una verde con
+  409 MB, pero la RAM se midió una vez antes de cada batería, no durante. Sin
   probar: si lo favorecen las pruebas que lanzan procesos, o el fallo de libuv
   de Node 24 en Windows (esa suite levanta servidores HTTP).
 - **Si sale:** la suite sola y la batería otra vez; sin tocar código.
@@ -277,6 +283,10 @@ EXIT=127
   pasa: acabó bien (acertó, 9 pasos, 842 s). A los 170 s, esa corrida estaba
   esperando al modelo. `medir.js` sale con `exitCode`, no con `process.exit()`.
 - **No se repitió** en el banco de NVIDIA (15 corridas, código 0).
+- **El 127 es el `$?` de Git Bash.** **[DESCONOCIDO: si es el código real o
+  solo el byte bajo de un código de Windows más largo.]** El 127 del 12-09
+  (`process.exit()` tras HTTP) se midió en PowerShell, así que no se puede dar
+  por el mismo fallo.
 - **Causa [DESCONOCIDO].** [SUPUESTO] un fallo nativo durante una petición HTTP.
 - **Qué falta:** que `medir.js` apunte cada evento según pasa, para que otra
   muerte así diga dónde. No está hecho.
@@ -301,9 +311,9 @@ de hoy [SUPUESTO: calculado, no medido con una factura].
 | Qué | Estado |
 |---|---|
 | **Rojo falso por carga en `puntos.test.ts`** | `Test timed out in 30000ms` con poca RAM; sola pasa (35/35). No salió en esta sesión |
-| **No hay muro contra código dirigido** | Pide aislamiento del sistema operativo |
-| **Un encargo puede cerrarse a medias con un texto** | Desde `c136a29`. En el banco de hoy no pasó (15/15 cierran) |
-| **Ninguna prueba ve el 127 de Node 24 con `process.exit`** | Arreglado con `exitCode` [MEDIDO el 12-09] |
+| **No hay muro contra código dirigido** | Node lo sujeta el runtime; Python cae con `ctypes`; `pip`/`npx`, sin nada. Pide aislamiento del sistema operativo |
+| **Un encargo puede cerrarse a medias con un texto** | Desde `c136a29`. En el banco del 22-09 no dejó ninguno a medias: 15/15 **aciertan**. Que «cierren» 15/15 no lo dice: un cierre por texto también cuenta |
+| **El comentario de `medir.js:16` no dice la verdad sobre «cerro»** | Dice que es haber llamado a `terminar`; el código solo mira que el turno no devuelva `null`, y una `charla` devuelve su texto (`src/bucle.ts:656`). Pendiente de código |
 | **Una búsqueda sin coincidencias puede lanzar dos más** | Hasta ~15 s |
 | **Un `.env` en subcarpeta ignorada no entra en el punto** | Solo los secretos de la raíz |
 
@@ -324,15 +334,15 @@ rama de usar y tirar). Aquí, lo de esta sesión que no es una regla:
   `z-ai/glm-5.3` 10,5 s, todos llamando a la herramienta.
   `deepseek-ai/deepseek-v4.1-flash`, `z-ai/glm-5.3-flash` y `moonshotai/kimi-k3`,
   sin respuesta en 45-180 s. `moonshotai/kimi-k2.6`: `HTTP 404 … Not found for
-  account`. Una clave inventada da `403 Authorization failed` en 0,4 s: si se
-  cuelga, la clave vale y es cola.
+  account`. Una clave inventada da `403 Authorization failed` en 0,4 s, y con
+  `NVIDIA_API_KEY_MUSE` el banco de nemotron corrió, así que la clave vale.
+  [SUPUESTO] que lo que se cuelga es cola: también puede ser que ese modelo no
+  esté disponible para la cuenta.
 - **Si una corrida del banco muere, no se ve nada**: `medir.js` imprime la fila
   al acabar cada corrida.
 - **El usuario suele mandar a segundo plano los comandos largos.** Para esperar,
   un `until grep -q … archivo; do sleep 2; done` en segundo plano, no un
   `sleep N; cat` (el entorno lo bloquea).
-- **Un script en segundo plano sigue aunque se corte el turno**: uno de roturas
-  dejó `src/bucle.ts` roto hasta que acabó solo. Al volver, `cmp` con la copia.
 - **De antes, siguen valiendo:** una suspensión tumba la batería y el banco; el
   aviso de una tarea en segundo plano da el código del envoltorio, no el del
   programa; `import` de ruta absoluta en Windows necesita `file:///C:/…`.
@@ -364,9 +374,9 @@ rama de usar y tirar). Aquí, lo de esta sesión que no es una regla:
 
 ## 7. Preguntas abiertas
 
+Las de los bugs (el aborto, el 127) están en §4.
+
 - **[DESCONOCIDO: si los hilos funcionan con un modelo de verdad]** y en Linux.
-- **[DESCONOCIDO: qué provoca el aborto `0xC0000409` de `modelo.test.ts`.]**
-- **[DESCONOCIDO: qué mató a `medir.js` con 127.]**
 - **[DESCONOCIDO: si el agente acierta en tareas más difíciles que las del
   banco.]** Con estas, 15/15.
 - **[DESCONOCIDO: si con otro modelo el freno de `terminar` salta igual en
@@ -400,8 +410,10 @@ rama de usar y tirar). Aquí, lo de esta sesión que no es una regla:
    salida literal y reproducirlo con una prueba antes de tocar nada.
 4. **§4.3 y §4.4**, cada uno con su prueba en rojo primero.
 5. **Tareas más difíciles para el banco** (§3.4), y medirlas con
-   `ESCUADRON_MODELO=nvidia/nemotron-3-ultra-550b-a55b node medir.js 5`, que es
-   gratis y tarda ~25 minutos.
+   `ESCUADRON_MODELO=nvidia/nemotron-3-ultra-550b-a55b node medir.js 5` en Git
+   Bash (en PowerShell, `$env:ESCUADRON_MODELO='…'; node medir.js 5`), sin
+   `OPENAI_API_KEY` en el entorno. No cobra y tardó 23 minutos la única vez;
+   **[DESCONOCIDO: cuánto cupo tiene la cuenta de NVIDIA.]**
 
 ---
 

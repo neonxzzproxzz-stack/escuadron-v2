@@ -17,8 +17,9 @@ npm run construir     tsc -> dist/
 node medir.js 5       el banco real: 3 tareas x 5 corridas. SÍ gasta API, y EXIGE construir antes
 node --env-file=.env medir.js 5           lo mismo, con la clave del .env (medir.js no lo lee solo)
 ESCUADRON_MODELO=nvidia/nemotron-3-ultra-550b-a55b node medir.js 5
-                                          el banco de referencia: NVIDIA gratis, ~25 min. Sin
-                                          OPENAI_API_KEY en el entorno usa NVIDIA_API_KEY_MUSE de ..\escuadron\.env
+                                          el banco de referencia, por NVIDIA. Solo va alli si NO hay
+                                          OPENAI_API_KEY en el entorno: entonces usa NVIDIA_API_KEY_MUSE
+                                          de ..\escuadron\.env. No cobra; tardo 23 min la unica vez
 node medir.js 5 edicion                   una tarea suelta (lectura, edicion, turnos)
 ESCUADRON_SIN_INDICE=1 node medir.js 5    el mismo banco sin el indice (el A/B)
 node banco/generar-tarifas.mjs            rehace el archivo grande de la tarea edicion
@@ -30,6 +31,9 @@ node dist/cli.js --seguir --dir Y         retoma la ultima conversacion de esa c
 node dist/cli.js --hilos --dir Y          las guardadas; --hilo <id> retoma una concreta
 node dist/cli.js /fallo "X"               un comando guardado tuyo (ver abajo)
 ```
+
+Las líneas con `VAR=x comando` son de Git Bash. En PowerShell, que es la
+terminal del usuario: `$env:VAR='x'; comando`.
 
 **La batería corre también en GitHub en cada push** (`.github/workflows/pruebas.yml`):
 Linux con Node 22.13 y con 24, y Windows con 24. macOS solo a mano, desde la
@@ -267,8 +271,12 @@ su número, o no vale.
 - **Los CR se cuentan con `tr -cd '\r' < x | wc -c`.** [medido, 22-09] En Git
   Bash, `grep -c $'\r$'` dio "todas CRLF" en archivos que no tenían ninguno.
 - **`process.exit()` tras una llamada HTTP revienta en Windows** (Node 24:
-  `Assertion failed ... src\win\async.c`, código 127 en vez de 1). Se sale con
-  `process.exitCode`. Si ves un 127, no es tu código: es esto.
+  `Assertion failed ... src\win\async.c`, código 127 en vez de 1) [medido el
+  12-09, en PowerShell]. Se sale con `process.exitCode`. **Pero un 127 no es
+  siempre esto:** [medido, 22-09] `medir.js`, que sale con `exitCode`, murió con
+  127 y sin decir nada (handoff). Y ese lo dio `$?` en Git Bash, que puede
+  quedarse con el byte bajo de un código de Windows más largo (sin comprobar):
+  el código entero lo da `$LASTEXITCODE` en PowerShell.
 - **`medir.js` no lee el `.env`** (la CLI sí). Para medir otro proveedor, las
   variables van en la línea de órdenes; la cabecera de la tabla dice qué modelo
   se midió, míralo.
@@ -336,6 +344,11 @@ proveedor saturado mide la cola, no el agente, y una petición mínima lo dice e
 segundos. **Con 15/15 el banco ya no mide el acierto**, solo pasos y tokens: una
 tarea nueva solo sirve si hoy falla.
 
+**«Cierra» solo dice que el turno no se agotó.** El comentario de `medir.js`
+dice que es haber llamado a `terminar`, pero el código solo mira que el turno no
+devuelva `null`, y un turno que acaba con texto devuelve el texto
+(`src/bucle.ts`, la `charla`). Que el encargo se hizo lo dice «acierta».
+
 ## Encargos: qué trae un buen pedido y qué hacer si falta algo
 
 Un encargo completo dice cuatro cosas. Los mensajes del usuario son cortos a
@@ -347,7 +360,7 @@ se pregunta lo que se puede averiguar corriendo algo**.
 | **Qué vio** (error, salida) | Reproducirlo antes de tocar código. Solo si no se reproduce, pedir la salida literal |
 | **Cuándo está listo** | `npm run todo` en verde, y si es un fallo, su prueba vista en rojo antes del arreglo |
 | **Hasta dónde se toca** | Lo pedido, al tamaño pedido. Si hay un enfoque mejor, se dice en una frase y se sigue con lo pedido |
-| **Qué se puede gastar** | `node medir.js` gasta API (el de NVIDIA es gratis pero tiene cupo) y ~25 min con un proveedor que conteste, horas con uno saturado: **no se corre si el encargo no lo dice** |
+| **Qué se puede gastar** | `node medir.js` gasta API (el de NVIDIA no cobra; su cupo no se sabe) y 23 min la única vez que se midió con un proveedor que contestaba, horas con uno saturado: **no se corre si el encargo no lo dice** |
 
 - **Revisiones:** reportar TODO lo encontrado, ordenado por gravedad, y filtrar
   después. "Solo lo grave" hace que se reporte menos de lo que hay.
