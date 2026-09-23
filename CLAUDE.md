@@ -30,7 +30,9 @@ node dist/cli.js /fallo "X"               un comando guardado tuyo (ver abajo)
 Linux con Node 22.13 y con 24, y Windows con 24. macOS solo a mano, desde la
 pestaña Actions. El remoto es privado. **Para leerlo no hay `gh`:** el registro
 en bruto de un trabajo está en `github.com/<dueño>/escuadron-v2/commit/<sha>/checks/<id del trabajo>/logs`
-y pide la sesión de GitHub en el navegador. Cada push, con un sí del usuario.
+y pide la sesión de GitHub en el navegador: en el integrado, la inicia el
+usuario en el panel. En la lista de Actions, si pasó o no está en los
+`aria-label`, no en el texto. Cada push, con un sí del usuario.
 
 **`npm test` lee el fuente; `medir.js` lee `dist/`.** Editar `src/` y medir sin
 construir mide el código viejo: no falla, miente. `medir.js` compara fechas y se
@@ -267,9 +269,14 @@ su número, o no vale.
   pruebas de la CLI a la vez.
 - **Lo que solo pasa fuera de Windows se ve en rojo en el CI, no aquí.** Se sube
   la prueba sin el arreglo, se mira el rojo en Linux y luego se sube el arreglo
-  (`c523370` → `746fdc9`).
-- **El resumen de GitHub no cuenta las pruebas saltadas:** Windows dice 326 de
-  326 con 328 pruebas. Compáralo con el `skipped` de `npm run todo`.
+  (`c523370` → `746fdc9`). Si el arreglo ya está en `master`: una rama de usar y
+  tirar con solo el archivo viejo encima, su CI, y se borra (`bf05206`, 22-09).
+  El workflow corre en cualquier rama. Antes de subirla, `npm run tipos` con esa
+  mezcla.
+- **El resumen de GitHub pone las saltadas en otra línea:** «Test Results: 326
+  passes · 326 total» y, debajo, «Other: 2 skips». [medido, 22-09, releyendo el
+  CI #5] La nota de que "no las cuenta" venía de mirar solo la primera línea.
+  Compáralo con el `skipped` de `npm run todo`.
 - **Una prueba que lance la CLI arranca en una carpeta temporal y con
   `OPENAI_BASE_URL` en `127.0.0.1`.** La CLI carga el `.env` de la carpeta desde
   la que se lanza, y el del repo tiene una clave de verdad. Se lanza

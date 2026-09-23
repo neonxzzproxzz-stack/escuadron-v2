@@ -2,11 +2,11 @@
 
 **22 de septiembre de 2026, tarde.** Último commit con código: **`d5e7a91`**
 (el razonamiento que partía la respuesta y el "sigue en el disco" de los
-cortes). Encima solo va el commit de este handoff. Rama `master`, árbol limpio y
-sin stash antes de ese commit [VERIFICADO: `git status --short` y
-`git stash list` vacíos]. **No está subido:** al cerrar, `master` va 2 commits
-por delante de `origin` (`git status -sb` → `ahead 2`). Subir necesita un sí del
-usuario y no se pidió.
+cortes). Encima solo van commits de documentación, y este handoff en el último.
+Rama `master`, árbol limpio y sin stash [VERIFICADO: `git status --short` y
+`git stash list` vacíos]. **El cierre termina con un push** (lo pidió el
+usuario): si `git status -sb` dice `ahead`, se quedó a medias. En el remoto solo
+hay `master` [VERIFICADO: `git ls-remote --heads origin`].
 
 **No hubo compactación de contexto en la sesión que escribe esto.**
 
@@ -37,11 +37,13 @@ repiten. **Historia:** `git log`; el handoff anterior en
 | Fixture de `lectura` | `node banco/lectura/comprobar.js` | Falla como debe: `2 caso(s) mal`, código 1 |
 | `dist/` al día | fechas | Construido el 22-09 a las 15:51; el último cambio de `src/`, a las 15:45 |
 
-**CI:** la última ejecución leída es `pruebas #5` sobre `0e89508`, verde en los
-tres trabajos [MEDIDO el 17-09]. `bf3be3d` y `0654d1d` (solo documentación) sí
-se subieron, y el workflow corre en cada push, pero **su resultado no se miró**.
-**`d5e7a91` no ha pasado por el CI**, y es ahí donde corren las dos pruebas del
-Ctrl+C por señal (§1.5).
+**CI** [VERIFICADO el 22-09, leído en GitHub con el navegador]:
+
+| Ejecución | Commit | Resultado |
+|---|---|---|
+| `pruebas #7` | `2366204` (trae el código de `d5e7a91`) | **Success.** Ubuntu con Node 22.13: 336/336, 45,8 s. Ubuntu con Node 24: 336/336. Windows con Node 24: 333 pasan y 3 saltadas. En el registro de 22.13 salen en verde, por nombre, las dos del Ctrl+C |
+| `pruebas #6` | `0654d1d` | **Success.** `bf3be3d` no tuvo ejecución propia: subió junto con `0654d1d` |
+| `pruebas #8` | `bf05206`, rama `rojo-ctrlc` de usar y tirar: todo de `2366204` menos el `src/cli.ts` de `0654d1d` | **Failure, a propósito.** 3 rojas en cada Linux (4.2 y las dos del Ctrl+C), 1 en Windows (4.2). Nada más en rojo. La rama se borró después; la ejecución queda en el historial de Actions |
 
 ### 1.2 Qué hace el agente
 
@@ -93,8 +95,8 @@ un turno y fuera.
 
 | Ctrl+C… | Qué hace | Probado |
 |---|---|---|
-| con un turno en marcha | Lo corta (la petición al modelo y sus esperas, `correr` con su árbol, o la pregunta de borrar), pinta `■ Interrumpido.` con lo gastado y vuelve al `>`. "Lo hecho hasta el corte sigue en el disco" solo sale si llegó a ejecutar algo que escribe | **Sí**, por señal en el CI de Linux y a mano por el usuario el 17-09, las dos veces con el código de **antes** de `d5e7a91`. La frase nueva, solo en pruebas (§1.5) |
-| otra vez mientras corta | Cierra el programa por `salirPorCtrlC`, con la misma condición para la frase del disco | No |
+| con un turno en marcha | Lo corta (la petición al modelo y sus esperas, `correr` con su árbol, o la pregunta de borrar), pinta `■ Interrumpido.` con lo gastado y vuelve al `>`. "Lo hecho hasta el corte sigue en el disco" solo sale si llegó a ejecutar algo que escribe | **Sí**: por señal en el CI de Linux, también con `d5e7a91` (#7, y en rojo con el `cli.ts` viejo en #8); a mano por el usuario el 17-09, con el código de antes |
+| otra vez mientras corta | Cierra el programa por `salirPorCtrlC`, con la misma condición para la frase del disco | No a mano. `salirPorCtrlC` sí, por el Ctrl+C de un encargo suelto en el CI de Linux |
 | en el `>` con texto escrito | Lo borra | No |
 | en el `>` vacío | Avisa; otro antes de 2 s cierra | No |
 | en la pregunta `[s/N]` | Corta el turno sin borrar, y no cuenta como "no" | Solo en la prueba del bucle, con la señal; con el teclado, no |
@@ -105,8 +107,9 @@ pregunta de borrar solo acepta líneas escritas **después** de hacerla.
 ### 1.5 Las pruebas del chat y del corte
 
 **De `ad996d1` (13):** 12 vistas en rojo contra el `src/` anterior con
-`git stash push -- src` [MEDIDO el 17-09]; la del Ctrl+C por señal solo corre en
-Linux y pasó en el CI a la primera, sin verse nunca en rojo.
+`git stash push -- src` [MEDIDO el 17-09]. La del Ctrl+C del chat por señal solo
+corre en Linux; se vio en rojo en el CI #8, pero por la aserción que le añadió
+`d5e7a91`: sus aserciones originales siguen sin haberse visto fallar.
 
 **De `d5e7a91` (8 nuevas y una aserción más):**
 
@@ -127,9 +130,14 @@ Linux y pasó en el CI a la primera, sin verse nunca en rojo.
   | Siempre `true` | 3 |
   | Sin vaciar `tocados` al empezar el turno | 1 |
 
-- **Solo en Linux, nunca vistas en rojo:** la prueba nueva del Ctrl+C en un
-  encargo suelto (sale con 130 y sin la frase del disco) y la aserción añadida a
-  la del Ctrl+C del chat (sin la frase). Cómo verlas en rojo: §3.3.
+- **Solo en Linux, vistas en rojo en el CI #8** [VERIFICADO]: la prueba nueva
+  del Ctrl+C en un encargo suelto (sale con 130 y sin la frase del disco) y la
+  aserción añadida a la del Ctrl+C del chat. Con el `cli.ts` viejo, cada una
+  encontró su frase: `✗ Interrumpido. Lo escrito sigue en el disco; …` y
+  `■ Interrumpido. Lo hecho hasta el corte sigue en el disco.` La de 4.2 falló
+  también allí, sin encontrar la respuesta entera.
+
+Las 8 pruebas nuevas de `d5e7a91` se han visto en rojo.
 
 ### 1.6 Qué no existe
 
@@ -188,8 +196,12 @@ terminal]. Casi todo es el prompt de sistema.
   usuario después de arreglar 4.3.
 - **No se sacó el pintor a su propio módulo** para poder probarlo sin lanzar la
   CLI: no se pidió, y habría movido unas 150 líneas. Queda en §1.6.
-- **Dos commits, código y documentación**, como en las sesiones anteriores. Sin
-  push: no se pidió.
+- **Código y documentación en commits aparte**, como en las sesiones
+  anteriores, y subido con el sí del usuario.
+- **El rojo de Linux, con una rama de usar y tirar y no con dos pasos en
+  `master`.** El arreglo ya estaba en `master` y subido: una rama con solo el
+  `src/cli.ts` viejo encima (`bf05206`), su CI, y borrarla. Lo aceptó el usuario
+  ("lo que sea mejor"). Compila porque la CLI vieja no construye eventos.
 - **De sesiones anteriores, siguen en pie:** Ctrl+C en el chat corta el turno y
   no el programa, "como Claude Code o mejor" (usuario, 17-09); cortar es el
   evento `cancelado` y no un `error`; el chat entra con `--chat` o sin encargo
@@ -220,24 +232,18 @@ terminal]. Casi todo es el prompt de sistema.
 2. **El aborto de `modelo.test.ts`** (§4.2). Si vuelve a salir, repetir antes de
    tocar nada. Para saber si `d5e7a91` lo hace más probable: varias baterías con
    y sin el cambio, con la misma RAM libre.
-3. **Subir y mirar el CI**, con el sí del usuario: `d5e7a91` no ha pasado por
-   Linux. **Para ver antes en rojo las dos del Ctrl+C:** una rama con el
-   `src/cli.ts` de `0654d1d` y todo lo demás de `d5e7a91`, y push de esa rama
-   (el workflow corre en cualquier rama). En Linux tienen que salir rojas la
-   prueba de 4.2, la del encargo suelto y la del chat. Después se borra la rama.
-   Esa mezcla compila: la CLI vieja no construye eventos (§8, paso 2).
-4. **Hilos guardados en disco** (la parte 3, anotada por el usuario el 17-09):
+3. **Hilos guardados en disco** (la parte 3, anotada por el usuario el 17-09):
    que la conversación sobreviva al cerrar el programa. Preguntas antes de
    construir: dónde se guarda (junto a los puntos, en
    `%LOCALAPPDATA%\escuadron\`, sería lo coherente), cómo se elige cuál retomar,
    y qué pasa si la carpeta de trabajo cambió (la regla de la skill: cambiar de
    carpeta abre hilo nuevo).
-5. **Repetir el banco** con el equipo despierto: la tabla de §1.7 no describe el
+4. **Repetir el banco** con el equipo despierto: la tabla de §1.7 no describe el
    código de ahora. Gasta API y casi una hora, **y hay que confirmarlo con el
    usuario antes**. Contestaría también cuántas veces se salta `plan` (§7).
-6. **macOS a mano** (Actions → pruebas → Run workflow), si el usuario acepta el
+5. **macOS a mano** (Actions → pruebas → Run workflow), si el usuario acepta el
    coste en minutos: es lo único de la caja sin probar fuera de Windows y Linux.
-7. **Menor:** el plan a la vista en el chat (la parte 2, no pedida) y el
+6. **Menor:** el plan a la vista en el chat (la parte 2, no pedida) y el
    razonamiento largo, que llena la pantalla.
 
 ---
@@ -325,6 +331,15 @@ mediana 8 pasos. **Qué falta:** repetirlo con el equipo despierto.
   aparte antes y avisa al usuario de que no toque `src/`. Al volver, `git stash
   pop` los devuelve en CRLF aunque estuvieran en LF: compáralos con
   `diff --strip-trailing-cr`.
+- **El CI se lee con el navegador integrado** una vez que el usuario inicia la
+  sesión de GitHub en el panel; sin ella, el repo privado da «Page not found».
+  En la lista de Actions el texto no dice si una ejecución pasó: está en los
+  `aria-label` («completed successfully», «failed»). El `…/checks/<id>/logs`
+  redirige a un archivo de texto con firma que caduca; se lee con
+  `javascript_tool` quitando los códigos de color.
+- **En el registro, vitest solo nombra las pruebas lentas** (más de 300 ms) de
+  un `describe` que pasa: no encontrar el nombre de una rápida no dice que no
+  corriera. Mira el total.
 
 **De antes, siguen valiendo** (lo demás ya vive en `CLAUDE.md`):
 
@@ -371,7 +386,6 @@ mediana 8 pasos. **Qué falta:** repetirlo con el equipo despierto.
 
 - **[DESCONOCIDO: qué provoca el aborto `0xC0000409` de `modelo.test.ts`, y si
   `d5e7a91` lo hace más probable.]** (§4.2)
-- **[DESCONOCIDO: qué dio el CI sobre `bf3be3d` y `0654d1d`.]** No se miró.
 - **[DESCONOCIDO: si las teclas del chat se portan bien en una terminal de
   verdad]**, salvo el corte a mitad de turno, que sí se probó (§1.4).
 - **[DESCONOCIDO: cuánto acierta el agente con el código de hoy.]** El banco del
@@ -398,7 +412,7 @@ mediana 8 pasos. **Qué falta:** repetirlo con el equipo despierto.
 
    ```
    cd C:\Users\samuel\escuadron-v2
-   git status -sb; git log --oneline -3   # limpio; arriba, el commit de este handoff; "ahead 2" si no se subio
+   git status -sb; git log --oneline -3   # limpio, sin "ahead"; arriba, el commit de este handoff
    npm run todo                            # 333 passed | 3 skipped (336), sin "error TS"
    node banco/lectura/comprobar.js         # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
@@ -407,16 +421,12 @@ mediana 8 pasos. **Qué falta:** repetirlo con el equipo despierto.
    y repite la batería antes de tocar nada. Si `puntos.test.ts` sale en rojo por
    plazo, §4.1. Si falla otra cosa, para: el estado ya no es el de este
    documento.
-2. **Subir, con el sí del usuario**, y mirar el CI de `d5e7a91`. Si se quieren
-   ver antes en rojo las dos del Ctrl+C, la rama de §3.3. Que esa mezcla compila
-   está comprobado (`npm run tipos` sin `error TS`, con el `src/cli.ts` de
-   `0654d1d` sobre `d5e7a91`).
-3. **Terminar de probar el chat a mano** (§1.4 y §3.1), con `node dist/cli.js
+2. **Terminar de probar el chat a mano** (§1.4 y §3.1), con `node dist/cli.js
    --dir trabajo/chat`. `dist/` está al día; si se toca `src/`,
    `npm run construir` antes (y en PowerShell, `npm.cmd`).
-4. **Empezar los hilos guardados** (§3.4), preguntando antes las tres cosas que
+3. **Empezar los hilos guardados** (§3.3), preguntando antes las tres cosas que
    quedan por decidir.
-5. **Repetir el banco**, solo con el sí del usuario: gasta API y casi una hora.
+4. **Repetir el banco**, solo con el sí del usuario: gasta API y casi una hora.
 
 ---
 
