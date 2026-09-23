@@ -16,6 +16,9 @@ npm test -- caja      una suite suelta
 npm run construir     tsc -> dist/
 node medir.js 5       el banco real: 3 tareas x 5 corridas. SÍ gasta API, y EXIGE construir antes
 node --env-file=.env medir.js 5           lo mismo, con la clave del .env (medir.js no lo lee solo)
+ESCUADRON_MODELO=nvidia/nemotron-3-ultra-550b-a55b node medir.js 5
+                                          el banco de referencia: NVIDIA gratis, ~25 min. Sin
+                                          OPENAI_API_KEY en el entorno usa NVIDIA_API_KEY_MUSE de ..\escuadron\.env
 node medir.js 5 edicion                   una tarea suelta (lectura, edicion, turnos)
 ESCUADRON_SIN_INDICE=1 node medir.js 5    el mismo banco sin el indice (el A/B)
 node banco/generar-tarifas.mjs            rehace el archivo grande de la tarea edicion
@@ -23,6 +26,8 @@ node dist/cli.js --puntos --dir X         los puntos de retorno de una carpeta
 node dist/cli.js --deshacer <punto> --dir X
 node dist/cli.js "X" --plan --dir Y       modo plan: solo lee, no toca nada
 node dist/cli.js --dir Y                  en una terminal: modo chat (tambien --chat)
+node dist/cli.js --seguir --dir Y         retoma la ultima conversacion de esa carpeta
+node dist/cli.js --hilos --dir Y          las guardadas; --hilo <id> retoma una concreta
 node dist/cli.js /fallo "X"               un comando guardado tuyo (ver abajo)
 ```
 
@@ -36,7 +41,10 @@ usuario en el panel. En la lista de Actions, si pasó o no está en los
 
 **`npm test` lee el fuente; `medir.js` lee `dist/`.** Editar `src/` y medir sin
 construir mide el código viejo: no falla, miente. `medir.js` compara fechas y se
-niega, pero acuérdate igual.
+niega, pero acuérdate igual. **Cambiar de rama o un `git checkout` de `src/`
+reescribe las fechas** aunque el contenido sea el mismo, y entonces se niega con
+`No mido con el codigo viejo: \`src/\` es mas nuevo que \`dist/\``: construye
+otra vez [medido, 22-09].
 
 Node v24, npm 11, Windows. Sin Bun y sin `gh`.
 
@@ -129,6 +137,14 @@ problema. Desde Git Bash, `npm` normal funciona.
   devolvía un archivo de fuera de la carpeta, porque `path.join` se come el
   `..`. Y lo que el usuario escriba detrás nunca se tira: si la plantilla no
   trae `$ARGS`, se añade al final.
+- **Un hilo (`src/hilos.ts`) se guarda solo al ACABAR un turno**, salga como
+  salga. `Conversacion.estado()` es null a mitad de turno: ahí puede haber una
+  llamada sin su `tool`, y retomarla sería un 400. **Lo que se lee de disco se
+  valida entero antes de volver al modelo:** el id contra lista blanca (no se
+  limpia: `../` es salir de la carpeta, como con `/fallo`), la forma con zod y
+  sin rol `system` (serían instrucciones por la puerta de atrás), e
+  `historialRoto`. **Un hilo es de su carpeta**, y en otra se rechaza. El motor
+  solo exporta (`estado`) y retoma (`retomar`); guardar es de la CLI.
 - **Una declaración por herramienta**, en `src/herramientas.ts`. De ahí salen el
   esquema que ve el modelo, el tipo de los argumentos y el despachador. Todo
   resultado pasa por `enmarcarSiDaOrdenes`.
@@ -296,9 +312,10 @@ su número, o no vale.
 - **`Worker exited unexpectedly with exit code 3221226505` es un aborto nativo**
   (`0xC0000409`) del proceso de vitest, no una aserción: las pruebas que no
   llegó a correr ni cuentan como falladas, y el `Tests` del resumen engaña; mira
-  `Test Files` y `Errors`. [medido, 22-09] Salió en `modelo.test.ts` 2 de 5
-  veces con 535 MB libres o menos, y la suite sola pasa. La causa no se sabe
-  (handoff): córrela sola, repite la batería y no toques código por esto.
+  `Test Files` y `Errors`. [medido, 22-09] Salió en `modelo.test.ts` 2 de 6
+  veces con 535 y 501 MB libres (hubo una verde con 409), y la suite sola pasa.
+  La causa no se sabe (handoff): córrela sola, repite la batería y no toques
+  código por esto.
 - **Una prueba de `correr` que revienta a medias puede dejar procesos `node`
   vivos.** Si algo temporizado se pone rojo sin motivo, míralos antes de tocar
   código: `Get-CimInstance Win32_Process -Filter "Name='node.exe'"`.
@@ -312,6 +329,13 @@ comparan medianas. Para eso está `medir.js`.
 "Funciona" no es un dato; "5/5 aciertan, mediana 11 pasos" sí. Y lo que decide
 si acertó es el intérprete corriendo después, no lo que diga el agente.
 
+**Una tabla solo se compara con otra del mismo modelo y proveedor.** Y antes de
+medir, mira que el proveedor conteste: [medido, 22-09] Token Harbor tardaba
+65-105 s en contestar "hola", y una corrida de `lectura` duró 842 s. Un
+proveedor saturado mide la cola, no el agente, y una petición mínima lo dice en
+segundos. **Con 15/15 el banco ya no mide el acierto**, solo pasos y tokens: una
+tarea nueva solo sirve si hoy falla.
+
 ## Encargos: qué trae un buen pedido y qué hacer si falta algo
 
 Un encargo completo dice cuatro cosas. Los mensajes del usuario son cortos a
@@ -323,7 +347,7 @@ se pregunta lo que se puede averiguar corriendo algo**.
 | **Qué vio** (error, salida) | Reproducirlo antes de tocar código. Solo si no se reproduce, pedir la salida literal |
 | **Cuándo está listo** | `npm run todo` en verde, y si es un fallo, su prueba vista en rojo antes del arreglo |
 | **Hasta dónde se toca** | Lo pedido, al tamaño pedido. Si hay un enfoque mejor, se dice en una frase y se sigue con lo pedido |
-| **Qué se puede gastar** | `node medir.js` gasta API y casi una hora: **no se corre si el encargo no lo dice** |
+| **Qué se puede gastar** | `node medir.js` gasta API (el de NVIDIA es gratis pero tiene cupo) y ~25 min con un proveedor que conteste, horas con uno saturado: **no se corre si el encargo no lo dice** |
 
 - **Revisiones:** reportar TODO lo encontrado, ordenado por gravedad, y filtrar
   después. "Solo lo grave" hace que se reporte menos de lo que hay.
