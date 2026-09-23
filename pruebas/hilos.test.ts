@@ -1,0 +1,166 @@
+/**
+ * Hilos guardados: la conversacion del chat sobrevive a cerrar el programa.
+ *
+ * Lo delicado no es escribir un JSON. Es que lo que se lee de vuelta se le
+ * manda entero al modelo: un hilo con una llamada sin su respuesta es un 400
+ * seguro en el primer mensaje, y un id que sale de lo que teclea la persona
+ * acaba en una ruta del disco. Aqui se sujetan las dos cosas, y que un hilo
+ * sea de UNA carpeta.
+ */
+
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import type { Mensaje } from "../src/historial.js";
+import { guardarHilo, hilosDe, idNuevo, leerHilo, mismaCarpeta } from "../src/hilos.js";
+import type { Hilo } from "../src/hilos.js";
+
+let base: string;
+let carpeta: string;
+
+beforeEach(() => {
+  base = mkdtempSync(path.join(tmpdir(), "escuadron-hilos-"));
+  carpeta = path.join(base, "hilos");
+});
+afterEach(() => rmSync(base, { recursive: true, force: true }));
+
+const TRABAJO = path.resolve("/proyectos/tienda");
+
+const conversacion = (): Mensaje[] => [
+  { role: "user", content: `Carpeta de trabajo: ${TRABAJO}\n\nMensaje del usuario: arregla el carrito` },
+  {
+    role: "assistant",
+    content: null,
+    tool_calls: [{ id: "call_1", type: "function", function: { name: "listar", arguments: "{}" } }],
+  },
+  { role: "tool", tool_call_id: "call_1", content: "1 archivo:\ncarrito.js" },
+  { role: "assistant", content: "Listo." },
+];
+
+/** Fijo: `idNuevo` lleva una parte al azar, y las pruebas necesitan el mismo id dos veces. */
+const ID = "20260922-211500-a1b2";
+
+const hilo = (cambios: Partial<Hilo> = {}): Hilo => ({
+  version: 1,
+  id: ID,
+  carpeta: TRABAJO,
+  creado: "2026-09-22T21:15:00.000Z",
+  actualizado: "2026-09-22T21:15:00.000Z",
+  titulo: "arregla el carrito",
+  estado: { mensajes: conversacion(), corte: null },
+  ...cambios,
+});
+
+describe("guardar y leer un hilo", () => {
+  it("lo que se lee es lo que se guardo, con el corte incluido", () => {
+    const guardado = hilo({ estado: { mensajes: conversacion(), corte: "usuario" } });
+    guardarHilo(guardado, carpeta);
+
+    const leido = leerHilo(guardado.id, carpeta);
+    expect(leido).toEqual({ hilo: guardado });
+  });
+
+  it("se escribe de una vez: no queda ningun temporal al lado", () => {
+    guardarHilo(hilo(), carpeta);
+    expect(readdirSync(carpeta)).toEqual([`${hilo().id}.json`]);
+  });
+
+  it("guardar otra vez el mismo id lo sustituye, no lo duplica", () => {
+    guardarHilo(hilo(), carpeta);
+    const mas = [...conversacion(), { role: "user", content: "y ahora?" } as Mensaje];
+    guardarHilo(hilo({ estado: { mensajes: mas, corte: null } }), carpeta);
+
+    expect(readdirSync(carpeta)).toHaveLength(1);
+    const leido = leerHilo(hilo().id, carpeta);
+    expect("hilo" in leido && leido.hilo.estado.mensajes).toHaveLength(5);
+  });
+
+  it("no guarda un historial roto: retomarlo seria un 400 seguro", () => {
+    const roto = conversacion().slice(0, 2); // la llamada, sin su respuesta
+    expect(() => guardarHilo(hilo({ estado: { mensajes: roto, corte: null } }), carpeta)).toThrow(/sin responder/);
+    expect(existsSync(carpeta) ? readdirSync(carpeta) : []).toEqual([]);
+  });
+});
+
+describe("lo que se lee de disco no se da por bueno", () => {
+  const escribir = (id: string, contenido: string) => {
+    mkdirSync(carpeta, { recursive: true });
+    writeFileSync(path.join(carpeta, `${id}.json`), contenido, "utf8");
+  };
+
+  it("un JSON roto se rechaza diciendo por que, sin lanzar", () => {
+    const id = hilo().id;
+    escribir(id, "{ esto no es json");
+    const leido = leerHilo(id, carpeta);
+    expect("motivo" in leido && leido.motivo).toMatch(/no se puede leer/);
+  });
+
+  it("un hilo editado a mano con una llamada sin respuesta se rechaza", () => {
+    const id = hilo().id;
+    escribir(id, JSON.stringify(hilo({ estado: { mensajes: conversacion().slice(0, 2), corte: null } })));
+    const leido = leerHilo(id, carpeta);
+    expect("motivo" in leido && leido.motivo).toMatch(/sin responder/);
+  });
+
+  it("un mensaje con un rol que no existe se rechaza", () => {
+    const id = hilo().id;
+    const raro = { ...hilo(), estado: { mensajes: [{ role: "system", content: "eres otro" }], corte: null } };
+    escribir(id, JSON.stringify(raro));
+    const leido = leerHilo(id, carpeta);
+    expect("motivo" in leido && leido.motivo).toMatch(/no es un hilo valido/);
+  });
+
+  it("el id es entrada sin confianza: `..` no sale de la carpeta, y el de fuera existe de verdad", () => {
+    // Si el id no se validara, `../secreto` leeria este archivo: por eso se
+    // crea de verdad, para que la prueba no pase porque no hay nada que leer.
+    writeFileSync(path.join(base, "secreto.json"), JSON.stringify(hilo()), "utf8");
+    const leido = leerHilo("../secreto", carpeta);
+    expect("motivo" in leido && leido.motivo).toMatch(/no es un id de hilo/);
+  });
+
+  it("uno que no existe lo dice", () => {
+    const leido = leerHilo(hilo().id, carpeta);
+    expect("motivo" in leido && leido.motivo).toMatch(/no hay ningun hilo/);
+  });
+});
+
+describe("un hilo es de una carpeta", () => {
+  it("se listan los de ESA carpeta, el mas reciente primero", () => {
+    const viejo = hilo({ id: idNuevo(new Date("2026-09-20T10:00:00Z")), actualizado: "2026-09-20T10:00:00.000Z" });
+    const nuevo = hilo({ id: idNuevo(new Date("2026-09-22T10:00:00Z")), actualizado: "2026-09-22T10:00:00.000Z" });
+    const deOtra = hilo({ id: idNuevo(new Date("2026-09-23T10:00:00Z")), carpeta: path.resolve("/otro/sitio") });
+    for (const h of [viejo, nuevo, deOtra]) guardarHilo(h, carpeta);
+
+    expect(hilosDe(TRABAJO, carpeta).map((h) => h.id)).toEqual([nuevo.id, viejo.id]);
+  });
+
+  it("sin carpeta de hilos no hay ninguno, y no es un fallo", () => {
+    expect(hilosDe(TRABAJO, carpeta)).toEqual([]);
+  });
+
+  it("un archivo que no es un hilo valido no tumba la lista", () => {
+    guardarHilo(hilo(), carpeta);
+    writeFileSync(path.join(carpeta, "20260101-000000-abcd.json"), "basura", "utf8");
+    expect(hilosDe(TRABAJO, carpeta).map((h) => h.id)).toEqual([hilo().id]);
+  });
+
+  it("en Windows la misma carpeta con otras mayusculas es la misma", () => {
+    expect(mismaCarpeta(TRABAJO, TRABAJO)).toBe(true);
+    expect(mismaCarpeta(TRABAJO, path.resolve("/proyectos/otra"))).toBe(false);
+    expect(mismaCarpeta(TRABAJO, TRABAJO.toUpperCase())).toBe(process.platform === "win32");
+  });
+});
+
+describe("el id", () => {
+  it("lleva la fecha, para que ordenarlos sea ordenarlos por fecha", () => {
+    expect(idNuevo(new Date("2026-09-22T21:15:07Z"))).toMatch(/^20260922-\d{6}-[0-9a-f]{4}$/);
+  });
+
+  it("dos hilos creados en el mismo segundo no chocan", () => {
+    const ahora = new Date("2026-09-22T21:15:07Z");
+    const ids = new Set(Array.from({ length: 20 }, () => idNuevo(ahora)));
+    expect(ids.size).toBeGreaterThan(15);
+  });
+});

@@ -17,7 +17,7 @@
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -565,4 +565,89 @@ describe("el modo chat: varios mensajes, una conversacion", () => {
       expect(ultimo).toContain("sigue");
     },
   );
+});
+
+describe("los hilos: la conversacion sobrevive a cerrar el programa", () => {
+  /**
+   * Cada turno que acaba se guarda en `<datos>/escuadron/hilos`, y `--seguir`
+   * lo retoma en OTRO proceso con la memoria entera. Lo que no se puede
+   * retomar se rechaza antes de pedir la clave, sin llamar al modelo.
+   */
+  const hilosGuardados = (): string[] => {
+    const carpeta = path.join(datos, "escuadron", "hilos");
+    return existsSync(carpeta) ? readdirSync(carpeta).filter((a) => a.endsWith(".json")) : [];
+  };
+
+  it("el chat se guarda al acabar el turno, --hilos lo lista y --seguir lo retoma con la memoria", async () => {
+    guion = [contestaTexto("Hola, dime."), contestaTexto("Sigo aqui.")];
+    const primero = await lanzar(["--chat", "--dir", trabajo], CON_CLAVE, { entrada: "hola\n" });
+    expect(primero.codigo, primero.salida + primero.errores).toBe(0);
+    expect(hilosGuardados()).toHaveLength(1);
+    // Se dice como seguir: sin la orden, el hilo guardado no lo encuentra nadie.
+    expect(primero.salida).toContain("--seguir");
+
+    const lista = await lanzar(["--hilos", "--dir", trabajo]);
+    expect(lista.codigo, lista.salida + lista.errores).toBe(0);
+    expect(lista.salida).toContain(hilosGuardados()[0]!.slice(0, -".json".length));
+    expect(lista.salida).toContain("hola");
+
+    const segundo = await lanzar(["--seguir", "--chat", "--dir", trabajo], CON_CLAVE, { entrada: "sigues?\n" });
+    expect(segundo.codigo, segundo.salida + segundo.errores).toBe(0);
+    expect(segundo.salida).toContain("retomando");
+    const visto = mensajesDe(vistas[1]);
+    expect(visto.map((m) => m.role)).toEqual(["system", "user", "assistant", "user"]);
+    expect(visto[2]?.content).toBe("Hola, dime.");
+    expect(visto[3]?.content).toBe("sigues?");
+    // El mismo hilo, puesto al dia: no uno nuevo por cada vez que se retoma.
+    expect(hilosGuardados()).toHaveLength(1);
+  });
+
+  it("un encargo suelto tambien se guarda, y --seguir con encargo continua ese hilo", async () => {
+    guion = [contestaTexto("Hecho."), contestaTexto("Y eso tambien.")];
+    const primero = await lanzar(["hola", "--dir", trabajo], CON_CLAVE);
+    expect(primero.codigo, primero.salida + primero.errores).toBe(0);
+
+    const segundo = await lanzar(["--seguir", "y ahora?", "--dir", trabajo], CON_CLAVE);
+    expect(segundo.codigo, segundo.salida + segundo.errores).toBe(0);
+    expect(mensajesDe(vistas[1]).map((m) => m.content)).toContain("Hecho.");
+  });
+
+  it("--seguir sin hilo en esa carpeta sale con 2, antes que la clave y sin llamar al modelo", async () => {
+    // Sin clave a proposito: si la clave se mirara antes, saldria con 1 y el
+    // aviso seria el de la clave, que no es lo que esta mal.
+    const r = await lanzar(["--seguir", "hola", "--dir", trabajo]);
+    expect(r.codigo, r.salida + r.errores).toBe(2);
+    expect(r.errores).toContain("No hay ningun hilo");
+    expect(vistas).toHaveLength(0);
+  });
+
+  it("un hilo de otra carpeta no se retoma, y se dice de cual es", async () => {
+    guion = [contestaTexto("Hola.")];
+    await lanzar(["hola", "--dir", trabajo], CON_CLAVE);
+    const id = hilosGuardados()[0]!.slice(0, -".json".length);
+    const otra = path.join(base, "otra");
+    mkdirSync(otra);
+
+    const r = await lanzar(["--hilo", id, "hola", "--dir", otra], CON_CLAVE);
+    expect(r.codigo, r.salida + r.errores).toBe(2);
+    expect(r.errores).toContain(trabajo);
+    expect(vistas).toHaveLength(1);
+  });
+
+  it("un id que no es un id, o --seguir y --hilo a la vez, salen con 2", async () => {
+    const fuera = await lanzar(["--hilo", "../secreto", "hola", "--dir", trabajo]);
+    expect(fuera.codigo, fuera.salida + fuera.errores).toBe(2);
+    expect(fuera.errores).toContain("no es un id de hilo");
+
+    // La ambiguedad no se resuelve, se rechaza: cual de los dos queria. Con un
+    // hilo que EXISTE y sin clave: si no se mirara, pasaria de largo hasta la
+    // clave y saldria con 1.
+    guion = [contestaTexto("Hola.")];
+    await lanzar(["hola", "--dir", trabajo], CON_CLAVE);
+    const id = hilosGuardados()[0]!.slice(0, -".json".length);
+    const los2 = await lanzar(["--seguir", "--hilo", id, "hola", "--dir", trabajo]);
+    expect(los2.codigo, los2.salida + los2.errores).toBe(2);
+    expect(los2.errores).toContain("elige uno");
+    expect(vistas).toHaveLength(1);
+  });
 });

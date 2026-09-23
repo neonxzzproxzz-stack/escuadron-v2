@@ -19,7 +19,7 @@ import path from "node:path";
 import type { AlEvento, PasoDelPlan, ResumenDeCambios } from "./eventos.js";
 import { alVacio } from "./eventos.js";
 import type { LlamadaDeHerramienta, Mensaje } from "./historial.js";
-import { encogerResultadosViejos, podar } from "./historial.js";
+import { encogerResultadosViejos, historialRoto, podar } from "./historial.js";
 import type { Caja } from "./caja.js";
 import { PERMITIDOS } from "./caja.js";
 import { ejecutarHerramienta, soloLee } from "./herramientas.js";
@@ -282,6 +282,18 @@ const TRAS_UN_CORTE = {
     "acabara. Lo que llegaste a hacer sigue en el disco.)",
 } as const;
 
+/**
+ * Lo que hace falta para seguir una conversacion en otra sesion (`hilos.ts`).
+ *
+ * Sin el mensaje de sistema: se rehace en cada turno con las notas, las reglas
+ * y el modo de AHORA, y guardarlo resucitaria unas instrucciones viejas.
+ */
+export interface EstadoDeConversacion {
+  mensajes: Mensaje[];
+  /** Como acabo el ultimo turno si no acabo bien: el siguiente se lo dice al modelo. */
+  corte: keyof typeof TRAS_UN_CORTE | null;
+}
+
 export class Conversacion {
   readonly mensajes: Mensaje[];
   /** El bloque de notas del proyecto, leido UNA vez por conversacion. null = sin leer aun. */
@@ -340,6 +352,31 @@ export class Conversacion {
    */
   pudoTocarAlCortar(): boolean {
     return this.enCurso?.pudoTocar ?? false;
+  }
+
+  /**
+   * La conversacion para guardarla, o null si no hay nada que guardar: antes
+   * del primer turno, o DURANTE uno, que es cuando puede haber llamadas sin su
+   * `tool` y retomarla seria un 400. Una copia: guardar a disco no puede
+   * llevarse una lista que el turno siguiente siga escribiendo.
+   */
+  estado(): EstadoDeConversacion | null {
+    if (!this.empezada || this.enCurso) return null;
+    return structuredClone({ mensajes: this.mensajes.slice(1), corte: this.corte });
+  }
+
+  /**
+   * Mete una conversacion guardada, para que el turno siguiente la continue.
+   * Solo antes del primer turno, y solo si el historial es valido para la API:
+   * lo que viene de disco no se da por bueno.
+   */
+  retomar(estado: EstadoDeConversacion): void {
+    if (this.empezada) throw new Error("retomar solo vale antes del primer turno");
+    if (estado.mensajes[0]?.role !== "user") throw new Error("el hilo no empieza por un mensaje del usuario");
+    const roto = historialRoto(estado.mensajes);
+    if (roto) throw new Error(`el hilo no se puede retomar: ${roto}`);
+    this.mensajes.push(...structuredClone(estado.mensajes));
+    this.corte = estado.corte;
   }
 
   /**

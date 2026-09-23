@@ -8,6 +8,8 @@
  *   npx escuadron --chat --dir trabajo
  *   npx escuadron --puntos --dir trabajo
  *   npx escuadron --deshacer <punto> --dir trabajo
+ *   npx escuadron --seguir --dir trabajo     (retoma la ultima conversacion)
+ *   npx escuadron --hilos --dir trabajo
  *
  * Que esto sea tan corto es la prueba de que el motor esta bien: toda la
  * logica vive en `bucle.ts` y aqui solo se pinta. La interfaz web sera otro
@@ -27,6 +29,9 @@ import type { OpcionesDeTurno, Permiso, PeticionDePermiso } from "./bucle.js";
 import { crearPedir } from "./modelo.js";
 import { Puntos } from "./puntos.js";
 import type { Evento } from "./eventos.js";
+import type { Mensaje } from "./historial.js";
+import { carpetaDeHilos, guardarHilo, hilosDe, idNuevo, leerHilo, mismaCarpeta } from "./hilos.js";
+import type { Hilo } from "./hilos.js";
 
 const COLOR = process.stdout.isTTY && !process.env["NO_COLOR"];
 const gris = (t: string) => (COLOR ? `\x1b[90m${t}\x1b[0m` : t);
@@ -208,6 +213,56 @@ export function pintarEnTerminal(evento: Evento): void {
 let enMarcha: Conversacion | null = null;
 
 /**
+ * El hilo de esta sesion: el retomado con `--seguir` o `--hilo`, o uno nuevo
+ * que nace al guardar el primer turno. Ver `hilos.ts`.
+ */
+let hiloDeLaSesion: Pick<Hilo, "id" | "creado" | "titulo" | "carpeta"> | null = null;
+let hiloGuardado = false;
+let avisadoSinGuardar = false;
+
+/** El encargo del primer mensaje, sin el encuadre del bucle y en una linea: lo que sale en `--hilos`. */
+function tituloDe(mensajes: Mensaje[]): string {
+  const primero = mensajes[0]?.role === "user" ? mensajes[0].content : "";
+  const marca = "Mensaje del usuario: ";
+  const donde = primero.indexOf(marca);
+  return (donde === -1 ? primero : primero.slice(donde + marca.length)).replace(/\s+/g, " ").trim().slice(0, 70);
+}
+
+/** `22-09 23:15`, en la hora de esta maquina. */
+function fechaCorta(iso: string): string {
+  const f = new Date(iso);
+  const dos = (n: number) => String(n).padStart(2, "0");
+  return `${dos(f.getDate())}-${dos(f.getMonth() + 1)} ${dos(f.getHours())}:${dos(f.getMinutes())}`;
+}
+
+/**
+ * Guarda el hilo al ACABAR un turno, salga como salga: es el unico momento en
+ * que el historial es valido para la API. Si no se puede, se dice UNA vez y se
+ * sigue: perder el hilo es malo, tumbar la conversacion en marcha por eso es
+ * peor.
+ */
+function guardarElHilo(conversacion: Conversacion, carpeta: string): void {
+  const estado = conversacion.estado();
+  if (!estado) return;
+  const ahora = new Date();
+  hiloDeLaSesion ??= { id: idNuevo(ahora), creado: ahora.toISOString(), titulo: tituloDe(estado.mensajes), carpeta };
+  try {
+    guardarHilo({ version: 1, ...hiloDeLaSesion, actualizado: ahora.toISOString(), estado });
+    hiloGuardado = true;
+  } catch (error) {
+    if (avisadoSinGuardar) return;
+    avisadoSinGuardar = true;
+    console.log(gris(`   ! No se pudo guardar el hilo (${(error as Error).message}): esta conversacion no se podra retomar.`));
+  }
+}
+
+/** La orden entera para seguir, como la de deshacer: sin ella, el hilo guardado no lo encuentra nadie. */
+function pintarComoSeguir(): void {
+  if (!hiloDeLaSesion || !hiloGuardado) return;
+  console.log(gris(`    para seguir esta conversacion: ${LLAMADA} --seguir --dir "${hiloDeLaSesion.carpeta}"\n`));
+}
+
+/**
  * La unica salida por Ctrl+C, este donde este el turno.
  *
  * Dice lo gastado: [medido por el usuario, 14-09-2026] los dos Ctrl+C salian
@@ -275,6 +330,8 @@ async function chatear(
   conversacion: Conversacion,
   primero: string,
   base: Pick<OpcionesDeTurno, "maxPasos" | "soloPlan">,
+  /** Lo que se hace al acabar cada turno, salga como salga: guardar el hilo. */
+  alAcabarTurno: () => void,
 ): Promise<number> {
   const terminal = process.stdin.isTTY === true;
   const lector = createInterface({ input: process.stdin, output: process.stdout, terminal, historySize: 200 });
@@ -401,11 +458,13 @@ async function chatear(
       });
     } finally {
       turnoEnMarcha = null;
+      alAcabarTurno();
     }
   }
 
   process.off("SIGINT", alCtrlC);
   lector.close();
+  pintarComoSeguir();
   return 0;
 }
 
@@ -421,6 +480,9 @@ async function main(): Promise<number> {
       puntos: { type: "boolean" },
       plan: { type: "boolean" },
       chat: { type: "boolean" },
+      seguir: { type: "boolean" },
+      hilo: { type: "string" },
+      hilos: { type: "boolean" },
       ayuda: { type: "boolean", short: "h" },
     },
   });
@@ -451,6 +513,23 @@ async function main(): Promise<number> {
     }
     console.log(verde(`\n  ✓ Carpeta devuelta a como estaba en ${values.deshacer.slice(0, 12)}.`));
     console.log(gris(`    para rehacer: ${LLAMADA} --deshacer ${rescate} --dir "${carpeta}"\n`));
+    return 0;
+  }
+
+  // Los hilos se listan como los puntos: sin clave y sin modelo.
+  if (values.hilos) {
+    const hilos = hilosDe(carpeta);
+    if (!hilos.length) {
+      console.log(gris(`\n  No hay hilos guardados para ${carpeta}.\n`));
+      return 0;
+    }
+    console.log(negrita(`\n  Hilos de ${carpeta}`) + gris("  (el mas reciente arriba)\n"));
+    for (const h of hilos) {
+      const cuantos = `${h.estado.mensajes.length} mensajes`;
+      console.log(`   ${h.id}  ${gris(fechaCorta(h.actualizado))}  ${gris(cuantos.padEnd(12))}  ${h.titulo}`);
+    }
+    console.log(gris(`\n  para seguir el ultimo: ${LLAMADA} --seguir --dir "${carpeta}"`));
+    console.log(gris(`  para seguir otro:      ${LLAMADA} --hilo <id> --dir "${carpeta}"\n`));
     return 0;
   }
 
@@ -485,13 +564,17 @@ async function main(): Promise<number> {
       `  ${LLAMADA} "lo que quieres que haga" --plan    mira y dice que haria, SIN tocar nada\n` +
       `  ${LLAMADA} /fallo "lo que paso"                 usa un comando guardado tuyo\n` +
       `  ${LLAMADA} --puntos [--dir carpeta]\n` +
-      `  ${LLAMADA} --deshacer <punto> [--dir carpeta]\n\n` +
+      `  ${LLAMADA} --deshacer <punto> [--dir carpeta]\n` +
+      `  ${LLAMADA} --seguir [--dir carpeta]              retoma la ultima conversacion de esa carpeta\n` +
+      `  ${LLAMADA} --hilos [--dir carpeta]               las guardadas; --hilo <id> retoma una\n\n` +
       `  El modelo pide herramientas y esta maquina las ejecuta, dentro de --dir\n` +
       `  y solo ahi. La clave sale de OPENAI_API_KEY (o de un .env al lado).\n\n` +
       `  Con --plan solo puede leer, buscar y listar: no escribe, no borra y no\n` +
       `  ejecuta programas. Para ver que haria antes de dejarle tocar el proyecto.\n\n` +
       `  En el chat, Ctrl+C corta lo que este haciendo y vuelves a escribir; /salir,\n` +
-      `  o Ctrl+C dos veces seguidas en el >, cierra.\n`,
+      `  o Ctrl+C dos veces seguidas en el >, cierra.\n\n` +
+      `  Cada conversacion se guarda al acabar cada turno, con lo que el agente leyo\n` +
+      `  y lo que escribiste, en ${carpetaDeHilos()}.\n`,
     );
     return values.ayuda ? 0 : 2;
   }
@@ -502,6 +585,39 @@ async function main(): Promise<number> {
   if (!Number.isInteger(maxPasos) || maxPasos < 1) {
     console.error(rojo(`\n  --pasos tiene que ser un entero mayor que 0 (llego '${values.pasos}').\n`));
     return 2;
+  }
+
+  // El hilo a retomar, antes de la clave: si no se puede retomar, no hay nada
+  // que preguntarle al modelo. Y la ambiguedad no se resuelve, se rechaza.
+  if (values.seguir && values.hilo !== undefined) {
+    console.error(rojo("\n  --seguir retoma el ultimo hilo y --hilo uno concreto: elige uno de los dos.\n"));
+    return 2;
+  }
+  let retomado: Hilo | null = null;
+  if (values.hilo !== undefined) {
+    const leido = leerHilo(values.hilo);
+    if ("motivo" in leido) {
+      console.error(rojo(`\n  ✗ No se puede retomar: ${leido.motivo}.\n`));
+      return 2;
+    }
+    // Un hilo es de su carpeta: el modelo se acuerda de lo que leyo alli.
+    if (!mismaCarpeta(leido.hilo.carpeta, carpeta)) {
+      console.error(
+        rojo(`\n  ✗ Ese hilo es de ${leido.hilo.carpeta}, no de ${carpeta}. Para seguirlo:\n`) +
+          gris(`    ${LLAMADA} --hilo ${leido.hilo.id} --dir "${leido.hilo.carpeta}"\n`),
+      );
+      return 2;
+    }
+    retomado = leido.hilo;
+  } else if (values.seguir) {
+    retomado = hilosDe(carpeta)[0] ?? null;
+    if (!retomado) {
+      console.error(
+        rojo(`\n  ✗ No hay ningun hilo guardado para ${carpeta}.`) +
+          gris(" Se guardan al acabar cada turno; los que hay salen con --hilos.\n"),
+      );
+      return 2;
+    }
   }
 
   // Node trae lector de .env desde la 20.12: una dependencia menos, y en un
@@ -526,9 +642,20 @@ async function main(): Promise<number> {
   enMarcha = conversacion;
   const base = { maxPasos, ...(values.plan ? { soloPlan: true } : {}) };
 
+  if (retomado) {
+    conversacion.retomar(retomado.estado);
+    hiloDeLaSesion = { id: retomado.id, creado: retomado.creado, titulo: retomado.titulo, carpeta: retomado.carpeta };
+    console.log(
+      gris(
+        `\n  retomando el hilo ${retomado.id}: ${retomado.estado.mensajes.length} mensajes, ` +
+          `del ${fechaCorta(retomado.actualizado)} ("${retomado.titulo}")`,
+      ),
+    );
+  }
+
   if (chat) {
     modoChat = true;
-    return chatear(conversacion, tarea, base);
+    return chatear(conversacion, tarea, base, () => guardarElHilo(conversacion, carpeta));
   }
 
   // Un turno suelto: Ctrl+C sale por `process.exit`, y no a pelo: asi corren
@@ -540,6 +667,8 @@ async function main(): Promise<number> {
     alEvento: pintarEnTerminal,
     ...(process.stdin.isTTY ? { permiso: preguntarEnTerminal } : {}),
   });
+  guardarElHilo(conversacion, carpeta);
+  pintarComoSeguir();
 
   // El codigo de salida dice si cerro, no si "fue bien": un turno que se agota
   // sin `terminar` dejo trabajo a medias y quien lo llame tiene que saberlo.

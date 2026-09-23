@@ -1161,3 +1161,104 @@ describe("cortar un turno: el Ctrl+C del chat", () => {
     invariantes(conversacion);
   });
 });
+
+describe("una conversacion se puede sacar y retomar en otra sesion (los hilos)", () => {
+  /**
+   * `hilos.ts` guarda lo que da `estado()` al acabar cada turno, y `retomar()`
+   * lo mete en una conversacion nueva al arrancar con `--seguir`. Lo que tiene
+   * que aguantar: que el modelo vea lo de antes, que un corte siga avisandose,
+   * y que un historial roto no llegue nunca a la API.
+   */
+  const alEvento = (e: Evento) => banco.eventos.push(e);
+
+  it("antes del primer turno no hay nada que guardar", () => {
+    expect(banco.conversacion(new ModeloDeMentira()).estado()).toBe(null);
+  });
+
+  it("a mitad de un turno tampoco: ahi puede haber una llamada sin su respuesta", async () => {
+    // En la pregunta de borrar, la llamada a `borrar` esta hecha y su `tool`
+    // aun no: un hilo guardado aqui seria un 400 al retomarlo.
+    writeFileSync(path.join(banco.carpeta, "x.txt"), "x");
+    let visto: unknown = "(no se llego a preguntar)";
+    const conversacion = banco.conversacion(
+      new ModeloDeMentira(
+        contesta("", [llamada("borrar", { ruta: "x.txt" })]),
+        contesta("", [llamada("terminar", { resumen: "Listo." })]),
+      ),
+    );
+    await conversacion.turno("borra x", {
+      maxPasos: 8,
+      alEvento,
+      permiso: async () => {
+        visto = conversacion.estado();
+        return false;
+      },
+    });
+    expect(visto).toBe(null);
+    expect(conversacion.estado()).not.toBe(null);
+  });
+
+  it("el estado va sin el sistema, y es una copia", async () => {
+    const conversacion = banco.conversacion(new ModeloDeMentira(contesta("Hola.")));
+    await conversacion.turno("hola", { maxPasos: 8, alEvento });
+
+    const estado = conversacion.estado();
+    expect(estado?.mensajes.map((m) => m.role)).toEqual(["user", "assistant"]);
+    expect(estado?.corte).toBe(null);
+    // Si fuera la misma lista, guardar a disco mientras el turno siguiente
+    // escribe en ella podria llevarse un historial a medias.
+    estado?.mensajes.push({ role: "user", content: "colado" });
+    expect(conversacion.mensajes).toHaveLength(3);
+  });
+
+  it("retomada, el modelo ve lo de antes y el mensaje nuevo, sin dos de usuario seguidos", async () => {
+    const primera = banco.conversacion(new ModeloDeMentira(contesta("Hola, dime.")));
+    await primera.turno("hola", { maxPasos: 8, alEvento });
+
+    const modelo = new ModeloDeMentira(contesta("Sigo aqui."));
+    const segunda = banco.conversacion(modelo);
+    segunda.retomar(primera.estado()!);
+    expect(await segunda.turno("sigues?", { maxPasos: 8, alEvento })).toBe("Sigo aqui.");
+
+    const visto = modelo.vistos[0]!;
+    expect(visto.map((m) => m.role)).toEqual(["system", "user", "assistant", "user"]);
+    expect(visto[2]?.content).toBe("Hola, dime.");
+    expect(visto[3]?.content).toBe("sigues?");
+    invariantes(segunda);
+  });
+
+  it("un corte viaja en el hilo: al retomar, el modelo sabe que le cortaron", async () => {
+    const primera = banco.conversacion(new ModeloDeMentira());
+    const control = new AbortController();
+    control.abort();
+    expect(await primera.turno("haz algo largo", { maxPasos: 8, alEvento, senal: control.signal })).toBe(null);
+    expect(primera.estado()?.corte).toBe("usuario");
+
+    const modelo = new ModeloDeMentira(contesta("Vale, sigo."));
+    const segunda = banco.conversacion(modelo);
+    segunda.retomar(primera.estado()!);
+    await segunda.turno("sigue", { maxPasos: 8, alEvento });
+
+    const ultimo = String(modelo.vistos[0]!.filter((m) => m.role === "user").at(-1)?.content);
+    expect(ultimo).toContain("interrumpio");
+    expect(ultimo).toContain("sigue");
+    invariantes(segunda);
+  });
+
+  it("no retoma un historial roto, ni encima de una conversacion ya empezada", async () => {
+    const roto = {
+      mensajes: [
+        { role: "user", content: "hola" },
+        { role: "assistant", content: null, tool_calls: [llamada("listar", {})] },
+      ] as Mensaje[],
+      corte: null,
+    };
+    expect(() => banco.conversacion(new ModeloDeMentira()).retomar(roto)).toThrow(/sin responder/);
+
+    const empezada = banco.conversacion(new ModeloDeMentira(contesta("Hola.")));
+    await empezada.turno("hola", { maxPasos: 8, alEvento });
+    expect(() => empezada.retomar({ mensajes: [{ role: "user", content: "otra" }], corte: null })).toThrow(
+      /antes del primer turno/,
+    );
+  });
+});
