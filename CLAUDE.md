@@ -4,12 +4,15 @@ Agente de código en TypeScript: el modelo pide herramientas y la máquina las
 ejecuta en la carpeta de trabajo. Reescritura del v1 (`..\escuadron`, Python).
 
 **El destino es una app de escritorio para Windows**, como la app de Claude
-(decisión del usuario, 23-09). La terminal (`src/cli.ts`) es la primera cara del
-motor, no el producto: lo que acerque a esa app va por delante de pulir la
-terminal. **Se prueba primero con un servidor local y una ventana de Edge en modo
-app; la app final se hace con Electron, como la de Claude. Todo en TypeScript.**
-La interfaz no puede depender de Edge, para que pase a Electron sin cambios. Y la
-app tiene que caber en el equipo del usuario, que tiene 4 GB de RAM.
+(decisión del usuario, 23-09). Tiene dos caras sobre el mismo motor: la terminal
+(`src/cli.ts`) y la ventana (`src/app.ts` + `src/servidor.ts` +
+`src/ventana/`). Lo que acerque a la app va por delante de pulir la terminal.
+**Se prueba con un servidor local y una ventana de Edge en modo app (hecho el
+23-09); la app final se hace con Electron, como la de Claude. Todo en
+TypeScript; la ventana es HTML y CSS, como la de Claude** (su `app.asar` lleva
+6 `.html`, 13 `.css` y 284 `.js` [medido, 23-09]). La ventana no puede depender
+de Edge, para que pase a Electron sin cambios. Y la app tiene que caber en el
+equipo del usuario, que tiene 4 GB de RAM.
 
 **Esto son solo las reglas que hay que obedecer mientras se trabaja.** El
 estado, lo que ya se probó, lo que falló y el porqué largo de casi todo está en
@@ -21,7 +24,10 @@ estado, lo que ya se probó, lo que falló y el porqué largo de casi todo está
 npm run todo          tipos + todas las comprobaciones. Antes de dar nada por bueno
 npm test              solo las comprobaciones (~95-290 s en esta maquina segun la RAM libre, ninguna gasta API)
 npm test -- caja      una suite suelta
-npm run construir     tsc -> dist/
+npm run construir     tsc -> dist/, la ventana (su tsconfig) -> dist/ventana/, y copia su HTML y CSS
+node dist/app.js --dir Y                  la app: servidor en 127.0.0.1 + ventana de Edge en modo app
+node dist/app.js --dir Y --sin-ventana    solo el servidor; imprime la direccion (con la llave) para abrirla a mano
+node dist/app.js --dir Y --navegador <ruta>   otro Chromium (Chrome, Brave) en vez de Edge
 node medir.js 5       el banco real: 3 tareas x 5 corridas. SÍ gasta API, y EXIGE construir antes
 node --env-file=.env medir.js 5           lo mismo, con la clave del .env (medir.js no lo lee solo)
 ESCUADRON_MODELO=nvidia/nemotron-3-ultra-550b-a55b node medir.js 5
@@ -42,6 +48,18 @@ node dist/cli.js /fallo "X"               un comando guardado tuyo (ver abajo)
 
 Las líneas con `VAR=x comando` son de Git Bash. En PowerShell, que es la
 terminal del usuario: `$env:VAR='x'; comando`.
+
+**La app (y la CLI) con NVIDIA gratis**, en PowerShell, desde `escuadron-v2`:
+`OPENAI_API_KEY` = la `NVIDIA_API_KEY_MUSE` de `..\escuadron\.env`,
+`OPENAI_BASE_URL='https://integrate.api.nvidia.com/v1'` y
+`ESCUADRON_MODELO='nvidia/nemotron-3-ultra-550b-a55b'`, y `node dist/app.js
+--dir X`. Lo que se pone en el entorno MANDA sobre el `.env` de la carpeta:
+`process.loadEnvFile` no pisa una variable que ya existe [medido, 23-09].
+
+**La ventana se sirve desde `dist/ventana/`.** Editar `src/ventana/` y no
+construir es ver la ventana vieja. Las pruebas no la cubren: solo `marcado.ts`,
+que es puro. Lo que pinta se comprueba abriéndola (`--sin-ventana` y el panel
+del navegador) contra un proveedor de mentira, no contra un modelo de pago.
 
 **La batería corre también en GitHub en cada push** (`.github/workflows/pruebas.yml`):
 Linux con Node 22.13 y con 24, y Windows con 24. macOS solo a mano, desde la
@@ -163,10 +181,37 @@ problema. Desde Git Bash, `npm` normal funciona.
 - **El bucle no imprime: emite eventos** (`src/eventos.ts`). Añadir un evento y
   no pintarlo no compila: lo sujeta el `default` con `never` de `cli.ts`. Y un
   `resultado` va SIEMPRE detrás de su `herramienta`: pasa `eventosRotos()`.
-- **Una cara solo pinta, lee teclas y pregunta.** Lo que no es pintar (guardar
-  el hilo, la cola de mensajes, cortar el turno) no se escribe en una cara: la
-  ventana de la app sería otra y tendría que copiarlo. Hoy `cli.ts` todavía lo
-  lleva; sacarlo a algo compartido es lo primero del handoff.
+- **Una cara solo pinta, lee teclas y pregunta.** Lo que no es pintar vive en
+  `Sesion` (`src/sesion.ts`): la cola de mensajes, la pregunta de borrar, el
+  turno en marcha y cortarlo, y guardar el hilo al acabar cada turno. La sesion
+  emite `EventoDeSesion` (los del motor más `usuario`, `permiso`, `listo`…) y
+  cada cara los pinta; un evento nuevo sin pintar no compila en ninguna de las
+  dos. Algo nuevo que no sea pintar va ahí, con su prueba en
+  `pruebas/sesion.test.ts`, no en `cli.ts` ni en `ventana.ts`.
+- **En la terminal, una línea contesta la pregunta de borrar solo si llegó
+  DESPUÉS de hacerla** (`recibir`). **En la ventana, un mensaje NUNCA la
+  contesta** (`mensaje`): contestan los botones (`responder`), y el foco va a
+  "No borrar". Un segundo corte mientras se corta devuelve `yaCortaba`: la cara
+  decide (la terminal cierra el programa).
+- **El servidor de la ventana (`src/servidor.ts`) es una puerta al agente.**
+  Una página cualquiera del navegador puede mandar peticiones a 127.0.0.1, y un
+  dominio que resuelva ahí puede hacerse pasar por nosotros. Por eso: escucha
+  solo en 127.0.0.1; toda la API pide la llave (aleatoria por arranque, en la
+  cabecera `x-escuadron-token`, comparada ENTERA en tiempo constante); el
+  `Host` y el `Origin` tienen que ser los nuestros; los POST son solo JSON; y
+  los archivos salen de la lista `ARCHIVOS`, nunca de la ruta de la URL. La
+  llave llega a la ventana en el fragmento (`#t=`), que no viaja en ninguna
+  petición, y por eso los eventos van por `fetch` y no por `EventSource`.
+  Cualquier cambio ahí, con prueba vista en rojo en `pruebas/servidor.test.ts`.
+- **Nada del modelo entra en la ventana como HTML.** `marcado.ts` convierte el
+  Markdown en un árbol de texto y `ventana.ts` lo monta con `textContent`. Ni un
+  `innerHTML`: un `<img onerror>` leído de un README y repetido por el modelo
+  podría, en esa página, mandarle órdenes al agente. La CSP es el segundo
+  cerrojo.
+- **La ventana solo habla HTTP con 127.0.0.1.** Nada de APIs de Edge ni de
+  Electron dentro de `src/ventana/`: es lo que permite cambiar de envoltorio sin
+  tocarla. Lo que dependa del envoltorio va en `app.ts` (hoy abre Edge con
+  `--app` y un perfil propio en `LOCALAPPDATA\escuadron\ventana`).
 - **`pedir` se inyecta**, no se importa. Es lo que permite probar el bucle
   entero sin gastar una llamada.
 - **Lo que el modelo necesita saber de sí mismo va en el esquema de la
@@ -328,7 +373,17 @@ su número, o no vale.
 - **Un rojo por PLAZO AGOTADO con poca RAM libre es carga, no código.** Pasa en
   las pruebas que lanzan `git` o programas de verdad (`puntos.test.ts`,
   `caja.test.ts`): córrelas solas antes de tocar nada, y mira los MB libres.
-  Una aserción fallida sí es un fallo; un `Test timed out` no lo dice.
+  Una aserción fallida sí es un fallo; un `Test timed out` no lo dice. **Ojo con
+  las aserciones de tiempo**, que parecen fallos y son lo mismo: [medido,
+  23-09] con la app y una demo abiertas salieron 3 rojos —la CLI sin arrancar
+  en 25 s, `tareas` pasado de 5 s y `expected 3147 to be less than 2000` en
+  `lectura.test.ts`— y las tres suites pasaron solas. Antes de la batería,
+  cierra la app, Edge de la demo y los servidores de prueba.
+- **Las pruebas leen el fuente EN VIVO: no edites `src/` mientras corre una
+  suite.** [medido, 23-09] Una edición a medias de `bucle.ts` (la llamada ya
+  cambiada, la función aún sin escribir) tumbó dos pruebas de la CLI con
+  `ReferenceError: pistaDe is not defined`. Con un guion de roturas en marcha
+  pasa lo mismo al revés: el archivo que ves puede ser la versión rota.
 - **`Worker exited unexpectedly with exit code 3221226505` es un aborto nativo**
   (`0xC0000409`) del proceso de vitest, no una aserción: las pruebas que no
   llegó a correr ni cuentan como falladas, y el `Tests` del resumen engaña; mira

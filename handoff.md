@@ -1,20 +1,18 @@
 # Handoff — escuadron v2 (TypeScript)
 
-**23 de septiembre de 2026, madrugada.** Último commit con código:
-**`8ece607`** (los hilos guardados). Encima solo van commits de documentación.
-Rama `master`, árbol limpio y sin stash antes de ese commit [VERIFICADO:
-`git status --short` y `git stash list` vacíos]. **Sin subir:** `origin/master`
-está en `f0b471f`; `8ece607` y este handoff solo existen en local. El cierre no
-pidió push, y cada push lleva un sí del usuario (`CLAUDE.md`).
+**23 de septiembre de 2026, noche.** Último commit con código: **`8bbdf39`**
+(la sesión compartida, el servidor y la ventana). Encima, solo este handoff.
+Rama `master`. **Sin subir:** `origin/master` sigue en `f0b471f`; `8ece607` (los
+hilos), lo de hoy y este handoff solo existen en local. Cada push lleva un sí del
+usuario (`CLAUDE.md`).
 
-**No hubo compactación de contexto en la sesión que escribe esto** (22-09 de
-~15:00 a 00:10; la conversación entera siguió en contexto).
+**No hubo compactación de contexto en la sesión que escribe esto** (23-09 por la
+noche; la conversación entera siguió en contexto).
 
-**Rumbo (usuario, 23-09): escuadron v2 va a ser una app de escritorio para
-Windows, como la app de Claude.** La terminal (`src/cli.ts`) es la primera cara
-del motor, no el producto. Lo siguiente: preparar el motor para una segunda cara
-(§3.2) y la ventana: primero de prueba con Edge en modo app, y la final con
-Electron como la de Claude, todo en TypeScript (§3.3).
+**Rumbo (usuario, 23-09): una app de escritorio para Windows, como la de
+Claude.** Desde hoy existe la primera versión: `node dist/app.js --dir X` abre
+una ventana negra de chat con Edge en modo app. Lo siguiente grande es Electron
+(§3).
 
 | Marca | Qué significa |
 |---|---|
@@ -24,7 +22,7 @@ Electron como la de Claude, todo en TypeScript (§3.3).
 | **[DESCONOCIDO: …]** | No se sabe. La pregunta va tal cual |
 
 **Reglas, comandos y convenciones: `CLAUDE.md`.** Aquí no se repiten.
-**Historia:** `git log`; el handoff anterior, `git show f0b471f:handoff.md`. El
+**Historia:** `git log`; el handoff anterior, `git show 8db7f90:handoff.md`. El
 porqué de cada cambio de código está en su mensaje de commit.
 
 ---
@@ -35,323 +33,242 @@ porqué de cada cambio de código está en su mensaje de commit.
 
 | Qué | Comando | Resultado |
 |---|---|---|
-| Repo al cerrar | `git status --short` · `git stash list` · `git log` | Limpio y sin stash. `8ece607` es el último commit con código; encima, solo documentación |
-| Lo que cambió en la sesión | `git diff --stat 0654d1d..8ece607` | 9 archivos, 1.198 líneas añadidas y 178 quitadas. Código en `d5e7a91` y `8ece607`; lo demás, documentación |
-| Batería, con el código de `8ece607` | `npm run todo` | **359 pasan, 3 saltadas (362)**, 12 archivos, sin `error TS`, código 0, 208 s, 409 MB libres |
+| Repo al empezar | `git status -sb` · `git log` · `git stash list` | Coincidía con el handoff: limpio, sin stash, 6 por delante de `origin/master` (`f0b471f`); encima de `8ece607`, solo `CLAUDE.md` y `handoff.md` |
+| Batería al empezar, con `8ece607` | `npm run todo` | 357 pasan, **2 rojos por plazo** (`cli` 25 s, `tareas` 5 s), 3 saltadas; 385 s con 260 MB libres. Solas: `tareas` 18/18 y `cli` 24 + 2 saltadas |
 | Fixture de `lectura` | `node banco/lectura/comprobar.js` | Falla como debe: `2 caso(s) mal`, código 1 |
-| `dist/` al día | fechas | Construido el 23-09 a las 00:05; el último cambio de `src/`, a las 00:00 |
-| Banco | `ESCUADRON_MODELO=nvidia/nemotron-3-ultra-550b-a55b node medir.js 5`, en Git Bash | **15/15 aciertan**, con el código de `f0b471f` (§1.7) |
-| Chat a mano | `node dist/cli.js --dir trabajo/chat`, en la PowerShell del usuario | Cuatro de las cinco filas de Ctrl+C (§1.4) |
+| **Batería al cerrar**, con `8bbdf39` | `npm run todo`, con la app y Edge cerrados | **401 pasan, 3 saltadas (404)**, 15 archivos, sin `error TS`, código 0, 213 s, 696 MB libres. De una vez. (Con la demo abierta, antes, salieron 3 rojos por tiempo que solos pasaban: `CLAUDE.md`) |
+| Cerrar la ventana apaga la app | el registro de `node dist/app.js` tras cerrar la ventana el usuario | `Ventana cerrada. Hasta luego.` y código 0 |
+| La red de la CLI, sin tocarla | `git diff --quiet -- pruebas/cli.test.ts` · `npx vitest run pruebas/cli.test.ts` | Sin tocar; **24 pasan, 2 saltadas (26)**, igual que antes de mover nada |
+| Roturas a propósito | guion en el scratchpad: una rotura, la suite, restaurar con `cp`, `cmp` | **29 de 29 en rojo**: 10 de `sesion.ts`, 16 de `servidor.ts` y el repaso, 3 de `marcado.ts`. Una salió en verde a la primera (§1.5) |
+| La ventana, a mano, con un modelo de mentira | `--sin-ventana` + el panel del navegador | Chat, plan tachándose, herramientas plegadas, Markdown, pregunta de borrar (el archivo sigue), recarga con la pregunta abierta, lateral estrecho |
+| **La ventana con un modelo de verdad** | `node dist/app.js --dir trabajo` con NVIDIA (`nemotron-3-ultra`) | La usó el usuario: hilo `20260924-042340-9006` ("holawn"), 3 turnos, `corte: null`, roles alternados |
+| RAM de la ventana | `Get-Process` de los `msedge` con `escuadron\ventana` | Estable: **7 procesos, 203 MB privados** (427 MB sumando lo compartido). Al abrir con perfil nuevo: 15 procesos, 374 MB privados. El servidor Node: ~40 MB |
+| La app de Claude es HTML y CSS | la cabecera de su `app.asar` | 6 `.html`, 13 `.css`, 284 `.js`, `node-pty` |
+| El v1 se empaquetaba como `.exe` | `ls ..\escuadron` | Sí: `dist/Estudio.exe` y `Estudio.spec`. Era [SUPUESTO] en el handoff anterior |
+| El entorno manda sobre el `.env` | `FOO=entorno node -e "process.loadEnvFile('.env')…"` | Gana el entorno |
 
-**CI** [VERIFICADO, leído en GitHub con el navegador integrado]: `pruebas #7`
-(`2366204`, con el código de `d5e7a91`) y `#9` (`8c8edbd`) en verde en los tres
-trabajos: Ubuntu 22.13 y 24, 336/336; Windows 24, 333 pasan y 3 saltadas.
-`#8`, una rama de usar y tirar con el `cli.ts` viejo, en rojo a propósito (§1.5).
-**[DESCONOCIDO: qué dio el CI de `f0b471f`]**, que sí se subió; no se miró.
-**`8ece607` no ha pasado por el CI.**
+**CI:** nada de hoy ha pasado por él. **[DESCONOCIDO: qué dio el CI de
+`f0b471f`]**, que sí se subió; no se miró.
 
-### 1.2 Qué hace el agente
+### 1.2 Qué hay
 
-- **El motor**, que valdría igual para la app: el bucle (`src/bucle.ts`), 10
-  herramientas, la caja y la media caja de Python, puntos de retorno, modo plan,
-  reglas del proyecto (solo `deny`), permiso para `borrar`, comandos guardados,
-  notas del proyecto, el proveedor con reintentos (`src/modelo.ts`), los tokens
-  (`src/uso.ts`, sin precio de caché: §4.4) y **los hilos** (`src/hilos.ts`). El
-  porqué de cada uno, en `CLAUDE.md` y en los comentarios.
-- **La única cara, la terminal** (`src/cli.ts`, 695 líneas): un turno suelto o
-  el chat, Ctrl+C que corta el turno, y `--seguir` para retomar (§1.4).
-- **El banco** (`medir.js`, `banco/`): 3 tareas con jueces probados.
+- **El motor**, sin cambios de comportamiento: el bucle, 10 herramientas, la
+  caja y la media caja de Python, puntos de retorno, modo plan, reglas del
+  proyecto, permiso para borrar, comandos guardados, notas, el proveedor con
+  reintentos, los tokens y los hilos.
+- **La sesión** (`src/sesion.ts`, nueva): lo que no es pintar. La usan las dos caras.
+- **Cara 1, la terminal** (`src/cli.ts`, 612 líneas; antes 695): igual que ayer
+  para quien la usa.
+- **Cara 2, la ventana**: `src/app.ts` (arranca todo), `src/servidor.ts` (HTTP
+  en 127.0.0.1) y `src/ventana/` (HTML, CSS y TypeScript del navegador).
+- **El banco** (`medir.js`, `banco/`): sin cambios.
 
 ### 1.3 Lo que cambió en esta sesión
 
-**`d5e7a91`** — `src/cli.ts` (`pensadoTarde`; la frase del disco con
-`pudoTocar`), `src/bucle.ts` (`tocados` por turno, `pudoTocar`,
-`pudoTocarAlCortar()`) y `src/eventos.ts` (`cancelado` lleva `pudoTocar`). El
-detalle, en su mensaje de commit y en las reglas de `CLAUDE.md`.
-
-**`8ece607`** — los hilos:
-
-| Archivo | Qué hace ahora |
+| Archivo | Qué |
 |---|---|
-| `src/hilos.ts` (nuevo) | `carpetaDeHilos`, `idNuevo`, `guardarHilo` (valida y escribe por temporal + `rename`), `leerHilo` (id por lista blanca, forma con zod, `historialRoto`; no lanza, devuelve el motivo), `hilosDe` (los de una carpeta, el más reciente primero), `mismaCarpeta` (sin mayúsculas en Windows) |
-| `src/bucle.ts` | `EstadoDeConversacion` (mensajes sin el de sistema + `corte`), `estado()` (null antes del primer turno y a mitad de uno) y `retomar()` (solo antes del primer turno y con historial válido) |
-| `src/cli.ts` | `--seguir`, `--hilo <id>`, `--hilos`; guarda al acabar cada turno del chat y del encargo suelto; al cerrar dice la orden para seguir; valida el hilo antes de pedir la clave |
+| `src/sesion.ts` (nuevo) | `Sesion`: `mensaje` (nunca contesta la pregunta), `recibir` (una línea de terminal: la contesta si llegó después), `responder`, `cortar` (`cortado` / `yaCortaba` / `nada`), `turno` (guarda el hilo al acabar, salga como salga) y `atender` (la cola, `/salir` y los `/comandos`). `repasar()`: un historial guardado dicho como eventos, para repintarlo en la ventana. `tituloDe` se mudó aquí desde `cli.ts` |
+| `src/eventos.ts` | `EventoDeSesion` (los del motor + `usuario`, `comando`, `sinComando`, `permiso`, `listo`, `esperando`), `Saludo` y `EventoDeVentana` |
+| `src/cli.ts` | Usa la sesión. `pintarSesion` pinta los eventos nuevos; `chatear` solo lleva readline, el `>` y las teclas |
+| `src/bucle.ts` | Solo exporta lo que el repaso necesita: `pistaDe` (sacada de dentro del bucle), `EMPUJE`, `loEscribioElBucle` y `TRAS_UN_CORTE`. Nada cambia de comportamiento |
+| `src/servidor.ts` (nuevo) | La API (`/api/eventos` en NDJSON, `mensaje`, `cortar`, `permiso`, `nueva`, `hilos`, `retomar`), el registro para quien se conecta tarde (los trozos se juntan), la seguridad (§2) y apagarse cuando se cierra la última ventana (15 s de gracia) |
+| `src/app.ts` (nuevo) | Busca Edge, lo abre con `--app` y un perfil propio, `--sin-ventana`, `--navegador`, `--plan`, `--pasos`, `--modelo` |
+| `src/ventana/` (nuevo) | `index.html`, `estilo.css`, `ventana.ts`, `marcado.ts` (Markdown → árbol de texto, puro) y su `tsconfig.json` (DOM, sin Node) |
+| `tsconfig.json`, `package.json` | `src/ventana` fuera del tsconfig principal; `tipos` comprueba también la ventana; `construir` la compila y copia HTML y CSS; `npm run app`; `files` con el HTML y el CSS |
+| `pruebas/` | `sesion.test.ts` (16), `servidor.test.ts` (14), `marcado.test.ts` (12) |
 
-Pruebas nuevas en `pruebas/{hilos,bucle,cli}.test.ts` (§1.5).
+### 1.4 La ventana, en concreto
 
-### 1.4 El chat y los hilos, en concreto
+Negro puro, texto tiza, **un solo acento latón** para lo que pasa AHORA (el paso
+del plan en curso, el foco, enviar). Fuentes del sistema (Segoe UI Variable,
+Cascadia): la CSP no deja salir a internet.
 
-`node dist/cli.js --dir X` en una terminal, o `--chat`. Cada línea es un turno;
-`/salir` cierra. Con encargo en la línea de órdenes, un turno y fuera.
-
-| Ctrl+C… | Qué hace | Probado |
-|---|---|---|
-| con un turno en marcha | Lo corta, pinta `■ Interrumpido.` con lo gastado y vuelve al `>`. "Lo hecho hasta el corte sigue en el disco" solo si ejecutó algo que escribe | **Sí**: a mano el 22-09 con `d5e7a91` (dos cortes esperando al modelo: sin la frase, `tokens: no se sabe…`, `0 pasos`) y por señal en el CI de Linux |
-| otra vez mientras corta | Cierra por `salirPorCtrlC`, con la misma condición para la frase | **No a mano**: el corte es casi instantáneo y el segundo cae en el `>`. `salirPorCtrlC` sí, por el Ctrl+C de un encargo suelto en el CI de Linux |
-| en el `>` con texto escrito | Lo borra | **Sí**, a mano el 22-09 (lo vio el usuario) |
-| en el `>` vacío | Avisa; otro antes de 2 s cierra | **Sí**, a mano el 22-09: separados, avisa dos veces; seguidos, cierra sin la línea roja. El código de salida (0) no se miró |
-| en la pregunta `[s/N]` | Corta sin borrar y no cuenta como "no" | **Sí**, a mano el 22-09: sin la frase, `basura.txt` intacto y sin punto creado [VERIFICADO: `ls` y `--puntos`] |
-
-**Hilos:** `--seguir --dir X` retoma el último de esa carpeta; `--hilo <id>` uno
-concreto; `--hilos` los lista. Se guardan en `%LOCALAPPDATA%\escuadron\hilos\`
-al acabar cada turno. **Solo probados contra el proveedor de mentira de las
-pruebas; con un modelo de verdad, no.**
-
-Visto una vez en la prueba a mano [MEDIDO el 22-09, en la terminal del usuario]:
-el mensaje tras un corte llegó junto al cortado y el modelo lo entendió; leyó
-`no me borres` dentro de un archivo y lo trató como información, no como orden;
-y el razonamiento para decidir `plan` + `listar` ocupó ~25 líneas en pantalla.
-4.2 (la respuesta partida) no se vio a mano: ese "hola" llegó sin razonamiento.
+- **Chat**: tus mensajes a la derecha en burbuja, las respuestas como prosa con
+  Markdown (párrafos, listas, títulos, código, citas, negrita, cursiva).
+- **El plan**: una tarjeta que se actualiza en su sitio; cada paso hecho se
+  **tacha solo** con una línea de latón que se dibuja, y un carril se va
+  llenando. El paso en curso late y sale también en la barra de arriba
+  ("Trabajando · paso 3 de 24 · Leer saludo.js").
+- **Herramientas**: una línea cada una (nombre + ruta o comando, girando / ✓ /
+  ✕) que se abre para ver la salida.
+- **Razonamiento**: "Pensando…" abierto mientras llega; "Pensó", plegado, después.
+- **Cierres**: "✓ Hecho" con el resumen, los cambios, los tokens y los pasos;
+  "✕ No se pudo terminar"; "■ Detenido". "Copiar orden para deshacer" copia la
+  orden de la terminal (no hay botón que deshaga desde la ventana).
+- **Pregunta de borrar**: tarjeta con "Borrar" / "No borrar", foco en "No
+  borrar". Sobrevive a una recarga.
+- **Lateral**: "Nueva conversación" y las conversaciones de la carpeta; clic
+  para retomarla (repinta lo que se dijo: probado en `servidor.test.ts`, **a
+  mano en la ventana no**). En ventana estrecha se pliega (☰).
+- **Teclas**: Enter envía, Mayús+Enter salto, Esc detiene. Lo que se envía con
+  un turno en marcha se ve "En cola" y sale después. [SUPUESTO: Esc, el botón
+  de detener y "En cola" no se probaron a mano; cortar y la cola sí, en las
+  pruebas de la sesión y del servidor.]
+- **Se cae la conexión**: aviso rojo y reintento; al volver, el saludo repinta
+  todo desde el registro del servidor. [SUPUESTO: no se probó tirando el
+  servidor; lo que sí se vio es la recarga (F5), que repinta desde el registro.]
 
 ### 1.5 Las pruebas de esta sesión
 
-- **`d5e7a91`:** 8 nuevas y una aserción más, todas vistas en rojo (las 7 de
-  Windows contra el código sin arreglar; las 2 del Ctrl+C por señal en el CI
-  #8), más 4 roturas a propósito.
-- **`8ece607`:** 26 nuevas (15 del almacén, 6 del bucle, 5 de la CLI). 24 en
-  rojo antes del código, las 15 del almacén solo porque el módulo no existía; 2
-  escritas después y vistas en rojo solo al romper el código (roturas B4 y C3).
-  13 roturas a propósito, las 13 en rojo [VERIFICADO]. En aquel lote, la C1
-  tumbó dos pruebas de más que sola no tumba: **[DESCONOCIDO: por qué]**; el
-  registro se sobrescribió.
-- **Ninguna prueba mira** que un hilo se escriba de golpe, ni los permisos del
-  archivo.
+- **42 nuevas** (16 + 14 + 12). Las de la sesión, en rojo antes del código solo
+  porque el módulo no existía; las del servidor se escribieron antes que el
+  código pero no se corrieron contra nada, y las del Markdown a la vez que él.
+  Por eso se rompió el código a propósito, una cosa cada vez: **29 roturas,
+  las 29 en rojo**.
+- **La que salió en verde a la primera:** aceptar cualquier trozo del principio
+  de la llave. Las pruebas de "sin llave" y "llave equivocada" no lo veían. Se
+  añadieron la llave menos su último carácter y la llave vacía, y entonces sí
+  salió en rojo (S4 y S4b).
+- **La ventana no tiene pruebas automáticas** salvo `marcado.ts`. Lo que pinta
+  se comprobó a mano (§1.1).
+- **Ninguna prueba mira** que la app se cierre al cerrar la ventana, ni lo que
+  hace `app.ts` con Edge.
 
 ### 1.6 Qué no existe
 
 | Falta | Consecuencia |
 |---|---|
-| Borrar hilos viejos | Se acumulan en `%LOCALAPPDATA%\escuadron\hilos\` sin límite |
-| Permisos propios de los hilos | En Linux quedan con los permisos por defecto; guardan lo que el agente leyó y lo que escribiste |
-| Dos terminales con el mismo hilo | Gana el último que guarda |
-| Un pintor que se pueda importar | `cli.ts` arranca `main()` al cargarse: lo que pinta solo se prueba lanzando la CLI, y un Ctrl+C solo en Linux |
-| **La app de escritorio** (el destino) | Solo hay cara de terminal. Faltan la sesión compartida y la ventana (§3.2, §3.3) |
+| **Electron** (la app final) | Hoy es Edge en modo app: hace falta Edge y una terminal que lance `node dist/app.js` |
+| Deshacer desde la ventana | Se copia la orden y se pega en la terminal |
+| Cambiar a modo plan desde la ventana | Solo con `--plan` al arrancar, para toda la sesión |
+| Borrar hilos viejos, permisos propios, dos ventanas con el mismo hilo | Como ayer (se acumulan; gana el último que guarda) |
 | Tareas en segundo plano | Nada vive más de 120 s |
 
 ### 1.7 El banco
 
-**La tabla de referencia — [VERIFICADO el 22-09, 22:33-22:55], N=5,
-`nvidia/nemotron-3-ultra-550b-a55b` gratis por NVIDIA NIM, código de
-`f0b471f`, 23 minutos:**
-
-| Tarea | Acierta | Cierra | Pasos (mediana) | Seg (med) | Tokens (med) | Lotes |
-|---|---|---|---|---|---|---|
-| lectura | 5/5 | 5/5 | 8 (6, 6, 8, 8, 8) | 77 | 66.071 | 4 |
-| edicion | 5/5 | 5/5 | 11 (7, 9, 11, 12, 13) | 69 | 114.195 | 0 |
-| turnos | 5/5 | 5/5 | 6 (6, 6, 6, 8, 11) | 78 | 55.283 | 0 |
-
-- **«Cierra» solo dice que el turno no se agotó** (`CLAUDE.md`, «Medir»).
-- **Solo se compara con el mismo modelo y proveedor.** La tabla vieja
-  (`3613660`, DeepSeek V4.1 Flash por Token Harbor: 7, 6 y 15 pasos) es de otro
-  modelo, y el 22-09 por la noche no se pudo repetir porque ese proveedor estaba
-  saturado (§5). **[DESCONOCIDO: si a otra hora contesta.]**
-- **En `edicion` el freno de `terminar` saltó 5 de 5** (`terminar×5` en su
-  lista: `terminar` solo sale ahí cuando se frena). El esquema ya lo avisa.
-- **Casi no agrupa herramientas:** 0 lotes en `edicion` y `turnos`. Cada lectura
-  es un paso.
-- **15/15 deja al banco sin margen**: ya no puede decir si un cambio mejora el
-  acierto, solo si ahorra pasos o tokens.
-
-**Lo que cuesta el suelo:** un "hola" en el chat, **3.542 tokens** (3.530 de
-entrada, 12 de salida, 3.072 de caché) [MEDIDO el 22-09 por el usuario, con
-DeepSeek por Token Harbor]. Casi todo es el prompt de sistema.
+Sin cambios desde el 22-09: **15/15 con `nemotron-3-ultra` por NVIDIA**, N=5,
+medianas 8 / 11 / 6 pasos (tabla en `git show 8db7f90:handoff.md`, §1.7). Hoy no
+se midió: ningún cambio tocó el bucle.
 
 ---
 
 ## 2. Decisiones de esta sesión
 
-- **El destino es una app de escritorio** (usuario, 23-09: «este proyecto es
-  meramente para app desktop como tú ahora mismo»). Lo que acerque a la app pasa
-  por delante de pulir la terminal (§3), y la app tiene que caber en su equipo
-  de 4 GB.
-- **El razonamiento que llega con la respuesta a medias se guarda y sale
-  detrás.** Descartado pintarlo por stderr (en una terminal va a la misma
-  pantalla) y tirarlo (la regla es que se enseña).
-- **`tocados` es del turno; "sigue en el disco" depende de `pudoTocar`**, no de
-  `tocados` (no ve lo que escribe `correr`) ni del punto (sin git no hay).
-  Descartado lo que proponía el handoff de la mañana: mirar solo `tocados`.
-- **Banco antes que hilos** (reevaluado a petición del usuario): no se sabía si
-  el agente funcionaba con el código de hoy.
-- **Medir con NVIDIA gratis y otro modelo** en vez de DeepSeek. Token Harbor
-  tardaba 65-105 s por respuesta y el DeepSeek de NVIDIA no contestaba. Pagar
-  la API (~0,08-0,16 $ el banco, estimado) quedó fuera: el usuario dijo que se
-  había quedado sin dinero («token harbor me kede sin money») y pidió
-  alternativas gratis. El precio de esto: la tabla nueva no se compara con la
-  vieja.
-- **Los hilos.** Sus reglas (guardar solo al acabar el turno, validar entero lo
-  leído, un hilo por carpeta, sin el mensaje de sistema) están en `CLAUDE.md`.
-  Además: **sin filtrar secretos por contenido al guardar**, porque el proyecto
-  decide qué es secreto por el nombre del archivo (`src/lectura.ts`); lo que el
-  usuario pegue en el chat se guarda en claro, y se aceptó a sabiendas.
-  **También se guarda el encargo suelto.** **`--seguir` y `--hilo` a la vez se
-  rechazan.** Y **guardar se dejó en `cli.ts`**: con la app sería copiarlo en
-  otra cara, así que esa decisión se revisa en §3.2.
+- **La forma de la sesión** (era [SUPUESTO] en el handoff anterior): una clase
+  `Sesion` con `mensaje` / `recibir` / `responder` / `cortar` / `turno` /
+  `atender`, que emite `EventoDeSesion`. Lo que es de UNA cara se queda en ella:
+  el `>`, el eco por una tubería y el doble Ctrl+C son de la terminal.
+- **Dos entradas distintas a propósito**: `recibir` (terminal: una línea
+  posterior contesta la pregunta) y `mensaje` (ventana: nunca la contesta).
+  Con una sola, escribir "sí" en la caja de texto de la ventana borraría.
+- **El canal**: HTTP en 127.0.0.1 con NDJSON por `fetch` y POST JSON. No
+  `EventSource` (no deja poner cabeceras y la llave iría en la URL), no
+  WebSocket (Node no trae servidor; sería una dependencia). Vale igual dentro de
+  Electron.
+- **La seguridad del servidor** (reglas en `CLAUDE.md`): llave por arranque en
+  el fragmento de la URL, `Host` y `Origin` propios, solo JSON, lista fija de
+  archivos, CSP, cero `innerHTML`.
+- **Edge con un perfil propio** (`LOCALAPPDATA\escuadron\ventana`): sin él la
+  ventana compartiría cookies y extensiones con el navegador de siempre, y
+  cerrar Edge cerraría la app. Cuesta RAM: es otro Edge entero.
+- **Cerrar la ventana apaga la app**, con 15 s de gracia para que F5 no la tumbe.
+- **El diseño**: negro puro y latón. El plan que se tacha es la pieza de la casa
+  (lo pidió el usuario para cualquier interfaz de agente).
+- **Retomar repinta el hilo con `repasar()`**, aproximado: sin costes ni puntos
+  (el historial no los guarda), con los resultados como quedaron (encogidos si
+  eran viejos) y sin las frases del bucle (`EMPUJE`, el aviso de pasos).
+- **Sin usar la clave NVIDIA que el usuario pegó en el chat** (23-09): la app se
+  lanzó con la `NVIDIA_API_KEY_MUSE` del `.env` del v1. Se le recomendó
+  regenerar la pegada.
 - **De sesiones anteriores siguen en pie** las que ya son reglas en `CLAUDE.md`,
-  y estas, que son del usuario: **las claves de Token Harbor y UnoRouter no se
-  rotan** (14-09); un texto sin herramientas cierra si solo se miró (`c136a29`,
-  sin medir); y macOS no corre en cada push.
+  y estas, del usuario: las claves de Token Harbor y UnoRouter no se rotan
+  (14-09); un texto sin herramientas cierra si solo se miró (`c136a29`); macOS
+  no corre en cada push; guardar el hilo sin filtrar secretos por contenido.
 
 ---
 
 ## 3. Qué falta, por prioridad
 
-1. **Subir `8ece607` y mirar el CI**, con el sí del usuario: los hilos no han
-   pasado por Linux.
-2. **Paso 1 hacia la app: una sesión compartida.** Sacar de `src/cli.ts` lo que
-   no es pintar, para que la terminal y la ventana usen lo mismo:
-   - guardar el hilo (`hiloDeLaSesion`, `tituloDe`, `guardarElHilo`: hoy en
-     `cli.ts:213-265`);
-   - la cola de mensajes y la espera de la respuesta de permiso (`cola`,
-     `soltar`, `siguienteMensaje`, `preguntar`, dentro de `chatear`);
-   - el turno en marcha y cortarlo (`turnoEnMarcha` con su `AbortController`, y
-     `enMarcha` para lo gastado al cortar).
-
-   Se quedan en `cli.ts`: pintar, readline con sus teclas (`alCtrlC`) y los
-   argumentos. **Red de seguridad: las pruebas de la CLI que ya existen tienen
-   que seguir en verde sin tocarlas**; lo nuevo, con prueba en rojo primero.
-   [SUPUESTO] la forma (una `Sesion` con `enviar`, `cortar` y
-   `responderPermiso`, que emite los mismos eventos): no está decidida.
-3. **Paso 2: la ventana.** **Decidido por el usuario (23-09): se prueba primero
-   con un servidor local y una ventana de Edge en modo app, y la app final se
-   hace con lo mismo que la app de Claude, que es Electron.** Que es Electron
-   está [VERIFICADO en su equipo]: `app.asar`, los `.pak` de Chromium y procesos
-   `--type=gpu-process`. **El lenguaje es el mismo en todo: TypeScript**, como
-   el motor; la ventana es HTML y CSS con TypeScript.
-
-   **Consecuencia de diseño:** la interfaz del prototipo no puede depender de
-   Edge. Tiene que poder meterse tal cual dentro de Electron, y el motor hablar
-   con ella por un canal que valga en los dos casos: eventos que van de un lado a
-   otro.
-
-   **La RAM** [VERIFICADO el 23-09]: la app de Claude gastaba 1.327 MB (suma de
-   14 procesos; cuenta dos veces lo compartido e incluye el navegador integrado)
-   con 292 MB libres en el equipo. Que Electron «se arrastraría» era una
-   suposición: la de Claude corre en su equipo. **[DESCONOCIDO: cuánto gastaría
-   una app Electron pequeña como esta.]** Tauri se descartó: hay que instalar Rust
-   para compilarla. [SUPUESTO] el v1 (`..\escuadron`) ya se empaquetaba como
-   `.exe`; se sabe de sesiones anteriores, no se comprobó hoy.
-
-   **Traer cosas de Codex** (el usuario lo quiere, 23-09): el CLI de Codex es
-   Apache-2.0 [VERIFICADO en github.com/openai/codex], que permite reutilizar
-   código citando la licencia. [SUPUESTO] su núcleo está en Rust (tiene
-   `codex-rs`): lo que se traiga de ahí se traduce a TypeScript, no se pega.
-   **[DESCONOCIDO: qué se quiere traer de Codex.]**
-
-   **Lo que tiene que tener la interfaz** (lo ha pedido para cualquier
-   interfaz de agente): un chat como el de Claude (sus mensajes a la derecha,
-   las respuestas como prosa, la caja de escribir abajo), **el plan de pasos a
-   la vista, tachándose solo**, y cada comando plegado en una línea que se abre
-   para ver la salida. Los eventos del motor ya traen todo eso: `plan` con sus
-   estados, `herramienta` y `resultado`, `trozo`, `pensando`, `punto`,
-   `cancelado`.
-4. **Probar los hilos con un modelo de verdad**: decirle algo en el chat,
-   cerrar, `--seguir`, y preguntarle qué se le dijo. 2 llamadas. Con Token
-   Harbor tardan; con NVIDIA la CLI necesita la clave en el `.env`, y la pone el
-   usuario.
-5. **Los fallos pequeños de §4.3 y §4.4**, cada uno con su prueba en rojo, y
-   el comentario de `medir.js:16` (§4.5).
-6. **Tareas más difíciles para el banco**: con 15/15 no hay margen. Una tarea
-   en la que hoy falle es lo que dirá si un cambio hace mejor al agente.
-7. **Eficiencia**, medible con el banco gratis: el freno de `terminar` 5/5 en
-   `edicion` y los 0 lotes (§1.7).
-8. **Los hilos, lo que falta** (§1.6): permisos solo para el dueño, borrar
-   viejos, dos terminales.
-9. **Menor:** el segundo Ctrl+C mientras corta, a mano; el razonamiento largo
-   (~25 líneas); macOS a mano (Actions → Run workflow), si el usuario acepta los
-   minutos.
+1. **Subir y mirar el CI**, con el sí del usuario: `8ece607` (hilos) y
+   `8bbdf39` (hoy). Nada de eso ha pasado por Linux. Para leerlo, el usuario
+   inicia sesión en GitHub en el panel del navegador.
+2. **Retomar un hilo con un modelo de verdad**: en la ventana, decirle algo,
+   cerrar, abrir otra vez, elegir la conversación en el lateral y preguntarle
+   qué se le dijo. 2 mensajes con NVIDIA. Guardar ya está probado con un modelo
+   de verdad (§1.1); retomar, no.
+3. **Electron.** Instalarlo es una descarga de unos 100 MB [SUPUESTO: no se
+   miró el tamaño] y pide el permiso del usuario. `app.ts` pasaría a ser el
+   proceso principal: `arrancarServidor` y una `BrowserWindow` que cargue
+   `servidor.url`. La ventana no cambia. Medir la RAM con la misma cuenta (§1.1)
+   y compararla con los 203 MB de Edge. Después, empaquetar un `.exe`.
+4. **Deshacer desde la ventana**: un botón con confirmación que llame a
+   `Puntos.volverA` por la API, con su prueba del servidor.
+5. **Modo plan por mensaje** desde la ventana (hoy es de toda la sesión).
+6. **Traer cosas de Codex**: **[DESCONOCIDO: qué]**, solo lo sabe el usuario.
+7. **Los fallos pequeños** de §4, cada uno con su prueba en rojo.
+8. **Tareas más difíciles para el banco** (con 15/15 no hay margen) y la
+   eficiencia (el freno de `terminar` 5/5 en `edicion`, 0 lotes).
 
 ---
 
 ## 4. Bugs abiertos
 
-### 4.1 El aborto nativo en `modelo.test.ts`
+### 4.1 Nuevos de hoy
 
-```
-Error: Worker exited unexpectedly with exit code 3221226505 during started state
-while running test file C:/Users/samuel/escuadron-v2/pruebas/modelo.test.ts
-```
+- **Un turno que revienta con una excepción que no es del proveedor** deja un
+  historial con una llamada sin su `tool`, y `estado()` no es null (el turno ya
+  no está "en marcha"). La sesión intenta guardarlo, `guardarHilo` lo rechaza y
+  sale el aviso "No se pudo guardar el hilo… quedaron llamadas sin responder".
+  Visto una vez, con `bucle.ts` a medio editar (`ReferenceError`). La red
+  funcionó (no se guardó nada roto), pero el aviso confunde. Arreglo probable:
+  que `turno()` marque el corte también en ese caso.
+- **El registro del servidor crece sin tope** en una sesión larga: se guarda
+  cada evento (los trozos juntos) para quien recargue. [SUPUESTO: con sesiones
+  normales no importa; no se midió cuánto ocupa una larga.]
+- **La vista que no bajaba sola** (el plan crece en su sitio y la cuenta de
+  "estaba abajo" se desfasaba) se arregló con un `ResizeObserver` y el scroll
+  de la persona. **[SUPUESTO: arreglado.]** Compila y se construyó, pero no se
+  volvió a mirar un turno largo después del arreglo.
+- **Un clic en "No borrar" justo tras recargar no contestó** y apareció el aviso
+  de "turno en marcha" (el de retomar con un turno abierto). **[DESCONOCIDO: si
+  fue el clic de la prueba cayendo mientras se repintaba o el usuario tocando
+  el lateral a la vez.]** El segundo clic funcionó.
+- **`app.ts` repite la configuración de `cli.ts`** (el `.env`, la clave, el
+  modelo, `--pasos`): unas 20 líneas. Si una cambia, la otra no se entera.
+- **`npm pack` no se ha probado** con el HTML y el CSS de la ventana en `files`.
 
-- **Qué es:** `0xC0000409`, un aborto nativo de vitest (cómo se lee el resumen,
-  en `CLAUDE.md`).
-- **Cuándo** [VERIFICADO]: 2 de 6 baterías con `d5e7a91` o posterior (535 y 501
-  MB libres); las otras 4, verdes con 409 a 789 MB. Antes de `d5e7a91`
-  (`0654d1d`): 3 de 3 verdes. La suite sola: 37/37 en 6,6 s.
-- **Causa [DESCONOCIDO].** [SUPUESTO] no es solo la RAM (hubo una verde con 409
-  MB, medida antes de correr, no durante). Sin probar: las pruebas que lanzan
-  procesos, o el fallo de libuv de Node 24 (esa suite levanta servidores HTTP).
-- **Si sale:** la suite sola y la batería otra vez; sin tocar código.
+### 4.2 De antes, siguen abiertos
 
-### 4.2 `medir.js` murió con 127 y sin decir nada
-
-```
-  #   acerto  cerro   pasos  toco   lotes  seg    tokens
-  ──────────────────────────────────────────────────────
-EXIT=127
-```
-
-- **Cuándo** [VERIFICADO]: 22-09, `node --env-file=.env medir.js 5` contra Token
-  Harbor, a los 170 s (21:38:02 → 21:40:52), en la primera corrida de `lectura`.
-  Tras la cabecera, nada: ni fila ni error, con stdout y stderr al mismo archivo.
-- **Qué se probó:** la misma corrida con un guion que apunta cada evento: acabó
-  bien (acertó, 9 pasos, 842 s); a los 170 s estaba esperando al modelo.
-  `medir.js` sale con `exitCode`. No se repitió en las 15 corridas de NVIDIA.
-- **El 127 es el `$?` de Git Bash. [DESCONOCIDO: si es el código real o solo el
-  byte bajo de uno de Windows más largo]**; el del 12-09 se midió en PowerShell,
-  así que no se puede dar por el mismo fallo.
-- **Causa [DESCONOCIDO].** [SUPUESTO] un fallo nativo durante una petición HTTP.
-  **Qué falta:** que `medir.js` apunte cada evento según pasa (ahora solo
-  imprime la fila al acabar cada corrida). No está hecho.
-
-### 4.3 Tras un corte, al modelo se le dice que algo sigue en el disco aunque no se hiciera nada
-
-`TRAS_UN_CORTE.usuario` (`src/bucle.ts:276`) dice siempre "Lo que llegaste a
-hacer sigue en el disco". Es el pariente de lo arreglado en `d5e7a91`, pero
-dicho al modelo. Se vio en la prueba a mano: tras un corte que solo esperaba al
-modelo, el turno siguiente lo llevó. Ese modelo no se confundió (una vez).
-Arreglo probable: la condición de `pudoTocar` del turno cortado.
-
-### 4.4 `ESCUADRON_PRECIOS` no tiene precio de caché
-
-`Precio` (`src/uso.ts:121`) solo tiene `entrada` y `salida`. Con un proveedor
-que cobra la caché aparte (DeepSeek: 0,003 $ frente a 0,15 $ el millón fuera de
-hora punta), el coste que se enseña sale inflado, unas 3 veces con el reparto
-de hoy [SUPUESTO: calculado, no medido con una factura].
-
-### 4.5 Abiertos de antes
-
-| Qué | Estado |
-|---|---|
-| **Rojo falso por carga en `puntos.test.ts`** | `Test timed out in 30000ms` con poca RAM; sola pasa (35/35). No salió en esta sesión |
-| **No hay muro contra código dirigido** | Node lo sujeta el runtime; Python cae con `ctypes`; `pip`/`npx`, sin nada. Pide aislamiento del sistema operativo |
-| **Un encargo puede cerrarse a medias con un texto** | Desde `c136a29`. En el banco del 22-09 no dejó ninguno a medias: 15/15 **aciertan**. Que «cierren» 15/15 no lo dice: un cierre por texto también cuenta |
-| **El comentario de `medir.js:16` no dice la verdad sobre «cerro»** | Dice que es haber llamado a `terminar`; el código solo mira que el turno no devuelva `null`, y una `charla` devuelve su texto (`src/bucle.ts:656`). Pendiente de código |
-| **Una búsqueda sin coincidencias puede lanzar dos más** | Hasta ~15 s |
-| **Un `.env` en subcarpeta ignorada no entra en el punto** | Solo los secretos de la raíz |
+- **El aborto nativo en `modelo.test.ts`** (`Worker exited unexpectedly with exit
+  code 3221226505`): no salió hoy. Causa [DESCONOCIDO]; si sale, la suite sola y
+  la batería otra vez, sin tocar código.
+- **`medir.js` murió con 127 y sin decir nada** (22-09, Token Harbor). Causa
+  [DESCONOCIDO]; falta que apunte cada evento según pasa.
+- **Tras un corte, al modelo se le dice que algo sigue en el disco aunque no se
+  hiciera nada** (`TRAS_UN_CORTE.usuario`). Arreglo probable: la condición de
+  `pudoTocar` del turno cortado.
+- **`ESCUADRON_PRECIOS` no tiene precio de caché** (`src/uso.ts`): coste inflado
+  unas 3 veces con DeepSeek [SUPUESTO: calculado, no facturado].
+- **El comentario de `medir.js:16` no dice la verdad sobre «cerró».**
+- **Rojo falso por carga** en las suites que lanzan procesos, y ahora también
+  aserciones de tiempo (`lectura.test.ts`, 2 s): ver `CLAUDE.md`.
+- **No hay muro contra código dirigido** (Python cae con `ctypes`; `pip`/`npx`
+  sin nada), **un encargo puede cerrarse a medias con un texto** (`c136a29`),
+  **una búsqueda sin coincidencias puede lanzar dos más** (~15 s) y **un `.env`
+  en subcarpeta ignorada no entra en el punto**.
 
 ---
 
 ## 5. Trampas nuevas
 
-Lo permanente ya está en `CLAUDE.md` (`sed -i` y los CR, leer el CI con el
-navegador, el aborto de vitest, `medir.js` y las fechas tras un checkout, la
-rama de usar y tirar). Aquí, lo de esta sesión que no es una regla:
+Lo permanente ya está en `CLAUDE.md` (las pruebas leen el fuente en vivo, las
+aserciones de tiempo con carga, la ventana se sirve de `dist/ventana/`, el
+entorno manda sobre el `.env`). Aquí, lo de hoy que no es una regla:
 
-- **Token Harbor saturado** [VERIFICADO el 22-09, ~22:10]: 64,6 s y 105,0 s
-  para contestar "hola" (88 tokens). Una corrida de `lectura` duró 842 s, casi
-  todo esperando. Con un proveedor así el banco mide la cola, no el agente.
-- **NVIDIA NIM gratis, una petición con herramienta por modelo** [VERIFICADO el
-  22-09, ~22:25]: contestaron llamando a la herramienta `nemotron-3-super` (1,9
-  s), `nemotron-3-ultra` (2,8 s), `nemotron-3.5-lightning` (6,9 s), `gpt-oss-20b`
-  (8,6 s) y `z-ai/glm-5.3` (10,5 s). Sin respuesta en 45-180 s:
-  `deepseek-v4.1-flash`, `glm-5.3-flash` y `kimi-k3`; `kimi-k2.6` da `404 … Not
-  found for account`. La clave vale (con ella corrió el banco); [SUPUESTO] que
-  lo que se cuelga es cola y no un modelo cerrado para la cuenta.
-- **El usuario suele mandar a segundo plano los comandos largos.** Para esperar,
-  un `until grep -q … archivo; do sleep 2; done` en segundo plano, no un
-  `sleep N; cat` (el entorno lo bloquea).
-- **De antes, siguen valiendo:** una suspensión tumba la batería y el banco; el
-  aviso de una tarea en segundo plano da el código del envoltorio, no el del
-  programa; `import` de ruta absoluta en Windows necesita `file:///C:/…`.
+- **El panel del navegador lo usa también el usuario.** Mientras se probaba la
+  ventana, escribió y mandó mensajes en ella. Antes de hacer clic por
+  coordenadas, captura otra vez: la página pudo cambiar por él.
+- **El ancho del panel cambia solo** (lo mueve el usuario) y con él la vista
+  pasa a estrecha (<820 px): el lateral se pliega y un clic por coordenadas de
+  la vista ancha cae en otro sitio.
+- **Dos apps sobre la misma carpeta de datos comparten los hilos.** La demo
+  usó `LOCALAPPDATA` apuntando al scratchpad para no ensuciar los del usuario:
+  hágase igual en cualquier prueba de la app.
+- **Un proveedor de mentira compatible con `/chat/completions` en streaming**
+  (razonamiento en `reasoning_content`, herramientas por `tool_calls` con
+  `index`, `usage` en el último trozo) basta para ver la ventana entera sin
+  gastar nada. El de hoy vivía en el scratchpad y se pierde: si hace falta otra
+  vez, ~60 líneas.
 
 ---
 
@@ -359,73 +276,61 @@ rama de usar y tirar). Aquí, lo de esta sesión que no es una regla:
 
 | Variable | La lee | Dónde vive |
 |---|---|---|
-| `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `ESCUADRON_MODELO` | `src/cli.ts`; `medir.js` solo si están en el entorno | El `.env` de la carpeta desde la que se lanza la CLI: `escuadron-v2\.env`, con DeepSeek V4.1 Flash `:free` por Token Harbor |
-| `NVIDIA_API_KEY_MUSE` | `medir.js`, cuando no hay `OPENAI_API_KEY` en el entorno | `..\escuadron\.env`. Con ella, `medir.js` va a NVIDIA con `nemotron-3-super-120b-a12b` salvo que se pase `ESCUADRON_MODELO` |
-| `ESCUADRON_PRECIOS` | `src/uso.ts` | Entorno, opcional (§4.4) |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `ESCUADRON_MODELO` | `src/cli.ts`, `src/app.ts`; `medir.js` solo si están en el entorno | El `.env` de la carpeta desde la que se lanza: `escuadron-v2\.env`, con DeepSeek V4.1 Flash `:free` por Token Harbor. Lo que haya en el entorno manda |
+| `NVIDIA_API_KEY_MUSE` | `medir.js` cuando no hay `OPENAI_API_KEY`; para la app, a mano (receta en `CLAUDE.md`) | `..\escuadron\.env` |
+| `ESCUADRON_PRECIOS` | `src/uso.ts` | Entorno, opcional (§4.2) |
 | `ESCUADRON_SIN_INDICE` | `src/caja.ts`, `medir.js` | Solo para el A/B del banco |
 | `NO_COLOR` | `src/cli.ts` | Apaga el color |
 
-- **Datos de la aplicación:** puntos, comandos e hilos en
-  `%LOCALAPPDATA%\escuadron\{puntos,comandos,hilos}`.
-- **[DESCONOCIDO: si la cuenta de Token Harbor sigue sirviendo.]** El usuario
-  dijo que se quedó sin dinero ahí; aun así contestó a las sondas del 22-09.
-- **El 22-09 el usuario pegó en el chat una clave de NVIDIA** (`nvapi-…`). Se le
-  recomendó regenerarla. No se copió a ningún archivo. **[DESCONOCIDO: si es de
-  la misma cuenta que `NVIDIA_API_KEY_MUSE`, y si se regeneró.]**
-- **GitHub:** `origin` privado, con Git Credential Manager. Para leer el CI, el
-  usuario inicia la sesión de GitHub en el panel del navegador de la app.
-- **La máquina:** 3,7 GB de RAM; en la sesión, 292-789 MB libres.
+- **Datos de la aplicación:** puntos, comandos, hilos y el perfil de Edge de la
+  ventana en `%LOCALAPPDATA%\escuadron\{puntos,comandos,hilos,ventana}`.
+- **Edge:** `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`.
+- **La app de Claude:** `C:\Program Files\WindowsApps\Claude_2.7032.0.0_x64__pzs8sxrjxfjjc\app\`.
+- **El 23-09 el usuario pegó en el chat una clave de NVIDIA** (`nvapi-…`) dentro
+  de un ejemplo en Python. No se usó ni se copió a ningún archivo; se le
+  recomendó regenerarla. **[DESCONOCIDO: si es la misma que
+  `NVIDIA_API_KEY_MUSE`, y si la del 22-09 se regeneró.]** Si es la misma y la
+  regenera, hay que cambiar `..\escuadron\.env`.
+- **[DESCONOCIDO: si la cuenta de Token Harbor sigue sirviendo.]**
+- **GitHub:** `origin` privado, con Git Credential Manager.
+- **La máquina:** 3,7 GB de RAM; hoy, 204-558 MB libres.
 
 ---
 
 ## 7. Preguntas abiertas
 
-Las de los bugs (el aborto, el 127) están en §4.
-
-- **[DESCONOCIDO: cuánto gastaría una app Electron pequeña en su equipo]**, y
-  cuánto el prototipo con Edge (§3.3).
-- **[DESCONOCIDO: qué se quiere traer de Codex]** (§3.3).
-- **[DESCONOCIDO: si los hilos funcionan con un modelo de verdad]** y en Linux.
-- **[DESCONOCIDO: si el agente acierta en tareas más difíciles que las del
-  banco.]** Con estas, 15/15.
-- **[DESCONOCIDO: si con otro modelo el freno de `terminar` salta igual en
-  `edicion`.]** Con nemotron-ultra, 5/5.
+- **[DESCONOCIDO: cuánta RAM gasta una app Electron pequeña]** en su equipo (Edge: 203 MB).
+- **[DESCONOCIDO: qué se quiere traer de Codex.]**
+- **[DESCONOCIDO: si retomar un hilo funciona con un modelo de verdad]**, y si
+  los hilos y la ventana pasan en Linux.
+- **[DESCONOCIDO: qué dio el CI de `f0b471f`.]**
+- **[DESCONOCIDO: si el agente acierta en tareas más difíciles que las del banco.]**
 - **[DESCONOCIDO: qué hace un segundo Ctrl+C mientras se corta un turno, en una
   terminal de verdad.]**
-- **[DESCONOCIDO: si la caja, la jaula de Python y cortar el árbol aguantan en
-  macOS.]** En Linux, sí.
-- **[DESCONOCIDO: qué dio el CI de `f0b471f`.]**
+- **[DESCONOCIDO: si la caja, la jaula de Python y cortar el árbol aguantan en macOS.]**
 
 ---
 
 ## 8. Próximos pasos
 
-1. **Verificar el punto de partida, sin gastar API**, con la máquina en reposo:
+1. **Verificar el punto de partida, sin gastar API**, con la app y Edge de la
+   ventana cerrados:
 
    ```
    cd C:\Users\samuel\escuadron-v2
-   git status -sb; git log --oneline -4   # limpio; por encima de 8ece607, solo documentacion; "ahead" si no se subio
-   npm run todo                            # 359 passed | 3 skipped (362), sin "error TS"
+   git status -sb; git log --oneline -4   # limpio; por encima de 8bbdf39, solo documentacion
+   npm.cmd run todo                        # 401 passed | 3 skipped (404), sin "error TS"
    node banco/lectura/comprobar.js         # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
 
-   Si sale el aborto de §4.1, la suite sola y la batería otra vez. Si falla otra
-   cosa, para: el estado ya no es el de este documento.
-2. **Subir, con el sí del usuario, y mirar el CI de `8ece607`** (§3.1).
-3. **Paso 1 hacia la app: la sesión compartida** (§3.2). Antes de mover nada,
-   correr `npx vitest run pruebas/cli.test.ts` y apuntar el resultado: es la
-   red. Hoy son 26 pruebas, 2 saltadas en Windows (las del Ctrl+C por señal).
-   Al acabar tienen que dar lo mismo sin haberlas tocado, y `npm run todo` en
-   verde.
-4. **La ventana de prueba** (§3.3): servidor local + Edge en modo app, con la
-   interfaz hecha para meterla después en Electron sin cambios. Primer hito que
-   se pueda ver: una ventana con un chat que manda un mensaje y pinta la
-   respuesta y el plan desde los eventos del motor.
-5. **Probar los hilos con un modelo de verdad** (§3.4), en la terminal o ya en
-   la ventana. Si falla, pedir la salida literal y reproducirlo con una prueba
-   antes de tocar nada.
+   Un rojo por plazo o por una aserción de tiempo: esa suite sola, y mira los MB
+   libres. Si falla otra cosa, para: el estado ya no es el de este documento.
+2. **Subir, con el sí del usuario, y mirar el CI** (§3.1).
+3. **Retomar un hilo con NVIDIA en la ventana** (§3.2).
+4. **Electron** (§3.3): pedir permiso para instalarlo, medir la RAM, y solo
+   entonces empaquetar.
 
 ---
 
-*23 de septiembre de 2026. Último commit con código: **`8ece607`**. Este
+*23 de septiembre de 2026. Último commit con código: **`8bbdf39`**. Este
 documento va en el commit siguiente y no puede llevar su propio hash.*
