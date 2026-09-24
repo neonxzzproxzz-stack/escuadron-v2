@@ -1,0 +1,437 @@
+/**
+ * El servidor de la ventana: HTTP en 127.0.0.1, sin gastar API.
+ *
+ * Lo que se sujeta es lo que lo hace seguro de dejar abierto. Detras de
+ * `/api/mensaje` hay un agente que escribe en el disco y corre programas: una
+ * pagina cualquiera abierta en el navegador puede mandarle peticiones a
+ * 127.0.0.1, y un dominio que resuelva a 127.0.0.1 (DNS rebinding) tambien.
+ * Por eso cada peticion a la API trae un token que solo conoce la ventana, el
+ * `Host` tiene que ser el nuestro y un `Origin` ajeno se rechaza.
+ *
+ * Y lo que la ventana necesita para pintar: el saludo, lo que ya paso para
+ * quien se conecta tarde, y las mismas reglas que la sesion (un mensaje nunca
+ * contesta la pregunta de borrar).
+ */
+
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import type { IncomingMessage } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { Conversacion } from "../src/bucle.js";
+import type { Pedir } from "../src/bucle.js";
+import { eventosRotos } from "../src/eventos.js";
+import type { Evento, EventoDeSesion } from "../src/eventos.js";
+import { guardarHilo } from "../src/hilos.js";
+import { arrancarServidor } from "../src/servidor.js";
+import type { Servidor } from "../src/servidor.js";
+import { Sesion } from "../src/sesion.js";
+import { Banco, ModeloDeMentira, contesta, llamada } from "./banco.js";
+
+const TOKEN = "token-de-prueba-0123456789";
+
+let banco: Banco;
+let base: string;
+let ventana: string;
+let hilos: string;
+let servidor: Servidor;
+let pedir: Pedir;
+let modelo: ModeloDeMentira;
+
+beforeEach(() => {
+  banco = new Banco();
+  base = mkdtempSync(path.join(tmpdir(), "escuadron-servidor-"));
+  ventana = path.join(base, "ventana");
+  hilos = path.join(base, "hilos");
+  mkdirSync(ventana);
+  writeFileSync(path.join(ventana, "index.html"), "<!doctype html><title>escuadron</title>");
+  writeFileSync(path.join(ventana, "estilo.css"), "body{}");
+  writeFileSync(path.join(ventana, "ventana.js"), "export {};");
+  // Esta en la carpeta pero no en la lista: no se sirve.
+  writeFileSync(path.join(ventana, "secreto.txt"), "SECRETO de la ventana");
+  writeFileSync(path.join(base, "fuera.txt"), "SECRETO de fuera");
+  modelo = new ModeloDeMentira();
+  pedir = (mensajes, contexto) => modelo.pedir(mensajes, contexto);
+});
+
+afterEach(async () => {
+  await servidor?.cerrar();
+  banco.cerrar();
+  rmSync(base, { recursive: true, force: true });
+});
+
+async function arrancar(): Promise<Servidor> {
+  servidor = await arrancarServidor({
+    carpetaVentana: ventana,
+    carpeta: banco.carpeta,
+    modelo: "(de mentira)",
+    soloPlan: false,
+    token: TOKEN,
+    carpetaDeHilos: hilos,
+    crearSesion: (alEvento) =>
+      new Sesion(new Conversacion(banco.caja, pedir, "(de mentira)"), {
+        carpeta: banco.carpeta,
+        base: { maxPasos: 8 },
+        preguntar: true,
+        alEvento,
+        guardar: (hilo) => guardarHilo(hilo, hilos),
+      }),
+  });
+  return servidor;
+}
+
+interface Contestado {
+  estado: number;
+  cabeceras: IncomingMessage["headers"];
+  cuerpo: string;
+}
+
+/** Una peticion a mano: `fetch` no deja poner el `Host`, y hay que poder mentir en el. */
+function http(
+  metodo: string,
+  ruta: string,
+  { cabeceras = {}, cuerpo }: { cabeceras?: Record<string, string>; cuerpo?: string } = {},
+): Promise<Contestado> {
+  return new Promise((listo, fallo) => {
+    const peticion = request(
+      { host: "127.0.0.1", port: servidor.puerto, method: metodo, path: ruta, headers: cabeceras },
+      (res) => {
+        let texto = "";
+        res.setEncoding("utf8");
+        res.on("data", (trozo: string) => (texto += trozo));
+        res.on("end", () => listo({ estado: res.statusCode ?? 0, cabeceras: res.headers, cuerpo: texto }));
+      },
+    );
+    peticion.on("error", fallo);
+    if (cuerpo !== undefined) peticion.write(cuerpo);
+    peticion.end();
+  });
+}
+
+const conToken = (extra: Record<string, string> = {}): Record<string, string> => ({
+  "x-escuadron-token": TOKEN,
+  "content-type": "application/json",
+  ...extra,
+});
+
+const api = (ruta: string, cuerpo: unknown = {}): Promise<Contestado> =>
+  http("POST", ruta, { cabeceras: conToken(), cuerpo: JSON.stringify(cuerpo) });
+
+/**
+ * Escucha `/api/eventos` hasta que `basta` diga que ya, y devuelve lo leido.
+ * Con plazo: un evento que no llega tiene que verse como fallo, no colgarse.
+ */
+interface Escucha {
+  eventos: Array<EventoDeSesion | { tipo: "hola"; sesion: number; carpeta: string; modelo: string }>;
+  hasta: (basta: (e: Escucha["eventos"][number]) => boolean, plazo?: number) => Promise<void>;
+  cerrar: () => void;
+}
+
+function escuchar(): Promise<Escucha> {
+  return new Promise((listo, fallo) => {
+    const eventos: Escucha["eventos"] = [];
+    let avisar: (() => void) | null = null;
+    const peticion = request(
+      {
+        host: "127.0.0.1",
+        port: servidor.puerto,
+        method: "GET",
+        path: "/api/eventos",
+        headers: { "x-escuadron-token": TOKEN },
+      },
+      (res) => {
+        if (res.statusCode !== 200) return fallo(new Error(`eventos: ${res.statusCode}`));
+        let resto = "";
+        res.setEncoding("utf8");
+        res.on("data", (trozo: string) => {
+          resto += trozo;
+          const lineas = resto.split("\n");
+          resto = lineas.pop() ?? "";
+          for (const linea of lineas) if (linea.trim()) eventos.push(JSON.parse(linea));
+          avisar?.();
+        });
+        listo({
+          eventos,
+          hasta: (basta, plazo = 10_000) =>
+            new Promise((ya, no) => {
+              const mirar = (): boolean => {
+                if (!eventos.some(basta)) return false;
+                clearTimeout(reloj);
+                avisar = null;
+                ya();
+                return true;
+              };
+              const reloj = setTimeout(
+                () => no(new Error(`no llego; llegaron: ${eventos.map((e) => e.tipo).join(", ")}`)),
+                plazo,
+              );
+              avisar = () => void mirar();
+              mirar();
+            }),
+          cerrar: () => peticion.destroy(),
+        });
+      },
+    );
+    peticion.on("error", () => {});
+    peticion.end();
+  });
+}
+
+const soloDelMotor = (eventos: Escucha["eventos"]): Evento[] =>
+  eventos.filter((e): e is Evento => !["hola", "usuario", "comando", "sinComando", "permiso", "listo", "esperando"].includes(e.tipo));
+
+describe("lo que se sirve", () => {
+  it("la ventana, sin token, y con una CSP que no deja correr scripts de fuera", async () => {
+    await arrancar();
+    const r = await http("GET", "/");
+
+    expect(r.estado).toBe(200);
+    expect(r.cabeceras["content-type"]).toMatch(/^text\/html/);
+    expect(r.cuerpo).toContain("escuadron");
+    const csp = String(r.cabeceras["content-security-policy"]);
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain("script-src 'self'");
+    expect(r.cabeceras["x-content-type-options"]).toBe("nosniff");
+  });
+
+  it("solo lo de la lista: ni lo que hay al lado ni rutas que salen de la carpeta", async () => {
+    await arrancar();
+    for (const ruta of ["/secreto.txt", "/../fuera.txt", "/%2e%2e/fuera.txt", "/..%2ffuera.txt", "/ventana.js/../secreto.txt"]) {
+      const r = await http("GET", ruta);
+      expect(r.estado, ruta).toBe(404);
+      expect(r.cuerpo, ruta).not.toContain("SECRETO");
+    }
+    expect((await http("GET", "/ventana.js")).estado).toBe(200);
+  });
+});
+
+describe("la API solo contesta a la ventana", () => {
+  it("sin token, o con uno que no es, no contesta y no llega nada al modelo", async () => {
+    await arrancar();
+    const sin = await http("POST", "/api/mensaje", {
+      cabeceras: { "content-type": "application/json" },
+      cuerpo: JSON.stringify({ texto: "borra todo" }),
+    });
+    const otro = await http("POST", "/api/mensaje", {
+      cabeceras: conToken({ "x-escuadron-token": "otro" }),
+      cuerpo: JSON.stringify({ texto: "borra todo" }),
+    });
+    // Un trozo del bueno tampoco: comparar por prefijo dejaria adivinarlo letra a letra.
+    const casi = await http("POST", "/api/mensaje", {
+      cabeceras: conToken({ "x-escuadron-token": TOKEN.slice(0, -1) }),
+      cuerpo: JSON.stringify({ texto: "borra todo" }),
+    });
+    const vacio = await http("POST", "/api/mensaje", {
+      cabeceras: conToken({ "x-escuadron-token": "" }),
+      cuerpo: JSON.stringify({ texto: "borra todo" }),
+    });
+    const eventos = await http("GET", "/api/eventos");
+
+    expect(sin.estado).toBe(403);
+    expect(otro.estado).toBe(403);
+    expect(casi.estado).toBe(403);
+    expect(vacio.estado).toBe(403);
+    expect(eventos.estado).toBe(403);
+    await new Promise((listo) => setTimeout(listo, 50));
+    expect(modelo.llamadas).toBe(0);
+  });
+
+  it("con otro Host (DNS rebinding) no contesta aunque traiga el token", async () => {
+    await arrancar();
+    const r = await http("POST", "/api/mensaje", {
+      cabeceras: conToken({ host: `malo.ejemplo:${servidor.puerto}` }),
+      cuerpo: JSON.stringify({ texto: "hola" }),
+    });
+    const pagina = await http("GET", "/", { cabeceras: { host: "malo.ejemplo" } });
+
+    expect(r.estado).toBe(403);
+    expect(pagina.estado).toBe(403);
+    expect(modelo.llamadas).toBe(0);
+  });
+
+  it("con un Origin ajeno no contesta", async () => {
+    await arrancar();
+    const r = await http("POST", "/api/mensaje", {
+      cabeceras: conToken({ origin: "https://malo.ejemplo" }),
+      cuerpo: JSON.stringify({ texto: "hola" }),
+    });
+    expect(r.estado).toBe(403);
+    expect(modelo.llamadas).toBe(0);
+  });
+
+  it("un POST que no es JSON, o que no es lo que se espera, se rechaza diciendo por que", async () => {
+    await arrancar();
+    const texto = await http("POST", "/api/mensaje", {
+      cabeceras: conToken({ "content-type": "text/plain" }),
+      cuerpo: "hola",
+    });
+    const malo = await api("/api/mensaje", { texto: 42 });
+    const roto = await http("POST", "/api/mensaje", { cabeceras: conToken(), cuerpo: "{no es json" });
+
+    expect(texto.estado).toBe(415);
+    expect(malo.estado).toBe(400);
+    expect(malo.cuerpo).toContain("texto");
+    expect(roto.estado).toBe(400);
+  });
+
+  it("un cuerpo enorme se corta", async () => {
+    await arrancar();
+    const r = await api("/api/mensaje", { texto: "x".repeat(2 * 1024 * 1024) });
+    expect(r.estado).toBe(413);
+  });
+});
+
+describe("la conversacion por la ventana", () => {
+  it("un mensaje es un turno, y sus eventos llegan detras del saludo, bien ordenados", async () => {
+    modelo = new ModeloDeMentira(contesta("Hola, que hacemos?"));
+    await arrancar();
+    const escucha = await escuchar();
+    await escucha.hasta((e) => e.tipo === "hola");
+    expect((await api("/api/mensaje", { texto: "hola" })).estado).toBe(202);
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+
+    const [hola] = escucha.eventos;
+    expect(hola).toMatchObject({ tipo: "hola", carpeta: banco.carpeta, modelo: "(de mentira)" });
+    const tipos = escucha.eventos.map((e) => e.tipo);
+    expect(tipos.indexOf("usuario")).toBeLessThan(tipos.indexOf("inicio"));
+    expect(tipos).toContain("charla");
+    expect(eventosRotos(soloDelMotor(escucha.eventos))).toBe("");
+  });
+
+  it("quien se conecta tarde recibe lo que ya paso", async () => {
+    modelo = new ModeloDeMentira(contesta("", [llamada("listar")]), contesta("Hay poca cosa."));
+    await arrancar();
+    const primera = await escuchar();
+    await api("/api/mensaje", { texto: "que hay aqui?" });
+    await primera.hasta((e) => e.tipo === "listo");
+    primera.cerrar();
+
+    const tarde = await escuchar();
+    await tarde.hasta((e) => e.tipo === "listo");
+    tarde.cerrar();
+
+    expect(tarde.eventos[0]?.tipo).toBe("hola");
+    expect(tarde.eventos).toContainEqual({ tipo: "usuario", texto: "que hay aqui?" });
+    expect(tarde.eventos.some((e) => e.tipo === "resultado" && e.nombre === "listar")).toBe(true);
+    // Los trozos se juntan al guardarlos: repetir cien eventos de una letra no sirve de nada.
+    const trozos = tarde.eventos.filter((e) => e.tipo === "trozo");
+    expect(trozos.length).toBeLessThanOrEqual(1);
+  });
+
+  it("la pregunta de borrar se contesta con /api/permiso; un mensaje no la contesta", async () => {
+    writeFileSync(path.join(banco.carpeta, "basura.txt"), "x");
+    modelo = new ModeloDeMentira(
+      contesta("", [llamada("borrar", { ruta: "basura.txt" })]),
+      contesta("", [llamada("terminar", { resumen: "No lo borre." })]),
+      contesta("vale"),
+    );
+    await arrancar();
+    const escucha = await escuchar();
+    await api("/api/mensaje", { texto: "borra basura.txt" });
+    await escucha.hasta((e) => e.tipo === "permiso");
+    await api("/api/mensaje", { texto: "s" });
+    const sin = await api("/api/permiso", { si: false });
+    await escucha.hasta((e) => e.tipo === "fin");
+    const otra = await api("/api/permiso", { si: true });
+    await escucha.hasta((e) => e.tipo === "usuario" && e.texto === "s");
+    escucha.cerrar();
+
+    expect(JSON.parse(sin.cuerpo)).toEqual({ contestada: true });
+    expect(JSON.parse(otra.cuerpo)).toEqual({ contestada: false });
+    expect(existsSync(path.join(banco.carpeta, "basura.txt"))).toBe(true);
+  });
+
+  it("cortar corta el turno en marcha, y sin turno lo dice", async () => {
+    pedir = (_m, { senal }) =>
+      new Promise((_listo, fallo) => senal?.addEventListener("abort", () => fallo(new Error("cortado")), { once: true }));
+    await arrancar();
+    expect(JSON.parse((await api("/api/cortar")).cuerpo)).toEqual({ corte: "nada" });
+    const escucha = await escuchar();
+    await api("/api/mensaje", { texto: "piensa" });
+    await escucha.hasta((e) => e.tipo === "inicio");
+    const r = await api("/api/cortar");
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+
+    expect(JSON.parse(r.cuerpo)).toEqual({ corte: "cortado" });
+    expect(escucha.eventos.some((e) => e.tipo === "cancelado")).toBe(true);
+  });
+
+  it("no se empieza otra conversacion con un turno en marcha; sin turno, si, y la ventana se entera", async () => {
+    let soltar: () => void = () => {};
+    pedir = () => new Promise((listo) => (soltar = () => listo(contesta("ya"))));
+    await arrancar();
+    const escucha = await escuchar();
+    await api("/api/mensaje", { texto: "hola" });
+    await escucha.hasta((e) => e.tipo === "inicio");
+    const ocupada = await api("/api/nueva");
+    soltar();
+    await escucha.hasta((e) => e.tipo === "listo");
+    const libre = await api("/api/nueva");
+    await escucha.hasta((e) => e.tipo === "hola" && e.sesion === 2);
+    escucha.cerrar();
+
+    expect(ocupada.estado).toBe(409);
+    expect(ocupada.cuerpo).toContain("detenlo");
+    expect(libre.estado).toBe(200);
+  });
+});
+
+describe("los hilos desde la ventana", () => {
+  it("se listan los de esta carpeta, y retomar uno repinta lo que se dijo", async () => {
+    modelo = new ModeloDeMentira(contesta("", [llamada("listar")]), contesta("Dos archivos."), contesta("Te llamas Ana."));
+    await arrancar();
+    const primera = await escuchar();
+    await api("/api/mensaje", { texto: "me llamo Ana, que hay aqui?" });
+    await primera.hasta((e) => e.tipo === "listo");
+    primera.cerrar();
+    await api("/api/nueva");
+
+    const lista = JSON.parse((await http("GET", "/api/hilos", { cabeceras: conToken() })).cuerpo) as Array<{
+      id: string;
+      titulo: string;
+    }>;
+    expect(lista).toHaveLength(1);
+    expect(lista[0]!.titulo).toBe("me llamo Ana, que hay aqui?");
+
+    expect((await api("/api/retomar", { id: lista[0]!.id })).estado).toBe(200);
+    const escucha = await escuchar();
+    await escucha.hasta((e) => e.tipo === "hola");
+    await api("/api/mensaje", { texto: "como me llamo?" });
+    await escucha.hasta((e) => e.tipo === "charla");
+    escucha.cerrar();
+
+    // Lo de antes, repintado: el mensaje sin el encuadre del bucle, la herramienta y su resultado.
+    expect(escucha.eventos).toContainEqual({ tipo: "usuario", texto: "me llamo Ana, que hay aqui?" });
+    expect(escucha.eventos.some((e) => e.tipo === "herramienta" && e.nombre === "listar")).toBe(true);
+    expect(eventosRotos(soloDelMotor(escucha.eventos))).toBe("");
+    // Y el modelo lo recuerda: es la misma conversacion.
+    expect(JSON.stringify(modelo.vistos.at(-1))).toContain("me llamo Ana");
+  });
+
+  it("un id que no es un id, o un hilo de otra carpeta, no se retoma, y se dice por que", async () => {
+    await arrancar();
+    const raro = await api("/api/retomar", { id: "../../fuera" });
+    guardarHilo(
+      {
+        version: 1,
+        id: "20260923-101010-abcd",
+        carpeta: path.join(base, "otra"),
+        creado: new Date().toISOString(),
+        actualizado: new Date().toISOString(),
+        titulo: "de otra",
+        estado: { mensajes: [{ role: "user", content: "hola" }, { role: "assistant", content: "hola" }], corte: null },
+      },
+      hilos,
+    );
+    const otra = await api("/api/retomar", { id: "20260923-101010-abcd" });
+
+    expect(raro.estado).toBe(400);
+    expect(raro.cuerpo).toContain("no es un id");
+    expect(otra.estado).toBe(400);
+    expect(otra.cuerpo).toContain("otra");
+  });
+});

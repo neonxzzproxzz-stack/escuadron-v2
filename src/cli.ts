@@ -25,13 +25,13 @@ import { Caja } from "./caja.js";
 import { resolverEjecutable } from "./comando.js";
 import { expandir, leerComando, noExiste, nombreInvocado } from "./comandos.js";
 import { Conversacion, MAX_PASOS } from "./bucle.js";
-import type { OpcionesDeTurno, Permiso, PeticionDePermiso } from "./bucle.js";
+import type { PeticionDePermiso } from "./bucle.js";
 import { crearPedir } from "./modelo.js";
 import { Puntos } from "./puntos.js";
-import type { Evento } from "./eventos.js";
-import type { Mensaje } from "./historial.js";
-import { carpetaDeHilos, guardarHilo, hilosDe, idNuevo, leerHilo, mismaCarpeta } from "./hilos.js";
+import type { Evento, EventoDeSesion } from "./eventos.js";
+import { carpetaDeHilos, hilosDe, leerHilo, mismaCarpeta } from "./hilos.js";
 import type { Hilo } from "./hilos.js";
+import { SI, Sesion } from "./sesion.js";
 
 const COLOR = process.stdout.isTTY && !process.env["NO_COLOR"];
 const gris = (t: string) => (COLOR ? `\x1b[90m${t}\x1b[0m` : t);
@@ -209,24 +209,39 @@ export function pintarEnTerminal(evento: Evento): void {
   }
 }
 
+/**
+ * Lo que dice la sesion ademas del motor. Lo que es solo del chat (el `>`, el
+ * eco por una tuberia) lo pone `chatear` por encima, porque necesita su lector.
+ */
+function pintarSesion(evento: EventoDeSesion): void {
+  switch (evento.tipo) {
+    case "usuario":
+    case "esperando":
+    case "listo":
+      break;
+    case "comando":
+      // Se ensena cual se uso: si no, un encargo que el usuario no escribio
+      // aparece en pantalla sin que se sepa de donde salio.
+      console.log(gris(`\n  /${evento.nombre}`));
+      break;
+    case "sinComando":
+      console.log(rojo(`\n  ✗ ${evento.texto}\n`));
+      break;
+    case "permiso":
+      process.stdout.write(`\n   ? ¿Borrar ${evento.detalle}? [s/N] `);
+      break;
+    default:
+      // Sin caso aqui para un evento nuevo de la sesion, esto no compila: solo
+      // los del motor caben en `pintarEnTerminal`.
+      pintarEnTerminal(evento);
+  }
+}
+
+/** Quien pinta lo que dice la sesion. El chat lo cambia por uno que tiene su lector. */
+let pintar: (evento: EventoDeSesion) => void = pintarSesion;
+
 /** La conversacion del turno en marcha, para poder decir lo gastado si se corta. */
 let enMarcha: Conversacion | null = null;
-
-/**
- * El hilo de esta sesion: el retomado con `--seguir` o `--hilo`, o uno nuevo
- * que nace al guardar el primer turno. Ver `hilos.ts`.
- */
-let hiloDeLaSesion: Pick<Hilo, "id" | "creado" | "titulo" | "carpeta"> | null = null;
-let hiloGuardado = false;
-let avisadoSinGuardar = false;
-
-/** El encargo del primer mensaje, sin el encuadre del bucle y en una linea: lo que sale en `--hilos`. */
-function tituloDe(mensajes: Mensaje[]): string {
-  const primero = mensajes[0]?.role === "user" ? mensajes[0].content : "";
-  const marca = "Mensaje del usuario: ";
-  const donde = primero.indexOf(marca);
-  return (donde === -1 ? primero : primero.slice(donde + marca.length)).replace(/\s+/g, " ").trim().slice(0, 70);
-}
 
 /** `22-09 23:15`, en la hora de esta maquina. */
 function fechaCorta(iso: string): string {
@@ -235,31 +250,11 @@ function fechaCorta(iso: string): string {
   return `${dos(f.getDate())}-${dos(f.getMonth() + 1)} ${dos(f.getHours())}:${dos(f.getMinutes())}`;
 }
 
-/**
- * Guarda el hilo al ACABAR un turno, salga como salga: es el unico momento en
- * que el historial es valido para la API. Si no se puede, se dice UNA vez y se
- * sigue: perder el hilo es malo, tumbar la conversacion en marcha por eso es
- * peor.
- */
-function guardarElHilo(conversacion: Conversacion, carpeta: string): void {
-  const estado = conversacion.estado();
-  if (!estado) return;
-  const ahora = new Date();
-  hiloDeLaSesion ??= { id: idNuevo(ahora), creado: ahora.toISOString(), titulo: tituloDe(estado.mensajes), carpeta };
-  try {
-    guardarHilo({ version: 1, ...hiloDeLaSesion, actualizado: ahora.toISOString(), estado });
-    hiloGuardado = true;
-  } catch (error) {
-    if (avisadoSinGuardar) return;
-    avisadoSinGuardar = true;
-    console.log(gris(`   ! No se pudo guardar el hilo (${(error as Error).message}): esta conversacion no se podra retomar.`));
-  }
-}
-
 /** La orden entera para seguir, como la de deshacer: sin ella, el hilo guardado no lo encuentra nadie. */
-function pintarComoSeguir(): void {
-  if (!hiloDeLaSesion || !hiloGuardado) return;
-  console.log(gris(`    para seguir esta conversacion: ${LLAMADA} --seguir --dir "${hiloDeLaSesion.carpeta}"\n`));
+function pintarComoSeguir(sesion: Sesion): void {
+  const hilo = sesion.hiloGuardado;
+  if (!hilo) return;
+  console.log(gris(`    para seguir esta conversacion: ${LLAMADA} --seguir --dir "${hilo.carpeta}"\n`));
 }
 
 /**
@@ -282,9 +277,6 @@ function salirPorCtrlC(): never {
   console.log("");
   process.exit(130);
 }
-
-/** Lo unico que cuenta como "si" al preguntar antes de borrar. Lo demas, un Enter incluido, es no. */
-const SI = /^s[ií]?$/i;
 
 /**
  * Pregunta en la terminal antes de borrar.
@@ -321,72 +313,39 @@ async function preguntarEnTerminal(peticion: PeticionDePermiso): Promise<boolean
  *
  * **Un solo lector para toda la sesion**, y no uno por mensaje: por una tuberia
  * un lector se traga varias lineas de golpe y, al cerrarlo, las que no leyo se
- * pierden. Lo que se escribe mientras trabaja se queda en cola y sale como el
- * mensaje siguiente. Y la pregunta de borrar solo acepta lineas escritas
- * DESPUES de hacerla: un mensaje adelantado nunca contesta una pregunta
- * destructiva (la trampa del 14-09: una tecla suelta contestaba el permiso).
+ * pierden. Lo que se escribe mientras trabaja se queda en la cola de la sesion
+ * y sale como el mensaje siguiente; la pregunta de borrar solo la contesta una
+ * linea escrita DESPUES de hacerla (ver `Sesion.recibir`).
  */
-async function chatear(
-  conversacion: Conversacion,
-  primero: string,
-  base: Pick<OpcionesDeTurno, "maxPasos" | "soloPlan">,
-  /** Lo que se hace al acabar cada turno, salga como salga: guardar el hilo. */
-  alAcabarTurno: () => void,
-): Promise<number> {
+async function chatear(sesion: Sesion, primero: string): Promise<number> {
   const terminal = process.stdin.isTTY === true;
   const lector = createInterface({ input: process.stdin, output: process.stdout, terminal, historySize: 200 });
   const PROMPT = negrita("> ");
 
-  const cola: string[] = [];
-  let cerrada = false;
-  /** Quien espera el mensaje siguiente en el `>`. */
-  let esperaMensaje: ((linea: string | null) => void) | null = null;
-  /** Quien espera la respuesta a la pregunta de borrar. */
-  let esperaRespuesta: ((linea: string | null) => void) | null = null;
-  const soltar = (quien: "mensaje" | "respuesta", linea: string | null): boolean => {
-    const espera = quien === "mensaje" ? esperaMensaje : esperaRespuesta;
-    if (!espera) return false;
-    if (quien === "mensaje") esperaMensaje = null;
-    else esperaRespuesta = null;
-    espera(linea);
-    return true;
-  };
+  lector.on("line", (linea) => sesion.recibir(linea));
+  lector.on("close", () => sesion.cerrarEntrada());
 
-  lector.on("line", (linea) => {
-    if (soltar("respuesta", linea) || soltar("mensaje", linea)) return;
-    cola.push(linea);
-  });
-  lector.on("close", () => {
-    cerrada = true;
-    soltar("respuesta", null);
-    soltar("mensaje", null);
-  });
-
-  const siguienteMensaje = (): Promise<string | null> => {
-    if (cola.length) return Promise.resolve(cola.shift()!);
-    if (cerrada) return Promise.resolve(null);
-    lector.setPrompt(PROMPT);
-    if (terminal) lector.prompt();
-    return new Promise((listo) => (esperaMensaje = listo));
-  };
-
-  const preguntar: Permiso = (peticion) => {
-    if (cerrada) return Promise.resolve(false);
-    process.stdout.write(`\n   ? ¿Borrar ${peticion.detalle}? [s/N] `);
-    return new Promise((listo) => {
-      esperaRespuesta = (linea) => listo(linea !== null && SI.test(linea.trim()));
-    });
-  };
-
-  let turnoEnMarcha: AbortController | null = null;
-  let ultimoCtrlC = 0;
-  const alCtrlC = (): void => {
-    if (turnoEnMarcha) {
-      if (turnoEnMarcha.signal.aborted) salirPorCtrlC();
-      turnoEnMarcha.abort();
-      soltar("respuesta", null);
+  pintar = (evento) => {
+    if (evento.tipo === "esperando") {
+      lector.setPrompt(PROMPT);
+      if (terminal) lector.prompt();
       return;
     }
+    if (evento.tipo === "usuario") {
+      // Por una tuberia no hay eco: sin esto no se sabe a que contesta cada cosa.
+      if (!terminal) console.log(gris(`\n> ${evento.texto}`));
+      return;
+    }
+    // Sin prompt mientras trabaja: lo que se escriba se pintaria detras de "> ".
+    if (evento.tipo === "inicio") lector.setPrompt("");
+    pintarSesion(evento);
+  };
+
+  let ultimoCtrlC = 0;
+  const alCtrlC = (): void => {
+    const corte = sesion.cortar();
+    if (corte === "yaCortaba") salirPorCtrlC();
+    if (corte === "cortado") return;
     if (lector.line) {
       // Con algo escrito, se borra: al final de la linea y todo hacia atras.
       lector.write(null, { ctrl: true, name: "e" });
@@ -415,56 +374,12 @@ async function chatear(
   );
 
   // El primero llega ya resuelto desde la linea de ordenes (un /comando ya
-  // expandido): no se vuelve a interpretar.
-  let pendiente: string | null = primero.trim() || null;
-  for (;;) {
-    let encargo: string;
-    if (pendiente !== null) {
-      encargo = pendiente;
-      pendiente = null;
-    } else {
-      const crudo = await siguienteMensaje();
-      if (crudo === null) break;
-      const linea = crudo.trim();
-      if (!linea) continue;
-      // Por una tuberia no hay eco: sin esto no se sabe a que contesta cada cosa.
-      if (!terminal) console.log(gris(`\n> ${linea}`));
-      if (linea === "/salir") break;
-      encargo = linea;
-      const primera = linea.split(/\s+/, 1)[0];
-      const invocado = nombreInvocado(primera);
-      if (invocado !== null) {
-        const guardado = leerComando(invocado);
-        if (!guardado) {
-          // Como en la linea de ordenes: no se gasta una llamada con un comando que no hay.
-          console.log(rojo(`\n  ✗ ${noExiste(invocado)}\n`));
-          continue;
-        }
-        encargo = expandir(guardado.texto, linea.slice(primera!.length));
-        console.log(gris(`\n  /${guardado.nombre}`));
-      }
-    }
-
-    const control = new AbortController();
-    turnoEnMarcha = control;
-    // Sin prompt mientras trabaja: lo que se escriba se pintaria detras de "> ".
-    lector.setPrompt("");
-    try {
-      await conversacion.turno(encargo, {
-        ...base,
-        alEvento: pintarEnTerminal,
-        senal: control.signal,
-        ...(terminal ? { permiso: preguntar } : {}),
-      });
-    } finally {
-      turnoEnMarcha = null;
-      alAcabarTurno();
-    }
-  }
+  // expandido): la sesion no lo vuelve a interpretar.
+  await sesion.atender(primero);
 
   process.off("SIGINT", alCtrlC);
   lector.close();
-  pintarComoSeguir();
+  pintarComoSeguir(sesion);
   return 0;
 }
 
@@ -641,10 +556,17 @@ async function main(): Promise<number> {
   const conversacion = new Conversacion(caja, pedir, modelo, new Puntos(caja.raiz));
   enMarcha = conversacion;
   const base = { maxPasos, ...(values.plan ? { soloPlan: true } : {}) };
+  // En el chat se pregunta en la misma entrada, y solo con alguien delante. Un
+  // encargo suelto abre su propio lector para preguntar (abajo).
+  const sesion = new Sesion(conversacion, {
+    carpeta,
+    base,
+    preguntar: chat && process.stdin.isTTY === true,
+    alEvento: (evento) => pintar(evento),
+  });
 
   if (retomado) {
-    conversacion.retomar(retomado.estado);
-    hiloDeLaSesion = { id: retomado.id, creado: retomado.creado, titulo: retomado.titulo, carpeta: retomado.carpeta };
+    sesion.retomar(retomado);
     console.log(
       gris(
         `\n  retomando el hilo ${retomado.id}: ${retomado.estado.mensajes.length} mensajes, ` +
@@ -655,20 +577,15 @@ async function main(): Promise<number> {
 
   if (chat) {
     modoChat = true;
-    return chatear(conversacion, tarea, base, () => guardarElHilo(conversacion, carpeta));
+    return chatear(sesion, tarea);
   }
 
   // Un turno suelto: Ctrl+C sale por `process.exit`, y no a pelo: asi corren
   // los `exit` que matan lo que `correr` hubiera dejado arrancado. En el chat,
   // en cambio, corta el turno y no el programa (ver `chatear`).
   process.on("SIGINT", () => salirPorCtrlC());
-  const resumen = await conversacion.turno(tarea, {
-    ...base,
-    alEvento: pintarEnTerminal,
-    ...(process.stdin.isTTY ? { permiso: preguntarEnTerminal } : {}),
-  });
-  guardarElHilo(conversacion, carpeta);
-  pintarComoSeguir();
+  const resumen = await sesion.turno(tarea, process.stdin.isTTY ? preguntarEnTerminal : undefined);
+  pintarComoSeguir(sesion);
 
   // El codigo de salida dice si cerro, no si "fue bien": un turno que se agota
   // sin `terminar` dejo trabajo a medias y quien lo llame tiene que saberlo.

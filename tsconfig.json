@@ -23,5 +23,8 @@
   // Solo `src`: lo que se publica en npm no lleva las pruebas dentro, y con
   // ellas incluidas `tsc` emitia en `dist/src/` y el `bin` apuntaba a un sitio
   // que no era. Las pruebas se comprueban con `tsconfig.pruebas.json`.
-  "include": ["src"]
+  "include": ["src"],
+  // La ventana va con su propio tsconfig: corre en un navegador, con el DOM y
+  // sin Node. `marcado.ts` si entra cuando lo importan las pruebas: es puro.
+  "exclude": ["src/ventana"]
 }

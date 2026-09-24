@@ -9,6 +9,8 @@
   "//files": "Lista blanca de lo que se publica. Sin ella, `npm pack` metia el banco entero (80 KB de fixture), el handoff, el CLAUDE.md y los source maps, que apuntan a un `src/` que no viaja. Comprobado con `npm pack --dry-run`.",
   "files": [
     "dist/**/*.js",
+    "dist/ventana/*.html",
+    "dist/ventana/*.css",
     "README.md"
   ],
   "//engines": "22.13 por la caja de permisos: `--permission` es estable desde v23.5.0 y v22.13.0 (verificado en la documentacion de Node el 13-09-2026); en un Node anterior era `--experimental-permission` y pasarselo haria fallar TODO comando `node` del agente con 'bad option'. Por debajo de eso `banderasDeCaja` devuelve la lista vacia y `correr` avisa de que va sin caja, pero el suelo soportado es 22.13. Antes decia 20.12 por `process.loadEnvFile()` de `src/cli.ts`, que sigue haciendo falta. Probado solo en v24.15.0.",
@@ -19,9 +21,10 @@
     "comprobar": "vitest run",
     "test": "vitest run",
     "vigilar": "vitest",
-    "tipos": "tsc -p tsconfig.pruebas.json",
-    "construir": "tsc",
-    "todo": "npm run tipos && npm test"
+    "tipos": "tsc -p tsconfig.pruebas.json && tsc -p src/ventana --noEmit",
+    "construir": "tsc && tsc -p src/ventana && node -e \"for (const f of ['index.html', 'estilo.css']) require('node:fs').cpSync('src/ventana/' + f, 'dist/ventana/' + f)\"",
+    "todo": "npm run tipos && npm test",
+    "app": "node dist/app.js"
   },
   "//deps": "Dos, y se cuentan a proposito. El v1 presumia de tener UNA sola, y tenia razon: cada dependencia de produccion es superficie de ataque en un agente que ejecuta codigo en la maquina de otro. `openai@7` es el unico que acepta `zod@4` sin conflicto de peers.",
   "dependencies": {

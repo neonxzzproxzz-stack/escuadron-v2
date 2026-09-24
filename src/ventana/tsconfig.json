@@ -1,0 +1,28 @@
+{
+  // La ventana corre en un navegador (Edge en modo app, luego Electron), no en
+  // Node: otra libreria (DOM) y sin tipos de Node. Sale a `dist/ventana/`, que
+  // es de donde la sirve `servidor.ts`.
+  //
+  // Importa los TIPOS de `../eventos.ts` (el contrato con el motor). Solo tipos:
+  // en el navegador no carga nada de `src/`. tsc vuelve a emitir
+  // `dist/eventos.js` al compilar esto; sale igual que el del motor.
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ES2022",
+    "moduleResolution": "Bundler",
+    "types": [],
+
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+
+    "rootDir": "..",
+    "outDir": "../../dist",
+    "sourceMap": true
+  },
+  "include": ["./*.ts"]
+}

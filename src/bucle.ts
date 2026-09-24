@@ -181,6 +181,23 @@ export function verificaAlgo(comando: string): boolean {
   }
 }
 
+/** Lo que se ensena junto al nombre de una herramienta: su ruta, su comando o su patron. */
+export function pistaDe(crudos: Record<string, unknown>): string {
+  return String(crudos["ruta"] ?? crudos["comando"] ?? crudos["patron"] ?? crudos["carpeta"] ?? crudos["origen"] ?? "");
+}
+
+/** Lo que se le dice al modelo que contesta con texto a mitad de un trabajo. */
+export const EMPUJE = "Usa las herramientas para hacer el trabajo, o llama a `terminar` si ya esta.";
+const AVISO_DEL_FINAL = "AVISO: te quedan ";
+
+/**
+ * Si un mensaje de usuario del historial lo escribio el bucle y no la persona.
+ * Para repintar un hilo guardado sin ensenarle como suyo lo que no dijo.
+ */
+export function loEscribioElBucle(contenido: string): boolean {
+  return contenido === EMPUJE || contenido.startsWith(AVISO_DEL_FINAL);
+}
+
 export function codigoDeSalida(resultado: string): number | null {
   const encontrado = /codigo de salida: (-?\d+)/.exec(resultado);
   return encontrado ? Number(encontrado[1]) : null;
@@ -273,7 +290,7 @@ export interface OpcionesDeTurno {
  * Sin esto el modelo ve su trabajo a medias y lo da por hecho, o repite desde
  * el principio lo que ya estaba en el disco.
  */
-const TRAS_UN_CORTE = {
+export const TRAS_UN_CORTE = {
   usuario:
     "(El usuario interrumpio tu turno anterior antes de que acabara. Lo que llegaste a " +
     "hacer sigue en el disco, pero no lo cerraste ni lo verificaste: no lo des por hecho.)",
@@ -658,7 +675,7 @@ export class Conversacion {
         if (gastados >= maxPasos) break;
         this.mensajes.push({
           role: "user",
-          content: "Usa las herramientas para hacer el trabajo, o llama a `terminar` si ya esta.",
+          content: EMPUJE,
         });
         continue;
       }
@@ -741,9 +758,7 @@ export class Conversacion {
         }
 
         const crudos = (argsRotos ? {} : args) as Record<string, unknown>;
-        const pista = String(
-          crudos["ruta"] ?? crudos["comando"] ?? crudos["patron"] ?? crudos["carpeta"] ?? crudos["origen"] ?? "",
-        );
+        const pista = pistaDe(crudos);
 
         // Unos argumentos que no son JSON no se ejecutan como `{}` en silencio.
         // Casi siempre es una respuesta que se quedo sin `max_tokens` a mitad
@@ -920,7 +935,7 @@ export class Conversacion {
         this.mensajes.push({
           role: "user",
           content:
-            `AVISO: te quedan ${quedan} pasos de ${maxPasos}. Cierra ya con \`terminar\`, ` +
+            `${AVISO_DEL_FINAL}${quedan} pasos de ${maxPasos}. Cierra ya con \`terminar\`, ` +
             `diciendo honestamente que hiciste y que queda pendiente. No empieces nada nuevo.`,
         });
         alEvento({

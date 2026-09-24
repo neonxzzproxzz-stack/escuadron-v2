@@ -117,6 +117,53 @@ export interface ResumenDeCambios {
 
 export type AlEvento = (evento: Evento) => void;
 
+/**
+ * Lo que dice la sesion (`sesion.ts`) ademas de lo que dice el motor: lo que
+ * rodea a los turnos y no es de ninguno.
+ *
+ * Aparte de `Evento` a proposito: el motor no sabe de colas ni de personas, y
+ * `pintarEnTerminal` sigue pudiendo exigir que cada evento del motor tenga su
+ * caso. Una cara que escucha la sesion tiene que pintar los dos.
+ */
+export type EventoDeSesion =
+  | Evento
+  /** Lo que escribio la persona, al empezar a atenderlo (no al llegar: puede esperar en la cola). */
+  | { tipo: "usuario"; texto: string }
+  /** Se uso un comando guardado: el encargo no es lo que se escribio tal cual. */
+  | { tipo: "comando"; nombre: string }
+  /** Un `/comando` que no existe. No llega al modelo; `texto` dice cuales hay. */
+  | { tipo: "sinComando"; texto: string }
+  /** Se pregunta antes de borrar. Se contesta con `responder`, o con una linea en la terminal. */
+  | { tipo: "permiso"; detalle: string }
+  /** Acabo un turno, salga como salga. `hilo` es su id si se pudo guardar. */
+  | { tipo: "listo"; hilo: string | null }
+  /** No hay nada en la cola: se espera a la persona. */
+  | { tipo: "esperando" };
+
+/**
+ * Lo primero que recibe una ventana al conectarse, y otra vez cada vez que
+ * empieza una conversacion (nueva o retomada): lo que venga detras es de ESTA
+ * sesion, y lo que habia pintado ya no vale.
+ */
+export interface Saludo {
+  tipo: "hola";
+  /** Sube con cada conversacion nueva: la ventana sabe cuando borrar lo pintado. */
+  sesion: number;
+  carpeta: string;
+  modelo: string;
+  soloPlan: boolean;
+  /** Si al conectarse ya hay un turno en marcha. */
+  ocupada: boolean;
+  /**
+   * Como se llama a la CLI en esta maquina, para las ordenes que se copian
+   * (deshacer). Lo sabe quien arranca el servidor; ver `LLAMADA` en `cli.ts`.
+   */
+  llamada: string;
+}
+
+/** Lo que viaja del servidor a la ventana, una linea JSON por evento. */
+export type EventoDeVentana = Saludo | EventoDeSesion;
+
 /** Receptor por defecto: si nadie escucha, los eventos se tiran. */
 export const alVacio: AlEvento = () => {};
 

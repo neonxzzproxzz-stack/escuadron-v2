@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>escuadron</title>
+    <link rel="stylesheet" href="/estilo.css" />
+    <script type="module" src="/ventana.js"></script>
+  </head>
+  <body>
+    <div class="app" id="app">
+      <aside class="lateral" id="lateral" aria-label="Conversaciones">
+        <div class="marca">
+          <span class="insignia" aria-hidden="true"></span>
+          <span class="marca-nombre">escuadron</span>
+        </div>
+
+        <button class="boton-nueva" id="nueva" type="button">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+          Nueva conversación
+        </button>
+
+        <p class="rotulo" id="rotulo-hilos">Conversaciones en esta carpeta</p>
+        <ul class="hilos" id="hilos" aria-labelledby="rotulo-hilos"></ul>
+
+        <div class="donde" id="donde">
+          <span class="donde-carpeta" id="donde-carpeta"></span>
+          <span class="donde-ruta" id="donde-ruta"></span>
+          <span class="donde-modelo" id="donde-modelo"></span>
+        </div>
+      </aside>
+
+      <main class="principal">
+        <header class="barra">
+          <button class="boton-lateral" id="abrir-lateral" type="button" aria-label="Ver conversaciones" aria-controls="lateral" aria-expanded="false">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" /></svg>
+          </button>
+          <h1 class="barra-titulo" id="titulo">Conversación nueva</h1>
+          <span class="chip chip-plan" id="chip-plan" hidden>Modo plan · solo mira</span>
+          <span class="estado" id="estado" role="status" aria-live="polite">
+            <span class="estado-punto" aria-hidden="true"></span>
+            <span id="estado-texto">Conectando…</span>
+          </span>
+        </header>
+
+        <div class="aviso-conexion" id="aviso-conexion" role="alert" hidden>
+          Sin conexión con el agente. Reintentando…
+        </div>
+
+        <section class="hilo" id="hilo" aria-label="Conversación" aria-live="polite">
+          <div class="columna" id="columna"></div>
+        </section>
+
+        <form class="redactor" id="redactor" autocomplete="off">
+          <div class="en-cola" id="en-cola" hidden></div>
+          <div class="caja">
+            <label class="solo-lector" for="texto">Mensaje para el agente</label>
+            <textarea id="texto" rows="1" placeholder="Escribe un encargo o una pregunta"></textarea>
+            <div class="caja-pie">
+              <span class="pista" id="pista">Enter envía · Mayús+Enter, salto de línea</span>
+              <button class="boton-enviar" id="enviar" type="submit" aria-label="Enviar" disabled>
+                <svg class="icono-enviar" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
+                <svg class="icono-parar" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5" /></svg>
+              </button>
+            </div>
+          </div>
+        </form>
+      </main>
+    </div>
+  </body>
+</html>

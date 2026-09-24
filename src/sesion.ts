@@ -1,0 +1,328 @@
+/**
+ * La sesion: lo que no es pintar y toda cara necesita.
+ *
+ * Una conversacion con alguien delante: la cola de lo que escribe, la pregunta
+ * antes de borrar, el turno en marcha y como cortarlo, y guardar el hilo al
+ * acabar cada turno. Vivia dentro de `chatear` (`cli.ts`); la ventana de la app
+ * es otra cara y habria tenido que copiarlo, trampa por trampa.
+ *
+ * Aqui no se pinta nada: se emiten `EventoDeSesion` y cada cara los pinta. Lo
+ * que es de UNA cara se queda en ella: las teclas, readline, el `>` y el
+ * doble Ctrl+C para salir son de la terminal; los botones, de la ventana.
+ */
+
+import { TRAS_UN_CORTE, loEscribioElBucle, normalizarPlan, pistaDe } from "./bucle.js";
+import type { Conversacion, OpcionesDeTurno, Permiso } from "./bucle.js";
+import { carpetaDeComandos, expandir, leerComando, noExiste, nombreInvocado } from "./comandos.js";
+import type { EventoDeSesion } from "./eventos.js";
+import { guardarHilo, idNuevo } from "./hilos.js";
+import type { Hilo } from "./hilos.js";
+import type { Mensaje } from "./historial.js";
+
+/** Lo unico que cuenta como "si" al preguntar en una linea. Lo demas, un Enter incluido, es no. */
+export const SI = /^s[ií]?$/i;
+
+export interface OpcionesDeSesion {
+  /** La carpeta de trabajo, resuelta: el hilo es de ella. */
+  carpeta: string;
+  base?: Pick<OpcionesDeTurno, "maxPasos" | "soloPlan">;
+  alEvento: (evento: EventoDeSesion) => void;
+  /**
+   * Si hay alguien delante para contestar antes de borrar. Sin nadie --una
+   * tuberia, un guion-- no se pregunta: esperar a un teclado que no existe es
+   * colgarse.
+   */
+  preguntar: boolean;
+  /** Donde se guarda el hilo. Se cambia en las pruebas. */
+  guardar?: (hilo: Hilo) => void;
+  /** De donde salen los `/comandos`. Se cambia en las pruebas. */
+  carpetaDeComandos?: string;
+}
+
+export class Sesion {
+  /** Lo escrito que todavia no se ha atendido. Sale en el orden en que llego. */
+  private readonly cola: string[] = [];
+  private cerrada = false;
+  /** Quien espera el mensaje siguiente. */
+  private esperaMensaje: ((texto: string | null) => void) | null = null;
+  /** Quien espera la respuesta a la pregunta de borrar. */
+  private esperaRespuesta: ((si: boolean) => void) | null = null;
+  private control: AbortController | null = null;
+
+  /**
+   * El hilo de esta sesion: el retomado, o uno nuevo que nace al guardar el
+   * primer turno. Ver `hilos.ts`.
+   */
+  private hilo: Pick<Hilo, "id" | "creado" | "titulo" | "carpeta"> | null = null;
+  private guardado = false;
+  private avisadoSinGuardar = false;
+
+  constructor(
+    readonly conversacion: Conversacion,
+    private readonly opciones: OpcionesDeSesion,
+  ) {}
+
+  /** Hay un turno en marcha. */
+  get ocupada(): boolean {
+    return this.control !== null;
+  }
+
+  /** El hilo, si ya se guardo alguna vez: sin esto no hay orden para seguirlo. */
+  get hiloGuardado(): { id: string; carpeta: string } | null {
+    return this.hilo && this.guardado ? { id: this.hilo.id, carpeta: this.hilo.carpeta } : null;
+  }
+
+  /** Sigue una conversacion guardada. Solo antes del primer turno (lo exige `Conversacion`). */
+  retomar(hilo: Hilo): void {
+    this.conversacion.retomar(hilo.estado);
+    this.hilo = { id: hilo.id, creado: hilo.creado, titulo: hilo.titulo, carpeta: hilo.carpeta };
+  }
+
+  /**
+   * Un mensaje de la persona. NUNCA contesta la pregunta de borrar: en la
+   * ventana eso son botones, y un mensaje escrito en la caja de texto mientras
+   * pregunta es el mensaje siguiente, no un "si".
+   */
+  mensaje(texto: string): void {
+    if (this.esperaMensaje) {
+      const espera = this.esperaMensaje;
+      this.esperaMensaje = null;
+      espera(texto);
+      return;
+    }
+    this.cola.push(texto);
+  }
+
+  /**
+   * Una linea de la terminal: contesta la pregunta si la hay, y si no es un
+   * mensaje. Solo contesta si se escribio DESPUES de preguntar: lo que ya
+   * estaba en la cola no cuenta (la trampa del 14-09: una tecla suelta
+   * adelantada contestaba el permiso).
+   */
+  recibir(linea: string): void {
+    if (this.responder(SI.test(linea.trim()))) return;
+    this.mensaje(linea);
+  }
+
+  /** Contesta la pregunta de borrar. false si no habia ninguna delante. */
+  responder(si: boolean): boolean {
+    const espera = this.esperaRespuesta;
+    if (!espera) return false;
+    this.esperaRespuesta = null;
+    espera(si);
+    return true;
+  }
+
+  /** No va a llegar nada mas: lo que quede en la cola se atiende y se acaba. */
+  cerrarEntrada(): void {
+    this.cerrada = true;
+    this.responder(false);
+    const espera = this.esperaMensaje;
+    this.esperaMensaje = null;
+    espera?.(null);
+  }
+
+  /**
+   * Corta el turno en marcha. "yaCortaba" si ya se estaba cortando: la cara
+   * decide que hacer con eso (la terminal cierra el programa, para que nada que
+   * no suelte deje a la persona atrapada).
+   */
+  cortar(): "cortado" | "yaCortaba" | "nada" {
+    if (!this.control) return "nada";
+    if (this.control.signal.aborted) return "yaCortaba";
+    this.control.abort();
+    // El turno ya no espera la respuesta (la rechaza `hastaElCorte`), pero la
+    // pregunta seguiria abierta y se tragaria la linea siguiente.
+    this.responder(false);
+    return "cortado";
+  }
+
+  /**
+   * Un turno, y al acabar, salga como salga, se guarda el hilo. `permiso`
+   * cambia a quien se pregunta antes de borrar: la terminal, con un encargo
+   * suelto, abre su propio lector solo para eso.
+   */
+  async turno(encargo: string, permiso?: Permiso): Promise<string | null> {
+    const control = new AbortController();
+    this.control = control;
+    const quien = permiso ?? (this.opciones.preguntar ? this.preguntar : undefined);
+    try {
+      return await this.conversacion.turno(encargo, {
+        ...this.opciones.base,
+        alEvento: this.opciones.alEvento,
+        senal: control.signal,
+        ...(quien ? { permiso: quien } : {}),
+      });
+    } finally {
+      this.control = null;
+      this.guardarElHilo();
+      this.opciones.alEvento({ tipo: "listo", hilo: this.hiloGuardado?.id ?? null });
+    }
+  }
+
+  /**
+   * Atiende mensajes hasta `/salir` o hasta que se cierre la entrada y se
+   * vacie la cola. `primero` llega ya resuelto (un `/comando` expandido en la
+   * linea de ordenes): no se vuelve a interpretar ni se repite en pantalla.
+   */
+  async atender(primero?: string): Promise<void> {
+    let pendiente: string | null = primero?.trim() || null;
+    for (;;) {
+      let encargo: string;
+      if (pendiente !== null) {
+        encargo = pendiente;
+        pendiente = null;
+      } else {
+        const crudo = await this.siguiente();
+        if (crudo === null) return;
+        const texto = crudo.trim();
+        if (!texto) continue;
+        this.opciones.alEvento({ tipo: "usuario", texto });
+        if (texto === "/salir") return;
+        const resuelto = this.resolver(texto);
+        if (resuelto === null) continue;
+        encargo = resuelto;
+      }
+      await this.turno(encargo);
+    }
+  }
+
+  /** El encargo que sale de un mensaje: el mismo, o el `/comando` expandido. null si el comando no existe. */
+  private resolver(texto: string): string | null {
+    const primera = texto.split(/\s+/, 1)[0];
+    const invocado = nombreInvocado(primera);
+    if (invocado === null) return texto;
+    const carpeta = this.opciones.carpetaDeComandos ?? carpetaDeComandos();
+    const guardado = leerComando(invocado, carpeta);
+    if (!guardado) {
+      // No se gasta una llamada con un comando que no hay.
+      this.opciones.alEvento({ tipo: "sinComando", texto: noExiste(invocado, carpeta) });
+      return null;
+    }
+    this.opciones.alEvento({ tipo: "comando", nombre: guardado.nombre });
+    return expandir(guardado.texto, texto.slice(primera!.length));
+  }
+
+  private siguiente(): Promise<string | null> {
+    if (this.cola.length) return Promise.resolve(this.cola.shift()!);
+    if (this.cerrada) return Promise.resolve(null);
+    this.opciones.alEvento({ tipo: "esperando" });
+    return new Promise((listo) => (this.esperaMensaje = listo));
+  }
+
+  /**
+   * Pregunta antes de borrar y espera a `responder`. Sin entrada no hay a quien
+   * preguntar, y es un no.
+   */
+  private readonly preguntar: Permiso = (peticion) => {
+    if (this.cerrada) return Promise.resolve(false);
+    this.opciones.alEvento({ tipo: "permiso", detalle: peticion.detalle });
+    return new Promise((listo) => (this.esperaRespuesta = listo));
+  };
+
+  /**
+   * Guarda el hilo al ACABAR un turno: es el unico momento en que el historial
+   * es valido para la API. Si no se puede, se dice UNA vez y se sigue: perder
+   * el hilo es malo, tumbar la conversacion en marcha por eso es peor.
+   */
+  private guardarElHilo(): void {
+    const estado = this.conversacion.estado();
+    if (!estado) return;
+    const ahora = new Date();
+    this.hilo ??= {
+      id: idNuevo(ahora),
+      creado: ahora.toISOString(),
+      titulo: tituloDe(estado.mensajes),
+      carpeta: this.opciones.carpeta,
+    };
+    try {
+      (this.opciones.guardar ?? guardarHilo)({ version: 1, ...this.hilo, actualizado: ahora.toISOString(), estado });
+      this.guardado = true;
+    } catch (error) {
+      if (this.avisadoSinGuardar) return;
+      this.avisadoSinGuardar = true;
+      this.opciones.alEvento({
+        tipo: "aviso",
+        texto: `No se pudo guardar el hilo (${(error as Error).message}): esta conversacion no se podra retomar.`,
+      });
+    }
+  }
+}
+
+/**
+ * Una conversacion guardada, dicha como los eventos que la pintaron: para que
+ * una ventana que retoma un hilo ensene lo que se dijo.
+ *
+ * Aproximado a proposito: el historial no guarda cuanto costo ni los puntos de
+ * retorno, y los resultados viejos pueden estar encogidos. Lo que si respeta es
+ * el contrato de la pantalla: cada `resultado` detras de su `herramienta`
+ * (`eventosRotos`), y ninguna frase del bucle ensenada como si la hubiera
+ * escrito la persona.
+ */
+export function repasar(mensajes: Mensaje[]): EventoDeSesion[] {
+  const eventos: EventoDeSesion[] = [];
+  /** Las llamadas que esperan su respuesta, para pintar cada una justo delante de ella. */
+  const pendientes = new Map<string, { nombre: string; pista: string }>();
+  let abierto = false;
+  for (const mensaje of mensajes) {
+    if (mensaje.role === "user") {
+      if (loEscribioElBucle(mensaje.content)) continue;
+      if (abierto) eventos.push({ tipo: "listo", hilo: null });
+      for (const texto of loQueEscribio(mensaje.content)) eventos.push({ tipo: "usuario", texto });
+      abierto = true;
+    } else if (mensaje.role === "assistant") {
+      if (mensaje.content?.trim()) eventos.push({ tipo: "textoFin", paso: 0, texto: mensaje.content.trim() });
+      for (const llamada of mensaje.tool_calls ?? []) {
+        let args: Record<string, unknown> = {};
+        try {
+          args = JSON.parse(llamada.function.arguments) as Record<string, unknown>;
+        } catch {
+          // Unos argumentos cortados se pintan sin pista, como en vivo.
+        }
+        const nombre = llamada.function.name;
+        if (nombre === "plan") {
+          const pasos = normalizarPlan(args["pasos"]);
+          if (pasos) eventos.push({ tipo: "plan", paso: 0, pasos });
+        } else if (nombre === "terminar") {
+          const resumen = String(args["resumen"] ?? "").trim();
+          if (resumen) eventos.push({ tipo: "textoFin", paso: 0, texto: resumen });
+        } else {
+          pendientes.set(llamada.id, { nombre, pista: pistaDe(args) });
+        }
+      }
+    } else if (mensaje.role === "tool") {
+      const llamada = pendientes.get(mensaje.tool_call_id);
+      if (!llamada) continue; // la de `plan` o `terminar`: en vivo tampoco se pintan
+      pendientes.delete(mensaje.tool_call_id);
+      eventos.push({ tipo: "herramienta", paso: 0, ...llamada });
+      eventos.push({
+        tipo: "resultado",
+        paso: 0,
+        nombre: llamada.nombre,
+        texto: mensaje.content,
+        fallo: mensaje.content.startsWith("ERROR"),
+      });
+    }
+  }
+  if (abierto) eventos.push({ tipo: "listo", hilo: null });
+  return eventos;
+}
+
+/** Lo que la persona escribio en un mensaje de usuario, sin el encuadre ni las notas que le pone el bucle. */
+function loQueEscribio(contenido: string): string[] {
+  const notas = Object.values(TRAS_UN_CORTE).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const nota = `(?:(?:${notas.join("|")})\\n\\n)?`;
+  const sinEncuadre = contenido.replace(/^Carpeta de trabajo: [^\n]*\n\nMensaje del usuario: /, "");
+  return sinEncuadre
+    .split(new RegExp(`\\n\\n${nota}Mensaje nuevo del usuario: `))
+    .map((parte) => parte.replace(new RegExp(`^${nota}`), "").trim())
+    .filter(Boolean);
+}
+
+/** El encargo del primer mensaje, sin el encuadre del bucle y en una linea: lo que sale en `--hilos`. */
+export function tituloDe(mensajes: Mensaje[]): string {
+  const primero = mensajes[0]?.role === "user" ? mensajes[0].content : "";
+  const marca = "Mensaje del usuario: ";
+  const donde = primero.indexOf(marca);
+  return (donde === -1 ? primero : primero.slice(donde + marca.length)).replace(/\s+/g, " ").trim().slice(0, 70);
+}

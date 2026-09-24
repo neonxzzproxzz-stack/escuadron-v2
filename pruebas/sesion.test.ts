@@ -1,0 +1,342 @@
+/**
+ * La sesion: lo que no es pintar y toda cara necesita.
+ *
+ * Hasta aqui vivia dentro de `chatear` (`cli.ts`) y solo se probaba lanzando
+ * la CLI. La ventana de la app es otra cara, y sin esto tendria que copiar la
+ * cola, la pregunta de borrar, el corte y el guardado del hilo. Cada una de
+ * esas cosas tiene una trampa ya pagada, y se sujetan aqui sin gastar API:
+ *
+ * - una linea adelantada nunca contesta una pregunta destructiva (14-09);
+ * - un segundo corte mientras se corta se distingue del primero, para que la
+ *   cara pueda cerrar (nada que no suelte deja a la persona atrapada);
+ * - el hilo se guarda al ACABAR el turno, y si no se puede se dice una vez.
+ */
+
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import type { Pedir } from "../src/bucle.js";
+import type { EventoDeSesion } from "../src/eventos.js";
+import type { Hilo } from "../src/hilos.js";
+import { Sesion } from "../src/sesion.js";
+import type { OpcionesDeSesion } from "../src/sesion.js";
+import { Banco, ModeloDeMentira, contesta, llamada } from "./banco.js";
+
+let banco: Banco;
+let comandos: string;
+let eventos: EventoDeSesion[];
+let guardados: Hilo[];
+
+beforeEach(() => {
+  banco = new Banco();
+  comandos = mkdtempSync(path.join(tmpdir(), "escuadron-comandos-"));
+  eventos = [];
+  guardados = [];
+});
+afterEach(() => {
+  banco.cerrar();
+  rmSync(comandos, { recursive: true, force: true });
+});
+
+function sesion(pedir: Pedir, opciones: Partial<OpcionesDeSesion> = {}): Sesion {
+  return new Sesion(banco.conversacion({ pedir } as ModeloDeMentira), {
+    carpeta: banco.carpeta,
+    base: { maxPasos: 8 },
+    preguntar: true,
+    alEvento: (e) => eventos.push(e),
+    guardar: (hilo) => guardados.push(structuredClone(hilo)),
+    carpetaDeComandos: comandos,
+    ...opciones,
+  });
+}
+
+const tipos = (): string[] => eventos.map((e) => e.tipo);
+const textos = (tipo: "usuario" | "sinComando" | "aviso"): string[] =>
+  eventos.flatMap((e) => (e.tipo === tipo ? [e.texto] : []));
+
+/** Lo que el modelo vio como mensajes de usuario, en la ultima llamada. */
+const delUsuario = (modelo: ModeloDeMentira): string[] =>
+  (modelo.vistos.at(-1) ?? []).flatMap((m) => (m.role === "user" ? [m.content] : []));
+
+/** Un `pedir` que no contesta hasta que se corta: un modelo lento. */
+const pedirQueEspera: Pedir = (_mensajes, { senal }) =>
+  new Promise((_listo, fallo) => {
+    const cortar = (): void => fallo(new Error("Interrumpido por el usuario."));
+    if (senal?.aborted) return cortar();
+    senal?.addEventListener("abort", cortar, { once: true });
+  });
+
+describe("la cola: lo que llega con un turno en marcha sale despues, en orden", () => {
+  it("cada mensaje es un turno de la MISMA conversacion", async () => {
+    const modelo = new ModeloDeMentira(contesta("uno"), contesta("dos"), contesta("tres"));
+    const s = sesion(modelo.pedir);
+    s.recibir("primero");
+    s.recibir("segundo");
+    s.recibir("tercero");
+    s.cerrarEntrada();
+    await s.atender();
+
+    expect(modelo.llamadas).toBe(3);
+    const vistos = delUsuario(modelo).join("\n");
+    expect(vistos).toContain("primero");
+    expect(vistos).toContain("segundo");
+    expect(vistos).toContain("tercero");
+    expect(textos("usuario")).toEqual(["primero", "segundo", "tercero"]);
+    expect(tipos().filter((t) => t === "listo")).toHaveLength(3);
+  });
+
+  it("una linea en blanco no es un turno", async () => {
+    const modelo = new ModeloDeMentira();
+    const s = sesion(modelo.pedir);
+    s.recibir("   ");
+    s.recibir("");
+    s.cerrarEntrada();
+    await s.atender();
+
+    expect(modelo.llamadas).toBe(0);
+    expect(textos("usuario")).toEqual([]);
+  });
+
+  it("dice cuando espera a la persona, y solo entonces", async () => {
+    const modelo = new ModeloDeMentira(contesta("hola"), contesta("adios"));
+    const s = sesion(modelo.pedir);
+    const atendiendo = s.atender();
+    // Nada en la cola: espera, y lo dice para que la cara pinte el `>`.
+    await new Promise((listo) => setImmediate(listo));
+    expect(tipos()).toEqual(["esperando"]);
+    s.recibir("hola");
+    s.recibir("adios"); // ya hay algo en la cola: no se espera, no se dice
+    s.cerrarEntrada();
+    await atendiendo;
+
+    expect(tipos().filter((t) => t === "esperando")).toHaveLength(1);
+    expect(textos("usuario")).toEqual(["hola", "adios"]);
+  });
+
+  it("el primero llega ya resuelto: no se reinterpreta ni se repite en pantalla", async () => {
+    const modelo = new ModeloDeMentira(contesta("vale"));
+    const s = sesion(modelo.pedir);
+    s.cerrarEntrada();
+    await s.atender("/esto-no-es-un-comando");
+
+    expect(modelo.llamadas).toBe(1);
+    expect(delUsuario(modelo)[0]).toContain("/esto-no-es-un-comando");
+    expect(textos("usuario")).toEqual([]);
+    expect(tipos()).not.toContain("sinComando");
+  });
+});
+
+describe("/salir y los /comandos", () => {
+  it("/salir cierra la sesion, y lo que venga detras no llega al modelo", async () => {
+    const modelo = new ModeloDeMentira();
+    const s = sesion(modelo.pedir);
+    s.recibir("/salir");
+    s.recibir("esto ya no");
+    await s.atender();
+
+    expect(modelo.llamadas).toBe(0);
+    expect(textos("usuario")).toEqual(["/salir"]);
+  });
+
+  it("un /comando que no existe no gasta una llamada, y se dice cuales hay", async () => {
+    writeFileSync(path.join(comandos, "fallo.md"), "Corri esto y fallo: $ARGS");
+    const modelo = new ModeloDeMentira();
+    const s = sesion(modelo.pedir);
+    s.recibir("/nada algo");
+    s.cerrarEntrada();
+    await s.atender();
+
+    expect(modelo.llamadas).toBe(0);
+    expect(textos("sinComando")[0]).toContain("/fallo");
+  });
+
+  it("un /comando guardado ES el encargo, con lo de detras en su hueco, y se dice cual se uso", async () => {
+    writeFileSync(path.join(comandos, "fallo.md"), "Corri esto y fallo: $ARGS. Arreglalo.");
+    const modelo = new ModeloDeMentira(contesta("mirando"));
+    const s = sesion(modelo.pedir);
+    s.recibir("/fallo npm test");
+    s.cerrarEntrada();
+    await s.atender();
+
+    expect(delUsuario(modelo)[0]).toContain("Corri esto y fallo: npm test. Arreglalo.");
+    expect(eventos).toContainEqual({ tipo: "comando", nombre: "fallo" });
+  });
+});
+
+describe("la pregunta de borrar", () => {
+  const borrarYTerminar = (): ModeloDeMentira =>
+    new ModeloDeMentira(
+      contesta("", [llamada("borrar", { ruta: "basura.txt" })]),
+      contesta("", [llamada("terminar", { resumen: "Listo." })]),
+      contesta("siguiente"),
+    );
+
+  it("una linea escrita ANTES de preguntar no la contesta: sale despues como mensaje", async () => {
+    writeFileSync(path.join(banco.carpeta, "basura.txt"), "x");
+    const modelo = borrarYTerminar();
+    const s = sesion(modelo.pedir, {
+      alEvento: (e) => {
+        eventos.push(e);
+        // La contesta alguien DESPUES de verla: que no. Y ya no escribe mas.
+        if (e.tipo === "permiso") {
+          setImmediate(() => {
+            s.recibir("n");
+            s.cerrarEntrada();
+          });
+        }
+      },
+    });
+    s.recibir("borra basura.txt");
+    s.recibir("s"); // adelantada: se escribio antes de que existiera la pregunta
+    await s.atender();
+
+    expect(existsSync(path.join(banco.carpeta, "basura.txt"))).toBe(true);
+    expect(eventos).toContainEqual({ tipo: "permiso", detalle: "basura.txt" });
+    // La "s" adelantada fue el mensaje siguiente, no un si.
+    expect(textos("usuario")).toEqual(["borra basura.txt", "s"]);
+    expect(modelo.llamadas).toBe(3);
+  });
+
+  it("con la entrada cerrada no hay a quien preguntar: no se pregunta y no se borra", async () => {
+    writeFileSync(path.join(banco.carpeta, "basura.txt"), "x");
+    const modelo = borrarYTerminar();
+    const s = sesion(modelo.pedir);
+    s.cerrarEntrada();
+    await s.atender("borra basura.txt");
+
+    expect(existsSync(path.join(banco.carpeta, "basura.txt"))).toBe(true);
+    expect(tipos()).not.toContain("permiso");
+  });
+
+  it("un mensaje de la ventana nunca contesta: solo `responder`", async () => {
+    writeFileSync(path.join(banco.carpeta, "basura.txt"), "x");
+    const modelo = borrarYTerminar();
+    const s = sesion(modelo.pedir, {
+      alEvento: (e) => {
+        eventos.push(e);
+        if (e.tipo === "permiso") {
+          setImmediate(() => {
+            s.mensaje("s"); // escrito en la caja de mensajes, no en la pregunta
+            expect(s.responder(true)).toBe(true);
+          });
+        }
+      },
+    });
+    s.recibir("borra basura.txt");
+    const atendiendo = s.atender();
+    await new Promise((listo) => setTimeout(listo, 50));
+    s.cerrarEntrada();
+    await atendiendo;
+
+    expect(existsSync(path.join(banco.carpeta, "basura.txt"))).toBe(false);
+    expect(textos("usuario")).toEqual(["borra basura.txt", "s"]);
+  });
+
+  it("`responder` sin pregunta delante no hace nada", () => {
+    const s = sesion(new ModeloDeMentira().pedir);
+    expect(s.responder(true)).toBe(false);
+  });
+
+  it("cortar con la pregunta delante no la deja abierta: lo que se escriba despues es un mensaje", async () => {
+    writeFileSync(path.join(banco.carpeta, "basura.txt"), "x");
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("borrar", { ruta: "basura.txt" })]),
+      contesta("siguiente"),
+    );
+    const s = sesion(modelo.pedir, {
+      alEvento: (e) => {
+        eventos.push(e);
+        if (e.tipo === "permiso") {
+          setImmediate(() => {
+            expect(s.cortar()).toBe("cortado");
+            s.recibir("s");
+            s.cerrarEntrada();
+          });
+        }
+      },
+    });
+    await s.atender("borra basura.txt");
+
+    expect(existsSync(path.join(banco.carpeta, "basura.txt"))).toBe(true);
+    expect(tipos()).toContain("cancelado");
+    expect(textos("usuario")).toEqual(["s"]);
+  });
+});
+
+describe("cortar", () => {
+  it("sin turno no hay nada que cortar; con turno, la primera vez corta y la segunda lo dice", async () => {
+    const s = sesion(pedirQueEspera);
+    expect(s.cortar()).toBe("nada");
+    expect(s.ocupada).toBe(false);
+
+    const respuestas: string[] = [];
+    const turno = s.turno("piensa mucho");
+    await new Promise((listo) => setImmediate(listo));
+    expect(s.ocupada).toBe(true);
+    respuestas.push(s.cortar(), s.cortar());
+    await turno;
+
+    expect(respuestas).toEqual(["cortado", "yaCortaba"]);
+    expect(s.ocupada).toBe(false);
+    expect(tipos()).toContain("cancelado");
+    expect(tipos().at(-1)).toBe("listo");
+  });
+});
+
+describe("el hilo se guarda al acabar cada turno", () => {
+  it("con el mismo id en todos los turnos, y el titulo del primer encargo", async () => {
+    const modelo = new ModeloDeMentira(contesta("uno"), contesta("dos"));
+    const s = sesion(modelo.pedir);
+    s.recibir("arregla   el\ncarrito");
+    s.recibir("y ahora el pago");
+    s.cerrarEntrada();
+    await s.atender();
+
+    expect(guardados).toHaveLength(2);
+    expect(guardados[0]!.id).toBe(guardados[1]!.id);
+    expect(guardados[0]!.titulo).toBe("arregla el carrito");
+    expect(guardados[1]!.estado.mensajes.length).toBeGreaterThan(guardados[0]!.estado.mensajes.length);
+    expect(s.hiloGuardado).toEqual({ id: guardados[0]!.id, carpeta: banco.carpeta });
+    expect(eventos).toContainEqual({ tipo: "listo", hilo: guardados[0]!.id });
+  });
+
+  it("si no se puede guardar se dice UNA vez y la conversacion sigue", async () => {
+    const modelo = new ModeloDeMentira(contesta("uno"), contesta("dos"));
+    const s = sesion(modelo.pedir, {
+      guardar: () => {
+        throw new Error("disco lleno");
+      },
+    });
+    s.recibir("uno");
+    s.recibir("dos");
+    s.cerrarEntrada();
+    await s.atender();
+
+    expect(modelo.llamadas).toBe(2);
+    const avisos = textos("aviso").filter((t) => t.includes("No se pudo guardar el hilo"));
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toContain("disco lleno");
+    expect(s.hiloGuardado).toBe(null);
+    expect(eventos.filter((e) => e.tipo === "listo")).toEqual([
+      { tipo: "listo", hilo: null },
+      { tipo: "listo", hilo: null },
+    ]);
+  });
+
+  it("un hilo retomado sigue guardandose con SU id, y el modelo ve lo de antes", async () => {
+    const modelo = new ModeloDeMentira(contesta("antes"), contesta("despues"));
+    const primera = sesion(modelo.pedir);
+    await primera.turno("me llamo Ana");
+    const hilo = guardados[0]!;
+
+    const segunda = sesion(modelo.pedir);
+    segunda.retomar(hilo);
+    await segunda.turno("como me llamo?");
+
+    expect(guardados[1]!.id).toBe(hilo.id);
+    expect(guardados[1]!.creado).toBe(hilo.creado);
+    expect(delUsuario(modelo).join("\n")).toContain("me llamo Ana");
+  });
+});
