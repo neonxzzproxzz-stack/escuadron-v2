@@ -14,7 +14,15 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { APIError } from "openai";
 
-import { Ensamblador, SILENCIO_MAX, crearPedir, esTransitorio, esperaPedida, rechazaElUso } from "../src/modelo.js";
+import {
+  Ensamblador,
+  MAX_TOKENS,
+  SILENCIO_MAX,
+  crearPedir,
+  esTransitorio,
+  esperaPedida,
+  rechazaElUso,
+} from "../src/modelo.js";
 import { esquemaParaElModelo, NOMBRES } from "../src/herramientas.js";
 
 /** Un trozo del stream, con la forma que manda la API. */
@@ -465,6 +473,29 @@ describe("crearPedir no se cuelga ni reintenta a escondidas", () => {
     expect(ultimoCuerpo?.["stream_options"]).toEqual({ include_usage: true });
   }, 20_000);
 
+  it("el esquema le dice al modelo el MISMO tope que va en la peticion", async () => {
+    // Si el esquema dijera mas de lo que se pide, el modelo mandaria el archivo
+    // entero y se cortaria; si dijera menos, partiria archivos que caben, y
+    // cada trozo es un paso.
+    await levantar((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "hola" } }] })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+
+    for (const maxTokens of [4_096, undefined]) {
+      const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 0, maxTokens });
+      await pedir([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {} });
+
+      const pedido = ultimoCuerpo?.["max_tokens"] as number;
+      expect(pedido).toBe(maxTokens ?? MAX_TOKENS);
+      const herramientas = ultimoCuerpo?.["tools"] as Array<{ function: { name: string; description: string } }>;
+      const escribir = herramientas.find((h) => h.function.name === "escribir_archivo")!;
+      expect(escribir.function.description).toContain(pedido.toLocaleString("es"));
+    }
+  }, 20_000);
+
   it("un proveedor que RECHACE stream_options no puede romper el agente", async () => {
     // El riesgo de pedir el uso: `stream_options` no es universal, y algunos
     // compatibles con OpenAI devuelven 400 ante un campo que no conocen. Un 400
@@ -589,12 +620,12 @@ describe("el vigilante del silencio", () => {
 
 describe("el esquema que ve el modelo sale de UNA declaracion", () => {
   it("una funcion por herramienta, sin lista escrita a mano", () => {
-    const esquema = esquemaParaElModelo();
+    const esquema = esquemaParaElModelo(MAX_TOKENS);
     expect(esquema.map((h) => h.function.name)).toEqual(NOMBRES);
   });
 
   it("cada una lleva descripcion y parametros con forma de JSON Schema", () => {
-    for (const herramienta of esquemaParaElModelo()) {
+    for (const herramienta of esquemaParaElModelo(MAX_TOKENS)) {
       expect(herramienta.function.description.length).toBeGreaterThan(40);
       expect(herramienta.function.parameters["type"]).toBe("object");
       // `$schema` ocupa en CADA llamada y la API no lo quiere.
@@ -604,15 +635,49 @@ describe("el esquema que ve el modelo sale de UNA declaracion", () => {
 
   it("`leer_archivo` le dice al modelo sus limites y el batching", () => {
     // Lo que se le oculte de sus limites se lo inventa, siempre hacia arriba.
-    const leer = esquemaParaElModelo().find((h) => h.function.name === "leer_archivo")!;
+    const leer = esquemaParaElModelo(MAX_TOKENS).find((h) => h.function.name === "leer_archivo")!;
     expect(leer.function.description).toContain("800");
     expect(leer.function.description.toLowerCase()).toContain("un solo paso");
     expect(leer.function.description).toContain("esquema");
   });
 
   it("`correr` enumera lo que se puede correr, no lo que no", () => {
-    const correr = esquemaParaElModelo().find((h) => h.function.name === "correr")!;
+    const correr = esquemaParaElModelo(MAX_TOKENS).find((h) => h.function.name === "correr")!;
     expect(correr.function.description).toContain("node");
     expect(correr.function.description).toContain("NO hay shell");
+  });
+
+  // [medido, 24-09-2026, proxy contra NVIDIA] Un archivo que no cabe en
+  // `max_tokens` se corta y se pierde entero, y el esquema decia "el archivo
+  // ENTERO, no un fragmento" mientras `CORTADA` pedia partirlo: el esquema se
+  // lee justo antes de llamar, asi que mandaba el y se volvia a cortar.
+  const escribirCon = (maxTokens: number) =>
+    esquemaParaElModelo(maxTokens).find((h) => h.function.name === "escribir_archivo")!;
+
+  it("`escribir_archivo` dice cuanto cabe en una respuesta y como partir lo que no", () => {
+    const texto = escribirCon(8_192).function.description;
+    expect(texto).toContain((8_192).toLocaleString("es"));
+    expect(texto).toContain((20_000).toLocaleString("es"));
+    expect(texto).toContain("primera parte");
+    expect(texto).toContain("editar_archivo");
+  });
+
+  it("`contenido` ya no prohibe partir, pero sigue sin dejar huecos", () => {
+    const parametros = escribirCon(8_192).function.parameters as {
+      properties: { contenido: { description: string } };
+    };
+    const contenido = parametros.properties.contenido.description;
+    expect(contenido).not.toMatch(/no un fragmento/i);
+    expect(contenido).toContain("primera parte");
+    // Lo que protegia "no un fragmento": que el modelo mande solo lo que
+    // cambia y un comentario por el resto, y el resto se pierda.
+    expect(contenido).toContain("resto igual");
+  });
+
+  it("la cifra sale del `max_tokens`, no esta escrita a mano", () => {
+    const texto = escribirCon(4_096).function.description;
+    expect(texto).toContain((4_096).toLocaleString("es"));
+    expect(texto).toContain((10_000).toLocaleString("es"));
+    expect(texto).not.toContain((8_192).toLocaleString("es"));
   });
 });

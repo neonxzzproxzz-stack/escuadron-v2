@@ -40,6 +40,14 @@ export const REINTENTOS = 6;
 export const ESPERA_BASE = 2_000; // ms
 
 /**
+ * El tope de tokens de salida de UNA respuesta, razonamiento incluido. La misma
+ * cifra va en la peticion y en el esquema de `escribir_archivo`: un modelo que
+ * no la sabe manda el archivo entero, se corta y lo pierde. No se sube sin
+ * subir tambien `SILENCIO_MAX` (abajo).
+ */
+export const MAX_TOKENS = 8_192;
+
+/**
  * Cuanto puede estar el proveedor sin mandar NADA --ni cabeceras, ni un trozo
  * de texto, ni uno de razonamiento-- antes de darlo por colgado.
  *
@@ -48,7 +56,7 @@ export const ESPERA_BASE = 2_000; // ms
  * trozos. [medido, 24-09-2026, proxy contra NVIDIA] NVIDIA NO manda los
  * argumentos de una herramienta segun se escriben: los guarda y los manda
  * enteros al final. Nemotron ultra estuvo 197,7 s sin mandar un byte mientras
- * generaba 8.192 tokens (el `max_tokens` de abajo), y con los 180 s de antes el
+ * generaba 8.192 tokens (`MAX_TOKENS`, arriba), y con los 180 s de antes el
  * vigilante corto tres veces seguidas la escritura de un index.html: el turno
  * murio con la carpeta vacia. Con el tope de 8.192 y esa velocidad, 300 s deja
  * margen; lo que se pierde es tardar dos minutos mas en ver un proveedor
@@ -286,7 +294,8 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
     // fetch, asi que el cuerpo del stream no lo vigila. Eso lo hace `vigilar`.
     timeout: silencioMax,
   });
-  const herramientas = esquemaParaElModelo();
+  const maxTokens = opciones.maxTokens ?? MAX_TOKENS;
+  const herramientas = esquemaParaElModelo(maxTokens);
   // Se apaga sola si el proveedor no acepta `stream_options`, y se queda
   // apagada para el resto del proceso: volver a pedirlo en cada paso seria un
   // 400 por paso.
@@ -331,7 +340,7 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
             tools: herramientas as never,
             tool_choice: "auto",
             temperature: opciones.temperatura ?? 0.4,
-            max_tokens: opciones.maxTokens ?? 8_192,
+            max_tokens: maxTokens,
             stream: true,
             // Sin esta linea un proveedor compatible con OpenAI NO manda
             // `usage` cuando se hace streaming, y entonces no hay forma de

@@ -25,7 +25,11 @@ import { TOPE_CARACTERES_LECTURA, TOPE_LINEAS_LECTURA } from "./lectura.js";
 import { enmarcarSiDaOrdenes } from "./notas.js";
 
 export interface Herramienta {
-  descripcion: string;
+  /**
+   * Una funcion cuando dice un limite que no se decide aqui: lo que cabe en
+   * `escribir_archivo` depende del `max_tokens` de la peticion (`modelo.ts`).
+   */
+  descripcion: string | ((maxTokens: number) => string);
   args: z.ZodType;
   /**
    * Si NO toca el disco. Es obligatorio a proposito: en el v1 esta lista se
@@ -51,6 +55,21 @@ export interface Herramienta {
  * atomica esta para impedir.
  */
 const cualquiera = (f: (caja: Caja, args: never, corte?: AbortSignal) => string | Promise<string>) => f;
+
+/**
+ * Cuantos caracteres de archivo caben en una respuesta de `maxTokens` tokens,
+ * redondeado a miles.
+ *
+ * [medido, 24-09-2026, proxy contra NVIDIA con GLM 5.3] En escrituras grandes
+ * salieron de 3,1 a 4,6 caracteres por token de salida (19.686 caracteres con
+ * 6.561 tokens). Pero lo que el modelo razona sale del MISMO tope, asi que se
+ * cuenta a 2,5: partir un archivo que cabia cuesta un paso, y no partir uno que
+ * no cabia pierde la respuesta entera. [SUPUESTO: que Nemotron y los demas
+ * cuentan parecido; solo se midio GLM.]
+ */
+function caracteresQueCaben(maxTokens: number): number {
+  return Math.round((maxTokens * 2.5) / 1000) * 1000;
+}
 
 export const HERRAMIENTAS = {
   plan: {
@@ -103,13 +122,30 @@ export const HERRAMIENTAS = {
   },
 
   escribir_archivo: {
-    descripcion:
+    // El tope va AQUI y no en el prompt: el esquema se lee justo antes de
+    // llamar. Y "si cabe, entero" frena el riesgo contrario, partir archivos
+    // que caben: con Nemotron cada trozo es un paso de 1,5 a 3 minutos.
+    descripcion: (maxTokens: number) =>
       "Crea un archivo con el contenido dado. Crea por el camino las carpetas que no " +
       "existan. Si el archivo YA existe, esto no lo pisa a menos que lo hayas leido " +
-      "ENTERO antes: para cambiar uno que ya esta, usa editar_archivo.",
+      "ENTERO antes: para cambiar uno que ya esta, usa editar_archivo.\n" +
+      `Tu respuesta entera --lo que razonas y lo que escribes-- tiene un tope de ` +
+      `${maxTokens.toLocaleString("es")} tokens: un archivo de mas de unos ` +
+      `${caracteresQueCaben(maxTokens).toLocaleString("es")} caracteres no cabe, se corta y se ` +
+      "pierde sin escribirse. Si cabe, mandalo entero de una vez. Si no, escribe aqui una " +
+      "primera parte que ya valga sola (con sus etiquetas y llaves cerradas) y anade el resto " +
+      "en los pasos siguientes con editar_archivo: sustituye el final del archivo (por ejemplo " +
+      "`</body>`) por el trozo nuevo seguido de ese mismo final. Lo que acabas de escribir no " +
+      "hace falta leerlo para editarlo.",
     args: z.object({
       ruta: z.string(),
-      contenido: z.string().describe("el archivo ENTERO, no un fragmento"),
+      contenido: z
+        .string()
+        .describe(
+          "el archivo tal como va a quedar: se escribe tal cual, asi que nada de " +
+          "`// ... resto igual ...`, que acabaria dentro. Si no cabe en tu respuesta, " +
+          "su primera parte",
+        ),
     }),
     soloLee: false,
     ejecutar: cualquiera((caja, a: { ruta: string; contenido: string }) =>
@@ -282,8 +318,12 @@ export function soloLee(nombre: string): boolean {
   return herramienta?.soloLee ?? false;
 }
 
-/** El array de `tools` que se le manda a la API, generado del objeto de arriba. */
-export function esquemaParaElModelo(): Array<{
+/**
+ * El array de `tools` que se le manda a la API, generado del objeto de arriba.
+ * `maxTokens` es obligatorio a proposito: tiene que ser el mismo que va en la
+ * peticion, y un valor por defecto aqui seria una segunda cifra que mantener.
+ */
+export function esquemaParaElModelo(maxTokens: number): Array<{
   type: "function";
   function: { name: string; description: string; parameters: Record<string, unknown> };
 }> {
@@ -291,9 +331,13 @@ export function esquemaParaElModelo(): Array<{
     const herramienta = HERRAMIENTAS[nombre] as Herramienta;
     const parametros = z.toJSONSchema(herramienta.args) as Record<string, unknown>;
     delete parametros["$schema"]; // la API no lo quiere y ocupa en cada llamada
+    const descripcion =
+      typeof herramienta.descripcion === "function"
+        ? herramienta.descripcion(maxTokens)
+        : herramienta.descripcion;
     return {
       type: "function" as const,
-      function: { name: nombre, description: herramienta.descripcion, parameters: parametros },
+      function: { name: nombre, description: descripcion, parameters: parametros },
     };
   });
 }
