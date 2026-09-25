@@ -27,7 +27,8 @@ function $<T extends HTMLElement>(id: string): T {
 const app = $<HTMLDivElement>("app");
 const hilo = $<HTMLElement>("hilo");
 const columna = $<HTMLDivElement>("columna");
-const titulo = $<HTMLHeadingElement>("titulo");
+const titulo = $<HTMLSpanElement>("titulo");
+const barraCarpeta = $<HTMLSpanElement>("barra-carpeta");
 const estado = $<HTMLSpanElement>("estado");
 const estadoTexto = $<HTMLSpanElement>("estado-texto");
 const chipPlan = $<HTMLSpanElement>("chip-plan");
@@ -37,11 +38,20 @@ const texto = $<HTMLTextAreaElement>("texto");
 const enviar = $<HTMLButtonElement>("enviar");
 const enCola = $<HTMLDivElement>("en-cola");
 const nueva = $<HTMLButtonElement>("nueva");
-const listaHilos = $<HTMLUListElement>("hilos");
+const listaHilos = $<HTMLElement>("hilos");
 const abrirLateral = $<HTMLButtonElement>("abrir-lateral");
+const donde = $<HTMLButtonElement>("donde");
+const menuCarpetas = $<HTMLDivElement>("menu-carpetas");
+const listaCarpetas = $<HTMLUListElement>("lista-carpetas");
+const elegirCarpeta = $<HTMLButtonElement>("elegir-carpeta");
 const dondeCarpeta = $<HTMLSpanElement>("donde-carpeta");
 const dondeRuta = $<HTMLSpanElement>("donde-ruta");
 const dondeModelo = $<HTMLSpanElement>("donde-modelo");
+const modeloBoton = $<HTMLButtonElement>("modelo-boton");
+const menuModelos = $<HTMLDivElement>("menu-modelos");
+const buscarModelo = $<HTMLInputElement>("buscar-modelo");
+const listaModelos = $<HTMLUListElement>("lista-modelos");
+const notaModelos = $<HTMLParagraphElement>("nota-modelos");
 
 /**
  * El token llega en el fragmento de la URL, que no viaja en ninguna peticion.
@@ -107,6 +117,9 @@ function anadir(nodo: HTMLElement): HTMLElement {
   if (!hayMensajes) {
     columna.replaceChildren();
     hayMensajes = true;
+    // Conversando, el velo sube y la imagen queda detras: encima de las
+    // estrellas un parrafo largo no se lee.
+    app.dataset["vista"] = "hilo";
   }
   columna.append(nodo);
   return nodo;
@@ -200,24 +213,39 @@ function pintarMarcado(destino: HTMLElement, fuente: string): void {
 
 // ── El estado de arriba y el redactor ──────────────────────────
 
-function ponerEstado(como: "libre" | "ocupada" | "sin-conexion" | "conectando", frase: string): void {
+function ponerEstado(
+  como: "libre" | "ocupada" | "sin-conexion" | "conectando",
+  frase: string,
+  detalle?: string,
+): void {
   app.dataset["estado"] = como;
   estado.dataset["estado"] = como;
-  estadoTexto.textContent = frase;
+  estadoTexto.replaceChildren(frase);
+  if (detalle) estadoTexto.append(el("span", "estado-detalle", detalle));
 }
 
-function frasePaso(): string {
-  const partes = ["Trabajando"];
-  if (turno.paso) partes.push(`paso ${turno.paso.n} de ${turno.paso.de}`);
-  if (turno.enCurso) partes.push(turno.enCurso);
-  return partes.join(" · ");
+/**
+ * Arriba, lo que hace ahora (el paso del plan en curso) y, apagado, por que
+ * paso del presupuesto va. Son dos cuentas distintas: "paso 3 de 24" son
+ * llamadas al modelo, y el plan cuenta sus propios pasos en su tarjeta.
+ */
+function ponerTrabajando(): void {
+  ponerEstado("ocupada", turno.enCurso ?? "Trabajando", turno.paso ? `paso ${turno.paso.n} de ${turno.paso.de}` : undefined);
 }
 
 function ponerOcupada(si: boolean): void {
   ocupada = si;
-  if (si) ponerEstado("ocupada", frasePaso());
+  if (si) ponerTrabajando();
   else ponerEstado("libre", "Listo");
   nueva.disabled = si;
+  // El modelo y la carpeta se cambian entre turnos: con uno en marcha, ni se abren.
+  modeloBoton.disabled = si;
+  donde.disabled = si;
+  if (si) {
+    cerrarMenu();
+    cerrarMenuCarpetas();
+  }
+  if (saludo) ponerModelo(saludo.modelo);
   actualizarRedactor();
 }
 
@@ -243,36 +271,88 @@ function autoAltura(): void {
 
 // ── Pintar cada evento ─────────────────────────────────────────
 
+/**
+ * Un icono de trazo. Se monta con `createElementNS` y trazos nuestros, fijos:
+ * tampoco aqui entra HTML.
+ */
+function icono(...trazos: string[]): SVGSVGElement {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of trazos) {
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
+}
+
+const ICONOS = {
+  terminal: ["m6 8 4 4-4 4", "M12.5 17H18"],
+  carpetaFoto: [
+    "M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5Z",
+    "M12.5 11h5.5v5.5h-5.5Z",
+    "m12.5 15 1.8-1.8 1.7 1.7",
+  ],
+  calculadora: [
+    "M6.5 3.5h11A1.5 1.5 0 0 1 19 5v14a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1.5-1.5Z",
+    "M8 7h8v3H8Z",
+    "M8.5 13.5h.01M12 13.5h.01M15.5 13.5h.01M8.5 17h.01M12 17h.01M15.5 17h.01",
+  ],
+  mundo: [
+    "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z",
+    "M3 12h18",
+    "M12 3c2.4 2.6 3.6 5.6 3.6 9s-1.2 6.4-3.6 9c-2.4-2.6-3.6-5.6-3.6-9S9.6 5.6 12 3Z",
+  ],
+  flecha: ["M5 12h14", "m13 6 6 6-6 6"],
+  carpeta: ["M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5Z"],
+  abajo: ["m6 9 6 6 6-6"],
+};
+
+/** Los tres encargos de ejemplo del inicio, los de la maqueta del usuario. */
+const SUGERENCIAS: { icono: keyof typeof ICONOS; titulo: string; encargo: string }[] = [
+  {
+    icono: "carpetaFoto",
+    titulo: "Renombrar fotos por fecha",
+    encargo: "Escribe un script que renombre las fotos de una carpeta por su fecha.",
+  },
+  {
+    icono: "calculadora",
+    titulo: "Calculadora de propinas",
+    encargo: "Haz una calculadora de propinas en Python y córrela con tres casos.",
+  },
+  { icono: "mundo", titulo: "Index de barbería", encargo: "Crea un index.html de una barbería y comprueba que carga." },
+];
+
+/** Sin mensajes: el inicio de la maqueta, con el fondo a la vista. */
 function vacio(): void {
   hayMensajes = false;
+  app.dataset["vista"] = "inicio";
   const caja = el("div", "vacio");
-  const h2 = el("h2");
-  const nombre = saludo ? nombreDe(saludo.carpeta) : "esta carpeta";
-  h2.append("¿Qué hacemos en ", el("span", undefined, nombre), "?");
-  const p = el(
-    "p",
-    undefined,
-    saludo?.soloPlan
-      ? "Modo plan: el agente lee y te propone cómo lo haría. No escribe, no borra y no corre nada."
-      : "El agente lee, edita y corre programas dentro de esta carpeta, y nada fuera de ella. Antes de borrar algo, te pregunta.",
-  );
+  const marca = el("div", "vacio-icono");
+  marca.append(icono(...ICONOS.terminal));
+  const explicacion = saludo?.soloPlan
+    ? "Modo plan: el agente lee y te propone cómo lo haría. No escribe, no borra y no corre nada."
+    : "Dime qué quieres. Verás el plan que se hace y cada comando que ejecuta en tu máquina, con lo que devolvió.";
+
   const sugerencias = el("div", "sugerencias");
-  for (const idea of [
-    "Explícame qué hace este proyecto",
-    "Corre las pruebas y dime qué falla",
-    "Busca fallos en el código",
-  ]) {
-    const boton = el("button", undefined, idea);
+  for (const idea of SUGERENCIAS) {
+    const boton = el("button", "sugerencia");
     boton.type = "button";
+    const dibujo = el("span", "sugerencia-icono");
+    dibujo.append(icono(...ICONOS[idea.icono]));
+    const textos = el("span", "sugerencia-texto");
+    textos.append(el("span", "sugerencia-titulo", idea.titulo), el("span", "sugerencia-detalle", idea.encargo));
+    boton.append(dibujo, textos, icono(...ICONOS.flecha));
     boton.addEventListener("click", () => {
-      texto.value = idea;
+      texto.value = idea.encargo;
       autoAltura();
       actualizarRedactor();
       texto.focus();
     });
     sugerencias.append(boton);
   }
-  caja.append(h2, p, sugerencias);
+  caja.append(marca, el("h2", undefined, "¿Qué construimos hoy?"), el("p", "vacio-texto", explicacion), sugerencias);
   columna.replaceChildren(caja);
 }
 
@@ -305,7 +385,7 @@ function pintarPlan(pasos: PasoDelPlan[]): void {
   const hechos = pasos.filter((p) => p.estado === "hecho").length;
   const enCurso = pasos.find((p) => p.estado === "haciendo");
   turno.enCurso = enCurso?.texto ?? null;
-  if (ocupada) ponerEstado("ocupada", frasePaso());
+  if (ocupada) ponerTrabajando();
 
   if (!turno.plan) {
     const caja = el("div", "plan");
@@ -313,12 +393,19 @@ function pintarPlan(pasos: PasoDelPlan[]): void {
     caja.setAttribute("aria-label", "Plan");
     const cabeza = el("div", "plan-cabeza");
     cabeza.append(el("span", undefined, "Plan"), el("span", "plan-cuenta"));
-    caja.append(cabeza, el("ol"));
+    const barra = el("div", "plan-barra");
+    barra.setAttribute("aria-hidden", "true");
+    caja.append(cabeza, barra, el("ol"));
     turno.plan = caja;
     anadir(caja);
   }
   const caja = turno.plan;
   caja.querySelector(".plan-cuenta")!.textContent = `${hechos} de ${pasos.length}`;
+  // Un tramo por paso, del color de su estado. Se reutilizan, como las filas.
+  const barra = caja.querySelector<HTMLDivElement>(".plan-barra")!;
+  while (barra.children.length < pasos.length) barra.append(el("span"));
+  while (barra.children.length > pasos.length) barra.lastElementChild!.remove();
+  pasos.forEach((paso, i) => ((barra.children[i] as HTMLElement).dataset["estado"] = paso.estado));
   const lista = caja.querySelector("ol")!;
   // Se reutilizan las filas que ya estan: asi el tachado se anima al cambiar
   // de estado, en vez de aparecer ya tachado en una fila nueva.
@@ -326,8 +413,10 @@ function pintarPlan(pasos: PasoDelPlan[]): void {
   pasos.forEach((paso, i) => {
     let fila = filas[i];
     if (!fila) {
+      // El numero lo pone el CSS (un contador); el texto va en linea para que
+      // el tachado recorra todas sus lineas.
       fila = el("li", "paso");
-      fila.append(el("span", "paso-marca"), el("span", "paso-texto"));
+      fila.append(el("span", "paso-texto"));
       lista.append(fila);
     }
     fila.dataset["estado"] = paso.estado;
@@ -335,17 +424,22 @@ function pintarPlan(pasos: PasoDelPlan[]): void {
     fila.setAttribute("aria-label", `${paso.texto}: ${paso.estado === "hecho" ? "hecho" : paso.estado === "haciendo" ? "en curso" : "pendiente"}`);
   });
   for (const sobra of filas.slice(pasos.length)) sobra.remove();
-  // El carril se llena hasta el ultimo paso hecho.
-  const ultimoHecho = pasos.map((p) => p.estado).lastIndexOf("hecho");
-  const avance = pasos.length > 1 ? Math.max(0, ultimoHecho) / (pasos.length - 1) : ultimoHecho >= 0 ? 1 : 0;
-  lista.style.setProperty("--avance", `${Math.round(avance * 100)}%`);
 }
 
-function nota(frase: string, signo = "·"): HTMLDivElement {
+type Signo = "aviso" | "punto" | "comando" | "modelo";
+const SIGNOS: Record<Signo, string> = { aviso: "!", punto: "↺", comando: "/", modelo: "⇄" };
+
+/** Una nota del registro. Devuelve su cuerpo, por si hay que colgarle un boton. */
+function nota(frase: string, signo: Signo = "aviso"): HTMLSpanElement {
   const caja = el("div", "nota");
-  caja.append(el("span", "nota-signo", signo), el("span", undefined, frase));
+  const marca = el("span", "nota-signo", SIGNOS[signo]);
+  marca.dataset["signo"] = signo;
+  marca.setAttribute("aria-hidden", "true");
+  const cuerpo = el("span", "nota-cuerpo");
+  cuerpo.append(el("span", undefined, frase));
+  caja.append(marca, cuerpo);
   anadir(caja);
-  return caja;
+  return cuerpo;
 }
 
 function lineaDeCierre(datos: {
@@ -356,19 +450,26 @@ function lineaDeCierre(datos: {
   pasos?: number | undefined;
   punto?: string | undefined;
 }): HTMLDivElement {
-  const linea = el("div", "cierre-linea");
-  if (datos.cambios) linea.append(el("span", undefined, datos.cambios.texto));
-  else if (datos.tocados?.length) linea.append(el("span", undefined, `tocados: ${datos.tocados.join(", ")}`));
-  if (datos.uso) linea.append(el("span", undefined, datos.uso.texto));
-  if (datos.gasto) linea.append(el("span", undefined, datos.gasto));
-  if (datos.pasos !== undefined) linea.append(el("span", undefined, `${datos.pasos} pasos`));
+  // El parte: cada dato con su rotulo. Los valores son los textos del motor tal
+  // cual, para que la ventana y la terminal cuenten lo mismo con las mismas palabras.
+  const parte = el("div", "parte");
+  const dato = (rotulo: string, valor: string): void => {
+    const span = el("span", undefined, valor);
+    span.dataset["rotulo"] = rotulo;
+    parte.append(span);
+  };
+  if (datos.cambios) dato("Cambios", datos.cambios.texto);
+  else if (datos.tocados?.length) dato("Tocados", datos.tocados.join(", "));
+  if (datos.uso) dato("Tokens", datos.uso.texto);
+  if (datos.gasto) dato("Gasto", datos.gasto);
+  if (datos.pasos !== undefined) dato("Pasos", String(datos.pasos));
   // Sin cambios no hay nada que deshacer, aunque hubiera punto (correr lo crea por si acaso).
-  if (datos.punto && datos.cambios?.archivos !== 0) linea.append(botonDeshacer(datos.punto));
-  return linea;
+  if (datos.punto && datos.cambios?.archivos !== 0) parte.append(botonDeshacer(datos.punto));
+  return parte;
 }
 
 function botonDeshacer(punto: string): HTMLButtonElement {
-  const boton = el("button", undefined, "Copiar orden para deshacer");
+  const boton = el("button", "boton-texto", "Copiar orden para deshacer");
   boton.type = "button";
   boton.title = "La orden de la terminal que devuelve la carpeta a como estaba antes de este turno";
   boton.addEventListener("click", () => {
@@ -385,6 +486,7 @@ function preguntar(detalle: string): void {
   const caja = el("div", "pregunta");
   caja.setAttribute("role", "alertdialog");
   caja.setAttribute("aria-label", "Pregunta antes de borrar");
+  const rotulo = el("p", "pregunta-rotulo", "Permiso para borrar");
   const p = el("p");
   p.append("¿Borrar ", el("code", undefined, detalle), "?");
   const botones = el("div", "pregunta-botones");
@@ -406,7 +508,7 @@ function preguntar(detalle: string): void {
   si.addEventListener("click", () => contestar(true));
   no.addEventListener("click", () => contestar(false));
   botones.append(si, no);
-  caja.append(p, botones);
+  caja.append(rotulo, p, botones);
   turno.pregunta = caja;
   anadir(caja);
   // El foco va al boton que no destruye: un Enter distraido no borra nada.
@@ -443,9 +545,10 @@ function pintar(evento: EventoDeVentana): void {
       titulo.textContent = "Conversación nueva";
       chipPlan.hidden = !evento.soloPlan;
       dondeCarpeta.textContent = nombreDe(evento.carpeta);
+      barraCarpeta.textContent = nombreDe(evento.carpeta);
       dondeRuta.textContent = evento.carpeta;
-      dondeRuta.title = evento.carpeta;
-      dondeModelo.textContent = evento.modelo;
+      donde.title = evento.carpeta;
+      ponerModelo(evento.modelo);
       document.title = `${nombreDe(evento.carpeta)} · escuadron`;
       vacio();
       ponerOcupada(evento.ocupada);
@@ -465,10 +568,10 @@ function pintar(evento: EventoDeVentana): void {
       break;
     }
     case "comando":
-      nota(`Usando tu comando /${evento.nombre}`, "/");
+      nota(`Usando tu comando /${evento.nombre}`, "comando");
       break;
     case "sinComando":
-      nota(evento.texto, "!");
+      nota(evento.texto);
       break;
     case "inicio":
       chipPlan.hidden = !evento.soloPlan;
@@ -476,7 +579,7 @@ function pintar(evento: EventoDeVentana): void {
       break;
     case "paso":
       turno.paso = { n: evento.n, de: evento.de };
-      if (ocupada) ponerEstado("ocupada", frasePaso());
+      if (ocupada) ponerTrabajando();
       break;
     case "plan":
       pintarPlan(evento.pasos);
@@ -517,12 +620,17 @@ function pintar(evento: EventoDeVentana): void {
       const caja = el("details", "herramienta");
       caja.dataset["estado"] = "corriendo";
       const resumen = el("summary");
+      const esComando = evento.nombre === "correr";
+      // `correr` se pinta como una linea de terminal: `$ node prueba.js`.
+      const nombre = el("span", "herramienta-nombre", esComando ? "$" : (VERBOS[evento.nombre] ?? evento.nombre));
+      if (esComando) nombre.classList.add("es-comando");
       resumen.append(
         el("span", "herramienta-marca"),
-        el("span", "herramienta-nombre", evento.nombre),
+        nombre,
         el("span", "herramienta-pista", evento.pista),
+        el("span", "herramienta-meta"),
       );
-      resumen.title = evento.pista;
+      resumen.title = `${evento.nombre} ${evento.pista}`;
       caja.append(resumen);
       turno.herramienta = caja;
       anadir(caja);
@@ -533,28 +641,37 @@ function pintar(evento: EventoDeVentana): void {
       if (!caja) break; // `eventosRotos` lo impide en el motor; si pasara, no hay donde ponerlo
       caja.dataset["estado"] = evento.fallo ? "falla" : "bien";
       caja.querySelector(".herramienta-marca")!.textContent = evento.fallo ? "✕" : "✓";
+      const meta = caja.querySelector<HTMLSpanElement>(".herramienta-meta")!;
+      const codigo = codigoDeSalida(evento.texto);
+      if (codigo !== null) {
+        meta.textContent = `salida ${codigo}`;
+        meta.dataset["salida"] = codigo === 0 ? "bien" : "falla";
+      } else if (evento.fallo) {
+        meta.textContent = "falló";
+        meta.dataset["salida"] = "falla";
+      }
       caja.append(el("pre", "herramienta-salida", evento.texto || "(sin salida)"));
       turno.herramienta = null;
       break;
     }
     case "aviso":
-      nota(evento.texto, "!");
+      nota(evento.texto);
       break;
     case "punto": {
-      const caja = nota(`Punto de retorno guardado · ${evento.punto.slice(0, 12)}`, "↺");
-      caja.append(botonDeshacer(evento.punto));
+      const cuerpo = nota("Punto de retorno", "punto");
+      cuerpo.append(el("code", undefined, evento.punto.slice(0, 12)), botonDeshacer(evento.punto));
       break;
     }
     case "charla":
       if (evento.uso) {
-        const cierre = el("div", "cierre");
+        const cierre = el("div", "cierre cierre-charla");
         cierre.append(lineaDeCierre({ uso: evento.uso }));
         anadir(cierre);
       }
       break;
     case "fin": {
       const cierre = el("div", "cierre cierre-hecho");
-      const cabeza = el("div", "cierre-titulo", "✓ Hecho");
+      const cabeza = el("div", "cierre-titulo", "Hecho");
       const resumen = el("div", "prosa");
       pintarMarcado(resumen, evento.resumen);
       cierre.append(cabeza, resumen, lineaDeCierre({ ...evento, pasos: evento.pasosUsados }));
@@ -564,7 +681,7 @@ function pintar(evento: EventoDeVentana): void {
     case "error": {
       const cierre = el("div", "cierre cierre-error");
       cierre.append(
-        el("div", "cierre-titulo", "✕ No se pudo terminar"),
+        el("div", "cierre-titulo", "No se pudo terminar"),
         el("p", undefined, evento.texto),
         lineaDeCierre({ ...evento, pasos: evento.pasosUsados }),
       );
@@ -573,14 +690,9 @@ function pintar(evento: EventoDeVentana): void {
     }
     case "cancelado": {
       const cierre = el("div", "cierre cierre-cortado");
-      cierre.append(
-        el(
-          "div",
-          "cierre-titulo",
-          `■ Detenido.${evento.pudoTocar ? " Lo hecho hasta el corte sigue en el disco." : ""}`,
-        ),
-        lineaDeCierre({ ...evento, pasos: evento.pasosUsados }),
-      );
+      cierre.append(el("div", "cierre-titulo", "Detenido"));
+      if (evento.pudoTocar) cierre.append(el("p", undefined, "Lo hecho hasta el corte sigue en el disco."));
+      cierre.append(lineaDeCierre({ ...evento, pasos: evento.pasosUsados }));
       anadir(cierre);
       break;
     }
@@ -595,6 +707,13 @@ function pintar(evento: EventoDeVentana): void {
       break;
     case "esperando":
       ponerOcupada(false);
+      break;
+    case "modelo":
+      if (saludo) saludo.modelo = evento.modelo;
+      ponerModelo(evento.modelo);
+      // En el hilo queda dicho desde donde contesta otro, para leerlo despues.
+      if (hayMensajes) nota(`Desde aquí responde ${evento.modelo}`, "modelo");
+      pintarModelos();
       break;
     default: {
       // Un evento nuevo sin pintar no compila, como en la terminal.
@@ -706,37 +825,314 @@ function cargarHilos(): void {
   })();
 }
 
+/** Cuantas conversaciones se ven antes de "Ver más". */
+const VISIBLES = 8;
+let verTodos = false;
+let ultimosHilos: HiloListado[] = [];
+
+/** "Hoy", "Ayer", "Últimos 7 días" o "Antes", contando días de calendario, no horas. */
+function diaDe(fecha: Date, ahora = new Date()): string {
+  const medianoche = (d: Date): number => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const dias = Math.round((medianoche(ahora) - medianoche(fecha)) / 86_400_000);
+  if (dias <= 0) return "Hoy";
+  if (dias === 1) return "Ayer";
+  if (dias < 7) return "Últimos 7 días";
+  return "Antes";
+}
+
 function pintarHilos(hilos: HiloListado[]): void {
+  ultimosHilos = hilos;
   if (!hilos.length) {
-    listaHilos.replaceChildren(el("li", "hilos-vacio", "Aún no hay ninguna. Se guardan solas al acabar cada respuesta."));
+    listaHilos.replaceChildren(el("p", "hilos-vacio", "Aún no hay ninguna. Se guardan solas al acabar cada respuesta."));
     return;
   }
-  listaHilos.replaceChildren(
-    ...hilos.map((h) => {
+  const nodos: HTMLElement[] = [];
+  let lista: HTMLUListElement | null = null;
+  let dia = "";
+  for (const h of verTodos ? hilos : hilos.slice(0, VISIBLES)) {
+    const fecha = new Date(h.actualizado);
+    if (diaDe(fecha) !== dia || !lista) {
+      dia = diaDe(fecha);
+      lista = el("ul");
+      nodos.push(el("p", "hilos-dia", dia), lista);
+    }
+    const li = el("li");
+    const boton = el("button");
+    boton.type = "button";
+    boton.append(icono(...ICONOS.terminal), el("span", "hilo-titulo", h.titulo || "(sin título)"));
+    boton.title = `${h.titulo}\n${FECHA.format(fecha)}`;
+    if (h.id === hiloActual) boton.setAttribute("aria-current", "true");
+    boton.addEventListener("click", () => {
+      if (h.id === hiloActual) return;
+      llamar("/api/retomar", { id: h.id }).then(
+        () => {
+          hiloActual = h.id;
+          cerrarLateral();
+        },
+        (error: Error) => nota(error.message),
+      );
+    });
+    li.append(boton);
+    lista.append(li);
+  }
+  if (hilos.length > VISIBLES) {
+    const mas = el("button", "ver-mas");
+    mas.type = "button";
+    mas.setAttribute("aria-expanded", String(verTodos));
+    mas.append(icono(...ICONOS.abajo), el("span", undefined, verTodos ? "Ver menos" : "Ver más"));
+    mas.addEventListener("click", () => {
+      verTodos = !verTodos;
+      pintarHilos(ultimosHilos);
+    });
+    nodos.push(mas);
+  }
+  listaHilos.replaceChildren(...nodos);
+}
+
+// ── El selector de modelo ──────────────────────────────────────
+
+/**
+ * La lista viene del servidor la primera vez que se abre (y el servidor la
+ * pide al proveedor). Se elige entre turnos: con uno en marcha el boton esta
+ * apagado, y el servidor lo rechazaria igual.
+ */
+let modelosCargados: string[] | null = null;
+/** El resaltado con las flechas, dentro de lo filtrado. */
+let activo = 0;
+
+/** `nvidia/nemotron-3-ultra-550b-a55b` → `nemotron-3-ultra-550b-a55b`: la casa va aparte. */
+function nombreCorto(modelo: string): string {
+  return modelo.split("/").at(-1) ?? modelo;
+}
+
+function casaDe(modelo: string): string {
+  const barra = modelo.lastIndexOf("/");
+  return barra > 0 ? modelo.slice(0, barra) : "";
+}
+
+function ponerModelo(modelo: string): void {
+  dondeModelo.textContent = nombreCorto(modelo);
+  modeloBoton.setAttribute("aria-label", `Modelo: ${modelo}. Cambiar de modelo`);
+  modeloBoton.title = ocupada ? "Espera a que acabe el turno para cambiar de modelo" : modelo;
+}
+
+async function pedirJson(ruta: string): Promise<unknown> {
+  const res = await fetch(ruta, { headers: { "x-escuadron-token": token } });
+  const datos: unknown = await res.json().catch(() => ({}));
+  if (!res.ok) throw new RespuestaMala(res.status, (datos as { motivo?: string }).motivo ?? `el servidor contestó ${res.status}`);
+  return datos;
+}
+
+function filtrados(): string[] {
+  const buscado = buscarModelo.value.trim().toLowerCase();
+  return (modelosCargados ?? []).filter((m) => m.toLowerCase().includes(buscado));
+}
+
+function pintarModelos(): void {
+  if (!modelosCargados) return;
+  const lista = filtrados();
+  if (!lista.length) {
+    listaModelos.replaceChildren(el("li", "sin-modelos", "Ningún modelo con ese nombre."));
+    buscarModelo.removeAttribute("aria-activedescendant");
+    return;
+  }
+  activo = Math.max(0, Math.min(activo, lista.length - 1));
+  listaModelos.replaceChildren(
+    ...lista.map((modelo, i) => {
+      const opcion = el("li");
+      opcion.id = `modelo-${i}`;
+      opcion.setAttribute("role", "option");
+      opcion.setAttribute("aria-selected", String(modelo === saludo?.modelo));
+      if (i === activo) opcion.dataset["activo"] = "";
+      opcion.title = modelo;
+      opcion.append(el("span", "modelo-nombre", nombreCorto(modelo)), el("span", "modelo-casa", casaDe(modelo)));
+      opcion.addEventListener("click", () => elegirModelo(modelo));
+      opcion.addEventListener("mousemove", () => {
+        if (activo !== i) moverActivo(i);
+      });
+      return opcion;
+    }),
+  );
+  buscarModelo.setAttribute("aria-activedescendant", `modelo-${activo}`);
+}
+
+function moverActivo(nuevo: number): void {
+  const opciones = [...listaModelos.querySelectorAll<HTMLLIElement>("li[role=option]")];
+  if (!opciones.length) return;
+  activo = (nuevo + opciones.length) % opciones.length;
+  opciones.forEach((opcion, i) => {
+    if (i === activo) opcion.dataset["activo"] = "";
+    else delete opcion.dataset["activo"];
+  });
+  opciones[activo]?.scrollIntoView({ block: "nearest" });
+  buscarModelo.setAttribute("aria-activedescendant", `modelo-${activo}`);
+}
+
+async function abrirMenu(): Promise<void> {
+  cerrarMenuCarpetas();
+  menuModelos.hidden = false;
+  modeloBoton.setAttribute("aria-expanded", "true");
+  buscarModelo.value = "";
+  buscarModelo.focus();
+  if (!modelosCargados) {
+    listaModelos.replaceChildren(el("li", "sin-modelos", "Pidiendo la lista al proveedor…"));
+    try {
+      const datos = (await pedirJson("/api/modelos")) as { modelos: string[]; aviso?: string };
+      modelosCargados = datos.modelos;
+      if (datos.aviso) notaModelos.textContent = datos.aviso;
+    } catch (error) {
+      listaModelos.replaceChildren(el("li", "sin-modelos", `No se pudo pedir la lista: ${(error as Error).message}`));
+      return;
+    }
+  }
+  activo = Math.max(0, modelosCargados.indexOf(saludo?.modelo ?? ""));
+  pintarModelos();
+  listaModelos.querySelector("[data-activo]")?.scrollIntoView({ block: "nearest" });
+}
+
+function cerrarMenu(devolverFoco = false): void {
+  if (menuModelos.hidden) return;
+  menuModelos.hidden = true;
+  modeloBoton.setAttribute("aria-expanded", "false");
+  if (devolverFoco) modeloBoton.focus();
+}
+
+function elegirModelo(modelo: string): void {
+  cerrarMenu(true);
+  if (modelo === saludo?.modelo) return;
+  // El cambio lo pinta el evento `modelo`, que llega a todas las ventanas.
+  llamar("/api/modelo", { modelo }).catch((error: Error) => nota(`No se cambió el modelo: ${error.message}`));
+}
+
+modeloBoton.addEventListener("click", () => {
+  if (menuModelos.hidden) void abrirMenu();
+  else cerrarMenu();
+});
+
+buscarModelo.addEventListener("input", () => {
+  activo = 0;
+  pintarModelos();
+});
+
+buscarModelo.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    moverActivo(activo + (e.key === "ArrowDown" ? 1 : -1));
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    const elegido = filtrados()[activo];
+    if (elegido) elegirModelo(elegido);
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    cerrarMenu(true);
+  }
+});
+
+document.addEventListener("click", (e) => {
+  if (!menuModelos.hidden && !(e.target as HTMLElement).closest("#selector")) cerrarMenu();
+});
+
+// ── El menu de la carpeta ──────────────────────────────────────
+
+/**
+ * Como en Claude: la carpeta de arriba de la caja se cambia ahi mismo. Las
+ * recientes salen de los hilos guardados; "Elegir otra" abre el selector del
+ * sistema, que lo abre el servidor (la ventana no ve rutas del disco). Cambiar
+ * de carpeta empieza una conversacion nueva: llega un saludo y se repinta.
+ */
+interface Carpetas {
+  actual: string;
+  recientes: string[];
+  puedeElegir: boolean;
+}
+
+/** Windows no distingue mayusculas en las rutas; aqui basta para no repetir la de ahora. */
+const mismaRuta = (a: string, b: string): boolean =>
+  a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
+
+async function abrirMenuCarpetas(): Promise<void> {
+  cerrarMenu();
+  menuCarpetas.hidden = false;
+  donde.setAttribute("aria-expanded", "true");
+  listaCarpetas.replaceChildren(el("li", "sin-modelos", "Buscando las recientes…"));
+  let datos: Carpetas;
+  try {
+    datos = (await pedirJson("/api/carpetas")) as Carpetas;
+  } catch (error) {
+    listaCarpetas.replaceChildren(el("li", "sin-modelos", `No se pudo pedir la lista: ${(error as Error).message}`));
+    return;
+  }
+  elegirCarpeta.hidden = !datos.puedeElegir;
+  const lista = [datos.actual, ...datos.recientes.filter((r) => !mismaRuta(r, datos.actual))];
+  listaCarpetas.replaceChildren(
+    ...lista.map((ruta) => {
       const li = el("li");
       const boton = el("button");
       boton.type = "button";
-      boton.append(
-        el("span", "hilo-titulo", h.titulo || "(sin título)"),
-        el("span", "hilo-fecha", FECHA.format(new Date(h.actualizado))),
-      );
-      boton.title = h.titulo;
-      if (h.id === hiloActual) boton.setAttribute("aria-current", "true");
-      boton.addEventListener("click", () => {
-        if (h.id === hiloActual) return;
-        llamar("/api/retomar", { id: h.id }).then(
-          () => {
-            hiloActual = h.id;
-            cerrarLateral();
-          },
-          (error: Error) => nota(error.message, "!"),
-        );
-      });
+      boton.title = ruta;
+      if (mismaRuta(ruta, datos.actual)) boton.setAttribute("aria-current", "true");
+      const textos = el("span", "carpeta-textos");
+      textos.append(el("span", "carpeta-nombre", nombreDe(ruta)), el("span", "carpeta-ruta", `‎${ruta}‎`));
+      boton.append(icono(...ICONOS.carpeta), textos);
+      boton.addEventListener("click", () => cambiarCarpeta(ruta, datos.actual));
       li.append(boton);
       return li;
     }),
   );
+  listaCarpetas.querySelector("button")?.focus();
 }
+
+function cerrarMenuCarpetas(devolverFoco = false): void {
+  if (menuCarpetas.hidden) return;
+  menuCarpetas.hidden = true;
+  donde.setAttribute("aria-expanded", "false");
+  if (devolverFoco) donde.focus();
+}
+
+function cambiarCarpeta(ruta: string, actual: string): void {
+  cerrarMenuCarpetas(true);
+  if (mismaRuta(ruta, actual)) return;
+  llamar("/api/carpeta", { ruta }).catch((error: Error) => nota(`No se cambió de carpeta: ${error.message}`));
+}
+
+donde.addEventListener("click", () => {
+  if (menuCarpetas.hidden) void abrirMenuCarpetas();
+  else cerrarMenuCarpetas();
+});
+
+elegirCarpeta.addEventListener("click", () => {
+  cerrarMenuCarpetas();
+  // El selector de Windows sale en su propia ventana; mientras, el chip lo dice.
+  const antes = dondeCarpeta.textContent;
+  donde.dataset["esperando"] = "";
+  dondeCarpeta.textContent = "Elige la carpeta en la ventana de Windows…";
+  llamar("/api/elegir-carpeta")
+    .catch((error: Error) => nota(`No se cambió de carpeta: ${error.message}`))
+    .finally(() => {
+      delete donde.dataset["esperando"];
+      // Si cambio, el saludo ya puso la nueva; si se cancelo, vuelve la de antes.
+      if (dondeCarpeta.textContent?.startsWith("Elige la carpeta")) dondeCarpeta.textContent = antes;
+    });
+});
+
+menuCarpetas.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    cerrarMenuCarpetas(true);
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    // Arriba y abajo entre las carpetas y "Elegir otra", como en una lista.
+    e.preventDefault();
+    const botones = [...menuCarpetas.querySelectorAll<HTMLButtonElement>("button:not([hidden])")];
+    const i = botones.indexOf(document.activeElement as HTMLButtonElement);
+    botones[(i + (e.key === "ArrowDown" ? 1 : -1) + botones.length) % botones.length]?.focus();
+  }
+});
+
+document.addEventListener("click", (e) => {
+  if (!menuCarpetas.hidden && !(e.target as HTMLElement).closest("#selector-carpeta")) cerrarMenuCarpetas();
+});
 
 // ── Lo que hace la persona ─────────────────────────────────────
 
@@ -757,12 +1153,12 @@ function mandar(): void {
     texto.value = mensaje;
     autoAltura();
     actualizarRedactor();
-    nota(`No se envió: ${error.message}`, "!");
+    nota(`No se envió: ${error.message}`);
   });
 }
 
 function detener(): void {
-  llamar("/api/cortar").catch((error: Error) => nota(`No se pudo detener: ${error.message}`, "!"));
+  llamar("/api/cortar").catch((error: Error) => nota(`No se pudo detener: ${error.message}`));
 }
 
 redactor.addEventListener("submit", (e) => {
@@ -788,6 +1184,11 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     detener();
   }
+  // Ctrl+K: conversacion nueva, como el boton (que esta apagado con un turno en marcha).
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    if (!nueva.disabled) nueva.click();
+  }
 });
 
 nueva.addEventListener("click", () => {
@@ -797,7 +1198,7 @@ nueva.addEventListener("click", () => {
       cerrarLateral();
       texto.focus();
     },
-    (error: Error) => nota(error.message, "!"),
+    (error: Error) => nota(error.message),
   );
 });
 
@@ -821,6 +1222,28 @@ app.addEventListener("click", (e) => {
 
 function nombreDe(ruta: string): string {
   return ruta.split(/[\\/]/).filter(Boolean).at(-1) ?? ruta;
+}
+
+/**
+ * Como se nombra cada herramienta en la ventana. Los nombres son los de
+ * `HERRAMIENTAS` (`src/herramientas.ts`), que la ventana no puede importar: no
+ * es Node. Una que no este aqui sale con su nombre crudo, asi que anadir una
+ * herramienta no rompe nada; solo se ve menos bonita hasta que se anada aqui.
+ */
+const VERBOS: Record<string, string> = {
+  leer_archivo: "Leer",
+  escribir_archivo: "Escribir",
+  editar_archivo: "Editar",
+  mover: "Mover",
+  borrar: "Borrar",
+  buscar: "Buscar",
+  listar: "Listar",
+};
+
+/** El codigo de salida de un `correr`. La misma lectura que `codigoDeSalida` de `bucle.ts`. */
+function codigoDeSalida(resultado: string): number | null {
+  const encontrado = /codigo de salida: (-?\d+)/.exec(resultado);
+  return encontrado ? Number(encontrado[1]) : null;
 }
 
 ponerEstado("conectando", "Conectando…");

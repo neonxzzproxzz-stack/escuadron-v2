@@ -1262,3 +1262,51 @@ describe("una conversacion se puede sacar y retomar en otra sesion (los hilos)",
     );
   });
 });
+
+describe("cambiar de modelo entre turnos (el selector de la ventana)", () => {
+  const inicios = (): string[] =>
+    banco.eventos
+      .filter((e): e is Extract<Evento, { tipo: "inicio" }> => e.tipo === "inicio")
+      .map((e) => e.modelo);
+
+  it("el turno siguiente pide al nuevo, con la conversacion entera, y va a su nombre", async () => {
+    const a = new ModeloDeMentira(contesta("Hola, soy a."));
+    const b = new ModeloDeMentira(contesta("Y yo b."));
+    const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
+    await conversacion.turno("hola", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    conversacion.cambiarModelo("modelo-b", b.pedir);
+    await conversacion.turno("y ahora?", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(a.llamadas).toBe(1);
+    expect(b.llamadas).toBe(1);
+    // Se cambia de modelo, no de conversacion: b ve lo que se hablo con a.
+    expect(JSON.stringify(b.vistos[0])).toContain("Hola, soy a.");
+    expect(conversacion.modelo).toBe("modelo-b");
+    expect(inicios()).toEqual(["modelo-a", "modelo-b"]);
+    invariantes(conversacion);
+  });
+
+  it("a mitad de turno no: las cuentas de un turno irian a nombre de dos modelos", async () => {
+    let error: unknown = null;
+    const b = new ModeloDeMentira();
+    const conversacion: Conversacion = new Conversacion(
+      banco.caja,
+      async () => {
+        try {
+          conversacion.cambiarModelo("modelo-b", b.pedir);
+        } catch (e) {
+          error = e;
+        }
+        return contesta("Hola.");
+      },
+      "modelo-a",
+    );
+    await conversacion.turno("hola", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(String(error)).toMatch(/turno en marcha/);
+    expect(conversacion.modelo).toBe("modelo-a");
+    expect(b.llamadas).toBe(0);
+    expect(inicios()).toEqual(["modelo-a"]);
+  });
+});

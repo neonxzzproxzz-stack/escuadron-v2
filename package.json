@@ -11,6 +11,7 @@
     "dist/**/*.js",
     "dist/ventana/*.html",
     "dist/ventana/*.css",
+    "dist/ventana/*.webp",
     "README.md"
   ],
   "//engines": "22.13 por la caja de permisos: `--permission` es estable desde v23.5.0 y v22.13.0 (verificado en la documentacion de Node el 13-09-2026); en un Node anterior era `--experimental-permission` y pasarselo haria fallar TODO comando `node` del agente con 'bad option'. Por debajo de eso `banderasDeCaja` devuelve la lista vacia y `correr` avisa de que va sin caja, pero el suelo soportado es 22.13. Antes decia 20.12 por `process.loadEnvFile()` de `src/cli.ts`, que sigue haciendo falta. Probado solo en v24.15.0.",
@@ -22,7 +23,7 @@
     "test": "vitest run",
     "vigilar": "vitest",
     "tipos": "tsc -p tsconfig.pruebas.json && tsc -p src/ventana --noEmit",
-    "construir": "tsc && tsc -p src/ventana && node -e \"for (const f of ['index.html', 'estilo.css']) require('node:fs').cpSync('src/ventana/' + f, 'dist/ventana/' + f)\"",
+    "construir": "tsc && tsc -p src/ventana && node -e \"for (const f of ['index.html', 'estilo.css', 'fondo.webp']) require('node:fs').cpSync('src/ventana/' + f, 'dist/ventana/' + f)\"",
     "todo": "npm run tipos && npm test",
     "app": "node dist/app.js"
   },

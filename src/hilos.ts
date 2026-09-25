@@ -176,6 +176,25 @@ export function leerHilo(id: string, carpeta = carpetaDeHilos()): { hilo: Hilo }
  * entero; con cientos de hilos grandes habria que guardar un indice aparte.
  */
 export function hilosDe(carpetaDeTrabajo: string, carpeta = carpetaDeHilos()): Hilo[] {
+  return todos(carpeta).filter((hilo) => mismaCarpeta(hilo.carpeta, carpetaDeTrabajo));
+}
+
+/**
+ * Las carpetas de trabajo de los hilos guardados, una vez cada una y la del
+ * mas reciente primero: el menu de la carpeta en la ventana. Salen de lo que
+ * ya hay en disco, sin lista aparte que mantener.
+ */
+export function carpetasRecientes(carpeta = carpetaDeHilos(), tope = 8): string[] {
+  const vistas: string[] = [];
+  for (const hilo of todos(carpeta)) {
+    if (vistas.length >= tope) break;
+    if (!vistas.some((vista) => mismaCarpeta(vista, hilo.carpeta))) vistas.push(hilo.carpeta);
+  }
+  return vistas;
+}
+
+/** Todos los hilos que se pueden leer, el mas reciente primero. */
+function todos(carpeta: string): Hilo[] {
   let archivos: string[];
   try {
     archivos = readdirSync(carpeta).filter((a) => a.endsWith(".json"));
@@ -185,7 +204,7 @@ export function hilosDe(carpetaDeTrabajo: string, carpeta = carpetaDeHilos()): H
   const hilos: Hilo[] = [];
   for (const archivo of archivos) {
     const leido = leerHilo(archivo.slice(0, -".json".length), carpeta);
-    if ("hilo" in leido && mismaCarpeta(leido.hilo.carpeta, carpetaDeTrabajo)) hilos.push(leido.hilo);
+    if ("hilo" in leido) hilos.push(leido.hilo);
   }
   return hilos.sort((a, b) => b.actualizado.localeCompare(a.actualizado));
 }

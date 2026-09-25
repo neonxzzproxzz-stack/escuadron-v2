@@ -3,3 +3,7 @@
 # repositorio con LF y la tarea `edicion` ya no mediria si el agente conserva
 # los CRLF -- el juez lo compara con el original, y el original seria otro.
 banco/** -text
+
+# Las imagenes de la ventana: git ya las toma por binarias al ver bytes nulos,
+# pero asi no depende de esa heuristica (una conversion de fin de linea las rompe).
+*.webp binary

@@ -161,8 +161,17 @@ export interface Saludo {
   llamada: string;
 }
 
+/**
+ * Se eligio otro modelo en una ventana: todas lo pintan. No va al registro que
+ * se repite a quien se conecta tarde, porque eso ya lo dice su `Saludo`.
+ */
+export interface CambioDeModelo {
+  tipo: "modelo";
+  modelo: string;
+}
+
 /** Lo que viaja del servidor a la ventana, una linea JSON por evento. */
-export type EventoDeVentana = Saludo | EventoDeSesion;
+export type EventoDeVentana = Saludo | CambioDeModelo | EventoDeSesion;
 
 /** Receptor por defecto: si nadie escucha, los eventos se tiran. */
 export const alVacio: AlEvento = () => {};

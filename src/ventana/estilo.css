@@ -1,39 +1,43 @@
 /*
- * La ventana de escuadron. Negro de verdad, no gris oscuro: en la pantalla de
- * un portatil el fondo desaparece y queda solo lo que dice el agente.
+ * La ventana de escuadron, segun la maqueta del usuario (24-09): la imagen de
+ * fondo a toda la ventana, un velo azul noche encima y los paneles de vidrio.
  *
- * Un solo acento, laton, como una insignia: marca lo que el agente esta
- * haciendo AHORA (el paso del plan en curso, el foco, el boton de enviar).
- * Todo lo demas es tiza sobre negro. Si el laton aparece en mas sitios, deja
- * de decir "aqui".
- *
- * Solo fuentes del sistema: la ventana no sale a internet (la CSP lo impide) y
- * en Windows 11 Segoe UI Variable y Cascadia ya estan.
+ * - **El fondo se ve en el inicio y se apaga al conversar.** Con el velo del
+ *   inicio, un parrafo largo encima de las estrellas no se lee; al entrar el
+ *   primer mensaje el velo sube (`data-vista="hilo"`) y la imagen queda detras.
+ * - **Vidrio con desenfoque solo en lo que no se mueve** (lateral, redactor y
+ *   el inicio). Lo que pasa con el scroll del hilo lleva un fondo translucido
+ *   sin `backdrop-filter`: re-desenfocar en cada fotograma del scroll es lo que
+ *   mas le cuesta a un Celeron con 4 GB.
+ * - **Una sola letra, la del sistema** (Segoe UI Variable), y monoespaciada
+ *   para lo que es de la maquina. La CSP no deja salir a internet.
+ * - **Un acento, lavanda**, para lo que pasa AHORA (el paso en curso, el foco).
+ *   Verde y rojo solo para lo que salio bien o mal.
  */
 
 :root {
-  --abismo: #000000;
-  --carbon: #09090a;
-  --grafito: #121214;
-  --grafito-alto: #1a1a1d;
-  --hilo: #242428;
-  --hilo-fuerte: #34343a;
-  --tiza: #ecebe7;
-  --ceniza: #9a9994;
-  --humo: #64635f;
-  --laton: #cfae6a;
-  --laton-tenue: rgba(207, 174, 106, 0.14);
-  --bien: #86c9a1;
-  --falla: #eb7a68;
-  --falla-tenue: rgba(235, 122, 104, 0.1);
-  --alerta: #e6a55a;
+  --noche: #0a0f2c;
+  --tinta: #ffffff;
+  --tinta-2: rgba(255, 255, 255, 0.8);
+  --tinta-3: rgba(255, 255, 255, 0.6);
+  --borde: rgba(255, 255, 255, 0.14);
+  --borde-fuerte: rgba(255, 255, 255, 0.26);
+  --vidrio: rgba(14, 22, 62, 0.42);
+  --panel: rgba(10, 16, 46, 0.66);
+  --panel-alto: rgba(255, 255, 255, 0.1);
+  --acento: #a5b4ff;
+  --bien: #72e0a6;
+  --falla: #ff8f85;
+  --alerta: #ffc46b;
 
   --letra: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   --letra-titulo: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --mono: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, "SF Mono", monospace;
+  --mono: "Cascadia Mono", Consolas, ui-monospace, "SF Mono", monospace;
 
-  --ancho-columna: 46rem;
-  --ancho-lateral: 16.5rem;
+  --ancho-columna: 48rem;
+  --ancho-lateral: 17rem;
+  --hueco: 1rem;
+  --suave: cubic-bezier(0.22, 1, 0.36, 1);
 
   color-scheme: dark;
 }
@@ -49,11 +53,15 @@ body {
 }
 
 body {
-  background: var(--abismo);
-  color: var(--tiza);
+  background: var(--noche) url("/fondo.webp") center 30% / cover no-repeat;
+  color: var(--tinta);
   font: 15px/1.6 var(--letra);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
+}
+
+::selection {
+  background: rgba(165, 180, 255, 0.35);
 }
 
 button,
@@ -67,9 +75,15 @@ button {
 }
 
 :focus-visible {
-  outline: 2px solid var(--laton);
+  outline: 2px solid var(--acento);
   outline-offset: 2px;
-  border-radius: 6px;
+  border-radius: 8px;
+}
+
+/* `hidden` manda siempre: sin esto, cualquier regla con `display` lo pisa y
+   sale a la vista lo que la ventana escondio (el chip del modo plan, la cola). */
+[hidden] {
+  display: none !important;
 }
 
 .solo-lector {
@@ -92,59 +106,97 @@ svg {
   flex: none;
 }
 
-/* ── Armazon ─────────────────────────────────────────────── */
+/* ── Armazon y velo ──────────────────────────────────────── */
 
 .app {
+  position: relative;
   display: grid;
   grid-template-columns: var(--ancho-lateral) 1fr;
   height: 100%;
 }
 
+/* El velo: azul noche, mas denso abajo, donde va el redactor. */
+.app::before,
+.app::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.app::before {
+  background: linear-gradient(180deg, rgba(8, 12, 40, 0.34) 0%, rgba(8, 12, 40, 0.46) 55%, rgba(8, 12, 40, 0.66) 100%);
+}
+
+/* Conversando, el velo sube para que la prosa se lea. */
+.app::after {
+  background: rgba(7, 10, 32, 0.62);
+  opacity: 0;
+  transition: opacity 700ms var(--suave);
+}
+
+.app[data-vista="hilo"]::after {
+  opacity: 1;
+}
+
+/* ── Lateral ─────────────────────────────────────────────── */
+
 .lateral {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
   min-height: 0;
-  padding: 1rem 0.75rem 0.75rem;
-  background: var(--carbon);
-  border-right: 1px solid var(--hilo);
+  padding: 1rem 0.85rem 0.85rem;
+  background: rgba(8, 13, 42, 0.58);
+  border-right: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(2px);
 }
 
 .marca {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.25rem 0.5rem 1rem;
+  gap: 0.7rem;
+  padding: 0.1rem 0.35rem 1.35rem;
 }
 
-.insignia {
-  width: 0.7rem;
-  height: 0.7rem;
-  border: 1.5px solid var(--laton);
-  transform: rotate(45deg);
+.marca-icono {
+  width: 28px;
+  height: 28px;
+  stroke-width: 1.5;
 }
 
 .marca-nombre {
-  font: 600 1.05rem/1 var(--letra-titulo);
-  letter-spacing: -0.02em;
+  font: 500 1.2rem/1 var(--letra-titulo);
+  letter-spacing: -0.01em;
 }
 
 .boton-nueva {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  gap: 0.75rem;
   width: 100%;
-  padding: 0.55rem 0.7rem;
-  background: transparent;
-  border: 1px solid var(--hilo);
-  border-radius: 10px;
+  height: 2.9rem;
+  padding: 0 0.9rem;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--borde-fuerte);
+  border-radius: 12px;
+  font-weight: 500;
   text-align: left;
-  transition: background 120ms, border-color 120ms;
+  transition: background 150ms, border-color 150ms;
+}
+
+.boton-nueva svg {
+  width: 18px;
+  height: 18px;
+}
+
+.boton-nueva span {
+  flex: 1;
 }
 
 .boton-nueva:hover {
-  background: var(--grafito);
-  border-color: var(--hilo-fuerte);
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.36);
 }
 
 .boton-nueva:disabled {
@@ -152,79 +204,89 @@ svg {
   cursor: not-allowed;
 }
 
-.rotulo {
-  margin: 1.25rem 0.5rem 0.35rem;
-  color: var(--humo);
-  font: 500 0.72rem/1.2 var(--letra);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+.atajo {
+  color: var(--tinta-3);
+  font: 0.75rem/1 var(--letra);
+  letter-spacing: 0.02em;
+}
+
+.separador {
+  margin: 1.35rem 0.6rem 0.9rem;
+  border: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
 }
 
 .hilos {
   flex: 1;
   min-height: 0;
-  margin: 0;
-  padding: 0;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.hilos ul {
+  margin: 0 0 0.9rem;
+  padding: 0;
   list-style: none;
 }
 
-.hilos button {
-  display: grid;
+.hilos-dia {
+  margin: 0 0.7rem 0.45rem;
+  color: var(--tinta-3);
+  font-size: 0.8125rem;
+}
+
+.hilos li button,
+.ver-mas {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
   width: 100%;
-  padding: 0.45rem 0.6rem;
+  min-height: 2.45rem;
+  padding: 0.35rem 0.7rem;
   background: transparent;
   border: 0;
-  border-radius: 8px;
+  border-radius: 10px;
+  color: var(--tinta-2);
+  font-size: 0.875rem;
   text-align: left;
+  transition: background 150ms, color 150ms;
 }
 
-.hilos button:hover {
-  background: var(--grafito);
+.hilos li button svg,
+.ver-mas svg {
+  width: 17px;
+  height: 17px;
 }
 
-.hilos button[aria-current="true"] {
-  background: var(--grafito-alto);
+.hilos li button:hover,
+.ver-mas:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--tinta);
+}
+
+.hilos li button[aria-current="true"] {
+  background: rgba(255, 255, 255, 0.15);
+  color: var(--tinta);
 }
 
 .hilo-titulo {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
-  font-size: 0.875rem;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.hilo-fecha {
-  color: var(--humo);
-  font-size: 0.75rem;
+.ver-mas[aria-expanded="true"] svg {
+  transform: rotate(180deg);
 }
 
 .hilos-vacio {
-  padding: 0.3rem 0.6rem;
-  color: var(--humo);
+  padding: 0.3rem 0.7rem;
+  color: var(--tinta-3);
   font-size: 0.8125rem;
-}
-
-.donde {
-  display: grid;
-  gap: 0.1rem;
-  margin-top: 0.5rem;
-  padding: 0.7rem 0.6rem 0.2rem;
-  border-top: 1px solid var(--hilo);
-  font-size: 0.8125rem;
-}
-
-.donde-carpeta {
-  font-weight: 600;
-}
-
-.donde-ruta,
-.donde-modelo {
-  overflow: hidden;
-  color: var(--humo);
-  font: 0.75rem/1.4 var(--mono);
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  line-height: 1.5;
 }
 
 .principal {
@@ -240,77 +302,111 @@ svg {
 .barra {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  height: 3.25rem;
-  padding: 0 1.25rem;
-  border-bottom: 1px solid var(--hilo);
+  gap: 1rem;
+  height: 3.6rem;
+  padding: 0 1.6rem;
 }
 
 .boton-lateral {
   display: none;
-  padding: 0.35rem;
+  padding: 0.4rem;
   background: transparent;
   border: 0;
   border-radius: 8px;
 }
 
+.boton-lateral svg {
+  width: 18px;
+  height: 18px;
+}
+
 .barra-titulo {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
   flex: 1;
   min-width: 0;
   margin: 0;
+  font: 400 1.0625rem/1.2 var(--letra);
+  white-space: nowrap;
+}
+
+#barra-carpeta {
+  flex: none;
+}
+
+.barra-raya {
+  flex: none;
+  color: var(--tinta-2);
+}
+
+#titulo {
   overflow: hidden;
-  font: 500 0.9375rem/1.2 var(--letra);
-  white-space: nowrap;
+  color: var(--tinta-2);
   text-overflow: ellipsis;
-}
-
-.chip {
-  padding: 0.2rem 0.6rem;
-  border: 1px solid var(--hilo-fuerte);
-  border-radius: 999px;
-  color: var(--ceniza);
-  font-size: 0.75rem;
-  white-space: nowrap;
-}
-
-.chip-plan {
-  border-color: var(--laton);
-  color: var(--laton);
 }
 
 .estado {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
-  color: var(--ceniza);
+  gap: 0.55rem;
+  min-width: 0;
+  max-width: 50%;
+  padding: 0.4rem 0.8rem;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--borde);
+  border-radius: 999px;
+  color: var(--tinta-2);
   font-size: 0.8125rem;
   white-space: nowrap;
 }
 
-.estado-punto {
-  width: 0.45rem;
-  height: 0.45rem;
-  border-radius: 50%;
-  background: var(--humo);
+#estado-texto {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-[data-estado="libre"] .estado-punto {
+.estado-detalle {
+  margin-left: 0.55rem;
+  color: var(--tinta-3);
+}
+
+.estado-punto {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--tinta-3);
+}
+
+.estado[data-estado="libre"] .estado-punto {
   background: var(--bien);
 }
 
-[data-estado="ocupada"] .estado-punto {
-  background: var(--laton);
-  animation: latido 1.4s ease-in-out infinite;
+.estado[data-estado="ocupada"] {
+  color: var(--tinta);
 }
 
-[data-estado="sin-conexion"] .estado-punto {
+.estado[data-estado="ocupada"] .estado-punto {
+  background: var(--acento);
+  box-shadow: 0 0 0 4px rgba(165, 180, 255, 0.18);
+  animation: latido 1.3s ease-in-out infinite;
+}
+
+.estado[data-estado="sin-conexion"] {
+  color: var(--falla);
+}
+
+.estado[data-estado="sin-conexion"] .estado-punto {
   background: var(--falla);
 }
 
 .aviso-conexion {
-  padding: 0.5rem 1.25rem;
-  background: var(--falla-tenue);
-  border-bottom: 1px solid var(--hilo);
+  margin: 0 1.6rem 0.5rem;
+  padding: 0.55rem 0.9rem;
+  background: rgba(90, 20, 28, 0.6);
+  border: 1px solid rgba(255, 143, 133, 0.4);
+  border-radius: 10px;
   color: var(--falla);
   font-size: 0.8125rem;
 }
@@ -321,80 +417,145 @@ svg {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-color: var(--hilo-fuerte) transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
 }
 
 .columna {
   display: flex;
   flex-direction: column;
-  gap: 1.1rem;
+  gap: var(--hueco);
   max-width: var(--ancho-columna);
   margin: 0 auto;
-  padding: 2rem 1.5rem 3rem;
+  padding: 1.5rem 1.5rem 3rem;
 }
 
+/* El inicio: centrado, como la maqueta. */
 .vacio {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 6vh 0 0;
+  text-align: center;
+  text-shadow: 0 1px 14px rgba(5, 8, 30, 0.55);
+}
+
+.vacio-icono {
   display: grid;
-  gap: 1rem;
-  margin: 14vh 0 0;
+  place-items: center;
+  width: 4.75rem;
+  height: 4.75rem;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--borde-fuerte);
+  border-radius: 18px;
+  backdrop-filter: blur(8px);
+}
+
+.vacio-icono svg {
+  width: 34px;
+  height: 34px;
+  stroke-width: 1.8;
 }
 
 .vacio h2 {
-  margin: 0;
-  font: 600 clamp(1.6rem, 3.4vw, 2.2rem) / 1.15 var(--letra-titulo);
-  letter-spacing: -0.03em;
+  margin: 1.6rem 0 0.7rem;
+  font: 700 clamp(1.8rem, 3.2vw, 2.25rem) / 1.15 var(--letra-titulo);
+  letter-spacing: -0.015em;
 }
 
-.vacio h2 span {
-  color: var(--laton);
-}
-
-.vacio p {
-  max-width: 34rem;
+.vacio-texto {
+  max-width: 31rem;
   margin: 0;
-  color: var(--ceniza);
+  color: var(--tinta-2);
+  font-size: 1.0625rem;
+  line-height: 1.65;
 }
 
 .sugerencias {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 0.5rem;
+  display: grid;
+  gap: 0.7rem;
+  width: min(100%, 42rem);
+  margin-top: 2.2rem;
+  text-shadow: none;
 }
 
-.sugerencias button {
-  padding: 0.45rem 0.8rem;
-  background: var(--grafito);
-  border: 1px solid var(--hilo);
-  border-radius: 999px;
-  color: var(--ceniza);
-  font-size: 0.875rem;
-  transition: color 120ms, border-color 120ms;
+.sugerencia {
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr) 1.25rem;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.95rem 1.25rem 0.95rem 1rem;
+  background: var(--vidrio);
+  border: 1px solid var(--borde);
+  border-radius: 12px;
+  text-align: left;
+  backdrop-filter: blur(8px);
+  transition: background 180ms, border-color 180ms;
 }
 
-.sugerencias button:hover {
-  border-color: var(--hilo-fuerte);
-  color: var(--tiza);
+.sugerencia:hover {
+  background: rgba(30, 42, 100, 0.5);
+  border-color: var(--borde-fuerte);
+}
+
+.sugerencia-icono {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+}
+
+.sugerencia-icono svg {
+  width: 26px;
+  height: 26px;
+  stroke-width: 1.7;
+}
+
+.sugerencia-texto {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.sugerencia-titulo {
+  font-weight: 600;
+}
+
+.sugerencia-detalle {
+  color: var(--tinta-2);
+  font-size: 0.9375rem;
+}
+
+.sugerencia > svg {
+  width: 20px;
+  height: 20px;
+  transition: transform 200ms var(--suave);
+}
+
+.sugerencia:hover > svg {
+  transform: translateX(3px);
 }
 
 /* Lo que escribe la persona: a la derecha, en su burbuja. */
 .usuario {
   align-self: flex-end;
   max-width: min(80%, 36rem);
-  padding: 0.6rem 0.95rem;
-  background: var(--grafito-alto);
-  border-radius: 18px 18px 5px 18px;
+  padding: 0.65rem 1rem;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--borde);
+  border-radius: 18px 18px 6px 18px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.usuario.en-espera {
-  opacity: 0.55;
-}
-
-/* Lo que contesta el agente: prosa, sin burbuja. */
+/* Lo que contesta el agente: prosa, sin caja. */
 .prosa {
   overflow-wrap: anywhere;
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 0.9688rem;
+  line-height: 1.7;
+  text-shadow: 0 1px 2px rgba(5, 8, 30, 0.4);
 }
 
 .prosa > :first-child {
@@ -410,19 +571,19 @@ svg {
 .prosa ol,
 .prosa pre,
 .prosa blockquote {
-  margin: 0 0 0.8em;
+  margin: 0 0 0.85em;
 }
 
 .prosa h3,
 .prosa h4,
 .prosa h5 {
-  margin: 1.2em 0 0.4em;
+  margin: 1.3em 0 0.45em;
+  color: var(--tinta);
   font: 600 1rem/1.35 var(--letra-titulo);
-  letter-spacing: -0.01em;
 }
 
 .prosa h3 {
-  font-size: 1.125rem;
+  font-size: 1.15rem;
 }
 
 .prosa ul,
@@ -431,31 +592,34 @@ svg {
 }
 
 .prosa li + li {
-  margin-top: 0.2em;
+  margin-top: 0.25em;
 }
 
 .prosa li::marker {
-  color: var(--humo);
+  color: var(--tinta-3);
 }
 
 .prosa strong {
+  color: var(--tinta);
   font-weight: 650;
 }
 
 .prosa code {
-  padding: 0.08em 0.35em;
-  background: var(--grafito-alto);
+  padding: 0.1em 0.4em;
+  background: rgba(255, 255, 255, 0.11);
   border-radius: 5px;
   font: 0.86em var(--mono);
+  text-shadow: none;
 }
 
 .prosa pre {
   padding: 0.85rem 1rem;
   overflow-x: auto;
-  background: var(--carbon);
-  border: 1px solid var(--hilo);
-  border-radius: 10px;
-  font: 0.8125rem/1.55 var(--mono);
+  background: rgba(5, 8, 28, 0.6);
+  border: 1px solid var(--borde);
+  border-radius: 12px;
+  font: 0.8125rem/1.6 var(--mono);
+  text-shadow: none;
 }
 
 .prosa pre code {
@@ -465,9 +629,9 @@ svg {
 }
 
 .prosa blockquote {
-  padding-left: 0.9rem;
-  border-left: 2px solid var(--hilo-fuerte);
-  color: var(--ceniza);
+  padding-left: 0.95rem;
+  border-left: 2px solid var(--borde-fuerte);
+  color: var(--tinta-2);
 }
 
 .escribiendo::after {
@@ -475,24 +639,33 @@ svg {
   display: inline-block;
   width: 0.5em;
   height: 1em;
-  margin-left: 0.1em;
+  margin-left: 0.12em;
   vertical-align: -0.15em;
-  background: var(--laton);
+  border-radius: 2px;
+  background: var(--acento);
   animation: parpadeo 1s steps(2) infinite;
 }
 
-/* Lo que piensa: plegado, gris, y no compite con la respuesta. */
+/* Las filas de la maquina (pensar, herramientas, notas) comparten un canal a
+   la izquierda para su marca: alineadas se leen como un registro. */
+
 .pensamiento {
-  color: var(--humo);
+  color: var(--tinta-3);
   font-size: 0.875rem;
 }
 
 .pensamiento summary {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.6rem;
+  padding-left: calc(0.85rem + 1px);
   list-style: none;
   cursor: pointer;
+  transition: color 150ms;
+}
+
+.pensamiento summary:hover {
+  color: var(--tinta-2);
 }
 
 .pensamiento summary::-webkit-details-marker {
@@ -500,60 +673,120 @@ svg {
 }
 
 .pensamiento summary::before {
-  content: "›";
-  display: inline-block;
-  transition: transform 150ms;
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  margin: 0 0.3rem;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 180ms var(--suave);
 }
 
 .pensamiento[open] summary::before {
-  transform: rotate(90deg);
+  transform: rotate(45deg);
 }
 
 .pensamiento-texto {
   max-height: 12rem;
-  margin-top: 0.4rem;
+  margin: 0.45rem 0 0 calc(1.35rem + 1px);
   padding-left: 0.9rem;
   overflow-y: auto;
-  border-left: 2px solid var(--hilo);
+  border-left: 1px solid var(--borde-fuerte);
+  line-height: 1.55;
   white-space: pre-wrap;
 }
 
-/* Cada herramienta, plegada en una linea que se abre para ver la salida. */
+/* Cada herramienta, una fila del registro que se abre para ver la salida. Las
+   que van seguidas se pegan en un solo bloque, separadas por un filete. */
 .herramienta {
-  border: 1px solid var(--hilo);
-  border-radius: 10px;
-  background: var(--carbon);
+  background: var(--panel);
+  border: 1px solid var(--borde);
+  border-radius: 12px;
 }
 
 .herramienta + .herramienta {
-  margin-top: -0.6rem;
+  margin-top: calc(-1 * var(--hueco) - 1px);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.herramienta:has(+ .herramienta) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
 }
 
 .herramienta summary {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1rem auto minmax(0, 1fr) auto 0.6rem;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.45rem 0.75rem;
+  gap: 0.7rem;
+  padding: 0.6rem 0.85rem;
   list-style: none;
   cursor: pointer;
-  font: 0.8125rem/1.4 var(--mono);
+  font-size: 0.8438rem;
+  line-height: 1.4;
+  border-radius: inherit;
+  transition: background 150ms;
+}
+
+.herramienta summary:hover {
+  background: rgba(255, 255, 255, 0.05);
 }
 
 .herramienta summary::-webkit-details-marker {
   display: none;
 }
 
+.herramienta summary::after {
+  content: "";
+  width: 0.35rem;
+  height: 0.35rem;
+  border-right: 1.5px solid var(--tinta-3);
+  border-bottom: 1.5px solid var(--tinta-3);
+  transform: rotate(-45deg);
+  transition: transform 180ms var(--suave);
+}
+
+.herramienta[open] summary::after {
+  transform: rotate(45deg);
+}
+
+/* Ancho fijo y a la derecha: los argumentos de todas las filas caen en la
+   misma columna, y el `$` de un comando queda pegado a lo que corre. */
 .herramienta-nombre {
-  color: var(--tiza);
+  width: 3.6rem;
+  color: var(--tinta-3);
+  font-weight: 600;
+  text-align: right;
+}
+
+.herramienta-nombre.es-comando {
+  font-family: var(--mono);
+  font-weight: 400;
 }
 
 .herramienta-pista {
-  flex: 1;
-  min-width: 0;
   overflow: hidden;
-  color: var(--ceniza);
+  color: var(--tinta);
+  font: 0.8125rem/1.4 var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.herramienta-meta {
+  color: var(--tinta-3);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.herramienta-meta[data-salida="bien"] {
+  color: var(--bien);
+}
+
+.herramienta-meta[data-salida="falla"] {
+  color: var(--falla);
 }
 
 .herramienta-marca {
@@ -561,24 +794,22 @@ svg {
   place-items: center;
   width: 1rem;
   height: 1rem;
+  font-size: 0.8438rem;
+  line-height: 1;
 }
 
 .herramienta[data-estado="corriendo"] .herramienta-marca::before {
   content: "";
-  width: 0.7rem;
-  height: 0.7rem;
-  border: 1.5px solid var(--hilo-fuerte);
-  border-top-color: var(--laton);
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 1.5px solid rgba(255, 255, 255, 0.2);
+  border-top-color: var(--acento);
   border-radius: 50%;
   animation: giro 0.8s linear infinite;
 }
 
 .herramienta[data-estado="bien"] .herramienta-marca {
   color: var(--bien);
-}
-
-.herramienta[data-estado="falla"] {
-  border-color: rgba(235, 122, 104, 0.35);
 }
 
 .herramienta[data-estado="falla"] .herramienta-marca {
@@ -588,221 +819,292 @@ svg {
 .herramienta-salida {
   max-height: 20rem;
   margin: 0;
-  padding: 0.7rem 0.85rem;
+  /* Empieza en la columna de los argumentos. */
+  padding: 0.75rem 0.9rem 0.85rem calc(0.85rem + 1rem + 0.7rem + 3.6rem + 0.7rem);
   overflow: auto;
-  border-top: 1px solid var(--hilo);
-  color: var(--ceniza);
-  font: 0.78rem/1.55 var(--mono);
+  background: rgba(3, 6, 22, 0.45);
+  border-top: 1px solid var(--borde);
+  color: var(--tinta-2);
+  font: 0.78rem/1.6 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.herramienta:not(:has(+ .herramienta)) .herramienta-salida {
+  border-radius: 0 0 11px 11px;
 }
 
 /* ── El plan: la pieza de la casa ────────────────────────── */
 
 .plan {
-  padding: 0.85rem 1rem 0.9rem;
-  background: var(--carbon);
-  border: 1px solid var(--hilo);
-  border-radius: 12px;
+  padding: 0.9rem 1rem 0.8rem;
+  background: var(--panel);
+  border: 1px solid var(--borde);
+  border-radius: 14px;
 }
 
 .plan-cabeza {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: 0.55rem;
-  color: var(--humo);
-  font: 500 0.72rem/1.2 var(--mono);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  gap: 0.75rem;
+  font-weight: 600;
 }
 
 .plan-cuenta {
-  color: var(--laton);
+  margin-left: auto;
+  color: var(--tinta-3);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Un tramo por paso: se ve de un vistazo cuanto queda y por donde va. */
+.plan-barra {
+  display: flex;
+  gap: 4px;
+  margin: 0.7rem 0 0.6rem;
+}
+
+.plan-barra span {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.14);
+  transition: background 300ms;
+}
+
+.plan-barra span[data-estado="hecho"] {
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.plan-barra span[data-estado="haciendo"] {
+  background: var(--acento);
 }
 
 .plan ol {
-  position: relative;
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-/* El carril: la linea que une los pasos, y el laton que la va llenando. */
-.plan ol::before,
-.plan ol::after {
-  content: "";
-  position: absolute;
-  top: 0.75rem;
-  left: 0.3rem;
-  width: 1px;
-  background: var(--hilo-fuerte);
-  bottom: 0.75rem;
-}
-
-.plan ol::after {
-  bottom: auto;
-  height: var(--avance, 0%);
-  max-height: calc(100% - 1.5rem);
-  background: var(--laton);
-  transition: height 500ms ease;
+  counter-reset: paso;
 }
 
 .paso {
   position: relative;
-  display: flex;
-  gap: 0.8rem;
-  align-items: baseline;
-  padding: 0.22rem 0;
+  margin: 0 -0.5rem;
+  padding: 0.32rem 0.5rem 0.32rem 2.2rem;
+  border-radius: 8px;
+  counter-increment: paso;
+  line-height: 1.5;
+  transition: background 250ms;
 }
 
-.paso-marca {
-  position: relative;
-  z-index: 1;
-  flex: none;
-  width: 0.62rem;
-  height: 0.62rem;
-  border: 1.5px solid var(--hilo-fuerte);
-  border-radius: 50%;
-  background: var(--carbon);
-  transform: translateY(0.1rem);
-}
-
-.paso-texto {
-  position: relative;
-}
-
-.paso[data-estado="haciendo"] .paso-marca {
-  border-color: var(--laton);
-  background: var(--laton);
-  box-shadow: 0 0 0 4px var(--laton-tenue);
-  animation: latido 1.4s ease-in-out infinite;
-}
-
-.paso[data-estado="haciendo"] .paso-texto {
-  color: var(--tiza);
-  font-weight: 550;
-}
-
-.paso[data-estado="hecho"] .paso-marca {
-  border-color: var(--laton);
-  background: var(--laton);
-}
-
-.paso[data-estado="hecho"] .paso-texto {
-  color: var(--humo);
-}
-
-/* El tachado se dibuja de izquierda a derecha cuando el paso se termina. */
-.paso-texto::after {
-  content: "";
+.paso::before {
+  content: counter(paso);
   position: absolute;
-  left: 0;
-  right: 0;
-  top: 55%;
-  height: 1.5px;
-  background: var(--laton);
-  transform: scaleX(0);
-  transform-origin: left center;
-  transition: transform 520ms cubic-bezier(0.65, 0, 0.35, 1);
-}
-
-.paso[data-estado="hecho"] .paso-texto::after {
-  transform: scaleX(1);
+  left: 0.5rem;
+  top: 0.32rem;
+  width: 1.2rem;
+  color: var(--tinta-3);
+  font-size: 0.8125rem;
+  line-height: 1.5rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  transition: color 250ms;
 }
 
 .paso[data-estado="pendiente"] .paso-texto {
-  color: var(--ceniza);
+  color: var(--tinta-2);
+}
+
+.paso[data-estado="haciendo"] {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.paso[data-estado="haciendo"]::before {
+  color: var(--acento);
+}
+
+.paso[data-estado="haciendo"] .paso-texto {
+  color: var(--tinta);
+  font-weight: 600;
+}
+
+.paso[data-estado="hecho"] .paso-texto {
+  color: rgba(255, 255, 255, 0.45);
+}
+
+/* El tachado se dibuja de izquierda a derecha cuando el paso se termina. Es un
+   fondo de 1,5 px en un elemento en linea: si el paso ocupa dos lineas, la raya
+   las recorre las dos, en orden. */
+.paso-texto {
+  background-image: linear-gradient(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.6));
+  background-repeat: no-repeat;
+  background-position: 0 58%;
+  background-size: 0% 1.5px;
+  transition: background-size 620ms cubic-bezier(0.65, 0, 0.35, 1), color 250ms;
+}
+
+.paso[data-estado="hecho"] .paso-texto {
+  background-size: 100% 1.5px;
 }
 
 /* ── Notas, cierres y preguntas ──────────────────────────── */
 
 .nota {
-  display: flex;
-  gap: 0.5rem;
+  display: grid;
+  grid-template-columns: 1rem minmax(0, 1fr);
+  gap: 0.7rem;
   align-items: baseline;
-  color: var(--humo);
-  font-size: 0.8125rem;
+  padding-left: calc(0.85rem + 1px);
+  color: var(--tinta-3);
+  font-size: 0.8438rem;
 }
 
 .nota-signo {
   color: var(--alerta);
-  font-family: var(--mono);
+  font-weight: 700;
+  text-align: center;
 }
 
-.nota button,
-.cierre-linea button {
-  padding: 0 0.3rem;
+.nota-signo[data-signo="punto"],
+.nota-signo[data-signo="comando"],
+.nota-signo[data-signo="modelo"] {
+  color: var(--tinta-3);
+}
+
+.nota-cuerpo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.8rem;
+}
+
+.nota code {
+  color: var(--tinta-2);
+  font: 0.78rem var(--mono);
+}
+
+.boton-texto {
+  padding: 0;
   background: none;
   border: 0;
   border-radius: 4px;
-  color: var(--ceniza);
+  color: var(--tinta-2);
+  font-size: 0.8438rem;
   text-decoration: underline;
+  text-decoration-color: var(--borde-fuerte);
   text-underline-offset: 3px;
+  transition: color 150ms, text-decoration-color 150ms;
 }
 
-.nota button:hover,
-.cierre-linea button:hover {
-  color: var(--tiza);
-}
-
-.cierre-linea button {
-  padding: 0;
-  font: inherit;
+.boton-texto:hover {
+  color: var(--tinta);
+  text-decoration-color: currentColor;
 }
 
 .cierre {
   display: grid;
-  gap: 0.35rem;
-  padding-top: 0.2rem;
-}
-
-.cierre-linea {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem 0.9rem;
-  color: var(--humo);
-  font: 0.75rem/1.4 var(--mono);
+  gap: 0.6rem;
 }
 
 .cierre-titulo {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.5rem;
   font-weight: 600;
+}
+
+.cierre-titulo::before {
+  content: "";
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .cierre-hecho .cierre-titulo {
   color: var(--bien);
 }
 
-.cierre-error {
-  padding: 0.75rem 0.9rem;
-  background: var(--falla-tenue);
-  border: 1px solid rgba(235, 122, 104, 0.3);
-  border-radius: 10px;
-}
-
 .cierre-error .cierre-titulo {
   color: var(--falla);
-}
-
-.cierre-error p {
-  margin: 0;
-  white-space: pre-wrap;
 }
 
 .cierre-cortado .cierre-titulo {
   color: var(--alerta);
 }
 
+.cierre-error {
+  padding: 0.85rem 1rem;
+  background: rgba(70, 16, 26, 0.6);
+  border: 1px solid rgba(255, 143, 133, 0.35);
+  border-radius: 12px;
+}
+
+.cierre-error > p,
+.cierre-cortado > p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+/* El parte del turno: lo que cambio, lo que costo y los pasos, con las mismas
+   palabras que la terminal (los textos vienen hechos del motor). */
+.parte {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.6rem 1.75rem;
+  padding: 0.75rem 1rem;
+  background: var(--panel);
+  border: 1px solid var(--borde);
+  border-radius: 12px;
+}
+
+.parte > span {
+  display: grid;
+  gap: 0.1rem;
+  color: var(--tinta-2);
+  font-size: 0.8438rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.parte > span::before {
+  content: attr(data-rotulo);
+  color: var(--tinta-3);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.parte > .boton-texto {
+  margin-left: auto;
+}
+
+/* Una respuesta sin trabajo solo lleva lo gastado: una linea, sin caja. */
+.cierre-charla .parte {
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
 .pregunta {
   display: grid;
-  gap: 0.7rem;
-  padding: 0.9rem 1rem;
-  background: var(--grafito);
-  border: 1px solid var(--alerta);
+  gap: 0.75rem;
+  padding: 0.9rem 1.05rem 0.95rem;
+  background: rgba(70, 16, 26, 0.62);
+  border: 1px solid rgba(255, 143, 133, 0.4);
+  border-left: 3px solid var(--falla);
   border-radius: 12px;
+}
+
+.pregunta-rotulo {
+  margin: 0;
+  color: var(--falla);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .pregunta p {
@@ -819,117 +1121,201 @@ svg {
 }
 
 .pregunta button {
-  padding: 0.4rem 0.9rem;
-  border-radius: 8px;
+  padding: 0.45rem 1rem;
+  border-radius: 10px;
   font-size: 0.875rem;
+  transition: filter 150ms, background 150ms;
 }
 
 .boton-peligro {
   background: var(--falla);
   border: 1px solid var(--falla);
-  color: #140806;
+  color: #2a0a0a;
   font-weight: 600;
 }
 
+.boton-peligro:hover {
+  filter: brightness(1.06);
+}
+
 .boton-sobrio {
-  background: transparent;
-  border: 1px solid var(--hilo-fuerte);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--borde-fuerte);
+}
+
+.boton-sobrio:hover {
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .pregunta[data-contestada] {
-  border-color: var(--hilo);
-  color: var(--ceniza);
+  background: var(--panel);
+  border-color: var(--borde);
+  border-left-color: var(--borde-fuerte);
+  color: var(--tinta-3);
 }
 
-/* ── El redactor ─────────────────────────────────────────── */
+.pregunta[data-contestada] .pregunta-rotulo {
+  color: var(--tinta-3);
+}
+
+/* ── El redactor, a la manera de Claude ──────────────────── */
+/* Arriba, donde trabaja (chips); en medio, la caja con enviar dentro; debajo,
+   la pista y el modelo, que se elige ahi mismo. */
 
 .redactor {
   width: 100%;
-  max-width: calc(var(--ancho-columna) + 3rem);
+  max-width: 50rem;
   margin: 0 auto;
-  padding: 0 1.5rem 1.25rem;
+  padding: 0 1.5rem 1rem;
 }
 
 .en-cola {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
+  display: grid;
+  gap: 0.3rem;
   margin-bottom: 0.5rem;
-  color: var(--humo);
-  font-size: 0.8125rem;
 }
 
 .en-cola span {
-  max-width: 100%;
-  padding: 0.2rem 0.6rem;
   overflow: hidden;
-  border: 1px dashed var(--hilo-fuerte);
-  border-radius: 999px;
+  padding: 0.4rem 0.8rem;
+  background: var(--panel);
+  border: 1px dashed var(--borde-fuerte);
+  border-radius: 10px;
+  color: var(--tinta-2);
+  font-size: 0.8438rem;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
+.contexto {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0 0 0.55rem 0.1rem;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  max-width: 100%;
+  height: 1.85rem;
+  padding: 0 0.65rem;
+  background: rgba(20, 28, 70, 0.55);
+  border: 1px solid var(--borde);
+  border-radius: 8px;
+  color: var(--tinta-2);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+  backdrop-filter: blur(8px);
+}
+
+.chip svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.5;
+}
+
+.donde-carpeta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chip-boton {
+  cursor: pointer;
+  transition: background 150ms, border-color 150ms;
+}
+
+.chip-boton:hover:not(:disabled),
+.chip-boton[aria-expanded="true"] {
+  background: rgba(40, 52, 110, 0.6);
+  border-color: var(--borde-fuerte);
+  color: var(--tinta);
+}
+
+.chip-boton:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.chip .chip-flecha {
+  width: 12px;
+  height: 12px;
+  margin-right: -0.15rem;
+}
+
+.chip-boton[data-esperando] {
+  border-style: dashed;
+}
+
+.chip-plan {
+  border-color: rgba(165, 180, 255, 0.45);
+  color: var(--acento);
+}
+
 .caja {
-  padding: 0.75rem 0.75rem 0.55rem 1rem;
-  background: var(--grafito);
-  border: 1px solid var(--hilo);
-  border-radius: 18px;
-  transition: border-color 120ms;
+  display: flex;
+  align-items: flex-end;
+  gap: 0.6rem;
+  padding: 0.55rem 0.55rem 0.55rem 1.1rem;
+  background: rgba(14, 20, 58, 0.55);
+  border: 1px solid var(--borde-fuerte);
+  border-radius: 16px;
+  backdrop-filter: blur(14px) saturate(1.15);
+  transition: border-color 150ms, box-shadow 150ms;
 }
 
 .caja:focus-within {
-  border-color: var(--hilo-fuerte);
+  border-color: rgba(255, 255, 255, 0.42);
+  box-shadow: 0 0 0 4px rgba(165, 180, 255, 0.12);
 }
 
 .caja textarea {
-  display: block;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   max-height: 14rem;
-  padding: 0;
+  padding: 0.45rem 0;
   resize: none;
   background: transparent;
   border: 0;
   outline: none;
-  line-height: 1.5;
+  font-size: 1rem;
+  line-height: 1.55;
 }
 
 .caja textarea::placeholder {
-  color: var(--humo);
+  color: var(--tinta-3);
 }
 
-.caja-pie {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-top: 0.4rem;
-}
-
-.pista {
-  color: var(--humo);
-  font-size: 0.75rem;
-}
-
+/* Enviar vive dentro de la caja y es solo su icono, como en Claude: apagado
+   sin texto, blanco con texto, y con un turno en marcha y la caja vacia, el
+   cuadrado de detener. Sin tecla rellena (lo pidio el usuario, 24-09). */
 .boton-enviar {
   display: grid;
+  flex: none;
   place-items: center;
-  margin-left: auto;
-  width: 2rem;
-  height: 2rem;
-  background: var(--laton);
+  width: 2.25rem;
+  height: 2.25rem;
+  background: transparent;
   border: 0;
-  border-radius: 50%;
-  color: #120f08;
-  transition: opacity 120ms, background 120ms;
+  border-radius: 10px;
+  color: var(--tinta);
+  transition: background 150ms, color 150ms;
+}
+
+.boton-enviar:not(:disabled):hover {
+  background: rgba(255, 255, 255, 0.1);
 }
 
 .boton-enviar svg {
-  stroke-width: 2;
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.8;
 }
 
 .boton-enviar:disabled {
-  background: var(--hilo-fuerte);
-  color: var(--humo);
+  color: rgba(255, 255, 255, 0.35);
   cursor: default;
 }
 
@@ -939,18 +1325,260 @@ svg {
   stroke: none;
 }
 
-/* Con un turno en marcha y la caja vacia, el mismo boton detiene. */
-.redactor[data-modo="parar"] .boton-enviar {
-  background: var(--tiza);
-  color: var(--abismo);
-}
-
 .redactor[data-modo="parar"] .icono-enviar {
   display: none;
 }
 
 .redactor[data-modo="parar"] .icono-parar {
   display: block;
+}
+
+.caja-pie {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  margin-top: 0.4rem;
+  padding: 0 0.2rem 0 0.35rem;
+}
+
+.pista {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--tinta-3);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* El selector de modelo: texto con su flecha, como "Opus 5.5" en Claude. */
+.selector {
+  position: relative;
+  flex: none;
+  min-width: 0;
+  max-width: 60%;
+}
+
+.selector-boton {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: 100%;
+  padding: 0.3rem 0.45rem 0.3rem 0.6rem;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: var(--tinta);
+  font-size: 0.8438rem;
+  font-weight: 500;
+  transition: background 150ms;
+}
+
+.selector-boton:hover:not(:disabled),
+.selector-boton[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.selector-boton:disabled {
+  color: var(--tinta-3);
+  cursor: not-allowed;
+}
+
+.selector-boton svg {
+  width: 14px;
+  height: 14px;
+  transition: transform 180ms var(--suave);
+}
+
+.selector-boton[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.donde-modelo {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.menu {
+  position: absolute;
+  bottom: calc(100% + 0.5rem);
+  z-index: 20;
+  display: grid;
+  gap: 0.35rem;
+  width: min(23rem, 90vw);
+  padding: 0.5rem;
+  background: rgba(12, 18, 50, 0.96);
+  border: 1px solid var(--borde-fuerte);
+  border-radius: 14px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+  animation: entrar 180ms var(--suave);
+}
+
+.menu-modelos {
+  right: 0;
+}
+
+.menu-carpetas {
+  left: 0;
+  width: min(26rem, 90vw);
+}
+
+.menu-rotulo {
+  margin: 0.2rem 0.35rem 0.1rem;
+  color: var(--tinta-3);
+  font-size: 0.75rem;
+}
+
+.lista-carpetas {
+  max-height: 16rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.lista-carpetas button,
+.menu-accion {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 1rem;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  text-align: left;
+  font-size: 0.875rem;
+  transition: background 120ms;
+}
+
+.lista-carpetas button:hover,
+.lista-carpetas button:focus-visible,
+.menu-accion:hover,
+.menu-accion:focus-visible {
+  background: rgba(255, 255, 255, 0.1);
+  outline: none;
+}
+
+.lista-carpetas svg,
+.menu-accion svg {
+  width: 16px;
+  height: 16px;
+  color: var(--tinta-2);
+}
+
+.carpeta-textos {
+  display: grid;
+  min-width: 0;
+}
+
+.carpeta-nombre {
+  overflow: hidden;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* La ruta se corta por el principio: lo que distingue una carpeta es el final. */
+.carpeta-ruta {
+  overflow: hidden;
+  color: var(--tinta-3);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+
+.lista-carpetas button[aria-current="true"]::after {
+  content: "✓";
+  color: var(--acento);
+}
+
+.menu-accion {
+  grid-template-columns: 16px minmax(0, 1fr);
+  border-top: 1px solid var(--borde);
+  border-radius: 0 0 8px 8px;
+  padding-top: 0.6rem;
+}
+
+.buscar-modelo {
+  width: 100%;
+  height: 2.2rem;
+  padding: 0 0.7rem;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--borde);
+  border-radius: 9px;
+  color: var(--tinta);
+  font: inherit;
+  font-size: 0.875rem;
+  outline: none;
+}
+
+.buscar-modelo:focus {
+  border-color: rgba(165, 180, 255, 0.55);
+}
+
+.lista-modelos {
+  max-height: 17rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.lista-modelos li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 1rem;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 0.875rem;
+}
+
+.lista-modelos li[data-activo] {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.modelo-nombre {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.modelo-casa {
+  color: var(--tinta-3);
+  font-size: 0.75rem;
+}
+
+.lista-modelos li::after {
+  content: "";
+}
+
+.lista-modelos li[aria-selected="true"]::after {
+  content: "✓";
+  color: var(--acento);
+}
+
+.lista-modelos .sin-modelos {
+  display: block;
+  color: var(--tinta-3);
+  cursor: default;
+}
+
+.menu-nota {
+  margin: 0.1rem 0.35rem 0.1rem;
+  color: var(--tinta-3);
+  font-size: 0.75rem;
 }
 
 /* ── Movimiento ──────────────────────────────────────────── */
@@ -976,12 +1604,12 @@ svg {
 @keyframes entrar {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(6px);
   }
 }
 
 .columna > * {
-  animation: entrar 180ms ease-out;
+  animation: entrar 240ms var(--suave);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1005,13 +1633,14 @@ svg {
     inset: 0 auto 0 0;
     z-index: 10;
     width: min(85vw, var(--ancho-lateral));
+    background: rgba(8, 13, 42, 0.92);
     transform: translateX(-100%);
-    transition: transform 180ms ease;
+    transition: transform 220ms var(--suave);
   }
 
   .app[data-lateral="abierto"] .lateral {
     transform: none;
-    box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.6);
+    box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.55);
   }
 
   .boton-lateral {
@@ -1029,9 +1658,27 @@ svg {
   .redactor {
     padding: 0 1rem 1rem;
   }
+}
 
+@media (max-width: 560px) {
+  /* En un movil caben el modelo y enviar; la pista y el estado en palabras, no. */
+  #estado-texto,
   .pista,
-  .estado span:last-child {
+  #barra-carpeta,
+  .barra-raya {
+    display: none;
+  }
+
+  .selector {
+    max-width: 100%;
+    margin-left: auto;
+  }
+
+  .sugerencia {
+    grid-template-columns: minmax(0, 1fr) 1.25rem;
+  }
+
+  .sugerencia-icono {
     display: none;
   }
 }

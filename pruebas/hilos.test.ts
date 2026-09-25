@@ -14,7 +14,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Mensaje } from "../src/historial.js";
-import { guardarHilo, hilosDe, idNuevo, leerHilo, mismaCarpeta } from "../src/hilos.js";
+import { carpetasRecientes, guardarHilo, hilosDe, idNuevo, leerHilo, mismaCarpeta } from "../src/hilos.js";
 import type { Hilo } from "../src/hilos.js";
 
 let base: string;
@@ -162,5 +162,35 @@ describe("el id", () => {
     const ahora = new Date("2026-09-22T21:15:07Z");
     const ids = new Set(Array.from({ length: 20 }, () => idNuevo(ahora)));
     expect(ids.size).toBeGreaterThan(15);
+  });
+});
+
+describe("las carpetas recientes (el menu de la carpeta en la ventana)", () => {
+  const TIENDA = path.resolve("/proyectos/tienda");
+  const BLOG = path.resolve("/proyectos/blog");
+  const CAFE = path.resolve("/proyectos/cafe");
+
+  it("una vez cada una, la del hilo mas reciente primero", () => {
+    guardarHilo(hilo({ id: "20260920-100000-0001", carpeta: TIENDA, actualizado: "2026-09-20T10:00:00.000Z" }), carpeta);
+    guardarHilo(hilo({ id: "20260922-100000-0002", carpeta: BLOG, actualizado: "2026-09-22T10:00:00.000Z" }), carpeta);
+    guardarHilo(hilo({ id: "20260921-100000-0003", carpeta: TIENDA, actualizado: "2026-09-21T10:00:00.000Z" }), carpeta);
+
+    expect(carpetasRecientes(carpeta)).toEqual([BLOG, TIENDA]);
+  });
+
+  it("con tope, y sin carpeta de hilos no hay ninguna", () => {
+    guardarHilo(hilo({ id: "20260920-100000-0001", carpeta: TIENDA, actualizado: "2026-09-20T10:00:00.000Z" }), carpeta);
+    guardarHilo(hilo({ id: "20260922-100000-0002", carpeta: BLOG, actualizado: "2026-09-22T10:00:00.000Z" }), carpeta);
+    guardarHilo(hilo({ id: "20260923-100000-0003", carpeta: CAFE, actualizado: "2026-09-23T10:00:00.000Z" }), carpeta);
+
+    expect(carpetasRecientes(carpeta, 2)).toEqual([CAFE, BLOG]);
+    expect(carpetasRecientes(path.join(base, "no-existe"))).toEqual([]);
+  });
+
+  it("un archivo roto no tumba la lista: se salta", () => {
+    guardarHilo(hilo({ carpeta: TIENDA }), carpeta);
+    writeFileSync(path.join(carpeta, "20260101-000000-dead.json"), "{ esto no es un hilo");
+
+    expect(carpetasRecientes(carpeta)).toEqual([TIENDA]);
   });
 });

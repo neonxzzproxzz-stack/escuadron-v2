@@ -334,8 +334,8 @@ export class Conversacion {
 
   constructor(
     readonly caja: Caja,
-    private readonly pedir: Pedir,
-    readonly modelo = "(sin modelo)",
+    private pedir: Pedir,
+    private modeloActual = "(sin modelo)",
     /**
      * La red de seguridad: el punto de retorno. Opcional a proposito: las
      * pruebas del bucle no necesitan git, y crear repositorios de verdad en
@@ -348,6 +348,23 @@ export class Conversacion {
 
   private get empezada(): boolean {
     return this.mensajes.length > 1;
+  }
+
+  /** El modelo al que se le pide, y a cuyo nombre van los tokens y el gasto. */
+  get modelo(): string {
+    return this.modeloActual;
+  }
+
+  /**
+   * Cambia de modelo para los turnos que vengan, sin cambiar de conversacion:
+   * el nuevo recibe el historial entero (es texto de la API, no de un modelo).
+   * Solo entre turnos: a mitad, las cuentas de un mismo turno quedarian a
+   * nombre de dos modelos, y el precio de `ESCUADRON_PRECIOS`, mal aplicado.
+   */
+  cambiarModelo(modelo: string, pedir: Pedir): void {
+    if (this.enCurso) throw new Error("hay un turno en marcha: el modelo se cambia entre turnos");
+    this.modeloActual = modelo;
+    this.pedir = pedir;
   }
 
   /**

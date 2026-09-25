@@ -24,11 +24,14 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { Conversacion, MAX_PASOS } from "./bucle.js";
+import type { Pedir } from "./bucle.js";
 import { Caja } from "./caja.js";
 import { resolverEjecutable } from "./comando.js";
 import { crearPedir } from "./modelo.js";
+import { listarModelos } from "./modelos.js";
 import { Puntos } from "./puntos.js";
 import { arrancarServidor } from "./servidor.js";
+import { elegirCarpetaEnWindows } from "./selector-carpeta.js";
 import { Sesion } from "./sesion.js";
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
@@ -97,8 +100,37 @@ async function main(): Promise<number> {
 
   const modelo = values.modelo ?? process.env["ESCUADRON_MODELO"] ?? "gpt-4o-mini";
   const baseURL = values["base-url"] ?? process.env["OPENAI_BASE_URL"];
-  const pedir = crearPedir({ apiKey, modelo, ...(baseURL ? { baseURL } : {}) });
-  const caja = new Caja(carpeta);
+  // Un `pedir` por modelo, hecho la primera vez que hace falta: la ventana
+  // deja elegir otro entre turnos (ver `/api/modelo` en `servidor.ts`).
+  const pedidos = new Map<string, Pedir>();
+  const pedirPara = (elegido: string): Pedir => {
+    let pedir = pedidos.get(elegido);
+    if (!pedir) {
+      pedir = crearPedir({ apiKey, modelo: elegido, ...(baseURL ? { baseURL } : {}) });
+      pedidos.set(elegido, pedir);
+    }
+    return pedir;
+  };
+  // La lista se pide una vez; si falla, se vuelve a pedir la vez siguiente.
+  let lista: Promise<string[]> | null = null;
+  const modelos = (): Promise<string[]> => {
+    lista ??= listarModelos({ apiKey, baseURL, entorno: process.env["ESCUADRON_MODELOS"] }).catch((error: unknown) => {
+      lista = null;
+      throw error;
+    });
+    return lista;
+  };
+  // Una caja por carpeta, hecha la primera vez: desde la ventana se puede
+  // cambiar de carpeta (ver `/api/carpeta` en `servidor.ts`).
+  const cajas = new Map<string, Caja>();
+  const cajaDe = (donde: string): Caja => {
+    let caja = cajas.get(donde);
+    if (!caja) {
+      caja = new Caja(donde);
+      cajas.set(donde, caja);
+    }
+    return caja;
+  };
   const base = { maxPasos, ...(values.plan ? { soloPlan: true } : {}) };
   const llamada = resolverEjecutable("escuadron") ? "escuadron" : `node "${path.join(aqui, "cli.js")}"`;
 
@@ -109,11 +141,15 @@ async function main(): Promise<number> {
     modelo,
     soloPlan: Boolean(values.plan),
     llamada,
-    // Una conversacion nueva cada vez, sobre la misma caja: la caja es la
-    // carpeta, y la conversacion es lo que se recuerda.
-    crearSesion: (alEvento) =>
-      new Sesion(new Conversacion(caja, pedir, modelo, new Puntos(caja.raiz)), {
-        carpeta,
+    modelos,
+    pedirPara,
+    // El selector del sistema depende del envoltorio: hoy, el de Windows.
+    ...(process.platform === "win32" ? { elegirCarpeta: elegirCarpetaEnWindows } : {}),
+    // Una conversacion nueva cada vez, sobre la caja de su carpeta: la caja es
+    // la carpeta, y la conversacion es lo que se recuerda.
+    crearSesion: (alEvento, elegido, donde) =>
+      new Sesion(new Conversacion(cajaDe(donde), pedirPara(elegido), elegido, new Puntos(cajaDe(donde).raiz)), {
+        carpeta: donde,
         base,
         preguntar: true,
         alEvento,

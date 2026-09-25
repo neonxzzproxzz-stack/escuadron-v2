@@ -27,22 +27,24 @@
  */
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 
+import type { Pedir } from "./bucle.js";
 import type { EventoDeSesion, EventoDeVentana, Saludo } from "./eventos.js";
-import { carpetaDeHilos, hilosDe, leerHilo, mismaCarpeta } from "./hilos.js";
+import { carpetaDeHilos, carpetasRecientes, hilosDe, leerHilo, mismaCarpeta } from "./hilos.js";
 import { repasar } from "./sesion.js";
 import type { Sesion } from "./sesion.js";
 
 export interface OpcionesDeServidor {
   /** Donde estan `index.html`, `estilo.css` y los `.js` de la ventana. */
   carpetaVentana: string;
-  /** La carpeta de trabajo, resuelta. */
+  /** La carpeta de trabajo al arrancar, resuelta. Desde la ventana se puede cambiar. */
   carpeta: string;
+  /** El modelo al arrancar. Desde la ventana se puede cambiar (ver `modelos`). */
   modelo: string;
   soloPlan: boolean;
   /** Como se llama a la CLI en esta maquina (ver `Saludo.llamada`). */
@@ -52,7 +54,20 @@ export interface OpcionesDeServidor {
    * conversacion" y al retomar un hilo. Tiene que preguntar antes de borrar:
    * en la ventana siempre hay alguien delante.
    */
-  crearSesion: (alEvento: (evento: EventoDeSesion) => void) => Sesion;
+  crearSesion: (alEvento: (evento: EventoDeSesion) => void, modelo: string, carpeta: string) => Sesion;
+  /**
+   * Abre el selector de carpetas del sistema y devuelve la elegida, o null si
+   * se cancela. Depende del envoltorio (hoy PowerShell en Windows; en Electron,
+   * su dialogo): sin esto, solo se cambia a una de las recientes.
+   */
+  elegirCarpeta?: (actual: string) => Promise<string | null>;
+  /**
+   * Los modelos que se pueden elegir en la ventana; el de ahora se anade si no
+   * esta. Sin esto, o sin `pedirPara`, solo esta el de arrancar y no se cambia.
+   */
+  modelos?: () => Promise<string[]>;
+  /** Como se le pide a un modelo de la lista. Solo se llama con uno de ella. */
+  pedirPara?: (modelo: string) => Pedir;
   /** Se cambia en las pruebas. Por defecto, 32 bytes aleatorios. */
   token?: string;
   /** 0, o nada, deja elegir al sistema. */
@@ -86,6 +101,7 @@ const ARCHIVOS: Record<string, { archivo: string; tipo: string }> = {
   "/estilo.css": { archivo: "estilo.css", tipo: "text/css; charset=utf-8" },
   "/ventana.js": { archivo: "ventana.js", tipo: "text/javascript; charset=utf-8" },
   "/marcado.js": { archivo: "marcado.js", tipo: "text/javascript; charset=utf-8" },
+  "/fondo.webp": { archivo: "fondo.webp", tipo: "image/webp" },
 };
 
 /**
@@ -131,12 +147,18 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
   let registro: EventoDeSesion[] = [];
   let numero = 0;
   let sesion: Sesion;
+  /** El de ahora: el turno siguiente es suyo, y las conversaciones nuevas nacen con el. */
+  let modelo = opciones.modelo;
+  /** Donde trabaja la conversacion de ahora. Cambiarla es empezar otra. */
+  let carpeta = opciones.carpeta;
+  /** Las que la persona eligio en el selector del sistema: desde entonces valen. */
+  const elegidas = new Set<string>();
 
   const saludo = (): Saludo => ({
     tipo: "hola",
     sesion: numero,
-    carpeta: opciones.carpeta,
-    modelo: opciones.modelo,
+    carpeta,
+    modelo,
     soloPlan: opciones.soloPlan,
     ocupada: sesion.ocupada,
     llamada: opciones.llamada ?? "escuadron",
@@ -175,7 +197,7 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
     // Lo que diga una sesion vieja (el `listo` de su ultimo turno) ya no es de nadie.
     const nueva = opciones.crearSesion((evento) => {
       if (esta === numero) anotar(evento);
-    });
+    }, modelo, carpeta);
     const repaso = preparar?.(nueva) ?? [];
     const anterior = numero > 0 ? sesion : null;
     numero = esta;
@@ -190,6 +212,19 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
   };
 
   empezar();
+
+  /**
+   * La lista que se ofrece, con el de ahora delante. Si el proveedor no la da,
+   * queda el de ahora y se dice por que: sin lista se sigue trabajando.
+   */
+  const listaDeModelos = async (): Promise<{ modelos: string[]; aviso?: string }> => {
+    if (!opciones.modelos || !opciones.pedirPara) return { modelos: [modelo] };
+    try {
+      return { modelos: [...new Set([modelo, ...(await opciones.modelos())])] };
+    } catch (error) {
+      return { modelos: [modelo], aviso: `no se pudo pedir la lista de modelos: ${(error as Error).message}` };
+    }
+  };
 
   const servidor = createServer((req, res) => {
     atender(req, res).catch((error: unknown) => {
@@ -228,13 +263,23 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
       return json(
         res,
         200,
-        hilosDe(opciones.carpeta, hilos).map((h) => ({
+        hilosDe(carpeta, hilos).map((h) => ({
           id: h.id,
           titulo: h.titulo,
           actualizado: h.actualizado,
           mensajes: h.estado.mensajes.length,
         })),
       );
+    }
+    if (req.method === "GET" && ruta === "/api/carpetas") {
+      return json(res, 200, {
+        actual: carpeta,
+        recientes: carpetasRecientes(hilos),
+        puedeElegir: Boolean(opciones.elegirCarpeta),
+      });
+    }
+    if (req.method === "GET" && ruta === "/api/modelos") {
+      return json(res, 200, { actual: modelo, ...(await listaDeModelos()) });
     }
     if (req.method !== "POST") return json(res, 404, { motivo: "no existe" });
 
@@ -267,8 +312,8 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
         const leido = leerHilo(id, hilos);
         if ("motivo" in leido) return json(res, 400, { motivo: leido.motivo });
         // Un hilo es de su carpeta: el modelo se acuerda de lo que leyo alli.
-        if (!mismaCarpeta(leido.hilo.carpeta, opciones.carpeta)) {
-          return json(res, 400, { motivo: `ese hilo es de ${leido.hilo.carpeta}, no de ${opciones.carpeta}` });
+        if (!mismaCarpeta(leido.hilo.carpeta, carpeta)) {
+          return json(res, 400, { motivo: `ese hilo es de ${leido.hilo.carpeta}, no de ${carpeta}` });
         }
         const hilo = leido.hilo;
         empezar((nueva) => {
@@ -277,9 +322,59 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
         });
         return json(res, 200, { sesion: numero });
       }
+      case "/api/modelo": {
+        const pedido = datos["modelo"];
+        if (typeof pedido !== "string") return json(res, 400, { motivo: "falta `modelo`, y tiene que ser texto" });
+        if (!opciones.pedirPara) return json(res, 400, { motivo: "esta ventana no puede cambiar de modelo" });
+        if (sesion.ocupada) return json(res, 409, { motivo: EN_MARCHA });
+        // Lista blanca: a la ventana llega el texto que sea, y aqui solo pasa
+        // lo que el proveedor dijo que tiene.
+        const { modelos } = await listaDeModelos();
+        if (!modelos.includes(pedido)) return json(res, 400, { motivo: `${pedido} no esta en la lista de modelos` });
+        // Mientras se pedia la lista pudo empezar un turno.
+        if (sesion.ocupada) return json(res, 409, { motivo: EN_MARCHA });
+        if (pedido !== modelo) {
+          sesion.conversacion.cambiarModelo(pedido, opciones.pedirPara(pedido));
+          modelo = pedido;
+          for (const ventana of ventanas) enviar(ventana, { tipo: "modelo", modelo });
+        }
+        return json(res, 200, { modelo });
+      }
+      case "/api/carpeta": {
+        const pedida = datos["ruta"];
+        if (typeof pedida !== "string") return json(res, 400, { motivo: "falta `ruta`, y tiene que ser texto" });
+        if (sesion.ocupada) return json(res, 409, { motivo: CARPETA_EN_MARCHA });
+        // Lista blanca: la de arrancar, las elegidas en el selector y las de
+        // los hilos guardados. Una ruta escrita a mano no llega a la caja.
+        const conocidas = [opciones.carpeta, ...elegidas, ...carpetasRecientes(hilos)];
+        if (!conocidas.some((c) => mismaCarpeta(c, pedida))) {
+          return json(res, 400, { motivo: "esa carpeta no es una de las recientes: elige otra con el selector" });
+        }
+        if (!esCarpeta(pedida)) return json(res, 400, { motivo: `${pedida} ya no existe o no es una carpeta` });
+        cambiarDeCarpeta(pedida);
+        return json(res, 200, { carpeta });
+      }
+      case "/api/elegir-carpeta": {
+        if (!opciones.elegirCarpeta) return json(res, 400, { motivo: "esta ventana no puede abrir el selector de carpetas" });
+        if (sesion.ocupada) return json(res, 409, { motivo: CARPETA_EN_MARCHA });
+        const elegida = await opciones.elegirCarpeta(carpeta);
+        if (elegida === null) return json(res, 200, { cancelada: true });
+        // El selector puede quedarse abierto minutos: mientras, pudo empezar un turno.
+        if (sesion.ocupada) return json(res, 409, { motivo: CARPETA_EN_MARCHA });
+        if (!esCarpeta(elegida)) return json(res, 400, { motivo: `${elegida} no es una carpeta` });
+        elegidas.add(path.resolve(elegida));
+        cambiarDeCarpeta(elegida);
+        return json(res, 200, { carpeta });
+      }
       default:
         return json(res, 404, { motivo: "no existe" });
     }
+  }
+
+  /** Otra carpeta es otra conversacion: un hilo es de su carpeta (ver `hilos.ts`). */
+  function cambiarDeCarpeta(nueva: string): void {
+    carpeta = path.resolve(nueva);
+    empezar();
   }
 
   function conectar(req: IncomingMessage, res: ServerResponse): void {
@@ -329,6 +424,17 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
 }
 
 const OCUPADA = "Hay un turno en marcha: detenlo antes de empezar otra conversacion.";
+const EN_MARCHA = "Hay un turno en marcha: el modelo se cambia entre turnos.";
+const CARPETA_EN_MARCHA = "Hay un turno en marcha: detenlo antes de cambiar de carpeta.";
+
+/** Existe y es una carpeta. Sin esto, la caja la crearia al arrancar (`mkdirSync`). */
+function esCarpeta(ruta: string): boolean {
+  try {
+    return statSync(ruta).isDirectory();
+  } catch {
+    return false;
+  }
+}
 
 /** Comparacion en tiempo constante: el token es lo unico que separa una pagina cualquiera del agente. */
 function tokenValido(recibido: string | string[] | undefined, token: string): boolean {

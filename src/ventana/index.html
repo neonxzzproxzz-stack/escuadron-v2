@@ -9,26 +9,25 @@
     <script type="module" src="/ventana.js"></script>
   </head>
   <body>
-    <div class="app" id="app">
+    <div class="app" id="app" data-vista="inicio">
       <aside class="lateral" id="lateral" aria-label="Conversaciones">
         <div class="marca">
-          <span class="insignia" aria-hidden="true"></span>
+          <svg class="marca-icono" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="2.5" y="3.5" width="19" height="17" rx="4" />
+            <path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4" />
+          </svg>
           <span class="marca-nombre">escuadron</span>
         </div>
 
-        <button class="boton-nueva" id="nueva" type="button">
+        <button class="boton-nueva" id="nueva" type="button" aria-keyshortcuts="Control+K">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
-          Nueva conversación
+          <span>Nueva conversación</span>
+          <kbd class="atajo">Ctrl K</kbd>
         </button>
 
-        <p class="rotulo" id="rotulo-hilos">Conversaciones en esta carpeta</p>
-        <ul class="hilos" id="hilos" aria-labelledby="rotulo-hilos"></ul>
+        <hr class="separador" />
 
-        <div class="donde" id="donde">
-          <span class="donde-carpeta" id="donde-carpeta"></span>
-          <span class="donde-ruta" id="donde-ruta"></span>
-          <span class="donde-modelo" id="donde-modelo"></span>
-        </div>
+        <nav class="hilos" id="hilos" aria-label="Conversaciones de esta carpeta"></nav>
       </aside>
 
       <main class="principal">
@@ -36,8 +35,11 @@
           <button class="boton-lateral" id="abrir-lateral" type="button" aria-label="Ver conversaciones" aria-controls="lateral" aria-expanded="false">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" /></svg>
           </button>
-          <h1 class="barra-titulo" id="titulo">Conversación nueva</h1>
-          <span class="chip chip-plan" id="chip-plan" hidden>Modo plan · solo mira</span>
+          <h1 class="barra-titulo">
+            <span id="barra-carpeta">escuadron</span>
+            <span class="barra-raya" aria-hidden="true">—</span>
+            <span id="titulo">Conversación nueva</span>
+          </h1>
           <span class="estado" id="estado" role="status" aria-live="polite">
             <span class="estado-punto" aria-hidden="true"></span>
             <span id="estado-texto">Conectando…</span>
@@ -54,15 +56,55 @@
 
         <form class="redactor" id="redactor" autocomplete="off">
           <div class="en-cola" id="en-cola" hidden></div>
+
+          <!-- Donde trabaja, como en Claude: arriba de la caja y a la vista. -->
+          <div class="contexto">
+            <span class="chip" title="El agente corre en esta máquina: lee, escribe y ejecuta aquí.">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h7A1.5 1.5 0 0 1 13 4.5V10H3Z" /><path d="M1.5 12.5h13" /></svg>
+              Local
+            </span>
+            <div class="selector selector-carpeta" id="selector-carpeta">
+              <button class="chip chip-boton donde" id="donde" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="menu-carpetas">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5V12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3H3a1 1 0 0 0-1 1.5Z" /></svg>
+                <span class="donde-carpeta" id="donde-carpeta"></span>
+                <span class="solo-lector" id="donde-ruta"></span>
+                <svg class="chip-flecha" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" /></svg>
+              </button>
+              <div class="menu menu-carpetas" id="menu-carpetas" role="dialog" aria-label="Elegir carpeta de trabajo" hidden>
+                <p class="menu-rotulo">Carpetas recientes</p>
+                <ul class="lista-carpetas" id="lista-carpetas" aria-label="Carpetas recientes"></ul>
+                <button class="menu-accion" id="elegir-carpeta" type="button" hidden>
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5V12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3H3a1 1 0 0 0-1 1.5Z" /><path d="M8 7.5v3.5M6.25 9.25h3.5" /></svg>
+                  Elegir otra carpeta…
+                </button>
+                <p class="menu-nota">Otra carpeta empieza una conversación nueva allí.</p>
+              </div>
+            </div>
+            <span class="chip chip-plan" id="chip-plan" hidden>Modo plan · solo lee</span>
+          </div>
+
           <div class="caja">
             <label class="solo-lector" for="texto">Mensaje para el agente</label>
-            <textarea id="texto" rows="1" placeholder="Escribe un encargo o una pregunta"></textarea>
-            <div class="caja-pie">
-              <span class="pista" id="pista">Enter envía · Mayús+Enter, salto de línea</span>
-              <button class="boton-enviar" id="enviar" type="submit" aria-label="Enviar" disabled>
-                <svg class="icono-enviar" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
-                <svg class="icono-parar" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5" /></svg>
+            <textarea id="texto" rows="1" placeholder="Describe una tarea o haz una pregunta" aria-describedby="pista"></textarea>
+            <button class="boton-enviar" id="enviar" type="submit" aria-label="Enviar" disabled>
+              <svg class="icono-enviar" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 3.5v4.5a2 2 0 0 1-2 2H3.5M6.5 7 3.5 10l3 3" /></svg>
+              <svg class="icono-parar" viewBox="0 0 16 16" aria-hidden="true"><rect x="4.25" y="4.25" width="7.5" height="7.5" rx="1.5" /></svg>
+            </button>
+          </div>
+
+          <div class="caja-pie">
+            <span class="pista" id="pista">Enter envía · Mayús+Enter, otra línea · Esc detiene</span>
+            <div class="selector" id="selector">
+              <button class="selector-boton" id="modelo-boton" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="menu-modelos">
+                <span class="donde-modelo" id="donde-modelo"></span>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" /></svg>
               </button>
+              <div class="menu menu-modelos" id="menu-modelos" role="dialog" aria-label="Elegir modelo" hidden>
+                <label class="solo-lector" for="buscar-modelo">Buscar modelo</label>
+                <input class="buscar-modelo" id="buscar-modelo" type="search" placeholder="Buscar modelo" autocomplete="off" spellcheck="false" />
+                <ul class="lista-modelos" id="lista-modelos" role="listbox" aria-label="Modelos"></ul>
+                <p class="menu-nota" id="nota-modelos">El cambio vale desde el mensaje siguiente.</p>
+              </div>
             </div>
           </div>
         </form>

@@ -26,7 +26,7 @@ import { eventosRotos } from "../src/eventos.js";
 import type { Evento, EventoDeSesion } from "../src/eventos.js";
 import { guardarHilo } from "../src/hilos.js";
 import { arrancarServidor } from "../src/servidor.js";
-import type { Servidor } from "../src/servidor.js";
+import type { OpcionesDeServidor, Servidor } from "../src/servidor.js";
 import { Sesion } from "../src/sesion.js";
 import { Banco, ModeloDeMentira, contesta, llamada } from "./banco.js";
 
@@ -62,7 +62,7 @@ afterEach(async () => {
   rmSync(base, { recursive: true, force: true });
 });
 
-async function arrancar(): Promise<Servidor> {
+async function arrancar(extra: Partial<OpcionesDeServidor> = {}): Promise<Servidor> {
   servidor = await arrancarServidor({
     carpetaVentana: ventana,
     carpeta: banco.carpeta,
@@ -78,6 +78,7 @@ async function arrancar(): Promise<Servidor> {
         alEvento,
         guardar: (hilo) => guardarHilo(hilo, hilos),
       }),
+    ...extra,
   });
   return servidor;
 }
@@ -124,7 +125,9 @@ const api = (ruta: string, cuerpo: unknown = {}): Promise<Contestado> =>
  * Con plazo: un evento que no llega tiene que verse como fallo, no colgarse.
  */
 interface Escucha {
-  eventos: Array<EventoDeSesion | { tipo: "hola"; sesion: number; carpeta: string; modelo: string }>;
+  eventos: Array<
+    EventoDeSesion | { tipo: "hola"; sesion: number; carpeta: string; modelo: string } | { tipo: "modelo"; modelo: string }
+  >;
   hasta: (basta: (e: Escucha["eventos"][number]) => boolean, plazo?: number) => Promise<void>;
   cerrar: () => void;
 }
@@ -180,7 +183,7 @@ function escuchar(): Promise<Escucha> {
 }
 
 const soloDelMotor = (eventos: Escucha["eventos"]): Evento[] =>
-  eventos.filter((e): e is Evento => !["hola", "usuario", "comando", "sinComando", "permiso", "listo", "esperando"].includes(e.tipo));
+  eventos.filter((e): e is Evento => !["hola", "modelo", "usuario", "comando", "sinComando", "permiso", "listo", "esperando"].includes(e.tipo));
 
 describe("lo que se sirve", () => {
   it("la ventana, sin token, y con una CSP que no deja correr scripts de fuera", async () => {
@@ -204,6 +207,17 @@ describe("lo que se sirve", () => {
       expect(r.cuerpo, ruta).not.toContain("SECRETO");
     }
     expect((await http("GET", "/ventana.js")).estado).toBe(200);
+  });
+
+  it("el fondo de la ventana, como imagen: tambien sale de la lista", async () => {
+    writeFileSync(path.join(ventana, "fondo.webp"), Buffer.from("RIFF\x10\x00\x00\x00WEBPVP8 ", "latin1"));
+    await arrancar();
+    const r = await http("GET", "/fondo.webp");
+
+    expect(r.estado).toBe(200);
+    expect(r.cabeceras["content-type"]).toBe("image/webp");
+    expect(r.cabeceras["x-content-type-options"]).toBe("nosniff");
+    expect(r.cuerpo).toContain("WEBP");
   });
 });
 
@@ -433,5 +447,257 @@ describe("los hilos desde la ventana", () => {
     expect(raro.cuerpo).toContain("no es un id");
     expect(otra.estado).toBe(400);
     expect(otra.cuerpo).toContain("otra");
+  });
+});
+
+describe("elegir el modelo desde la ventana", () => {
+  /**
+   * Un modelo de mentira por nombre, y un servidor que sabe listarlos y dar el
+   * `pedir` de cada uno: lo mismo que hace `app.ts` con el proveedor de verdad.
+   */
+  let pedidos: Record<string, ModeloDeMentira>;
+  let pedidosPara: string[];
+
+  const conModelos = (): Partial<OpcionesDeServidor> => ({
+    modelo: "a",
+    modelos: async () => ["a", "b"],
+    pedirPara: (m) => {
+      pedidosPara.push(m);
+      const falso = pedidos[m];
+      if (!falso) throw new Error(`sin modelo de mentira para ${m}`);
+      return falso.pedir;
+    },
+    crearSesion: (alEvento, m) =>
+      new Sesion(new Conversacion(banco.caja, pedidos[m]!.pedir, m), {
+        carpeta: banco.carpeta,
+        base: { maxPasos: 8 },
+        preguntar: true,
+        alEvento,
+      }),
+  });
+
+  beforeEach(() => {
+    pedidos = { a: new ModeloDeMentira(contesta("soy a")), b: new ModeloDeMentira(contesta("soy b"), contesta("otra vez b")) };
+    pedidosPara = [];
+  });
+
+  it("se listan con el de ahora, y sin token no", async () => {
+    await arrancar(conModelos());
+    const lista = await http("GET", "/api/modelos", { cabeceras: conToken() });
+    const sin = await http("GET", "/api/modelos");
+
+    expect(lista.estado).toBe(200);
+    expect(JSON.parse(lista.cuerpo)).toEqual({ actual: "a", modelos: ["a", "b"] });
+    expect(sin.estado).toBe(403);
+  });
+
+  it("elegir uno de la lista: el turno siguiente es suyo, las ventanas se enteran y el saludo lo dice", async () => {
+    await arrancar(conModelos());
+    const escucha = await escuchar();
+    const r = await api("/api/modelo", { modelo: "b" });
+    await escucha.hasta((e) => e.tipo === "modelo" && e.modelo === "b");
+    await api("/api/mensaje", { texto: "hola" });
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+    const otra = await escuchar();
+    await otra.hasta((e) => e.tipo === "hola");
+    otra.cerrar();
+
+    expect(r.estado).toBe(200);
+    expect(pedidos["a"]!.llamadas).toBe(0);
+    expect(pedidos["b"]!.llamadas).toBe(1);
+    expect(otra.eventos[0]).toMatchObject({ tipo: "hola", modelo: "b" });
+  });
+
+  it("una conversacion nueva nace con el elegido", async () => {
+    await arrancar(conModelos());
+    await api("/api/modelo", { modelo: "b" });
+    await api("/api/nueva");
+    const escucha = await escuchar();
+    await api("/api/mensaje", { texto: "hola" });
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+
+    expect(pedidos["a"]!.llamadas).toBe(0);
+    expect(pedidos["b"]!.llamadas).toBe(1);
+  });
+
+  it("lo que no esta en la lista no se elige, y no llega a pedir nada", async () => {
+    await arrancar(conModelos());
+    const raro = await api("/api/modelo", { modelo: "c" });
+    const sinTexto = await api("/api/modelo", { modelo: 7 });
+
+    expect(raro.estado).toBe(400);
+    expect(raro.cuerpo).toContain("no esta en la lista");
+    expect(sinTexto.estado).toBe(400);
+    expect(pedidosPara).toEqual([]);
+  });
+
+  it("sin lista de modelos solo esta el de arrancar, y no se cambia", async () => {
+    await arrancar();
+    const lista = await http("GET", "/api/modelos", { cabeceras: conToken() });
+    const cambio = await api("/api/modelo", { modelo: "otro" });
+
+    expect(JSON.parse(lista.cuerpo)).toEqual({ actual: "(de mentira)", modelos: ["(de mentira)"] });
+    expect(cambio.estado).toBe(400);
+  });
+
+  it("con un turno en marcha no se cambia", async () => {
+    let soltar: () => void = () => {};
+    const lento: Pedir = () => new Promise((listo) => (soltar = () => listo(contesta("ya"))));
+    await arrancar({
+      ...conModelos(),
+      crearSesion: (alEvento, m) =>
+        new Sesion(new Conversacion(banco.caja, lento, m), { carpeta: banco.carpeta, base: { maxPasos: 8 }, preguntar: true, alEvento }),
+    });
+    const escucha = await escuchar();
+    await api("/api/mensaje", { texto: "hola" });
+    await escucha.hasta((e) => e.tipo === "inicio");
+    const ocupada = await api("/api/modelo", { modelo: "b" });
+    soltar();
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+
+    expect(ocupada.estado).toBe(409);
+    expect(ocupada.cuerpo).toContain("entre turnos");
+    expect(pedidosPara).toEqual([]);
+  });
+});
+
+describe("elegir la carpeta desde la ventana", () => {
+  let otra: string;
+  let creadas: string[];
+
+  /** Una sesion que apunta en que carpeta nacio: la ventana no ve la caja, el servidor si. */
+  const conCarpetas = (elegir?: OpcionesDeServidor["elegirCarpeta"]): Partial<OpcionesDeServidor> => ({
+    ...(elegir ? { elegirCarpeta: elegir } : {}),
+    crearSesion: (alEvento, m, carpeta) => {
+      creadas.push(carpeta);
+      return new Sesion(new Conversacion(banco.caja, pedir, m), {
+        carpeta,
+        base: { maxPasos: 8 },
+        preguntar: true,
+        alEvento,
+        guardar: (hilo) => guardarHilo(hilo, hilos),
+      });
+    },
+  });
+
+  const hiloDe = (carpeta: string, id: string): void =>
+    guardarHilo(
+      {
+        version: 1,
+        id,
+        carpeta,
+        creado: new Date().toISOString(),
+        actualizado: new Date().toISOString(),
+        titulo: `en ${path.basename(carpeta)}`,
+        estado: { mensajes: [{ role: "user", content: "hola" }, { role: "assistant", content: "hola" }], corte: null },
+      },
+      hilos,
+    );
+
+  beforeEach(() => {
+    otra = path.join(base, "otra");
+    mkdirSync(otra);
+    creadas = [];
+  });
+
+  it("se ve la de ahora, las recientes de los hilos y si se puede elegir otra", async () => {
+    hiloDe(otra, "20260923-101010-abcd");
+    await arrancar(conCarpetas(async () => null));
+    const r = JSON.parse((await http("GET", "/api/carpetas", { cabeceras: conToken() })).cuerpo) as {
+      actual: string;
+      recientes: string[];
+      puedeElegir: boolean;
+    };
+
+    expect(r.actual).toBe(banco.carpeta);
+    expect(r.recientes).toContain(otra);
+    expect(r.puedeElegir).toBe(true);
+  });
+
+  it("cambiar a una reciente empieza una conversacion alli: el saludo lo dice y los hilos son los suyos", async () => {
+    hiloDe(otra, "20260923-101010-abcd");
+    await arrancar(conCarpetas());
+    const escucha = await escuchar();
+    const r = await api("/api/carpeta", { ruta: otra });
+    await escucha.hasta((e) => e.tipo === "hola" && e.carpeta === otra);
+    escucha.cerrar();
+    const lista = JSON.parse((await http("GET", "/api/hilos", { cabeceras: conToken() })).cuerpo) as Array<{ id: string }>;
+
+    expect(r.estado).toBe(200);
+    expect(creadas.at(-1)).toBe(otra);
+    expect(lista.map((h) => h.id)).toEqual(["20260923-101010-abcd"]);
+  });
+
+  it("una carpeta que no es reciente ni elegida no se acepta, y una reciente que ya no existe tampoco", async () => {
+    const desaparecida = path.join(base, "borrada");
+    hiloDe(desaparecida, "20260923-101010-abcd");
+    await arrancar(conCarpetas());
+    const ajena = await api("/api/carpeta", { ruta: base });
+    const borrada = await api("/api/carpeta", { ruta: desaparecida });
+
+    expect(ajena.estado).toBe(400);
+    expect(borrada.estado).toBe(400);
+    expect(creadas).toHaveLength(1); // solo la del arranque
+    expect(existsSync(desaparecida)).toBe(false); // y nadie la creo al intentarlo
+  });
+
+  it("con el selector del sistema: la elegida se usa, y cancelar no cambia nada", async () => {
+    let respuesta: string | null = null;
+    await arrancar(conCarpetas(async () => respuesta));
+    const cancelada = await api("/api/elegir-carpeta");
+    respuesta = otra;
+    const elegida = await api("/api/elegir-carpeta");
+    const r = JSON.parse((await http("GET", "/api/carpetas", { cabeceras: conToken() })).cuerpo) as { actual: string };
+    // Una vez elegida, se puede volver a ella sin abrir el selector (no tiene hilos: no es por reciente).
+    const vuelta = await api("/api/carpeta", { ruta: banco.carpeta });
+    const otraVez = await api("/api/carpeta", { ruta: otra });
+
+    expect(cancelada.estado).toBe(200);
+    expect(JSON.parse(cancelada.cuerpo)).toEqual({ cancelada: true });
+    expect(elegida.estado).toBe(200);
+    expect(r.actual).toBe(otra);
+    expect(vuelta.estado).toBe(200);
+    expect(otraVez.estado).toBe(200);
+    expect(creadas).toEqual([banco.carpeta, otra, banco.carpeta, otra]);
+  });
+
+  it("sin selector del sistema no se puede elegir otra", async () => {
+    await arrancar(conCarpetas());
+    const r = await api("/api/elegir-carpeta");
+    const carpetas = JSON.parse((await http("GET", "/api/carpetas", { cabeceras: conToken() })).cuerpo) as {
+      puedeElegir: boolean;
+    };
+
+    expect(r.estado).toBe(400);
+    expect(carpetas.puedeElegir).toBe(false);
+  });
+
+  it("con un turno en marcha ni se cambia ni se abre el selector", async () => {
+    let soltar: () => void = () => {};
+    pedir = () => new Promise((listo) => (soltar = () => listo(contesta("ya"))));
+    let abierto = false;
+    hiloDe(otra, "20260923-101010-abcd");
+    await arrancar(
+      conCarpetas(async () => {
+        abierto = true;
+        return otra;
+      }),
+    );
+    const escucha = await escuchar();
+    await api("/api/mensaje", { texto: "hola" });
+    await escucha.hasta((e) => e.tipo === "inicio");
+    const reciente = await api("/api/carpeta", { ruta: otra });
+    const selector = await api("/api/elegir-carpeta");
+    soltar();
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+
+    expect(reciente.estado).toBe(409);
+    expect(selector.estado).toBe(409);
+    expect(abierto).toBe(false);
+    expect(creadas).toHaveLength(1);
   });
 });
