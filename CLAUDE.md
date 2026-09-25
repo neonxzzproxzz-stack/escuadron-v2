@@ -503,7 +503,9 @@ su número, o no vale.
   veces con 535 y 501 MB libres (hubo una verde con 409), y la suite sola pasa.
   La causa no se sabe (handoff): córrela sola, repite la batería y no toques
   código por esto. [medido, 24-09] 1 de 6 baterías: sola, 37/37 (hoy la suite
-  tiene 40); repetida, 16/16. Por la noche, 0 de 3. [medido, 25-09] 0 de 6.
+  tiene 40); repetida, 16/16. Por la noche, 0 de 3. [medido, 25-09] 0 de 6
+  baterías; por la tarde, 1 en `servidor.test.ts` corriendo `selector` y
+  `servidor` juntos (sola, 28/28; la batería de después, sin ninguno).
 - **Una prueba de `correr` que revienta a medias puede dejar procesos `node`
   vivos.** Si algo temporizado se pone rojo sin motivo, míralos antes de tocar
   código: `Get-CimInstance Win32_Process -Filter "Name='node.exe'"`.
