@@ -40,6 +40,18 @@ export const MAX_PASOS = 24;
  */
 export const AVISO_PASOS = 3;
 export const TOPE_PASOS_PLAN = 12;
+/**
+ * Respuestas seguidas cortadas por el tope de tokens, sin nada que ejecutar, tras
+ * las que se para el turno.
+ *
+ * [medido, 24-09-2026, NVIDIA con Nemotron ultra, con el tope en el esquema] El
+ * CSS de una landing se corto 19 veces seguidas hasta agotar los 24 pasos, 35
+ * minutos; en cada vuelta el modelo razonaba "lo hago por partes" y volvia a
+ * gastar los 8.192 tokens enteros. `CORTADA` no lo saca de ahi: entiende la
+ * orden, pero no sabe medir lo que va a escribir. Cuatro y no dos porque ese
+ * mismo dia el index.html se corto 3 veces y a la cuarta cupo.
+ */
+export const CORTADAS_SEGUIDAS_MAX = 4;
 
 /** Lo que se puede ejecutar tal cual con la lista blanca, sin configurar nada. */
 const EJECUTABLES_A_MANO = new Set([".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py"]);
@@ -190,6 +202,16 @@ export function verificaAlgo(comando: string): boolean {
 /** Lo que se ensena junto al nombre de una herramienta: su ruta, su comando o su patron. */
 export function pistaDe(crudos: Record<string, unknown>): string {
   return String(crudos["ruta"] ?? crudos["comando"] ?? crudos["patron"] ?? crudos["carpeta"] ?? crudos["origen"] ?? "");
+}
+
+/** Si los argumentos de una llamada son JSON entero, con el mismo criterio que al ejecutarla. */
+function argumentosEnteros(llamada: LlamadaDeHerramienta): boolean {
+  try {
+    JSON.parse(llamada.function.arguments || "{}");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Lo que se le dice al modelo que contesta con texto a mitad de un trabajo. */
@@ -581,6 +603,8 @@ export class Conversacion {
     let gastados = 0;
     let regalados = 0;
     let ultimoPlan = "";
+    /** Ver `CORTADAS_SEGUIDAS_MAX`. */
+    let cortadasSeguidas = 0;
 
     // El punto de retorno de ESTE turno. Se crea en diferido --justo antes del
     // primer cambio del disco-- y una sola vez. [medido, v1] Crearlo al empezar
@@ -630,6 +654,28 @@ export class Conversacion {
       return null;
     };
 
+    /**
+     * Para el turno tras `CORTADAS_SEGUIDAS_MAX` respuestas cortadas seguidas.
+     * Solo se llama con el historial valido. Lleva lo mismo que un cierre: lo
+     * escrito antes sigue en el disco.
+     */
+    const frenar = (): null => {
+      alEvento({
+        tipo: "error",
+        texto:
+          `Turno parado: ${CORTADAS_SEGUIDAS_MAX} respuestas seguidas se cortaron al llegar al tope de ` +
+          `tokens de salida sin que llegara nada que ejecutar. El modelo intenta escribir de una vez ` +
+          `algo que no le cabe: pidele que lo haga en archivos mas pequenos o por partes, o prueba ` +
+          `con otro modelo.` +
+          (enCurso.pudoTocar ? " Lo que escribio antes sigue en el disco." : ""),
+        tocados: this.caja.listaTocados(),
+        pasosUsados: gastados,
+        ...gasto(),
+        ...deshacer(),
+      });
+      return null;
+    };
+
     for (let vuelta = 0; vuelta < maxPasos + gratis; vuelta++) {
       if (cortado()) return cancelar(false);
       const paso = gastados + 1;
@@ -668,6 +714,11 @@ export class Conversacion {
       // ejecuta nada de ella. Lo que costo, si ya esta contado.
       if (cortado()) return cancelar(false);
 
+      // Cortada y sin una sola llamada entera: de esta vuelta no se ejecuta nada.
+      // Una tanda que aun hizo algo es un modelo que avanza, y pone la cuenta a 0.
+      const perdida = respuesta.cortada === true && respuesta.llamadas.every((ll) => !argumentosEnteros(ll));
+      cortadasSeguidas = perdida ? cortadasSeguidas + 1 : 0;
+
       // Las llamadas de una misma respuesta son una tanda, sin orden entre
       // ellas, y `terminar` va la ULTIMA. Delante cerraba el turno con lo de
       // detras sin ejecutar y sin su `tool` -- un 400 seguro en el turno
@@ -696,6 +747,7 @@ export class Conversacion {
         // Cortada por el tope no es ni una contestacion ni un despiste: se le
         // dice que se corto, antes de la charla y en vez del empujon.
         if (respuesta.cortada) {
+          if (cortadasSeguidas >= CORTADAS_SEGUIDAS_MAX) return frenar();
           alEvento({
             tipo: "aviso",
             texto: "la respuesta se corto al llegar al tope de tokens de salida; se le pide que lo haga por partes",
@@ -966,6 +1018,10 @@ export class Conversacion {
       // plan hizo algo.
       if (soloPlan && planUtil && regalados < gratis) regalados++;
       else gastados++;
+
+      // Aqui, con todos los `tool` de la tanda puestos: son argumentos partidos,
+      // y cada uno ya tiene su "llegaron cortados".
+      if (cortadasSeguidas >= CORTADAS_SEGUIDAS_MAX) return frenar();
 
       // Con la vuelta cerrada y todos los `tool` puestos, que es el unico
       // momento en el que tocar el historial es seguro.

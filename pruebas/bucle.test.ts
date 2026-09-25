@@ -15,6 +15,7 @@ import { eventosRotos } from "../src/eventos.js";
 import { historialRoto } from "../src/historial.js";
 import {
   CORTADA,
+  CORTADAS_SEGUIDAS_MAX,
   Conversacion,
   EMPUJE,
   loEscribioElBucle,
@@ -656,6 +657,91 @@ describe("una respuesta que el proveedor corto por el tope de tokens", () => {
 
   it("al repintar un hilo, el aviso no sale como si lo hubiera escrito la persona", () => {
     expect(loEscribioElBucle(CORTADA)).toBe(true);
+  });
+
+  /** Una respuesta cortada de la que no llego nada: lo que manda NVIDIA. */
+  const vacia = (): Respuesta => ({ texto: "", llamadas: [], cortada: true });
+  const varias = (n: number, hacer: (i: number) => Respuesta): Respuesta[] => Array.from({ length: n }, (_, i) => hacer(i));
+  /** Cortada a mitad de los argumentos: el JSON llega partido. */
+  const partida = (i: number) => ({
+    id: `call_partida_${i}`,
+    type: "function" as const,
+    function: { name: "escribir_archivo", arguments: '{"ruta": "estilos.css", "contenido": ":root {' },
+  });
+
+  it(`tras ${CORTADAS_SEGUIDAS_MAX} seguidas sin nada que ejecutar, para el turno y dice por que`, async () => {
+    // [medido, 24-09-2026, NVIDIA con Nemotron ultra, con el tope ya en el
+    // esquema] Escribio el index.html y luego se corto 19 veces seguidas con el
+    // CSS hasta agotar los 24 pasos: 35 minutos. En cada vuelta razonaba que lo
+    // haria por partes y volvia a gastar los 8.192 tokens enteros.
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "index.html", contenido: "<html></html>\n" })]),
+      ...varias(CORTADAS_SEGUIDAS_MAX, vacia),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("haz la landing", {
+      maxPasos: 24,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(salida).toBeNull();
+    expect(modelo.llamadas).toBe(1 + CORTADAS_SEGUIDAS_MAX);
+    const [error] = deTipo(banco.eventos, "error");
+    expect(error?.texto).toContain("tope de tokens");
+    expect(error?.texto).toContain("sigue en el disco");
+    expect(error?.tocados).toEqual([expect.stringContaining("index.html")]);
+    expect(error?.pasosUsados).toBe(1 + CORTADAS_SEGUIDAS_MAX);
+    invariantes(conversacion);
+  });
+
+  it("unos argumentos partidos tambien cuentan, y sin nada escrito no se dice que lo haya", async () => {
+    const modelo = new ModeloDeMentira(
+      ...varias(CORTADAS_SEGUIDAS_MAX, (i) => ({ texto: "", llamadas: [partida(i)], cortada: true })),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("haz los estilos", { maxPasos: 24, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(modelo.llamadas).toBe(CORTADAS_SEGUIDAS_MAX);
+    const [error] = deTipo(banco.eventos, "error");
+    expect(error?.texto).toContain("tope de tokens");
+    expect(error?.texto).not.toContain("sigue en el disco");
+    invariantes(conversacion);
+  });
+
+  it("una respuesta que se ejecuta pone la cuenta a cero", async () => {
+    // [medido, el mismo dia] El index.html se corto 3 veces y a la cuarta cupo:
+    // parar ahi habria tirado un archivo que iba a salir.
+    expect(CORTADAS_SEGUIDAS_MAX).toBeGreaterThan(3);
+    const modelo = new ModeloDeMentira(
+      ...varias(CORTADAS_SEGUIDAS_MAX - 1, vacia),
+      contesta("", [llamada("escribir_archivo", { ruta: "LEEME.md", contenido: "# uno\n" })]),
+      ...varias(CORTADAS_SEGUIDAS_MAX - 1, vacia),
+      contesta("", [llamada("terminar", { resumen: "Hecho." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("haz el leeme", { maxPasos: 24, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(salida).toBe("Hecho.");
+    expect(deTipo(banco.eventos, "error")).toEqual([]);
+    invariantes(conversacion);
+  });
+
+  it("una cortada que aun ejecuto algo no cuenta: el modelo avanza", async () => {
+    // Una tanda con una llamada entera y la ultima partida: lo primero se hizo.
+    const modelo = new ModeloDeMentira(
+      ...varias(CORTADAS_SEGUIDAS_MAX, (i) => ({
+        texto: "",
+        llamadas: [llamada("escribir_archivo", { ruta: `parte${i}.md`, contenido: "# parte\n" }), partida(i)],
+        cortada: true,
+      })),
+      contesta("", [llamada("terminar", { resumen: "Hecho." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("haz las partes", { maxPasos: 24, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(salida).toBe("Hecho.");
+    expect(deTipo(banco.eventos, "error")).toEqual([]);
+    invariantes(conversacion);
   });
 });
 
