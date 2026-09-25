@@ -16,12 +16,13 @@ import { describe, expect, it } from "vitest";
 import { carpetaDeComandos } from "../src/comandos.js";
 import { carpetaDeHilos } from "../src/hilos.js";
 import { carpetaDeAlmacenes } from "../src/puntos.js";
+import { rutaDelRegistro } from "../src/registro.js";
 
 describe("las pruebas no tocan los datos de la app", () => {
   const deUsarYTirar = path.join(tmpdir(), "escuadron-datos-");
 
-  it("hilos, puntos y comandos caen en una carpeta de usar y tirar", () => {
-    for (const carpeta of [carpetaDeHilos(), carpetaDeAlmacenes(), carpetaDeComandos()]) {
+  it("hilos, puntos, comandos y el registro caen en una carpeta de usar y tirar", () => {
+    for (const carpeta of [carpetaDeHilos(), carpetaDeAlmacenes(), carpetaDeComandos(), rutaDelRegistro()]) {
       expect(carpeta.startsWith(deUsarYTirar), carpeta).toBe(true);
     }
   });

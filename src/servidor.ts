@@ -86,7 +86,18 @@ export interface OpcionesDeServidor {
   alQuedarseSolo?: () => void;
   /** Lo que se espera a que vuelva una ventana: una recarga (F5) cierra y abre. */
   gracia?: number;
+  /**
+   * Cada `error` y cada `aviso`, con el modelo y la carpeta de AHORA, para
+   * guardarlos fuera (la app: `registro.ts` y stderr). Lo demas no: los trozos
+   * serian cientos por paso. Sin esto, el texto de un turno que murio vive solo
+   * en `registro`, en memoria, y se pierde al cerrar la app [medido, 25-09].
+   * Si lanza, se traga: ver `anotar`.
+   */
+  registrar?: (evento: EventoParaRegistrar, contexto: { modelo: string; carpeta: string }) => void;
 }
+
+/** Lo que va a `registrar`: lo que mata un turno y lo que avisa de que algo va mal. */
+export type EventoParaRegistrar = Extract<EventoDeSesion, { tipo: "error" | "aviso" }>;
 
 export interface Servidor {
   puerto: number;
@@ -193,6 +204,19 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
       registro.push(evento);
     }
     for (const ventana of ventanas) enviar(ventana, evento);
+    if (opciones.registrar && (evento.tipo === "error" || evento.tipo === "aviso")) {
+      try {
+        opciones.registrar(evento, { modelo, carpeta });
+      } catch {
+        // Un disco lleno o un archivo bloqueado no pueden costar el turno.
+        // `anotar` corre dentro del bucle (un `error` sale desde su `catch`) y
+        // en los `.catch`/`.then` de `empezar` y del modelo de arranque.
+        // [medido, prueba en rojo, 25-09] Sin esto, un `registrar` que lanza
+        // deja la sesion sin atender el mensaje siguiente, y el `.catch` de
+        // `empezar` acaba en un rechazo sin atender, que en Node, por defecto,
+        // tumba el proceso. La ventana ya tiene el evento: se envia antes.
+      }
+    }
   };
 
   /**

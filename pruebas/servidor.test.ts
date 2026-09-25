@@ -730,3 +730,93 @@ describe("elegir la carpeta desde la ventana", () => {
     expect(creadas).toHaveLength(1);
   });
 });
+
+describe("lo que va al registro de la app", () => {
+  /**
+   * [medido, 25-09-2026] El hilo 20260925-051538-7ad0 murio en la ventana por
+   * un fallo al hablar con el modelo, y el texto del proveedor solo vivia en el
+   * registro en memoria del servidor: al cerrar la app se perdio.
+   */
+  let registrados: Array<{ evento: EventoDeSesion; contexto: { modelo: string; carpeta: string } }>;
+
+  beforeEach(() => {
+    registrados = [];
+  });
+
+  /** Como el proveedor saturado: empieza a escribir, avisa del reintento y el turno muere. */
+  const saturado: Pedir = async (_mensajes, { paso, alEvento }) => {
+    alEvento({ tipo: "trozo", paso, texto: "Voy" });
+    alEvento({ tipo: "aviso", texto: "503 Service temporarily overloaded; reintento 1/3 en 1s" });
+    throw new Error("503 Service temporarily overloaded");
+  };
+
+  it("un `error` y un `aviso` van a `registrar` con el modelo y la carpeta de ahora; un trozo o un mensaje no", async () => {
+    const otra = path.join(base, "otra");
+    mkdirSync(otra);
+    const deModelo: Record<string, Pedir> = { a: new ModeloDeMentira().pedir, b: saturado };
+    await arrancar({
+      modelo: "a",
+      modelos: async () => ["a", "b"],
+      pedirPara: (m) => deModelo[m]!,
+      elegirCarpeta: async () => otra,
+      crearSesion: (alEvento, m, donde) =>
+        new Sesion(new Conversacion(banco.caja, deModelo[m]!, m), {
+          carpeta: donde,
+          base: { maxPasos: 8 },
+          preguntar: true,
+          alEvento,
+          guardar: (hilo) => guardarHilo(hilo, hilos),
+        }),
+      registrar: (evento, contexto) => registrados.push({ evento, contexto }),
+    });
+    // Ni el modelo ni la carpeta de arrancar: los de ahora.
+    expect((await api("/api/modelo", { modelo: "b" })).estado).toBe(200);
+    expect((await api("/api/elegir-carpeta")).estado).toBe(200);
+    const escucha = await escuchar();
+    await api("/api/mensaje", { texto: "hola" });
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+
+    // El trozo y el mensaje pasaron por la ventana: si no llegan a `registrar` es porque no van.
+    const pintados = escucha.eventos.map((e) => e.tipo);
+    expect(pintados).toContain("trozo");
+    expect(pintados).toContain("usuario");
+    const tipos = registrados.map((r) => r.evento.tipo);
+    expect(tipos.filter((t) => t !== "error" && t !== "aviso")).toEqual([]);
+    expect(registrados).toContainEqual({
+      evento: { tipo: "aviso", texto: "503 Service temporarily overloaded; reintento 1/3 en 1s" },
+      contexto: { modelo: "b", carpeta: otra },
+    });
+    expect(registrados).toContainEqual({
+      evento: expect.objectContaining({ tipo: "error", texto: expect.stringContaining("503 Service temporarily overloaded") }),
+      contexto: { modelo: "b", carpeta: otra },
+    });
+  });
+
+  it("un `registrar` que lanza no tumba nada: el error llega a la ventana y la conversacion sigue", async () => {
+    let intentos = 0;
+    let vez = 0;
+    pedir = async () => {
+      if (vez++ === 0) throw new Error("503 Service temporarily overloaded");
+      return contesta("sigo aqui");
+    };
+    await arrancar({
+      registrar: () => {
+        intentos++;
+        throw new Error("disco lleno");
+      },
+    });
+    const escucha = await escuchar();
+    await api("/api/mensaje", { texto: "hola" });
+    await escucha.hasta((e) => e.tipo === "error");
+    await api("/api/mensaje", { texto: "otra vez" });
+    // Por debajo de los 5 s de vitest: en rojo, que diga lo que no llego.
+    await escucha.hasta((e) => e.tipo === "charla", 3_000);
+    escucha.cerrar();
+
+    expect(intentos).toBeGreaterThan(0);
+    expect(escucha.eventos).toContainEqual(
+      expect.objectContaining({ tipo: "error", texto: expect.stringContaining("503 Service temporarily overloaded") }),
+    );
+  });
+});

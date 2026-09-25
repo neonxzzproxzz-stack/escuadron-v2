@@ -31,6 +31,8 @@ npm run construir     tsc -> dist/, la ventana (su tsconfig) -> dist/ventana/, y
 node dist/app.js --dir Y                  la app: servidor en 127.0.0.1 + ventana de Edge en modo app
 node dist/app.js --dir Y --sin-ventana    solo el servidor; imprime la direccion (con la llave) para abrirla a mano
 node dist/app.js --dir Y --navegador <ruta>   otro Chromium (Chrome, Brave) en vez de Edge
+                                          los errores y avisos de sus turnos: %LOCALAPPDATA%\escuadron\registro.log
+                                          (la app imprime su ruta al arrancar; un aborto nativo, como el 127, no deja nada ahi)
 node medir.js 5       el banco real: 3 tareas x 5 corridas. SÍ gasta API, y EXIGE construir antes
 node --env-file=.env medir.js 5           lo mismo, con la clave del .env (medir.js no lo lee solo)
 ESCUADRON_MODELO=nvidia/nemotron-3-ultra-550b-a55b node medir.js 5
@@ -231,6 +233,18 @@ problema. Desde Git Bash, `npm` normal funciona.
   Cualquier cambio ahí, con prueba vista en rojo en `pruebas/servidor.test.ts`
   o, lo del selector de modelo (`/api/modelo`, `/api/modelos`), en
   `pruebas/selector.test.ts`, que tiene su propio arnés mínimo.
+- **Los `error` y `aviso` de la app quedan en `registro.log`** (`src/registro.ts`,
+  en la carpeta de datos, al lado de `hilos`), una línea por evento: hora UTC,
+  tipo, modelo, carpeta y texto, separados por tabuladores y con los saltos
+  escapados. La misma línea sale por stderr ANTES de tocar el disco. [medido,
+  25-09] Sin esto, el texto de un turno muerto solo vivía en la memoria del
+  servidor y se perdía al cerrar (hilo `20260925-051538-7ad0`). La clave del API
+  se tapa con `***` (una de menos de 8 caracteres no, que taparía medio texto).
+  A 1 MB pasa a `registro.1.log`: nunca hay más de dos. **Si `registrar` lanza,
+  `anotar` se lo traga** [medido, prueba en rojo, 25-09: sin eso, la sesión no
+  atendía el mensaje siguiente y quedaba un rechazo sin atender]. Solo `error` y
+  `aviso`: otro tipo que haya que guardar se añade a la condición de `anotar`,
+  con su prueba en `servidor.test.ts`.
 - **Cambiar de modelo o de carpeta desde la ventana: solo entre turnos y solo a
   algo de una lista blanca.** Modelo (`/api/modelo`): uno de la lista del
   proveedor o de `ESCUADRON_MODELOS`. Carpeta (`/api/carpeta`,

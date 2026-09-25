@@ -30,6 +30,7 @@ import { resolverEjecutable } from "./comando.js";
 import { crearPedir } from "./modelo.js";
 import { listarModelos, puedeUsar } from "./modelos.js";
 import { Puntos } from "./puntos.js";
+import { anadirAlRegistro, lineaDeRegistro, rutaDelRegistro } from "./registro.js";
 import { arrancarServidor } from "./servidor.js";
 import { elegirCarpetaEnWindows } from "./selector-carpeta.js";
 import { Sesion } from "./sesion.js";
@@ -133,6 +134,8 @@ async function main(): Promise<number> {
   };
   const base = { maxPasos, ...(values.plan ? { soloPlan: true } : {}) };
   const llamada = resolverEjecutable("escuadron") ? "escuadron" : `node "${path.join(aqui, "cli.js")}"`;
+  const archivoDelRegistro = rutaDelRegistro();
+  let registroRoto = false;
 
   let cerrando = false;
   const servidor = await arrancarServidor({
@@ -155,6 +158,23 @@ async function main(): Promise<number> {
         preguntar: true,
         alEvento,
       }),
+    // Los errores y avisos de la ventana, a disco y a stderr: al cerrar la app,
+    // lo que el servidor tiene en memoria se pierde (ver `registro.ts`).
+    registrar: (evento, contexto) => {
+      const linea = lineaDeRegistro(evento, contexto, [apiKey]);
+      // Antes que el disco: si escribir falla, stderr (que guarda quien vigila
+      // la app) ya la tiene.
+      console.error(linea);
+      try {
+        anadirAlRegistro(archivoDelRegistro, linea);
+      } catch (error) {
+        // Una vez, como el hilo que no se pudo guardar: repetirlo en cada
+        // evento taparia los propios errores.
+        if (registroRoto) return;
+        registroRoto = true;
+        console.error(`  No se pudo escribir en ${archivoDelRegistro} (${(error as Error).message}): solo queda en esta consola.`);
+      }
+    },
     alQuedarseSolo: () => {
       console.log("\n  Ventana cerrada. Hasta luego.\n");
       void cerrar();
@@ -175,6 +195,7 @@ async function main(): Promise<number> {
   });
 
   console.log(`\n  escuadron  ·  ${carpeta}  ·  ${modelo}${values.plan ? "  ·  MODO PLAN" : ""}`);
+  console.log(`  Errores y avisos: ${archivoDelRegistro}`);
 
   const navegador = values["sin-ventana"] ? null : buscarNavegador(values.navegador);
   if (navegador) {
