@@ -495,6 +495,7 @@ describe("elegir el modelo desde la ventana", () => {
         base: { maxPasos: 8 },
         preguntar: true,
         alEvento,
+        guardar: (hilo) => guardarHilo(hilo, hilos),
       }),
   });
 
@@ -570,7 +571,13 @@ describe("elegir el modelo desde la ventana", () => {
     await arrancar({
       ...conModelos(),
       crearSesion: (alEvento, m) =>
-        new Sesion(new Conversacion(banco.caja, lento, m), { carpeta: banco.carpeta, base: { maxPasos: 8 }, preguntar: true, alEvento }),
+        new Sesion(new Conversacion(banco.caja, lento, m), {
+          carpeta: banco.carpeta,
+          base: { maxPasos: 8 },
+          preguntar: true,
+          alEvento,
+          guardar: (hilo) => guardarHilo(hilo, hilos),
+        }),
     });
     const escucha = await escuchar();
     await api("/api/mensaje", { texto: "hola" });

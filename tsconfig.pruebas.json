@@ -7,5 +7,5 @@
     "noEmit": true,
     "rootDir": "."
   },
-  "include": ["src", "pruebas"]
+  "include": ["src", "pruebas", "vitest.config.ts"]
 }
