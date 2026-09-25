@@ -28,7 +28,7 @@ import type { Pedir } from "./bucle.js";
 import { Caja } from "./caja.js";
 import { resolverEjecutable } from "./comando.js";
 import { crearPedir } from "./modelo.js";
-import { listarModelos } from "./modelos.js";
+import { listarModelos, puedeUsar } from "./modelos.js";
 import { Puntos } from "./puntos.js";
 import { arrancarServidor } from "./servidor.js";
 import { elegirCarpetaEnWindows } from "./selector-carpeta.js";
@@ -143,6 +143,7 @@ async function main(): Promise<number> {
     llamada,
     modelos,
     pedirPara,
+    comprobarModelo: (elegido) => puedeUsar({ apiKey, baseURL, modelo: elegido }),
     // El selector del sistema depende del envoltorio: hoy, el de Windows.
     ...(process.platform === "win32" ? { elegirCarpeta: elegirCarpetaEnWindows } : {}),
     // Una conversacion nueva cada vez, sobre la caja de su carpeta: la caja es

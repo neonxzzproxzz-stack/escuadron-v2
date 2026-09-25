@@ -68,6 +68,11 @@ export interface OpcionesDeServidor {
   modelos?: () => Promise<string[]>;
   /** Como se le pide a un modelo de la lista. Solo se llama con uno de ella. */
   pedirPara?: (modelo: string) => Pedir;
+  /**
+   * Si la cuenta puede usar un modelo, antes de cambiar a el: false es que no,
+   * null que no se sabe (y se cambia igual). Ver `puedeUsar` en `modelos.ts`.
+   */
+  comprobarModelo?: (modelo: string) => Promise<boolean | null>;
   /** Se cambia en las pruebas. Por defecto, 32 bytes aleatorios. */
   token?: string;
   /** 0, o nada, deja elegir al sistema. */
@@ -154,6 +159,8 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
   let carpeta = opciones.carpeta;
   /** Las que la persona eligio en el selector del sistema: desde entonces valen. */
   const elegidas = new Set<string>();
+  /** Los que la cuenta no puede usar: salen de la lista hasta cerrar la app. */
+  const vetados = new Set<string>();
 
   const saludo = (): Saludo => ({
     tipo: "hola",
@@ -221,7 +228,8 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
   const listaDeModelos = async (): Promise<{ modelos: string[]; aviso?: string }> => {
     if (!opciones.modelos || !opciones.pedirPara) return { modelos: [modelo] };
     try {
-      return { modelos: [...new Set([modelo, ...(await opciones.modelos())])] };
+      const ofrecidos = (await opciones.modelos()).filter((m) => !vetados.has(m));
+      return { modelos: [...new Set([modelo, ...ofrecidos])] };
     } catch (error) {
       return { modelos: [modelo], aviso: `no se pudo pedir la lista de modelos: ${(error as Error).message}` };
     }
@@ -332,7 +340,17 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
         // lo que el proveedor dijo que tiene.
         const { modelos } = await listaDeModelos();
         if (!modelos.includes(pedido)) return json(res, 400, { motivo: `${pedido} no esta en la lista de modelos` });
-        // Mientras se pedia la lista pudo empezar un turno.
+        // Antes de cambiar, no en el primer mensaje: ahi salia un 404 en crudo
+        // y el modelo se quedaba en la lista. El de ahora no se comprueba.
+        if (pedido !== modelo && (await opciones.comprobarModelo?.(pedido)) === false) {
+          vetados.add(pedido);
+          return json(res, 400, {
+            motivo:
+              `tu cuenta no puede usar ${pedido}: el proveedor contesta 404 (no lo tiene para ` +
+              `esta cuenta). Lo quito de la lista; elige otro.`,
+          });
+        }
+        // Mientras se pedia la lista, o se comprobaba el modelo, pudo empezar un turno.
         if (sesion.ocupada) return json(res, 409, { motivo: EN_MARCHA });
         if (pedido !== modelo) {
           sesion.conversacion.cambiarModelo(pedido, opciones.pedirPara(pedido));

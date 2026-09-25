@@ -56,8 +56,12 @@ terminal del usuario: `$env:VAR='x'; comando`.
 <base>/models`, metadatos: no gasta tokens) sin los que por el nombre no
 conversan (`src/modelos.ts`), o, si existe, la de `ESCUADRON_MODELOS=a,b,c`
 tal cual. Lo que se elige no se recuerda al cerrar la app. `/models` no dice
-cuáles puede usar la cuenta: con NVIDIA, algunos de la lista dan 404 al primer
-mensaje [medido, 24-09; handoff §4].
+cuáles puede usar la cuenta: con NVIDIA, algunos dan 404 «Not found for
+account» [medido, 24 y 25-09]. Por eso **al elegir uno se comprueba antes de
+cambiar**, con una petición de 1 token (`puedeUsar`, `src/modelos.ts`; tarda
+0,2–0,9 s): solo un 404 lo rechaza, y lo quita de la lista hasta cerrar la app.
+Otro error no dice nada de la cuenta y se cambia igual. No se comprueban los 66
+de golpe al abrir la lista: el cupo por minuto no se sabe.
 
 **La app (y la CLI) con NVIDIA gratis**, en PowerShell, desde `escuadron-v2`:
 `OPENAI_API_KEY` = la `NVIDIA_API_KEY_MUSE` de `..\escuadron\.env`,

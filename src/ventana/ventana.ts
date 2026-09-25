@@ -1034,7 +1034,12 @@ function elegirModelo(modelo: string): void {
   cerrarMenu(true);
   if (modelo === saludo?.modelo) return;
   // El cambio lo pinta el evento `modelo`, que llega a todas las ventanas.
-  llamar("/api/modelo", { modelo }).catch((error: Error) => nota(`No se cambió el modelo: ${error.message}`));
+  llamar("/api/modelo", { modelo }).catch((error: Error) => {
+    nota(`No se cambió el modelo: ${error.message}`);
+    // Uno que la cuenta no puede usar sale de la lista del servidor: la
+    // proxima vez que se abra, se vuelve a pedir.
+    modelosCargados = null;
+  });
 }
 
 modeloBoton.addEventListener("click", () => {

@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { elegibles, listaDelEntorno, listarModelos } from "../src/modelos.js";
+import { elegibles, listaDelEntorno, listarModelos, puedeUsar } from "../src/modelos.js";
 
 describe("que modelos se ofrecen", () => {
   it("fuera los que no conversan: embeddings, guardias, recompensas, parsers", () => {
@@ -68,5 +68,43 @@ describe("de donde sale", () => {
   it("un proveedor que dice que no, o que contesta otra cosa, es un error que se explica", async () => {
     await expect(listarModelos({ apiKey: "k", conseguir: respuesta({}, 401) })).rejects.toThrow(/401/);
     await expect(listarModelos({ apiKey: "k", conseguir: respuesta({ nada: 1 }) })).rejects.toThrow(/lista/);
+  });
+});
+
+describe("si la cuenta puede usar un modelo", () => {
+  // [medido, 25-09-2026, NVIDIA] `/models` da 82 y no dice cuales puede usar la
+  // cuenta. Con un token: `meta/codellama-70b` y `moonshotai/kimi-k2.6`, 404
+  // "Function '...': Not found for account '...'" en 0,3-0,9 s; `z-ai/glm-5.3`,
+  // Nemotron y `meta/muse-glimmer-30b`, 200 en 0,2-0,8 s.
+  const contesta = (estado: number): typeof fetch =>
+    (async () => new Response("{}", { status: estado })) as typeof fetch;
+
+  it("pregunta con un solo token, al modelo y con la clave", async () => {
+    let pedido: { url: string; init: RequestInit } | null = null;
+    const conseguir = (async (url: string, init: RequestInit) => {
+      pedido = { url, init };
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    await puedeUsar({ apiKey: "clave", baseURL: "https://integrate.api.nvidia.com/v1/", modelo: "z-ai/glm-5.3", conseguir });
+
+    expect(pedido!.url).toBe("https://integrate.api.nvidia.com/v1/chat/completions");
+    expect((pedido!.init.headers as Record<string, string>)["authorization"]).toBe("Bearer clave");
+    const cuerpo = JSON.parse(String(pedido!.init.body)) as { model: string; max_tokens: number; stream: boolean };
+    expect(cuerpo).toMatchObject({ model: "z-ai/glm-5.3", max_tokens: 1, stream: false });
+  });
+
+  it("404 es que no; 2xx, que si", async () => {
+    expect(await puedeUsar({ apiKey: "k", modelo: "meta/codellama-70b", conseguir: contesta(404) })).toBe(false);
+    expect(await puedeUsar({ apiKey: "k", modelo: "z-ai/glm-5.3", conseguir: contesta(200) })).toBe(true);
+  });
+
+  it("lo demas no se sabe, y no se le niega el modelo a nadie por eso", async () => {
+    // Un 429 o un 503 dicen algo del proveedor, no de la cuenta.
+    expect(await puedeUsar({ apiKey: "k", modelo: "m", conseguir: contesta(429) })).toBe(null);
+    expect(await puedeUsar({ apiKey: "k", modelo: "m", conseguir: contesta(503) })).toBe(null);
+    const sinRed = (async () => {
+      throw new TypeError("fetch failed");
+    }) as typeof fetch;
+    expect(await puedeUsar({ apiKey: "k", modelo: "m", conseguir: sinRed })).toBe(null);
   });
 });
