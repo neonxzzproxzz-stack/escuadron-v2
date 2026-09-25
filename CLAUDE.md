@@ -63,7 +63,11 @@ account» [medido, 24 y 25-09]. Por eso **al elegir uno se comprueba antes de
 cambiar**, con una petición de 1 token (`puedeUsar`, `src/modelos.ts`; tarda
 0,2–0,9 s): solo un 404 lo rechaza, y lo quita de la lista hasta cerrar la app.
 Otro error no dice nada de la cuenta y se cambia igual. No se comprueban los 66
-de golpe al abrir la lista: el cupo por minuto no se sabe. **El de arrancar se
+de NVIDIA de golpe al abrir la lista: el cupo por minuto no se sabe. **Eso está
+medido solo con NVIDIA.** Con un proveedor que liste también modelos de pago,
+como OpenRouter (438 de pago entre los 454 que pasan el filtro [medido, 25-09,
+su `/models`]), pon `ESCUADRON_MODELOS`: [SUPUESTO] uno de pago sin créditos
+no da 404, así que `puedeUsar` no lo veta y el turno fallaría. **El de arrancar se
 comprueba al abrir la app** (usuario, 25-09), sin frenar el arranque: con 404 se
 veta y la ventana lo dice con un `aviso`, que se repite al empezar otra
 conversación mientras siga siendo ese modelo.
@@ -531,8 +535,10 @@ su número, o no vale.
   La causa no se sabe (handoff): córrela sola, repite la batería y no toques
   código por esto. [medido, 24-09] 1 de 6 baterías: sola, 37/37 (hoy la suite
   tiene 40); repetida, 16/16. Por la noche, 0 de 3. [medido, 25-09] 0 de 6
-  baterías; por la tarde, 1 en `servidor.test.ts` corriendo `selector` y
-  `servidor` juntos (sola, 28/28; la batería de después, sin ninguno).
+  baterías; por la tarde, 2 en `servidor.test.ts`: uno corriendo `selector` y
+  `servidor` juntos (sola, 28/28), y otro al agente de la fase 4 con
+  `servidor` sola y unos 723 MB libres, según su informe (repetida, 30/30). Las
+  baterías de después, sin ninguno.
 - **Una prueba de `correr` que revienta a medias puede dejar procesos `node`
   vivos.** Si algo temporizado se pone rojo sin motivo, míralos antes de tocar
   código: `Get-CimInstance Win32_Process -Filter "Name='node.exe'"`.
@@ -569,7 +575,9 @@ el 24-09 que nadie paró la app a las 19:19:50.
 **«Cierra» solo dice que el turno no se agotó.** El comentario de `medir.js`
 dice que es haber llamado a `terminar`, pero el código solo mira que el turno no
 devuelva `null`, y un turno que acaba con texto devuelve el texto
-(`src/bucle.ts`, la `charla`). Que el encargo se hizo lo dice «acierta».
+(`src/bucle.ts`: la `charla`, y desde el 25-09 también el cierre con texto tras
+trabajar, que emite `fin` sin `terminar`). Que el encargo se hizo lo dice
+«acierta».
 
 ## Encargos: qué trae un buen pedido y qué hacer si falta algo
 

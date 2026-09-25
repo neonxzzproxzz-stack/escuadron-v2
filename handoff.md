@@ -1,8 +1,10 @@
 # Handoff — escuadron v2 (TypeScript)
 
 **No hubo compactación de contexto en esta sesión** (25-09, de las 14:09 a
-las 15:50 más o menos; la conversación entera siguió en contexto, que acabó
-siendo largo: por eso lo grande que falta va a una sesión nueva, §3).
+las 18:30 más o menos: el código se cerró a las 15:50, y después vinieron el CI
+del cierre, la app abierta para el usuario, la nota de §3 y lo de OpenRouter de
+§6; la conversación entera siguió en contexto, que acabó siendo largo: por eso
+lo grande que falta va a una sesión nueva, §3).
 
 **Último commit con código: `611e798`** (el registro de errores de la app).
 Antes, `ed8146e` (el cierre con texto tras trabajar y el nombre), `ba30713`
@@ -11,7 +13,8 @@ Antes, `ed8146e` (el cierre con texto tras trabajar y el nombre), `ba30713`
 usuario («si dale haz el push tambien»): si `git status -sb` dice «ahead», no
 llegó a hacerse. Sin stash [VERIFICADO: `git stash list` vacío].
 
-**Árbol limpio al cerrar**, salvo lo que haga otra sesión. Mientras trabajaba,
+**Árbol limpio al cerrar**, salvo lo que haga otra sesión: la nota de §3 y las
+correcciones de este documento van en su último commit. Mientras trabajaba,
 otra sesión del usuario hizo dos commits de documentación en `master`
 (`e870923` y `23b837b`); mis archivos no los tocó nadie [VERIFICADO: `git diff
 | cmp - patch` antes de cada commit]. **La copia aparte de la fase 4 ya no
@@ -86,7 +89,15 @@ anterior, `git show 23b837b:handoff.md`.
 - **Lo de antes sigue** [MEDIDO el 25-09 de madrugada, ver `git show
   23b837b:handoff.md` §1.1]: la app contra NVIDIA 62 min sin el 127, el aviso
   al cambiar de modelo, el freno de las cortadas y el tope en el esquema.
-- **Quedan solo los 8 hilos del usuario** en su carpeta real [VERIFICADO].
+- **La app con NVIDIA y GLM 5.3, abierta para el usuario con un vigía**
+  [VERIFICADO: la salida y el `ExitCode` que apuntó el vigía]: 5 min, de 16:05
+  a 16:10, y se cerró al cerrar la ventana («Ventana cerrada. Hasta luego.»),
+  `ExitCode=0`, stderr vacío y sin informes de Node. Pasó la comprobación de
+  arranque sin avisos. No se sabe quién cerró la ventana; lo normal es que
+  fuera el usuario.
+- **En su carpeta real solo hay hilos del usuario: 9** [VERIFICADO]. Los 8 de
+  antes y `20260925-210534-4974` («holaaaaa», GLM 5.3, de las 16:09), de donde
+  salió la nota de §3.
 
 **No funciona, o sin comprobar:**
 - **Nemotron no termina la landing de barbería** (el CSS no le cabe). Se deja
@@ -102,6 +113,9 @@ anterior, `git show 23b837b:handoff.md`.
   recuperar; los que vengan quedarán en `registro.log`.
 - **Los modelos vetados vuelven a la lista al reiniciar la app.** Es a
   propósito (§2).
+- **`registro.log` con uso de verdad:** en los 5 min de la app del usuario no
+  hubo ni un error ni un aviso, así que el archivo no llegó a crearse
+  [VERIFICADO]. Solo está visto con el proveedor de mentira.
 
 ### 1.2 Lo que cambió en esta sesión
 
@@ -202,6 +216,15 @@ aparte, en §5.
    - deshacer desde la ventana (sin decidir la forma).
 7. **Electron.** Días. Antes, medir la RAM que gasta: si no cabe en 4 GB, no se
    empieza. Instalarlo pide permiso.
+- **Ideas del propio agente** (GLM 5.3, 25-09): `notas/autocritica-del-agente.md`.
+  Sin decidir ni medir; para cuando se busque qué mejorar.
+- **Un banco de verdad (propuesta, sin decidir):** el usuario preguntó qué nota
+  le daría a escuadron en un benchmark. Respuesta: el arnés, 7,5–8/10 (opinión,
+  no medida); resolver tareas, no se sabe, porque el banco de 3 tareas da 15/15
+  y ya no distingue. Propuesta: de 10 a 15 tareas en tres niveles que hoy
+  fallen, juez = las pruebas corriendo después, N=5, y el mismo modelo en
+  escuadron y en OpenCode para aislar lo que aporta el arnés. Se le preguntó
+  si va como fase propia; no contestó (§7).
 - **Menor, sin prisa:** subir las versiones de las acciones de Node 20 en
   `pruebas.yml`, y mirar el primer run tras el 19-10-2026 (Ubuntu 26).
 
@@ -269,6 +292,13 @@ Lo permanente ya está en `CLAUDE.md`. Aquí, lo de hoy:
     proveedor y la app compilada con `falso/vetado` y `--sin-ventana`, manda un
     mensaje con `curl` y la llave de su salida, para los dos procesos y
     enseña stdout, stderr y `registro.log`, y busca la clave.
+  - *El vigía de la app del usuario*: `app-vigia/vigia.ps1 -Log <carpeta>`,
+    lanzado oculto con `Start-Process powershell … -WindowStyle Hidden`. Lee
+    `NVIDIA_API_KEY_MUSE` sin imprimirla, arranca `dist/app.js --dir
+    escuadron-v2\trabajo` con `--report-on-fatalerror`, stdout y stderr a
+    archivo, y al acabar apunta en `vigia.txt` el `ExitCode`, la hora y los
+    minutos. Usa el `LOCALAPPDATA` de verdad. Su salida del 25-09 sigue en ese
+    scratchpad, que es el de la sesión `95c7cf94`.
   - Las del handoff anterior (el proxy de medida, los vigías, la sonda), en
     `git show 23b837b:handoff.md` §5.
 
@@ -298,14 +328,35 @@ el 23-09 es la misma que `NVIDIA_API_KEY_MUSE` y si se regeneró.]
   `git show 23b837b:handoff.md` §6. [DESCONOCIDO: el cupo de la cuenta; hoy no
   se agotó.]
 - **GitHub:** `origin` privado (`neonxzzproxzz-stack/escuadron-v2`), con Git
-  Credential Manager; sin `gh`. El panel del navegador tiene ahora la sesión
-  del usuario (la inició hoy).
+  Credential Manager; sin `gh`. El 25-09 el usuario inició su sesión en el
+  panel del navegador [VERIFICADO ese día]. [SUPUESTO: que siga iniciada en la
+  sesión siguiente.]
+- **OpenRouter, como otro proveedor gratis** (el usuario preguntó cómo
+  conseguirlo; no ha creado cuenta ni clave, o no lo ha dicho):
+  - [VERIFICADO, 25-09: su lista pública `/api/v1/models`] 459 modelos, 17
+    gratis (`:free`) y 16 de ellos con herramientas. Entre ellos,
+    `qwen/qwen3.8-27b:free`, `nvidia/nemotron-3-super-120b-a12b:free`,
+    `poolside/laguna-s-2.1:free` y el Nemotron ultra. Ninguno probado con
+    escuadron.
+  - [Según su documentación, 25-09] 20 peticiones por minuto; al día, 50 sin
+    haber comprado créditos, y 1.000 si se compraron 10 alguna vez. Cada paso de
+    escuadron es una petición, y elegir modelo en el selector gasta otra.
+  - Se conecta con `OPENAI_BASE_URL=https://openrouter.ai/api/v1` y **siempre
+    con `ESCUADRON_MODELOS`**: de los 459, pasan el filtro de nombres del
+    selector 454, y 438 de ellos son de pago [VERIFICADO].
+  - [SUPUESTO: un modelo de pago sin créditos da un error que no es 404; si es
+    así, `puedeUsar` no lo veta y el selector cambia igual, y la regla de
+    CLAUDE.md sobre «otro error» solo vale para NVIDIA. También es SUPUESTO que
+    sin créditos no se pueda gastar dinero.]
 
 ---
 
 ## 7. Preguntas abiertas
 
 - [DESCONOCIDO: la forma de «deshacer desde la ventana».] Preguntarlo al llegar.
+- [DESCONOCIDO: si el banco de verdad de §3 va como fase propia.] Preguntado;
+  sin respuesta.
+- [DESCONOCIDO: si el usuario creará la clave de OpenRouter (§6).]
 - [DESCONOCIDO: si el usuario vio «Esperando al modelo · m:ss» con un modelo de
   verdad.] Preguntado dos veces; sin respuesta.
 - [DESCONOCIDO: quién cerró la tercera corrida de la app el 25-09 de
@@ -322,7 +373,7 @@ el 23-09 es la misma que `NVIDIA_API_KEY_MUSE` y si se regeneró.]
 
    ```
    cd C:\Users\samuel\escuadron-v2
-   git fetch; git status -sb; git log --oneline -7   # al dia con origin; arriba, este handoff, 611e798 y ed8146e
+   git fetch; git status -sb; git log --oneline -7   # al dia con origin; arriba, tres de documentacion y luego 611e798 y ed8146e
    npm.cmd run todo                                  # 478 pruebas, 20 archivos: 475 passed | 3 skipped
    node banco/lectura/comprobar.js                   # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
