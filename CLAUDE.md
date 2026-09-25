@@ -27,7 +27,7 @@ estado, lo que ya se probó, lo que falló y el porqué largo de casi todo está
 npm run todo          tipos + todas las comprobaciones. Antes de dar nada por bueno
 npm test              solo las comprobaciones (~95-290 s en esta maquina segun la RAM libre, ninguna gasta API)
 npm test -- caja      una suite suelta
-npm run construir     tsc -> dist/, la ventana (su tsconfig) -> dist/ventana/, y copia su HTML y CSS
+npm run construir     tsc -> dist/, la ventana (su tsconfig) -> dist/ventana/, y copia su HTML, CSS y fondo.webp
 node dist/app.js --dir Y                  la app: servidor en 127.0.0.1 + ventana de Edge en modo app
 node dist/app.js --dir Y --sin-ventana    solo el servidor; imprime la direccion (con la llave) para abrirla a mano
 node dist/app.js --dir Y --navegador <ruta>   otro Chromium (Chrome, Brave) en vez de Edge
@@ -186,7 +186,8 @@ problema. Desde Git Bash, `npm` normal funciona.
   limpia: `../` es salir de la carpeta, como con `/fallo`), la forma con zod y
   sin rol `system` (serían instrucciones por la puerta de atrás), e
   `historialRoto`. **Un hilo es de su carpeta**, y en otra se rechaza. El motor
-  solo exporta (`estado`) y retoma (`retomar`); guardar es de la CLI.
+  solo exporta (`estado`) y retoma (`retomar`); guardar es de la sesión
+  (`Sesion.turno`, al acabar cada turno), para las dos caras.
 - **Una declaración por herramienta**, en `src/herramientas.ts`. De ahí salen el
   esquema que ve el modelo, el tipo de los argumentos y el despachador. Todo
   resultado pasa por `enmarcarSiDaOrdenes`.
@@ -239,7 +240,8 @@ problema. Desde Git Bash, `npm` normal funciona.
   `IFileOpenDialog` compilado con `Add-Type`; en Electron, `dialog.showOpenDialog`).
   A ese PowerShell no se le pega nada de fuera en el guion: el C# y la carpeta
   de partida viajan en variables de entorno, sin claves (`entornoSinClaves`).
-- **En la ventana no se pone nada que no funcione** (usuario, 24-09). De una
+- **De momento, en la ventana no se pone nada que no funcione** (usuario, 24-09:
+  «no agregues eso de momento»). De una
   maqueta se copia lo que tiene función de verdad; un botón que no haría nada
   se deja fuera, no apagado ni con "Próximamente".
 - **`pedir` se inyecta**, no se importa. Es lo que permite probar el bucle
@@ -364,10 +366,11 @@ su número, o no vale.
   127 y sin decir nada (handoff). Y ese lo dio `$?` en Git Bash, que puede
   quedarse con el byte bajo de un código de Windows más largo (sin comprobar):
   el código entero lo da `$LASTEXITCODE` en PowerShell. [medido, 24-09] La app
-  contra NVIDIA murió igual, con 127 y sin una línea, esperando la respuesta
-  de un paso (handoff §4). Lánzala desde PowerShell con `Start-Process
-  -RedirectStandardError` y `--report-on-fatalerror` para tener algo la
-  próxima vez.
+  contra NVIDIA terminó igual, con 127 y sin una línea (handoff §4), pero ese
+  127 lo dio una tarea de fondo del Bash, que da el mismo número cuando otro
+  proceso la mata (abajo): no prueba que Node reventara. Para saber algo,
+  lánzala desde PowerShell con `Start-Process -RedirectStandardError` y
+  `--report-on-fatalerror`, y lee el `ExitCode` del proceso.
 - **`medir.js` no lee el `.env`** (la CLI sí). Para medir otro proveedor, las
   variables van en la línea de órdenes; la cabecera de la tabla dice qué modelo
   se midió, míralo.
@@ -436,14 +439,16 @@ su número, o no vale.
 - **El panel del navegador deja de pintar si la ventana de Claude queda detrás**
   de otra: la ventana de escuadron se desconecta y la app se apaga a los 15 s.
 - **Una tarea de fondo del Bash que paras tú (`Stop-Process`) sale como "failed
-  with exit code 127".** No es el 127 de abajo.
+  with exit code 127"** [medido, 24-09, 4 veces]. Así que un 127 de una tarea de
+  fondo no dice si el programa reventó o si lo mató otro proceso (ver el 127 de
+  `process.exit`, arriba).
 - **`Worker exited unexpectedly with exit code 3221226505` es un aborto nativo**
   (`0xC0000409`) del proceso de vitest, no una aserción: las pruebas que no
   llegó a correr ni cuentan como falladas, y el `Tests` del resumen engaña; mira
   `Test Files` y `Errors`. [medido, 22-09] Salió en `modelo.test.ts` 2 de 6
   veces con 535 y 501 MB libres (hubo una verde con 409), y la suite sola pasa.
   La causa no se sabe (handoff): córrela sola, repite la batería y no toques
-  código por esto. [medido, 24-09] 1 de 4 baterías: sola, 37/37; repetida, 16/16.
+  código por esto. [medido, 24-09] 1 de 6 baterías: sola, 37/37; repetida, 16/16.
 - **Una prueba de `correr` que revienta a medias puede dejar procesos `node`
   vivos.** Si algo temporizado se pone rojo sin motivo, míralos antes de tocar
   código: `Get-CimInstance Win32_Process -Filter "Name='node.exe'"`.

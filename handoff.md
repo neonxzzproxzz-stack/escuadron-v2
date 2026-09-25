@@ -1,10 +1,10 @@
 # Handoff — escuadron v2 (TypeScript)
 
 **24 de septiembre de 2026, noche.** Último commit con código: **`6240f6c`**
-(la ventana nueva, elegir modelo y carpeta). Encima, solo este handoff y
-`CLAUDE.md`. Rama `master`. **Sin subir:** `origin/master` sigue en `f0b471f`;
-todo desde `8ece607` (los hilos) existe solo en local. Cada push lleva un sí del
-usuario (`CLAUDE.md`).
+(la ventana nueva, elegir modelo y carpeta). Encima, solo documentación (este
+handoff y `CLAUDE.md`). Rama `master`. **Subido** con el sí del usuario el
+24-09 (`f0b471f..00a7709`, y esta corrección encima): `origin/master` =
+`master`. Cada push lleva un sí del usuario (`CLAUDE.md`).
 
 **No hubo compactación de contexto.** La sesión sí se reinició una vez: el PC
 se reinició limpio a las 19:39 (§4.1) y la app de Claude reabrió la
@@ -38,19 +38,21 @@ porqué de cada cambio de código está en su mensaje de commit (`git show 6240f
 | Batería al empezar (`3f6aac3`) | `npm run todo` | **401 pasan, 3 saltadas (404)**, sin `error TS`, código 0, 251 s |
 | Fixture de `lectura` | `node banco/lectura/comprobar.js` | Falla como debe: `2 caso(s) mal`, código 1 |
 | **Batería al cerrar (`6240f6c`)** | `npm run todo`, con la app y Edge cerrados | **425 pasan, 3 saltadas (428), 16 archivos**, sin `error TS`, código 0, 239 s. Un comentario de `src/modelos.ts` se corrigió con la batería en marcha (82/16/66, abajo): solo texto |
-| El aborto nativo, otra vez | `npm run todo` (4.ª de hoy) | `Worker exited unexpectedly with exit code 3221226505 … modelo.test.ts`: 15/16 archivos, código 1. `modelo.test.ts` sola: 37/37. Repetida: **16/16, 416 pasan**. Ni la suite ni `src/modelo.ts` se tocaron hoy |
+| El aborto nativo, otra vez | `npm run todo` (la 4.ª de las 6 de hoy) | `Worker exited unexpectedly with exit code 3221226505 … modelo.test.ts`: 15/16 archivos, código 1. `modelo.test.ts` sola: 37/37. Repetida: **16/16, 416 pasan**. Ni la suite ni `src/modelo.ts` se tocaron hoy |
 | Pruebas nuevas, en rojo antes del código | `npx vitest run <suite> --testNamePattern=…` | 24 pruebas nuevas (425 − 401): `bucle` 2 (cambiar de modelo), `servidor` 13 (el fondo 1, modelo 6, carpeta 6), `modelos` 6 (suite nueva), `hilos` 3 (carpetas recientes). Todas en rojo antes de escribir el código (el fondo: `expected 404 to be 200`) |
-| Roturas a propósito | guiones en el scratchpad: una rotura, su suite, restaurar con `cp`, `cmp` | **22 de 22 en rojo**: `bucle` 3, servidor/modelo 7, `modelos` 3, servidor/carpeta 7, `hilos` 2. Las 3 de `bucle` salieron en verde la primera vez porque la rotura no se aplicó (CRLF, trampa en `CLAUDE.md`); rehechas por línea, en rojo |
+| Roturas a propósito | guiones en el scratchpad: una rotura, su suite, restaurar con `cp`, `cmp` | **22 de 22 en rojo**: `bucle` 3, servidor/modelo 7, `modelos` 3, servidor/carpeta 7, `hilos` 2. Las 3 de `bucle` salieron en verde la primera vez porque la rotura no se aplicó: 2 por los CRLF de `bucle.ts` (trampa en `CLAUDE.md`) y 1 por las comillas de mi guion; rehechas por línea, en rojo |
 | Lista de modelos de NVIDIA | `GET https://integrate.api.nvidia.com/v1/models` con `NVIDIA_API_KEY_MUSE` (metadatos, sin tokens) | **82 modelos; el filtro de `src/modelos.ts` quita 16 y quedan 66** (entre ellos `kimi-k3`, `glm-5.3`, `deepseek-v4.1-flash`, `nemotron-3-super-120b-a12b`) |
 | El selector de carpetas aparece | `dist/selector-carpeta.js` lanzado desde un guion; `EnumWindows` + `IsWindowVisible` | Ventana `Carpeta de trabajo de escuadron`, **visible=True**. Arrancar PowerShell y compilar el puente: **1,8 s** (`Measure-Command`). **Nadie eligió una carpeta en él con un clic** (§3.2) |
 | La ventana con un proveedor de mentira | `--sin-ventana` + panel + capturas de Edge sin ventana a 1200×820 | Inicio de la maqueta, conversación, plan, herramientas, parte, pregunta de borrar (activa y contestada), estrecha a 420 px sin scroll lateral, selector de modelo (buscar, flechas, Enter), consola sin errores |
+| **Lo que NO se miró nunca** | — | **El menú de la carpeta** (se construyó después de las capturas y no se abrió ni en el panel ni en una captura; el servidor de la carpeta sí está probado), **la flecha ↵ sin relleno** (solo la vio el usuario en su ventana), **Ctrl+K**, **"Ver más"** (hacen falta más de 8 conversaciones y había 7) y los grupos que no son "Hoy" |
 | Cambiar de modelo, de punta a punta | proveedor de mentira que repite el `model` recibido | Elegido `kimi-k3` en la ventana → la respuesta siguiente dijo `moonshotai/kimi-k3` |
 | **Con Nemotron de verdad** | `node dist/app.js --dir <demo>` con NVIDIA (`nemotron-3-ultra-550b-a55b`), ventana de Edge en el escritorio | 1.ª app: `listar`, leer los dos archivos, plan, `editar_archivo tarifas.js` → `node prueba.js` dio **`2 de 2 bien`, código 0** (corrido por fuera). La app murió a mitad (§4.1). 2.ª app: 9 min, **20 mensajes** (19 del usuario y mi encargo de las tarifas), charlas y herramientas bien, **6 turnos cortados por él** (§4.1). **Nadie cambió de modelo ni de carpeta con el modelo de verdad** |
 | Tema de Windows | `reg query …\Themes\Personalize` | `AppsUseLightTheme 0`: oscuro. Por eso no hay tema claro |
 | Fuentes del sistema | `ls C:\Windows\Fonts` | Hay Segoe UI Variable, Bahnschrift, Sitka, Consolas. **No hay Cascadia**: lo monoespaciado sale en Consolas |
 
-**CI:** nada de lo de hoy ni de `8ece607`/`8bbdf39` ha pasado por él.
-**[DESCONOCIDO: qué dio el CI de `f0b471f`]**, que sí se subió.
+**CI:** todo se subió al cerrar el 24-09 (`f0b471f..00a7709` y esta corrección).
+**[DESCONOCIDO: qué dio el CI de esos push y el de `f0b471f`]**: no se miró
+(pide la sesión de GitHub del usuario en el panel).
 
 ### 1.2 Qué hay
 
@@ -88,7 +90,8 @@ porqué de cada cambio de código está en su mensaje de commit (`git show 6240f
   el primer mensaje el velo sube (`data-vista="hilo"`) y la imagen queda detrás.
 - **Lateral de vidrio:** icono `>_` y "escuadron", "Nueva conversación" (Ctrl+K),
   las conversaciones de la carpeta agrupadas por Hoy / Ayer / Últimos 7 días /
-  Antes, con "Ver más" pasadas 8.
+  Antes, con "Ver más" pasadas 8. [SUPUESTO: Ctrl+K, "Ver más" y los grupos que
+  no son "Hoy" no se probaron.]
 - **Arriba:** "carpeta — título" y el estado en una píldora (punto verde Listo;
   lavanda latiendo con el paso del plan en curso y "paso N de M" apagado).
 - **Inicio:** icono, "¿Qué construimos hoy?", el texto y las tres tarjetas de
@@ -100,8 +103,12 @@ porqué de cada cambio de código está en su mensaje de commit (`git show 6240f
 - **Redactor (como Claude):** chips "Local" (etiqueta) y la carpeta (menú:
   recientes + "Elegir otra carpeta…"), la caja con ↵ dentro (solo icono;
   cuadrado para detener), y debajo la pista y el modelo (menú con buscador).
-- Fuera, por decisión del usuario, lo que no funcionaría: `+`, micrófono,
-  "Auto", "Extra", el círculo de contexto, menús y cuenta de la maqueta.
+  [SUPUESTO: el menú de la carpeta y la flecha sin relleno se ven y funcionan en
+  la ventana; no se miraron (§1.1).]
+- Fuera, lo que no funcionaría: los menús y la cuenta de la maqueta (lo decidió
+  el usuario, «de momento») y el `+`, el micrófono, "Auto", "Extra" y el círculo
+  de contexto de la captura de Claude (lo dejé fuera yo aplicando su regla; él
+  no lo dijo).
 
 ---
 
@@ -111,15 +118,17 @@ porqué de cada cambio de código está en su mensaje de commit (`git show 6240f
   con la skill web-studio (antracita, Bahnschrift, color solo como señal, una
   "formación en V" de marca); el usuario pasó su maqueta y pidió "idéntica".
   Descartado el propio (`git show 6240f6c` no lo lleva). Preguntado: nada que no
-  funcione, los textos que ya había ("Nueva conversación", no "Nuevo hilo") y el
+  funcione «de momento», los textos que ya había ("Nueva conversación", no "Nuevo hilo") y el
   nombre **escuadron**, no "Estudio".
 - **El redactor como el de Claude**, a petición del usuario con una captura: chips
   arriba, ↵ dentro de la caja **sin tecla blanca** (lo pidió), el modelo abajo.
   "Local" se queda de etiqueta: no hay otro sitio donde correr.
 - **La imagen:** `3.webp` de las dos que pasó; la otra traía esquinas
-  redondeadas de una captura. La de 474 px que pasó primero se veía borrosa.
-- **Velo que sube al conversar** en vez de un fondo fijo: encima de las
-  estrellas un párrafo largo no se leía. **Vidrio con desenfoque solo en lo que
+  redondeadas de una captura (visto a ojo). La de 474 px que pasó primero se
+  habría visto borrosa estirada [SUPUESTO: nunca se puso de fondo].
+- **Velo que sube al conversar** en vez de un fondo fijo, puesto de antemano
+  [SUPUESTO: un párrafo largo encima de las estrellas no se leería; nunca se vio
+  sin velo]. **Vidrio con desenfoque solo en lo que
   no se mueve**: en lo que pasa con el scroll, fondo translúcido sin
   `backdrop-filter` [SUPUESTO: más barato en el Celeron; no se midió].
 - **La lista de modelos sale del proveedor**, no de una tabla (caducaría, como la
@@ -128,8 +137,9 @@ porqué de cada cambio de código está en su mensaje de commit (`git show 6240f
 - **Modelo y carpeta, solo entre turnos y solo de una lista blanca**, con el
   servidor como única fuente (regla en `CLAUDE.md`). Cambiar de carpeta es otra
   conversación; de modelo, no.
-- **El selector de carpetas del sistema**, como Claude. Descartados:
-  `FolderBrowserDialog` (en PowerShell 5.1 es el árbol viejo), un navegador de
+- **El selector de carpetas del sistema** [SUPUESTO: el que usa Claude; no se
+  miró]. Descartados: `FolderBrowserDialog` [SUPUESTO: en PowerShell 5.1 es el
+  árbol viejo; no se abrió para verlo], un navegador de
   carpetas propio en la ventana (sería una API para listar el disco) y
   `showDirectoryPicker` del navegador (no da la ruta). No hay PowerShell 7.
 - **Pedir el `/models` de NVIDIA para medir** (sin tokens) sí se hizo; la
@@ -148,20 +158,28 @@ porqué de cada cambio de código está en su mensaje de commit (`git show 6240f
 1. **Los tres problemas de la prueba real** (el usuario: «anota todo esto para
    solucionarlo en la otra sesión»), cada uno con su prueba en rojo primero:
    1. **La app muere sin decir nada (127)** — §4.1. Primero reproducir con la app
-      lanzada desde PowerShell (`CLAUDE.md`, el 127) y leer `$LASTEXITCODE` y el
-      informe; sin causa no se toca código.
+      lanzada desde PowerShell (`CLAUDE.md`, el 127) y leer el `ExitCode` del
+      proceso y el informe; sin causa no se toca código. Ojo: ese 127 lo dio la
+      tarea de fondo del Bash, que da lo mismo cuando otro proceso la mata
+      (§4.1): puede no ser un fallo de Node.
    2. **Nemotron dice que es de Anthropic** («Soy **Claude 3.5 Sonnet** de
       Anthropic») — §4.1. Arreglo probable: que el sistema le diga quién es
-      (escuadron) y qué modelo corre; `modelo` ya está en `Conversacion`.
-   3. **Silencio mientras escribe un archivo grande** — §4.1. Arreglo probable:
-      un evento de progreso mientras llegan los argumentos de una llamada
-      (`modelo.ts` ya recibe los trozos de `tool_calls`) y en la ventana
+      (escuadron) y qué modelo corre; `modelo` ya está en `Conversacion`. Choca
+      con la regla de `CLAUDE.md` «lo que el modelo necesita saber de sí mismo va
+      en el esquema de la herramienta, no en el prompt»: decidir antes si la
+      identidad es una excepción (§7).
+   3. **Turnos largos que parecen colgados** — §4.1. Primero MEDIR qué llega y
+      cuándo (razonamiento, texto, argumentos de herramienta), con la hora de
+      cada trozo: lo de hoy es una suposición. Si resulta ser una llamada con un
+      archivo grande en los argumentos: un evento de progreso mientras llegan
+      (`modelo.ts` recibe los trozos de `tool_calls`) y en la ventana
       "Escribiendo index.html… 12 KB".
 2. **Probar a mano con el modelo de verdad:** elegir `nemotron-3-super` en el
    selector y preguntarle algo; elegir otra carpeta con el selector de Windows
    (clic humano) y trabajar allí. Nada de eso se ha hecho con NVIDIA.
-3. **Subir y mirar el CI**, con el sí del usuario: `8ece607`, `8bbdf39` y
-   `6240f6c`. Nada de eso ha pasado por Linux.
+3. **Mirar el CI** de lo subido el 24-09 (`8ece607`, `8bbdf39`, `6240f6c` y la
+   documentación): se subió y no se miró. Para leerlo, el usuario inicia sesión
+   en GitHub en el panel del navegador.
 4. **Retomar un hilo con un modelo de verdad** (del handoff anterior): decirle
    algo, cerrar, abrir, elegirlo en el lateral y preguntar qué se le dijo.
 5. **"Auto" de Claude → modo plan desde la ventana**: se le ofreció al usuario y
@@ -177,18 +195,22 @@ porqué de cada cambio de código está en su mensaje de commit (`git show 6240f
 
 ### 4.1 Nuevos de hoy
 
-- **La app murió en silencio con 127 en su primer turno contra NVIDIA.** Lanzada
-  con `sh lanzar-real.sh` (Git Bash, en segundo plano). Último evento a los 44 s:
+- **La app terminó en silencio en su primer turno contra NVIDIA.** Lanzada con
+  `sh lanzar-real.sh` (Git Bash, en segundo plano). Último evento a los 44 s:
   `paso`, tras `editar_archivo tarifas.js`; ni `pensando` ni `herramienta`
-  después, o sea esperando la respuesta de NVIDIA. Salida: solo las dos líneas
-  de arranque; `[exited with code 127]`. **Causa [DESCONOCIDO].** Se parece al
-  127 de `medir.js` del 22-09 (§4.2). Lo que no fue: la ventana no se cerró (Edge
-  seguía abierto) y nadie la paró. Lo que queda por mirar: el código entero
-  (Git Bash da el byte bajo) y un informe de Node; la 2.ª app se lanzó así
-  (`Start-Process … -RedirectStandardError … --report-on-fatalerror`) y **no** se
-  cayó en 9 min de uso: stderr vacío, cero informes.
-- **La 2.ª app murió porque el PC se reinició**, no por un fallo: último evento
-  19:38:11; en el registro de Sistema, `EventLog 6006` (se detiene, limpio) a las
+  después [SUPUESTO: esperaba la respuesta de NVIDIA]. Salida: solo las dos
+  líneas de arranque; la tarea acabó con `failed with exit code 127`. **Causa
+  [DESCONOCIDO].** Ese 127 no prueba que Node reventara: hoy salió igual 4 veces
+  en tareas de fondo que paré yo desde fuera (`Stop-Process`), así que también
+  puede ser que otro proceso la matara. [SUPUESTO: que Git Bash solo dé el byte
+  bajo del código; `CLAUDE.md` lo tiene sin comprobar.] Se parece al 127 de
+  `medir.js` del 22-09 (§4.2). Lo que no fue: la ventana no se cerró (Edge seguía
+  abierto) y yo no la paré. La 2.ª app se lanzó desde PowerShell (`Start-Process
+  … -RedirectStandardError … --report-on-fatalerror`) y **no** se cayó en 9 min de
+  uso: stderr vacío, cero informes.
+- **La 2.ª app se apagó con el reinicio del PC** [SUPUESTO fuerte: estaba quieta
+  desde su último evento, a las 19:38:11, y no se sabe si seguía viva a las
+  19:39]. En el registro de Sistema, `EventLog 6006` (se detiene, limpio) a las
   19:39:15 y arranque (hipervisor, `lsaiso`) a las 19:39:35; sin `Kernel-Power 41`
   ni `6008`. **[DESCONOCIDO: quién reinició el PC a las 19:39.]** Antes, a las
   19:17:25, Windows registró `LiveKernelEvent` 141 y 117 (bloqueos del driver de
@@ -198,10 +220,15 @@ porqué de cada cambio de código está en su mensaje de commit (`git show 6240f
   entrenado por investigadores de Anthropic.», «Soy **Claude 3.5 Sonnet** de
   Anthropic.» El sistema de `bucle.ts` no nombra a Anthropic (`grep -i anthropic
   src/*.ts`: nada); se lo inventa el modelo. Para una app que se vende, mal.
-- **La ventana calla mientras el modelo escribe un archivo grande.** El usuario
-  pidió la landing de la barbería tres veces y las cortó a los 103 s, 26 s y 32 s
-  (plan declarado, luego nada visible: el modelo estaba mandando el `index.html`
-  entero en los argumentos). En total cortó 6 turnos de 20 (uno, el mío de las tarifas).
+- **Turnos largos que el usuario cortó.** Pidió la landing de la barbería tres
+  veces y las cortó a los 103 s, 26 s y 32 s. En la primera, lo último que llegó
+  fue el plan (164,7 s) y el modelo empezando a razonar (`pensando`, 165,9 s), que
+  la ventana sí enseña; después, nada hasta el corte (262,7 s). **[DESCONOCIDO:
+  qué mandaba el modelo en ese rato]**: el oyente de hoy juntaba los trozos
+  seguidos del mismo tipo y no apuntaba la hora de cada uno. [SUPUESTO: estaba
+  escribiendo el `index.html` en los argumentos de una herramienta, que la
+  ventana no enseña hasta el final.] En total cortó 6 turnos de 20 (uno, el mío
+  de las tarifas).
 - **Una ventana que se conecta tarde dice "Sin contestar: el turno acabó antes"**
   aunque la pregunta de borrar se contestara en otra ventana: el registro no
   guarda la respuesta. Visto con dos ventanas; de antes de hoy.
@@ -210,7 +237,7 @@ porqué de cada cambio de código está en su mensaje de commit (`git show 6240f
 ### 4.2 De antes, siguen abiertos
 
 - **El aborto nativo en `modelo.test.ts`** (`Worker exited unexpectedly with exit
-  code 3221226505`): hoy 1 de 4 baterías (§1.1). Causa [DESCONOCIDO].
+  code 3221226505`): hoy 1 de 6 baterías (§1.1). Causa [DESCONOCIDO].
 - **`medir.js` murió con 127 y sin decir nada** (22-09, Token Harbor). Causa
   [DESCONOCIDO]; mismo síntoma que el de hoy.
 - **Un turno que revienta con una excepción que no es del proveedor** deja un
@@ -258,8 +285,9 @@ dejar una ventana conectada). Aquí, lo de hoy que no es regla:
   (`msedge --headless=new --screenshot --window-size=1200,820
   --virtual-time-budget=6000 --run-all-compositor-stages-before-draw`). Cada uno
   son 40-150 líneas; si hacen falta, se rehacen.
-- **Un JSON mandado a `/api/mensaje` a mano** necesita `x-escuadron-token`,
-  `content-type: application/json` y `Origin: http://127.0.0.1:<puerto>`.
+- **Un JSON mandado a `/api/mensaje` a mano** necesita `x-escuadron-token` y
+  `content-type: application/json`. `Origin` puede faltar; si va, tiene que ser
+  `http://127.0.0.1:<puerto>` (`servidor.ts`).
 
 ---
 
@@ -306,8 +334,11 @@ dejar una ventana conectada). Aquí, lo de hoy que no es regla:
 - **[DESCONOCIDO: cuánta RAM gasta la ventana nueva]** (imagen + desenfoque).
   La de ayer: 203 MB privados en Edge. Y cuánta gastaría Electron.
 - **[DESCONOCIDO: qué se quiere traer de Codex.]**
-- **[DESCONOCIDO: qué dio el CI de `f0b471f`]**, y si los hilos, la ventana y el
-  selector pasan en Linux (el selector solo existe en Windows).
+- **[DESCONOCIDO: qué dio el CI]** de lo subido el 24-09 y de `f0b471f`, y si los
+  hilos, la ventana y el selector pasan en Linux (el selector solo existe en
+  Windows).
+- **[DESCONOCIDO: si decirle al modelo quién es va en el prompt]**, contra la
+  regla de `CLAUDE.md` de ponerlo en el esquema (§3.1).
 - **[DESCONOCIDO: si el agente acierta en tareas más difíciles que las del banco.]**
 
 ---
@@ -318,7 +349,7 @@ dejar una ventana conectada). Aquí, lo de hoy que no es regla:
 
    ```
    cd C:\Users\samuel\escuadron-v2
-   git status -sb; git log --oneline -4   # limpio; por encima de 6240f6c, solo documentacion
+   git status -sb; git log --oneline -4   # limpio y al dia con origin; por encima de 6240f6c, solo documentacion
    npm.cmd run todo                        # 425 passed | 3 skipped (428), 16 archivos, sin "error TS"
    node banco/lectura/comprobar.js         # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
@@ -327,11 +358,12 @@ dejar una ventana conectada). Aquí, lo de hoy que no es regla:
    otra vez. Un rojo por plazo: esa suite sola y mira los MB libres. Otra cosa:
    para, el estado ya no es el de este documento.
 2. **Los tres problemas de §3.1**, en ese orden: el 127 (reproducir con
-   PowerShell y leer el código entero), la identidad y el progreso al escribir.
+   PowerShell y leer el código entero), la identidad (decidir antes lo de la
+   regla) y los turnos largos (medir antes de construir nada).
 3. **Probar con NVIDIA a mano** (§3.2): la app con la receta de `CLAUDE.md`,
    `LOCALAPPDATA` en otra carpeta, cambiar a `nemotron-3-super` y elegir una
    carpeta con el selector.
-4. **Subir, con el sí del usuario, y mirar el CI** (§3.3).
+4. **Mirar el CI** de lo subido (§3.3).
 5. **Electron** (§3.6).
 
 ---
