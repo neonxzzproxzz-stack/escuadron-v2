@@ -3,20 +3,21 @@
 **No hubo compactación de contexto en esta sesión** (del 24-09 a las 22:55 al
 25-09 de madrugada; la conversación entera siguió en contexto).
 
-**Último commit con código: `85b23ee`.** Encima, solo documentación: `d9acd4e`
-(primera versión de este cierre) y el commit que lleva este texto. Rama
-`master`. `origin/master` = `85b23ee`, subido con el sí del usuario; los de
-documentación no se han subido [VERIFICADO: `git fetch` y `git status` → «ahead
-of 'origin/master' by 1 commit» antes de este]. Sin stash [VERIFICADO: `git
-stash list` vacío].
+**Último commit con código: `85b23ee`.** Encima, solo documentación: `d9acd4e`,
+`9343115` (este cierre y su repaso) y el commit que lleva este texto, que
+corrige lo que se daba por cierto. Rama `master`. `origin/master` = `85b23ee`,
+subido con el sí del usuario; los de documentación no se han subido
+[VERIFICADO: `git fetch` y `git status` → «ahead of 'origin/master' by 2
+commits» antes de este]. Sin stash [VERIFICADO: `git stash list` vacío].
 
 **El árbol NO queda limpio, y lo que hay no es de esta sesión:** 5 archivos de
 otra sesión de Claude que el usuario lanzó en paralelo (la tarea «Stop server
 tests writing to the real thread folder», §4): `pruebas/servidor.test.ts` y
 `tsconfig.pruebas.json` modificados, y `pruebas/aislar.ts`,
 `pruebas/aislamiento.test.ts` y `vitest.config.ts` nuevos. No se commitean
-aquí: son suyos [VERIFICADO: `git status`]. [DESCONOCIDO: si esa sesión acabó;
-al cerrar esta no había avisado.]
+aquí: son suyos [VERIFICADO: `git status`]. No cambian desde las 00:13 del
+25-09 [VERIFICADO: sus fechas]. [DESCONOCIDO: si esa sesión acabó; al cerrar
+esta no había avisado.]
 
 **Rumbo (usuario, 23-09): una app de escritorio para Windows, como la de
 Claude.** Hoy: el tope del esquema, la landing con Nemotron medida, el freno de
@@ -43,15 +44,19 @@ anterior, `git show 4deea94:handoff.md`.
 **Funciona:**
 - **La batería:** 459 pasan, 3 saltadas (462), 18 archivos, sin `error TS`,
   código 0, 300 s [VERIFICADO: `npm run todo` en una copia limpia (`git
-  worktree`, §5) con exactamente el contenido de `85b23ee`]. En la carpeta de
-  trabajo, con los 5 archivos de la otra sesión, sale un archivo más
-  (`aislamiento.test.ts`). `npm run construir`: código 0, `dist/` al día
+  worktree`, §5) con el código y las pruebas de `85b23ee`; su `CLAUDE.md` no
+  iba en la copia, y no cambia las pruebas]. En la carpeta de trabajo, con los
+  5 archivos de la otra sesión, [SUPUESTO: sale un archivo más,
+  `aislamiento.test.ts`; así fue antes del selector (455, 18 archivos), y
+  después no se corrió]. `npm run construir`: código 0, `dist/` al día
   [VERIFICADO]. Hoy, 6 baterías y ningún aborto nativo de vitest.
-- **La app contra NVIDIA, con el vigía (§5), tres veces** [VERIFICADO]: 37,6
-  min, 19,2 min y 4,7 min de uso del usuario. Las tres cerraron con «Ventana
-  cerrada. Hasta luego.» y `ExitCode=0`; stderr vacío y sin informes de Node.
-  RSS de 17 a 77 MB, y de 124 a 747 MB libres en el equipo. **El 127 no volvió**
-  en esos 62 minutos.
+- **La app contra NVIDIA, con el vigía (§5), tres veces** [VERIFICADO: sus
+  salidas y sus latidos]: 37,6 min, 19,2 min y 4,7 min. Las tres acabaron con
+  «Ventana cerrada. Hasta luego.» y `ExitCode=0`, stderr vacío y sin informes de
+  Node. Las dos primeras las cerré yo, con `CloseMainWindow`, para reiniciarla
+  con código nuevo. [DESCONOCIDO: quién cerró la tercera; se le preguntó al
+  usuario y no contestó.] RSS de 13 a 82 MB, y de 98 a 1.039 MB libres en el
+  equipo. **El 127 no volvió** en esos 62 minutos.
 - **El modelo sabe quién es** (`06d2969`) [VERIFICADO: la API, 1 pasada, y el
   usuario en la ventana]. Nemotron: «Soy Nemotron 3 Ultra, creado por
   investigadores de NVIDIA.» El 24-09 decía «Claude 3.5 Sonnet de Anthropic».
@@ -69,9 +74,12 @@ anterior, `git show 4deea94:handoff.md`.
   1]. Con un modelo de verdad no se ha visto saltar.
 - **El tope en el esquema de `escribir_archivo`** (`c365c40`) le llega al modelo
   [VERIFICADO: proxy, las 26 peticiones de la landing]. Si lo obedece, §4.
-- **Archivos pequeños, bien:** Nemotron escribió en la ventana `index.html` (2
-  KB) y `galaxy.html` (9 KB) enteros y sin cortes [VERIFICADO: hilo
-  `20260925-045557-18a8`].
+- **Archivos pequeños, bien:** en la ventana se escribieron `index.html` (2 KB)
+  y `galaxy.html` (9 KB) enteros y sin cortes [VERIFICADO: hilo
+  `20260925-045557-18a8`]. `galaxy.html` lo escribió GLM 5.3 (lo dijo el
+  usuario). [DESCONOCIDO: qué modelo escribió `index.html`; en esa conversación
+  el usuario pasó de Nemotron a GLM, y los hilos de antes de `06d2969` no
+  guardan el modelo.]
 
 **No funciona, o sin comprobar:**
 - **Una pregunta después de `plan` recibe el empujón en bucle** (§4). Es el
@@ -80,7 +88,7 @@ anterior, `git show 4deea94:handoff.md`.
   en el esquema no le hace partirlo (§4). El freno cortaría el bucle, pero la
   landing seguiría sin CSS.
 - **Las pruebas del servidor escriben hilos en la carpeta real del usuario**
-  (§4). El arreglo está a medias en la otra sesión.
+  (§4). La otra sesión tiene un arreglo sin commit que parece funcionar (§4).
 - **El nombre del agente:** preguntado «como te llamas como agente y kien te
   desarrolla», GLM dijo «Como agente no tengo un nombre propio en especial». El
   usuario lo aplazó (25-09: «no hagamos eso de momento»).
@@ -88,10 +96,10 @@ anterior, `git show 4deea94:handoff.md`.
   la lista al reiniciar la app (se guardan en memoria).
 - **El reloj «Esperando al modelo» con un modelo de verdad:** se le preguntó al
   usuario si lo vio, y no contestó.
-- **CI:** [DESCONOCIDO: qué dieron los push de hoy (`4deea94..3b9fcc2`,
-  `06d2969`, `85b23ee` y el de este documento)]. El navegador del panel no tiene
-  la sesión de GitHub del usuario [VERIFICADO: el repo privado da «Page not
-  found»].
+- **CI:** [DESCONOCIDO: qué dieron los tres push de hoy (`4deea94..3b9fcc2`,
+  `3b9fcc2..06d2969` y `06d2969..85b23ee`)]. Los commits de documentación no se
+  han subido. El navegador del panel no tiene la sesión de GitHub del usuario
+  [VERIFICADO: el repo privado da «Page not found»].
 - **Lo que el handoff anterior daba por no mirado sigue sin mirar:** el menú de
   la carpeta, elegir carpeta con un clic humano en el selector de Windows,
   Ctrl+K y «Ver más».
@@ -116,6 +124,8 @@ las de guarda («si no se sabe, se cambia igual», «ida y vuelta no avisa»,
 Roturas a propósito, una por línea y con `cmp` al restaurar: 7/7, 6/6, 10/11 y
 8/8. La que salió verde, «apuntar el cambio antes del primer turno», no cambiaba
 nada (el primer mensaje no lleva avisos) y esa condición se quitó del código.
+Las 11 de la identidad se midieron antes de quitarla, y las 3 que rompían esa
+línea no se repitieron después; las pruebas que las pillaron siguen igual.
 
 **Fuera del repo, sin commit:** la skill `agente-herramientas`: `SKILL.md` (el
 «~40 KB» pasa a unos 25.000 caracteres con 8.192 tokens);
@@ -158,7 +168,10 @@ identidad y el cambio de modelo).
   1 s); guardar los vetados en disco (estado nuevo que caducaría si la cuenta
   gana acceso); y dar el error del turno en crudo, que era lo de antes.
 - **La API de NVIDIA, con el sí del usuario** («seguimos con nemotron», «gasta
-  la api si es necesario»). **Cada commit y cada push, con su sí.**
+  la api si es necesario»). **Cada push, con su sí.** Los commits `c365c40`,
+  `3b9fcc2` y `9343115` también. **`06d2969`, `85b23ee` y `d9acd4e` los hice sin
+  que el usuario dijera «haz commit»;** los dos primeros los aprobó después, al
+  pedir que se subieran.
 - **Siguen en pie** las decisiones que ya son reglas en `CLAUDE.md` y estas, del
   usuario: las claves de Token Harbor y UnoRouter no se rotan (14-09); un texto
   sin herramientas cierra si solo se miró (`c136a29`); macOS no corre en cada
@@ -181,8 +194,10 @@ identidad y el cambio de modelo).
    el cierre con texto tras escribir, que cuesta una petición de más.
 3. **Nemotron y los archivos grandes** (§4): subir `max_tokens` (decisión
    cerrada, la reabre el usuario) o pedirle que reparta el CSS en varios
-   archivos. Dato para decidir: el 25-09 generó 8.192 tokens en 59–106 s, y el
-   24-09 en 197,7 s.
+   archivos. Dato para decidir [VERIFICADO: proxy, 25-09]: de sus 22
+   respuestas cortadas de 8.192 tokens, 21 tardaron entre 59 y 106 s, y la
+   primera 193 s, con 148 s de silencio. El 24-09, una tardó 197,7 s. Con el
+   doble de tope, la lenta pasaría de los 300 s de `SILENCIO_MAX`.
 4. **Los `? Error` de Nemotron** («Service temporarily overloaded» dentro del
    stream), con el proxy, que guarda en crudo los trozos raros.
 5. **El selector:** comprobar también el modelo de arranque. ¿Recordar los
@@ -205,13 +220,15 @@ identidad y el cambio de modelo).
   bucle le mandó `EMPUJE` («Usa las herramientas para hacer el trabajo, o llama a
   `terminar` si ya esta.») y él volvió a preguntar: 4 veces, hasta que el usuario
   cortó. El usuario lo describió como un «loop infinito de pensamiento solo por
-  una pregunta». [SUPUESTO: el modelo era GLM 5.3, el que el usuario tenía
-  puesto; los hilos de antes de `06d2969` no guardan el modelo.]
+  una pregunta». [SUPUESTO: el modelo era GLM 5.3; el usuario ya había pasado a
+  GLM en la conversación anterior, y los hilos de antes de `06d2969` no guardan
+  el modelo.]
 - **El cierre con texto tras trabajar cuesta una petición de más:** tras
   escribir `index.html`, el modelo contestó «Listo. Creé `index.html`…» sin
   `terminar`, le llegó `EMPUJE` y en el paso siguiente llamó a `terminar`
-  [VERIFICADO: hilo `20260925-045557-18a8`]. Es el mismo mecanismo que el de
-  arriba.
+  [VERIFICADO: hilo `20260925-045557-18a8`]. Con `galaxy.html` (GLM 5.3) cerró
+  con `terminar` directamente. [DESCONOCIDO: qué modelo cerró con texto.] Es el
+  mismo mecanismo que el de arriba.
 - **Nemotron no termina la landing** [VERIFICADO: proxy, la CLI por el vigía,
   después de `c365c40` y antes del freno]. Encargo: «creame una lading page para
   una barberia con un diseno innovador, profesional, no generico y moderno».
@@ -231,18 +248,21 @@ identidad y el cambio de modelo).
 - **Las pruebas del servidor escriben hilos en la carpeta real del usuario**
   (`%LOCALAPPDATA%\escuadron\hilos`) [VERIFICADO]. Dos `crearSesion` de
   `pruebas/servidor.test.ts` (hacia las líneas 492 y 572) no pasan `guardar`.
-  Cada batería deja 3 hilos «hola» → «ya» con carpetas `Temp\escuadron-*`, que
-  además salen en las carpetas recientes de la ventana. La otra sesión lo está
-  arreglando: esos dos `guardar` y un `setupFiles` de vitest
-  (`pruebas/aislar.ts`); sin commit. Al cerrar hay 66 hilos: 58 de prueba y 8
+  Cada batería sin arreglo deja 3 hilos «hola» → «ya» con carpetas `Temp\escuadron-*`, que
+  además salen en las carpetas recientes de la ventana. La otra sesión tiene el
+  arreglo, sin commit: esos dos `guardar` y un `setupFiles` de vitest
+  (`pruebas/aislar.ts`). Parece funcionar [VERIFICADO por las fechas de los
+  hilos]: la batería de esta carpeta hacia las 00:21, con sus archivos, no dejó
+  ninguno; las dos copias limpias, sin ellos, dejaron 3 cada una (00:30 y
+  00:50). Al cerrar hay 66 hilos: 58 de prueba y 8
   del usuario (`20260924-042340-9006`, `-042942-8867`, `-043426-50d6`,
   `20260925-045557-18a8`, `-051538-7ad0`, `-052235-25f0`, `-052743-abfe` y
-  `-053402-a4be`). Las copias limpias de hoy también dejaron los suyos, porque
-  no llevaban el arreglo.
+  `-053402-a4be`).
 - **En el hilo «hi», un turno murió por «un fallo al hablar con el modelo»**
   [VERIFICADO: la nota de `TRAS_UN_CORTE.error` en `20260925-051538-7ad0`].
-  [DESCONOCIDO: qué error; la app no guarda el texto del error fuera del
-  registro en memoria, y el vigía solo apunta stdout.]
+  [DESCONOCIDO: qué error. La app no lo guarda fuera de su registro en memoria
+  ni lo escribe en la consola: el vigía guardó stdout y stderr, y el error no
+  está en ninguno.]
 - **Los `? Error` de Nemotron** y el **127**: sin tocar. Detalle en `git show
   4deea94:handoff.md`, §4.
 - **De antes, sin tocar hoy:** la lista «De antes» de `git show
@@ -292,7 +312,9 @@ Lo permanente ya está en `CLAUDE.md`. Aquí, lo de hoy:
 - **Que el equipo no se suspenda durante una medida larga:**
   `SetThreadExecutionState(0x80000001)` desde el PowerShell que espera, con
   `Add-Type`. Dura lo que dura ese proceso y no cambia la configuración de
-  energía.
+  energía. [SUPUESTO: que sirva. La corrida de 35 min no se cortó, pero el
+  usuario estaba usando el equipo, y que se suspende a los 15 min también es
+  un supuesto.]
 - **Recetas.** Sus guiones están en el scratchpad de esta sesión y se perderán:
   - *El proxy de medida*: unas 130 líneas, como dice `CLAUDE.md` («Medir»).
     Apunta por petición el modelo, `max_tokens`, el último mensaje y si el
@@ -328,17 +350,20 @@ la sonda y la prueba de identidad]. No se abrió el `.env` del repo.
 la clave de NVIDIA que el usuario pegó en el chat el 23-09 es la misma que
 `NVIDIA_API_KEY_MUSE` y si se regeneró.]
 
-- **Máquina:** de 124 a 747 MB libres según lo abierto [VERIFICADO: latido];
-  Node v24.15.0.
-- **Un Edge huérfano de una sesión anterior** (la `158948c7`, con el perfil en
-  su scratchpad) está vivo desde el 24-09 a las 22:10, sin ventana y con unos
-  75 MB. No se cerró [VERIFICADO al empezar y al cerrar].
+- **Máquina:** de 98 a 1.039 MB libres según lo abierto [VERIFICADO: los
+  latidos de las tres corridas de la app]; Node v24.15.0.
+- **Al empezar había un Edge huérfano de una sesión anterior** (la `158948c7`,
+  con el perfil en su scratchpad), vivo desde el 24-09 a las 22:10, sin ventana
+  y con unos 75 MB. No lo cerré yo, y al repasar este documento ya no había
+  ningún proceso suyo [VERIFICADO: ningún `msedge.exe` con `158948c7` en la
+  línea de órdenes].
 - **NVIDIA:**
   - Con una petición de 1 token [VERIFICADO, 25-09]: `meta/codellama-70b` y
     `moonshotai/kimi-k2.6` dan **404** «Not found for account» en 0,3–0,9 s;
     `z-ai/glm-5.3`, Nemotron ultra y `meta/muse-glimmer-30b` dan 200 en
     0,2–0,8 s.
-  - Nemotron generó 8.192 tokens en 59–106 s (el 24-09, en 197,7 s).
+  - Nemotron: 21 de 22 respuestas cortadas de 8.192 tokens tardaron entre 59 y
+    106 s, y una 193 s [VERIFICADO: proxy]; el 24-09, una tardó 197,7 s.
   - [DESCONOCIDO: el cupo de la cuenta; hoy no se agotó.]
 - **GitHub:** `origin` privado (`neonxzzproxzz-stack/escuadron-v2`), con Git
   Credential Manager; sin `gh`.
@@ -375,7 +400,7 @@ la clave de NVIDIA que el usuario pegó en el chat el 23-09 es la misma que
    ```
    cd C:\Users\samuel\escuadron-v2
    git status -sb; git log --oneline -7   # por encima de 85b23ee, solo documentacion (d9acd4e y el siguiente); ojo: 5 archivos de la otra sesion (arriba)
-   npm.cmd run todo                        # 459 passed | 3 skipped (462), 18 archivos; con los de la otra sesion sin commit, un archivo mas
+   npm.cmd run todo                        # 459 passed | 3 skipped (462), 18 archivos; con los de la otra sesion sin commit, SUPUESTO: un archivo y unas 2 pruebas mas
    node banco/lectura/comprobar.js         # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
 

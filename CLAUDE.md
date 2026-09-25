@@ -225,7 +225,9 @@ problema. Desde Git Bash, `npm` normal funciona.
   petición, y por eso los eventos van por `fetch` y no por `EventSource`. Un
   módulo nuevo de la ventana que no esté en `ARCHIVOS` es un 404, y la ventana
   sale en blanco sin decir por qué: lo vigila una prueba de `servidor.test.ts`.
-  Cualquier cambio ahí, con prueba vista en rojo en `pruebas/servidor.test.ts`.
+  Cualquier cambio ahí, con prueba vista en rojo en `pruebas/servidor.test.ts`
+  o, lo del selector de modelo (`/api/modelo`, `/api/modelos`), en
+  `pruebas/selector.test.ts`, que tiene su propio arnés mínimo.
 - **Cambiar de modelo o de carpeta desde la ventana: solo entre turnos y solo a
   algo de una lista blanca.** Modelo (`/api/modelo`): uno de la lista del
   proveedor o de `ESCUADRON_MODELOS`. Carpeta (`/api/carpeta`,
@@ -299,7 +301,9 @@ problema. Desde Git Bash, `npm` normal funciona.
   siempre repetía la misma escritura, que se volvía a cortar. **Y decírselo no
   basta: tras 4 cortadas seguidas sin una llamada entera se para el turno**
   (`CORTADAS_SEGUIDAS_MAX`) [medido, 25-09: Nemotron se cortó 19 veces seguidas
-  con el CSS de una landing, 35 min, diciendo cada vez que lo haría por partes].
+  con el CSS de una landing, 26 min de los 35 que duró la corrida hasta agotar
+  los 24 pasos; en los 10 pasos cuyo razonamiento se vio, decía que lo haría por
+  partes].
   El tope se le dice en el esquema de `escribir_archivo` con la cifra de
   `MAX_TOKENS` (`modelo.ts`), que es la misma que va en la petición: no la
   escribas a mano.
@@ -492,7 +496,7 @@ su número, o no vale.
   veces con 535 y 501 MB libres (hubo una verde con 409), y la suite sola pasa.
   La causa no se sabe (handoff): córrela sola, repite la batería y no toques
   código por esto. [medido, 24-09] 1 de 6 baterías: sola, 37/37 (hoy la suite
-  tiene 40); repetida, 16/16. Por la noche, 0 de 3.
+  tiene 40); repetida, 16/16. Por la noche, 0 de 3. [medido, 25-09] 0 de 6.
 - **Una prueba de `correr` que revienta a medias puede dejar procesos `node`
   vivos.** Si algo temporizado se pone rojo sin motivo, míralos antes de tocar
   código: `Get-CimInstance Win32_Process -Filter "Name='node.exe'"`.
