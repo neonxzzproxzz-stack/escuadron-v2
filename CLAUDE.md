@@ -55,7 +55,9 @@ terminal del usuario: `$env:VAR='x'; comando`.
 **El selector de modelo de la ventana** ofrece la lista del proveedor (`GET
 <base>/models`, metadatos: no gasta tokens) sin los que por el nombre no
 conversan (`src/modelos.ts`), o, si existe, la de `ESCUADRON_MODELOS=a,b,c`
-tal cual. Lo que se elige no se recuerda al cerrar la app.
+tal cual. Lo que se elige no se recuerda al cerrar la app. `/models` no dice
+cuáles puede usar la cuenta: con NVIDIA, algunos de la lista dan 404 al primer
+mensaje [medido, 24-09; handoff §4].
 
 **La app (y la CLI) con NVIDIA gratis**, en PowerShell, desde `escuadron-v2`:
 `OPENAI_API_KEY` = la `NVIDIA_API_KEY_MUSE` de `..\escuadron\.env`,
@@ -192,7 +194,9 @@ problema. Desde Git Bash, `npm` normal funciona.
   esquema que ve el modelo, el tipo de los argumentos y el despachador. Todo
   resultado pasa por `enmarcarSiDaOrdenes`.
 - **El bucle no imprime: emite eventos** (`src/eventos.ts`). Añadir un evento y
-  no pintarlo no compila: lo sujeta el `default` con `never` de `cli.ts`. Y un
+  no pintarlo no compila: lo sujeta el `default` con `never` de `cli.ts` (y de
+  `ventana.ts`), y también hay que decidir en `src/ventana/espera.ts` si con él
+  se sigue esperando al modelo. Y un
   `resultado` va SIEMPRE detrás de su `herramienta`: pasa `eventosRotos()`.
 - **Una cara solo pinta, lee teclas y pregunta.** Lo que no es pintar vive en
   `Sesion` (`src/sesion.ts`): la cola de mensajes, la pregunta de borrar, el
@@ -384,8 +388,10 @@ su número, o no vale.
   Bash no distingue un aborto de un asesinato; la app contra NVIDIA murió así el
   24-09 (handoff §4). Para saber algo, lánzala desde PowerShell con
   `Start-Process -PassThru -RedirectStandardError`, toca `$p.Handle` justo
-  después (sin eso PowerShell 5.1 puede dar `ExitCode` vacío),
-  `--report-on-fatalerror`, y lee `$p.ExitCode` tras `WaitForExit()`.
+  después (sin eso PowerShell 5.1 puede dejar `ExitCode` vacío: fallo conocido
+  de .NET, aquí no se ha llegado a ver), `--report-on-fatalerror`, y lee
+  `$p.ExitCode` tras `WaitForExit()` [medido, 24-09: así dio `ExitCode=0` al
+  cerrarse bien].
 - **`medir.js` no lee el `.env`** (la CLI sí). Para medir otro proveedor, las
   variables van en la línea de órdenes; la cabecera de la tabla dice qué modelo
   se midió, míralo.
@@ -462,7 +468,8 @@ su número, o no vale.
   `Test Files` y `Errors`. [medido, 22-09] Salió en `modelo.test.ts` 2 de 6
   veces con 535 y 501 MB libres (hubo una verde con 409), y la suite sola pasa.
   La causa no se sabe (handoff): córrela sola, repite la batería y no toques
-  código por esto. [medido, 24-09] 1 de 6 baterías: sola, 37/37; repetida, 16/16.
+  código por esto. [medido, 24-09] 1 de 6 baterías: sola, 37/37 (hoy la suite
+  tiene 40); repetida, 16/16. Por la noche, 0 de 3.
 - **Una prueba de `correr` que revienta a medias puede dejar procesos `node`
   vivos.** Si algo temporizado se pone rojo sin motivo, míralos antes de tocar
   código: `Get-CimInstance Win32_Process -Filter "Name='node.exe'"`.

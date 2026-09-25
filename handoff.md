@@ -4,14 +4,16 @@
 segunda del día; la conversación entera siguió en contexto).
 
 **Último commit con código: `4a46e84`.** Encima, solo documentación (`618c48e`,
-`679f6a7` y el commit de este handoff). Rama `master`, **subida** con el sí del
-usuario: `origin/master` = `master` [VERIFICADO: `git rev-parse --short HEAD` y
-`origin/master` → `679f6a7` los dos, antes de este commit]. Árbol limpio, sin
-stash [VERIFICADO: `git status`, `git stash list`].
+`679f6a7`, `898d4c7` y la corrección que lleva este texto). Rama `master`,
+subida con el sí del usuario hasta `679f6a7` [VERIFICADO: `git rev-parse --short
+HEAD` y `origin/master` → `679f6a7` los dos], y lo de encima se sube en el mismo
+encargo que esta corrección. Árbol limpio, sin stash [VERIFICADO: `git status`,
+`git stash list`].
 
 **Rumbo (usuario, 23-09): una app de escritorio para Windows, como la de
-Claude.** Hoy se atacaron los tres problemas de la prueba real con Nemotron: el
-127, la identidad y los turnos que parecían colgados. Resultado abajo.
+Claude.** De los tres problemas de la prueba real con Nemotron, hoy se
+trabajaron dos: el 127 (medido, sin causa) y los turnos que parecían colgados
+(medido y arreglado). La identidad no se tocó: solo sumó un dato (GLM también).
 
 | Marca | Qué significa |
 |---|---|
@@ -72,12 +74,13 @@ Nemotron del 24-09 por la tarde).
   de la carpeta, elegir carpeta con un clic humano en el selector de Windows,
   Ctrl+K, «Ver más», retomar un hilo con un modelo de verdad.
 - **CI:** [DESCONOCIDO: qué dieron los push del 24-09 (`f0b471f`…`00a7709`,
-  `361946b..618c48e` y `679f6a7`)]; mirarlo pide la sesión de GitHub del usuario
-  en el panel del navegador.
+  `361946b..618c48e`, `679f6a7` y el último, con `898d4c7` y esta corrección)];
+  mirarlo pide la sesión de GitHub del usuario en el panel del navegador.
 
 ### 1.2 Lo que cambió en esta sesión
 
-`git diff --stat 361946b..HEAD`: 12 archivos, +644 −303 [VERIFICADO]. El código
+`git diff --stat 361946b..679f6a7`: 12 archivos, +644 −303 [VERIFICADO; después
+solo cambiaron `handoff.md` y `CLAUDE.md`]. El código
 es `4a46e84`; el porqué de cada pieza, en su mensaje y en los comentarios.
 
 | Archivo | Qué hace |
@@ -150,7 +153,8 @@ rojo** (`espera.ts` 8, `ARCHIVOS` 1, `bucle.ts` 4, `modelo.ts` 4).
      (`src/bucle.ts`) piden «escribe una primera parte con escribir_archivo».
      El esquema se lee justo antes de llamar: manda él (regla de `CLAUDE.md`).
    - **Números [VERIFICADO, proxy, GLM 5.3]:** en escrituras grandes, 3,1–4,6
-     caracteres de argumentos por token de salida. 8.192 tokens son como mucho
+     caracteres emitidos por token de salida (casi todo argumentos: en las
+     peticiones #4–#6, más del 95 %). 8.192 tokens son como mucho
      unos 25.000 caracteres sin razonar nada, y el razonamiento sale del mismo
      tope. La petición #5 escribió 19.686 caracteres con 6.561 tokens (80 %).
    - **Por partes ya se puede:** tras `escribir_archivo` el archivo cuenta como
@@ -171,8 +175,9 @@ rojo** (`espera.ts` 8, `ARCHIVOS` 1, `bucle.ts` 4, `modelo.ts` 4).
      que parta archivos que sí caben (cada trozo es un paso; con Nemotron, 1,5–3
      min): por eso una cifra y no «archivos grandes».
    - **No arregla** los cortes por razonar de más (§4, GLM #2).
-   - **Después:** corregir la skill `agente-herramientas`: dice que caben ~40 KB,
-     y con 8.192 tokens no caben nunca.
+   - **Después:** corregir la skill `agente-herramientas`: su `SKILL.md` pone el
+     límite «por encima de ~40 KB», y con 8.192 tokens está en unos 25.000
+     caracteres como mucho.
 2. **La landing con Nemotron por el proxy** (§5), con el sí del usuario para la
    API: ¿acaba?, ¿cuántos `fin=length`?, ¿parte el archivo? Antes y después de
    §3.1. Hasta entonces los arreglos de `4a46e84` solo están probados contra
@@ -208,8 +213,9 @@ rojo** (`espera.ts` 8, `ARCHIVOS` 1, `bucle.ts` 4, `modelo.ts` 4).
   comprobar). Literal de la CLI antes del arreglo: `! ? Error; reintento 1/6 en
   2s` (varias) y al final `✗ Error: El proveedor lleva 180 s sin mandar nada
   (timeout).`, con la carpeta vacía (767 s, 13 peticiones). Causa [VERIFICADO,
-  proxy]: NVIDIA guarda los argumentos de la herramienta; Nemotron razonó 9–26 s
-  y se calló hasta que el vigilante (180 s) cortó, 3 veces. Pedido directo sin
+  proxy]: NVIDIA guarda los argumentos de la herramienta; Nemotron razonó
+  4,5–26 s y se calló hasta que el vigilante (180 s) cortó, 3 veces (#30, #33,
+  #35). Pedido directo sin
   vigilante (`curl --max-time 900`): 197,7 s callado y el stream cerró con
   `finish_reason: "length"`, `completion_tokens: 8192` y **ninguna** herramienta.
 - **El esquema de `escribir_archivo` contradice a `CORTADA`** — §3.1.
@@ -224,9 +230,10 @@ rojo** (`espera.ts` 8, `ARCHIVOS` 1, `bucle.ts` 4, `modelo.ts` 4).
   Anthropic solo salen en comentarios [VERIFICADO: `grep -n -i -E
   "claude|anthropic|sonnet" src/*.ts`], y en las carpetas de prueba no había un
   `CLAUDE.md` que `notas.ts` pudiera meter en el prompt.
-- **El selector ofrece modelos que la cuenta no puede usar.** Literal: `ERROR
-  Error: 404 {"status":404,"title":"Not Found","detail":"Function '<id>': Not
-  found for account '<cuenta>'"}` con `meta/codellama-70b` y
+- **El selector ofrece modelos que la cuenta no puede usar.** Literal, en el
+  evento `error` del turno: `Error: 404 {"status":404,"title":"Not
+  Found","detail":"Function '<id>': Not found for account '<cuenta>'"}` con
+  `meta/codellama-70b` y
   `moonshotai/kimi-k2.6` [VERIFICADO, uso del usuario]. La lista sale de
   `/models`, que no dice cuáles puede usar la cuenta.
 - **Los `? Error` de Nemotron:** 8 de sus 13 peticiones fueron un solo trozo que
@@ -261,7 +268,7 @@ Lo permanente ya está en `CLAUDE.md`. Aquí, lo de hoy:
   escribió 19 mensajes). Pregúntale antes de mandar encargos tuyos: una
   conversación nueva le borraría la suya.
 - **`Edit` falla si el texto no se copia del archivo tal cual:** `String to
-  replace not found in file.` Dos veces en `CLAUDE.md` por los saltos de línea;
+  replace not found in file.` Tres veces en `CLAUDE.md` por los saltos de línea;
   léelo antes.
 - **Panel del navegador:** `preview_stop` con el id de `preview_start` da
   `preview_stop takes a process id from preview_list, not the session
@@ -286,6 +293,9 @@ Lo permanente ya está en `CLAUDE.md`. Aquí, lo de hoy:
 
 ## 6. Entorno — dónde están las cosas, nunca sus valores
 
+[MEDIDO el 24-09 por la tarde, del handoff anterior; hoy solo se usó
+`NVIDIA_API_KEY_MUSE`, que funcionó, y no se abrió el `.env` del repo.]
+
 | Variable | La lee | Dónde vive |
 |---|---|---|
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `ESCUADRON_MODELO` | `src/cli.ts`, `src/app.ts`; `medir.js` solo del entorno | El `.env` de la carpeta desde la que se lanza (`escuadron-v2\.env`: DeepSeek por Token Harbor). Lo del entorno manda |
@@ -296,10 +306,12 @@ Lo permanente ya está en `CLAUDE.md`. Aquí, lo de hoy:
 | `NO_COLOR` | `src/cli.ts` | Apaga el color |
 | `LOCALAPPDATA` | datos de la app (`escuadron\{puntos,comandos,hilos,ventana}`) | Cámbiala al scratchpad al probar, para no mezclar con los hilos del usuario |
 
-- **Máquina:** 3,7 GB de RAM; hoy 142–596 MB libres según lo abierto
-  [VERIFICADO, latido]. Tema oscuro. Se suspende a los 15 min enchufada.
-  PowerShell 5.1, sin `pwsh`. Edge en `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`.
-  Node v24.15.0 [VERIFICADO: `node -v`].
+- **Máquina:** hoy 142–596 MB libres según lo abierto [VERIFICADO, latido];
+  Node v24.15.0 [VERIFICADO: `node -v`]; Edge en `C:\Program Files
+  (x86)\Microsoft\Edge\Application\msedge.exe` [VERIFICADO: sus procesos].
+  3,7 GB de RAM, tema oscuro y PowerShell 5.1 sin `pwsh` [MEDIDO el 24-09 por
+  la tarde]. Se suspende a los 15 min enchufada [SUPUESTO: dicho por el usuario
+  en otra sesión].
 - **NVIDIA:** `/models` da 82 modelos, no todos usables por la cuenta (§4).
   Nemotron ultra da 503 a ratos [VERIFICADO]. [DESCONOCIDO: el cupo de la
   cuenta; hoy no se agotó.]
