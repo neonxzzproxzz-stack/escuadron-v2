@@ -548,6 +548,14 @@ se pregunta lo que se puede averiguar corriendo algo**.
 | **Hasta dónde se toca** | Lo pedido, al tamaño pedido. Si hay un enfoque mejor, se dice en una frase y se sigue con lo pedido |
 | **Qué se puede gastar** | `node medir.js` gasta API (el de NVIDIA no cobra; su cupo no se sabe) y 23 min la única vez que se midió con un proveedor que contestaba, horas con uno saturado: **no se corre si el encargo no lo dice** |
 
+- **Prueba corta con el modelo de verdad:** si el cambio toca cómo se habla con el
+  modelo (prompt, herramientas, respuestas, streaming), después de que pase el de
+  mentira se hace UNA tarea mínima con el proveedor gratis que esté puesto (hoy
+  NVIDIA): `--pasos` bajo, salida a un archivo y se lee solo el final. No hace falta
+  pedir permiso porque no cobra, pero su cupo no se sabe: una por cambio, no una por
+  ajuste. El modelo de mentira prueba el código; solo el de verdad prueba que el
+  proveedor contesta como se espera. El banco sigue necesitando que el encargo lo
+  diga, y al retomar una sesión no se gasta nada.
 - **Revisiones:** reportar TODO lo encontrado, ordenado por gravedad, y filtrar
   después. "Solo lo grave" hace que se reporte menos de lo que hay.
 - **Prisa real** ("tengo 20 minutos"): lo mínimo que lo arregle, y lo demás se
