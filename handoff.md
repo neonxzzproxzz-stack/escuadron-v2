@@ -3,21 +3,20 @@
 **No hubo compactación de contexto en esta sesión** (del 24-09 a las 22:55 al
 25-09 de madrugada; la conversación entera siguió en contexto).
 
-**Último commit con código: `85b23ee`.** Encima, solo documentación: `d9acd4e`,
-`9343115` (este cierre y su repaso) y el commit que lleva este texto, que
-corrige lo que se daba por cierto. Rama `master`. `origin/master` = `85b23ee`,
-subido con el sí del usuario; los de documentación no se han subido
-[VERIFICADO: `git fetch` y `git status` → «ahead of 'origin/master' by 2
-commits» antes de este]. Sin stash [VERIFICADO: `git stash list` vacío].
+**Último commit con código: `1d38f27`** (25-09 por la tarde: el arreglo de la
+sesión paralela, abajo). Antes, `85b23ee`, y entre los dos solo documentación
+(`d9acd4e`, `9343115`, `3a0ed89`). Rama `master`. **Todo subido** a
+`origin/master` con el sí del usuario («puedes hacerlo tú») [VERIFICADO: `git
+push` y `git status -sb` sin «ahead»]. Sin stash [VERIFICADO: `git stash list`
+vacío].
 
-**El árbol NO queda limpio, y lo que hay no es de esta sesión:** 5 archivos de
-otra sesión de Claude que el usuario lanzó en paralelo (la tarea «Stop server
-tests writing to the real thread folder», §4): `pruebas/servidor.test.ts` y
-`tsconfig.pruebas.json` modificados, y `pruebas/aislar.ts`,
-`pruebas/aislamiento.test.ts` y `vitest.config.ts` nuevos. No se commitean
-aquí: son suyos [VERIFICADO: `git status`]. No cambian desde las 00:13 del
-25-09 [VERIFICADO: sus fechas]. [DESCONOCIDO: si esa sesión acabó; al cerrar
-esta no había avisado.]
+**Árbol limpio.** Los 5 archivos que dejó sin commit otra sesión de Claude (la
+tarea «Stop server tests writing to the real thread folder», §4) se revisaron,
+se corrió la batería y entraron en `1d38f27` [VERIFICADO el 25-09 entre las
+13:51 y las 13:58, desde otra sesión: `npm run todo` → 459 pasan, 2 rojos por
+plazo en `tareas.test.ts` con 628 MB libres y 3 saltadas (464), en 19
+archivos; `tareas` y `aislamiento` solas, 20/20]. La carpeta real de hilos
+quedó igual: 66 archivos antes y después de esa batería.
 
 **Rumbo (usuario, 23-09): una app de escritorio para Windows, como la de
 Claude.** Hoy: el tope del esquema, la landing con Nemotron medida, el freno de
@@ -45,10 +44,9 @@ anterior, `git show 4deea94:handoff.md`.
 - **La batería:** 459 pasan, 3 saltadas (462), 18 archivos, sin `error TS`,
   código 0, 300 s [VERIFICADO: `npm run todo` en una copia limpia (`git
   worktree`, §5) con el código y las pruebas de `85b23ee`; su `CLAUDE.md` no
-  iba en la copia, y no cambia las pruebas]. En la carpeta de trabajo, con los
-  5 archivos de la otra sesión, [SUPUESTO: sale un archivo más,
-  `aislamiento.test.ts`; así fue antes del selector (455, 18 archivos), y
-  después no se corrió]. `npm run construir`: código 0, `dist/` al día
+  iba en la copia, y no cambia las pruebas]. Con `1d38f27` son 464 pruebas en
+  19 archivos [VERIFICADO el 25-09: 459 pasan, 3 saltadas y 2 rojos por plazo
+  en `tareas.test.ts` que solos pasan]. `npm run construir`: código 0, `dist/` al día
   [VERIFICADO]. Hoy, 6 baterías y ningún aborto nativo de vitest.
 - **La app contra NVIDIA, con el vigía (§5), tres veces** [VERIFICADO: sus
   salidas y sus latidos]: 37,6 min, 19,2 min y 4,7 min. Las tres acabaron con
@@ -87,8 +85,8 @@ anterior, `git show 4deea94:handoff.md`.
 - **Nemotron no termina la landing de barbería:** el CSS no le cabe, y el tope
   en el esquema no le hace partirlo (§4). El freno cortaría el bucle, pero la
   landing seguiría sin CSS.
-- **Las pruebas del servidor escriben hilos en la carpeta real del usuario**
-  (§4). La otra sesión tiene un arreglo sin commit que parece funcionar (§4).
+- **Quedan 58 hilos de prueba en la carpeta real del usuario** (§4). La causa
+  está arreglada en `1d38f27`; borrarlos, con su sí.
 - **El nombre del agente:** preguntado «como te llamas como agente y kien te
   desarrolla», GLM dijo «Como agente no tengo un nombre propio en especial». El
   usuario lo aplazó (25-09: «no hagamos eso de momento»).
@@ -97,8 +95,8 @@ anterior, `git show 4deea94:handoff.md`.
 - **El reloj «Esperando al modelo» con un modelo de verdad:** se le preguntó al
   usuario si lo vio, y no contestó.
 - **CI:** [DESCONOCIDO: qué dieron los tres push de hoy (`4deea94..3b9fcc2`,
-  `3b9fcc2..06d2969` y `06d2969..85b23ee`)]. Los commits de documentación no se
-  han subido. El navegador del panel no tiene la sesión de GitHub del usuario
+  `3b9fcc2..06d2969` y `06d2969..85b23ee`), ni el del 25-09 por la tarde, que
+  subió la documentación y `1d38f27`]. El navegador del panel no tiene la sesión de GitHub del usuario
   [VERIFICADO: el repo privado da «Page not found»].
 - **Lo que el handoff anterior daba por no mirado sigue sin mirar:** el menú de
   la carpeta, elegir carpeta con un clic humano en el selector de Windows,
@@ -182,10 +180,9 @@ identidad y el cambio de modelo).
 
 ## 3. Qué falta, por prioridad
 
-1. **Cerrar lo de la sesión paralela** (§4, hilos de prueba): revisar sus 5
-   archivos, correr la batería y hacer commit con el sí del usuario. Luego,
-   preguntarle si se borran los 58 hilos de prueba de su carpeta real. Los 8
-   suyos (§4) no se tocan.
+1. **Los 58 hilos de prueba de su carpeta real** (§4). El arreglo ya entró
+   (`1d38f27`); falta preguntarle al usuario si se borran. Los 8 suyos (§4) no
+   se tocan.
 2. **El empujón tras `plan`** (§4). Toca la decisión de `c136a29` («un texto sin
    herramientas cierra si solo se miró»), así que se le pregunta al usuario
    antes. Una idea: que un texto que acaba en pregunta cierre el turno como
@@ -245,16 +242,14 @@ identidad y el cambio de modelo).
   - Queda un `index.html` que carga `styles.css` y `script.js`, que no existen.
 
   El modelo entiende la orden, pero no sabe medir lo que va a escribir.
-- **Las pruebas del servidor escriben hilos en la carpeta real del usuario**
-  (`%LOCALAPPDATA%\escuadron\hilos`) [VERIFICADO]. Dos `crearSesion` de
-  `pruebas/servidor.test.ts` (hacia las líneas 492 y 572) no pasan `guardar`.
-  Cada batería sin arreglo deja 3 hilos «hola» → «ya» con carpetas `Temp\escuadron-*`, que
-  además salen en las carpetas recientes de la ventana. La otra sesión tiene el
-  arreglo, sin commit: esos dos `guardar` y un `setupFiles` de vitest
-  (`pruebas/aislar.ts`). Parece funcionar [VERIFICADO por las fechas de los
-  hilos]: la batería de esta carpeta hacia las 00:21, con sus archivos, no dejó
-  ninguno; las dos copias limpias, sin ellos, dejaron 3 cada una (00:30 y
-  00:50). Al cerrar hay 66 hilos: 58 de prueba y 8
+- **Las pruebas del servidor escribían hilos en la carpeta real del usuario**
+  (`%LOCALAPPDATA%\escuadron\hilos`). Dos `crearSesion` de
+  `pruebas/servidor.test.ts` no pasaban `guardar`, y cada batería dejaba 3 hilos
+  «hola» → «ya» con carpetas `Temp\escuadron-*`, que además salen en las
+  carpetas recientes de la ventana. **Arreglado en `1d38f27`**: esos dos
+  `guardar` y un `setupFiles` de vitest (`pruebas/aislar.ts`) que manda los datos
+  de la app a un temporal [VERIFICADO: la batería del 25-09 a las 13:51 no dejó
+  ninguno, con 66 archivos antes y después]. Al cerrar hay 66 hilos: 58 de prueba y 8
   del usuario (`20260924-042340-9006`, `-042942-8867`, `-043426-50d6`,
   `20260925-045557-18a8`, `-051538-7ad0`, `-052235-25f0`, `-052743-abfe` y
   `-053402-a4be`).
@@ -399,20 +394,20 @@ la clave de NVIDIA que el usuario pegó en el chat el 23-09 es la misma que
 
    ```
    cd C:\Users\samuel\escuadron-v2
-   git status -sb; git log --oneline -7   # por encima de 85b23ee, solo documentacion (d9acd4e y el siguiente); ojo: 5 archivos de la otra sesion (arriba)
-   npm.cmd run todo                        # 459 passed | 3 skipped (462), 18 archivos; con los de la otra sesion sin commit, SUPUESTO: un archivo y unas 2 pruebas mas
+   git status -sb; git log --oneline -7   # arbol limpio y al dia con origin; arriba, este handoff y 1d38f27
+   npm.cmd run todo                        # 464 pruebas, 19 archivos: 461 passed | 3 skipped (SUPUESTO con RAM libre; el 25-09, 2 rojos por plazo en tareas que solos pasan)
    node banco/lectura/comprobar.js         # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
 
    Un `Worker exited unexpectedly … 3221226505`: esa suite sola y la batería otra
    vez. Un rojo por plazo: esa suite sola y mira los MB libres. Otra cosa: para,
    el estado ya no es el de este documento.
-2. **La sesión paralela y los hilos de prueba** (§3.1).
+2. **Preguntar si se borran los 58 hilos de prueba** (§3.1).
 3. **El empujón tras `plan`** (§3.2), preguntando antes lo de `c136a29`.
 4. **Nemotron y los archivos grandes** (§3.3), cuando el usuario decida.
 5. **Los `? Error` de Nemotron** y **el selector** (§3.4 y §3.5).
 
 ---
 
-*25 de septiembre de 2026. Último commit con código: **`85b23ee`**. Este
+*25 de septiembre de 2026. Último commit con código: **`1d38f27`**. Este
 documento va en el commit siguiente y no puede llevar su propio hash.*
