@@ -1,22 +1,17 @@
 # Handoff — escuadron v2 (TypeScript)
 
-**24 de septiembre de 2026, noche (segunda sesión del día).** Último commit con
-código: **`4a46e84`** (el reloj de espera de la ventana, el vigilante del
-silencio a 300 s y el aviso de respuesta cortada; §1.3). Encima, solo
-documentación (este handoff y `CLAUDE.md`). Rama `master`. **Subido** con el sí
-del usuario (`361946b..618c48e`, y esta corrección encima): `origin/master` =
-`master`. Cada push, con un sí del usuario (`CLAUDE.md`).
-**[DESCONOCIDO: qué dio el CI de estos push]**: no se miró (pide la sesión de
-GitHub del usuario en el panel).
+**No hubo compactación de contexto en esta sesión** (24-09-2026, noche, la
+segunda del día; la conversación entera siguió en contexto).
 
-**No hubo compactación de contexto.**
+**Último commit con código: `4a46e84`.** Encima, solo documentación (`618c48e`,
+`679f6a7` y el commit de este handoff). Rama `master`, **subida** con el sí del
+usuario: `origin/master` = `master` [VERIFICADO: `git rev-parse --short HEAD` y
+`origin/master` → `679f6a7` los dos, antes de este commit]. Árbol limpio, sin
+stash [VERIFICADO: `git status`, `git stash list`].
 
 **Rumbo (usuario, 23-09): una app de escritorio para Windows, como la de
-Claude.** De los tres problemas de la prueba real: el 127 no se reprodujo, pero
-ya se sabe qué puede ser y cómo cazarlo; los turnos que parecían colgados eran
-NVIDIA guardándose los argumentos de las herramientas, y con Nemotron eso además
-impedía escribir archivos grandes (arreglado, **sin comprobar con Nemotron**); la
-identidad espera una decisión del usuario.
+Claude.** Hoy se atacaron los tres problemas de la prueba real con Nemotron: el
+127, la identidad y los turnos que parecían colgados. Resultado abajo.
 
 | Marca | Qué significa |
 |---|---|
@@ -25,288 +20,320 @@ identidad espera una decisión del usuario.
 | **[SUPUESTO]** | Se cree por buenas razones; nadie lo comprobó |
 | **[DESCONOCIDO: …]** | No se sabe. La pregunta va tal cual |
 
-**Reglas, comandos y convenciones: `CLAUDE.md`.** Aquí no se repiten.
-**Historia:** `git log`; el handoff anterior, `git show 361946b:handoff.md` (tiene
-el detalle de la ventana y de la prueba con Nemotron del 24-09 por la tarde).
+**Reglas, comandos, convenciones y trampas permanentes: `CLAUDE.md`.** Aquí no se
+repiten. **Historia:** `git log`; el porqué de cada cambio de código, en su
+mensaje de commit (`git show 4a46e84`); el handoff anterior, `git show
+361946b:handoff.md` (el detalle de la ventana de la maqueta y de la prueba con
+Nemotron del 24-09 por la tarde).
 
 ---
 
 ## 1. Estado
 
-### 1.1 Comprobado en esta sesión
+### 1.1 Qué funciona y qué no
 
-| Qué | Comando | Resultado |
-|---|---|---|
-| Repo al empezar | `git status` · `git log --oneline -5` · `git stash list` | Limpio, sin stash, `master` = `origin/master` = `361946b`. Coincidía con el handoff. Lo único que no decía: `dist/` era de las 18:18 y `src/modelos.ts` de las 20:16 (solo un comentario), así que `medir.js` se habría negado. Hoy se construyó |
-| Batería al empezar | `npm run todo` | 425 pasan, 3 saltadas (428), 16 archivos, sin `error TS`, código 0, 204 s |
-| Fixture de `lectura` | `node banco/lectura/comprobar.js` | Falla como debe: `2 caso(s) mal`, código 1 |
-| **Batería al cerrar** | `npm run todo`, con todo cerrado | **438 pasan, 3 saltadas (441), 17 archivos**, sin `error TS`, código 0, 205 s. `npm run construir`: código 0 |
-| Pruebas nuevas, en rojo antes del código | `npx vitest run <suites> --testNamePattern=…` | 13 (438 − 425): `espera` 6 (suite nueva; en rojo porque el módulo no existía), `servidor` 1 (`espera.js: expected 404 to be 200`), `bucle` 3, `modelo` 3. De las 6 del motor, 5 en rojo; «y una que acaba bien, no» es la guarda del caso normal y pasa desde el principio |
-| Roturas a propósito | guiones en el scratchpad: una rotura por línea, su suite, `cp` + `cmp` | **17 de 17 en rojo**: `espera.ts` 8, la lista `ARCHIVOS` 1 (quitar `marcado.js`), `bucle.ts` 4, `modelo.ts` 4 |
-| Qué da Git Bash con cada código de Windows | `node -e "process.exitCode = X"` y `$?`; también por `sh -c 'exec node …'` | 1→1, 3→3, 127→127, 255→255, `0xC0000005`→139, **`0xC0000409`→127**, `0xC000013A`→130, **`0xFFFFFFFF`→127**, `0xC0000017`→138. Ya está en `CLAUDE.md` |
-| La muerte del 24-09 a las 19:19:50 | el registro de aquella sesión (`~/.claude/projects/C--Users-samuel--claude/ac85ee86-….jsonl`) y su scratchpad, que seguía en `%TEMP%\claude\…` | Último evento 19:19:48 (`paso` tras `editar_archivo`); la tarea murió a las 19:19:50. En ese momento Claude solo tenía un bucle de `grep` y `sleep`: **nadie la paró a mano**. Registro de Aplicación: ningún `Application Error` de `node.exe` el 24-09 (tampoco los hay de los abortos de vitest, así que su ausencia no descarta nada) |
-| La app con vigía, 21 min usada por el usuario | `vigia.ps1` (§5) + un latido por `--require` | 25 turnos, 7 modelos, RSS 45–70 MB, 207–470 MB libres. **No se cayó.** Cerrada por su camino: «Ventana cerrada. Hasta luego.» y `ExitCode=0`. stderr vacío, sin informes |
-| Qué manda NVIDIA y cuándo | `proxy.mjs` (§5) entre la CLI y NVIDIA; la landing de barbería del usuario | **GLM 5.3** (22 peticiones, 649 s, acabó bien): el razonamiento y el texto llegan en trozos, **los argumentos de las herramientas llegan enteros en un trozo al final**: 116,9 s callado y 15.984 c de golpe; 87,0 s y 19.686; 18,8 s y 8.450; `terminar`, 18,1 s y 1.875. Una vez, 32,8 s antes del primer dato. **Nemotron ultra**: igual (`listar` 150 c y `plan` 347 c, de un trozo junto a `fin=tool_calls`) |
-| La misma landing con Nemotron | la CLI por el proxy, antes de los arreglos | **Error y carpeta vacía** (767 s): tres veces razonó unos 9–26 s, se calló, y el vigilante (entonces 180 s) cortó y reintentó. Además, varias respuestas de un trozo vacío que la CLI contó como `? Error` |
-| Nemotron sin vigilante | una petición directa con `curl --max-time 900`: un index.html entero con `escribir_archivo` | Razonó 26 s, **197,7 s callado**, y el stream cerró con `finish_reason: "length"`, `completion_tokens: 8192` y **ninguna herramienta**: NVIDIA tiró la llamada a medias |
-| NVIDIA y un assistant vacío | `assistant` con `content: null` y con `""`, sin `tool_calls` | GLM 5.3 y Nemotron: **HTTP 200** los dos. Nemotron dio antes un 503 «Service temporarily overloaded» |
-| El reloj en la ventana | proveedor de mentira (`falso.mjs`) + `--sin-ventana` + panel del navegador | Salió al pasar el umbral tras el último trozo (0:07, 0:15), se fue al llegar la herramienta, **no** salió durante un `correr` de 8 s, cerró en «Hecho». En el DOM: último hijo de la columna y `aria-hidden="true"`. Consola sin errores |
-| El usuario, en la ventana con NVIDIA | sus 21 min de uso (arriba) | **Cambiar de modelo con NVIDIA funciona**: GLM 5.3, Muse Glimmer, DeepSeek v4.1 flash, GLM 5.3 flash, Kimi k3. **`meta/codellama-70b` y `moonshotai/kimi-k2.6` dieron `404 Function … Not found for account`**. GLM 5.3 también dijo ser «Claude (modelo Sonnet, de Anthropic)», y eso cuando le preguntaron si era GLM. La pregunta de borrar la contestó el usuario en 5 s |
-| **Lo que NO se miró** | — | **La landing con Nemotron después de los arreglos**: nadie ha visto que ahora acabe. El reloj con un modelo de verdad (solo con el de mentira). Las cosas de la ventana que el handoff anterior ya daba por no miradas (menú de la carpeta, Ctrl+K, «Ver más») |
+**Funciona:**
+- **La batería:** 438 pasan, 3 saltadas (441), 17 archivos, sin `error TS`,
+  código 0, 205 s [VERIFICADO: `npm run todo` sobre `4a46e84`; después solo
+  cambió documentación]. `npm run construir`, código 0 [VERIFICADO]: `dist/` está
+  al día.
+- **La app contra NVIDIA, 21 min de uso del usuario sin caerse** [VERIFICADO: la
+  app lanzada con el vigía (§5)]: 19 mensajes suyos, 7 modelos elegidos en el
+  selector, RSS de Node 44–72 MB, 142–596 MB libres en el equipo. Cerrada por su
+  camino: «Ventana cerrada. Hasta luego.» y `ExitCode=0`; stderr vacío, sin
+  informes de Node.
+- **Cambiar de modelo con NVIDIA desde la ventana** [VERIFICADO, en ese uso]: el
+  turno empieza con el elegido (evento `inicio`). Contestaron `z-ai/glm-5.3` y
+  `meta/muse-glimmer-30b` (10 y 4 turnos; el usuario cortó uno de cada). Con
+  `deepseek-ai/deepseek-v4.1-flash`,
+  `z-ai/glm-5.3-flash` y `moonshotai/kimi-k3` el usuario cortó a los 6–8 s sin
+  que llegara nada. Dos dieron 404 (§4).
+- **La pregunta de borrar en la ventana**, contestada por el usuario en 5 s
+  [VERIFICADO, mismo uso].
+- **GLM 5.3 hace la landing de barbería entera por la CLI** [VERIFICADO: `node
+  dist/cli.js "creame una lading page…" --dir <vacía>` por el proxy]: código 0 en
+  649 s, 20 pasos, 4 archivos (+1467), 356.626 tokens (309.248 de caché).
+- **El reloj «Esperando al modelo · m:ss»** [VERIFICADO contra un proveedor de
+  mentira, §1.3]: sale pasado el umbral tras el último trozo (0:07, 0:15), se va
+  al llegar la herramienta, no sale durante un `correr` de 8 s, y cierra en
+  «Hecho». En el DOM, último hijo del hilo con `aria-hidden="true"`; consola sin
+  errores.
 
-**CI: [DESCONOCIDO: qué dio el CI de lo subido el 24-09 y de `f0b471f`]**: sigue
-sin mirarse (pide la sesión de GitHub del usuario en el panel).
+**No funciona, o sin comprobar:**
+- **Nemotron no pudo escribir la landing** [VERIFICADO antes de `4a46e84`]:
+  error y carpeta vacía (§4). Los arreglos de `4a46e84` **no se han probado con
+  Nemotron** [DESCONOCIDO: si ahora acaba]. Y sin §3.1 el modelo recibe una
+  orden que su propia herramienta contradice.
+- **Los modelos dicen ser Claude** (§4): sin tocar, espera una decisión.
+- **El 127** (§4): no se reprodujo; causa [DESCONOCIDO].
+- **El selector ofrece modelos que la cuenta no puede usar** (§4).
+- **El reloj con un modelo de verdad**: no se miró. La terminal no tiene reloj.
+- **Lo que el handoff anterior ya daba por no mirado sigue sin mirar:** el menú
+  de la carpeta, elegir carpeta con un clic humano en el selector de Windows,
+  Ctrl+K, «Ver más», retomar un hilo con un modelo de verdad.
+- **CI:** [DESCONOCIDO: qué dieron los push del 24-09 (`f0b471f`…`00a7709`,
+  `361946b..618c48e` y `679f6a7`)]; mirarlo pide la sesión de GitHub del usuario
+  en el panel del navegador.
 
-### 1.2 Qué hay
+### 1.2 Lo que cambió en esta sesión
 
-Lo del handoff anterior, más:
+`git diff --stat 361946b..HEAD`: 12 archivos, +644 −303 [VERIFICADO]. El código
+es `4a46e84`; el porqué de cada pieza, en su mensaje y en los comentarios.
 
-- **La ventana:** `src/ventana/espera.ts` (nuevo): cuándo se espera al modelo y la
-  línea «Esperando al modelo · m:ss». `ventana.ts` la pinta al final del hilo.
-- **El motor:** `Respuesta.cortada` (el proveedor cortó por el tope) y `CORTADA`,
-  lo que se le dice al modelo entonces. `SILENCIO_MAX` pasa de 180 a 300 s.
-
-### 1.3 Lo que cambió en esta sesión (`4a46e84`)
-
-| Archivo | Qué |
+| Archivo | Qué hace |
 |---|---|
-| `src/ventana/espera.ts` (nuevo) | `esperaTras(tipo, ahora, desde)`: el reloj arranca con `paso`, se pone a cero con `pensando`/`trozo`/`textoFin`/`aviso` y se apaga con cualquier otro evento (herramienta, permiso, fin…); un evento nuevo sin decidir no compila. `textoDeEspera`: la línea, a partir de `UMBRAL_ESPERA` (5 s) |
-| `src/ventana/ventana.ts` | La línea (`.nota.espera`, `aria-hidden`), siempre la última del hilo; `pintar` actualiza el reloj en cada evento, un `setInterval` de 1 s la repinta, y al perder la conexión se apaga |
-| `src/ventana/estilo.css` | `.espera`: la marca `◌` late como la píldora; cifras de ancho fijo |
+| `src/ventana/espera.ts` (nuevo) | Cuándo se espera al modelo (`esperaTras`) y la línea (`textoDeEspera`), a partir de `UMBRAL_ESPERA` = 5 s. Puro, como `marcado.ts` |
+| `src/ventana/ventana.ts` | Pinta la línea al final del hilo, la repinta cada segundo y la apaga al perder la conexión |
+| `src/ventana/estilo.css` | `.espera`: la marca late como la píldora; cifras de ancho fijo |
 | `src/servidor.ts` | `/espera.js` en `ARCHIVOS` |
-| `src/modelo.ts` | `SILENCIO_MAX` 300 s, con el porqué medido; `Ensamblador.fin` (el `finish_reason`, leído antes del delta: NVIDIA lo manda en un trozo propio) y `cortada` en la respuesta |
-| `src/bucle.ts` | `Respuesta.cortada`; `CORTADA`; una respuesta cortada sin herramientas lleva un `aviso` y `CORTADA` en vez del empujón, y nunca cierra como charla; `loEscribioElBucle` la reconoce |
-| `pruebas/` | `espera.test.ts` (nueva, 6), `servidor` +1 (cada módulo que importa la ventana está en `ARCHIVOS`), `bucle` +3, `modelo` +3 |
-| `CLAUDE.md` | El 127 de Git Bash medido; el silencio de NVIDIA no es un cuelgue; `CORTADA`; los módulos de la ventana y `ARCHIVOS` |
+| `src/modelo.ts` | `SILENCIO_MAX` de 180 a 300 s; el ensamblador guarda el `finish_reason` y marca `cortada` si es `"length"` |
+| `src/bucle.ts` | `Respuesta.cortada` y `CORTADA`: una respuesta cortada sin herramientas lleva un `aviso` y ese mensaje en vez del empujón, y nunca cierra como charla |
+| `pruebas/espera.test.ts` (nueva, 6) · `servidor` +1 · `bucle` +3 · `modelo` +3 | Las 13 pruebas nuevas (425 → 438). La del servidor exige en `ARCHIVOS` cada módulo que importa la ventana |
+| `CLAUDE.md` | El 127 de Git Bash medido; un silencio de NVIDIA no es un cuelgue; `CORTADA`; los módulos y `ARCHIVOS`; el proxy de medida y leer sesiones anteriores |
 
-### 1.4 La ventana
+Fuera del repo, sin commit: tres entradas medidas en la skill
+`~/.claude/skills/agente-herramientas/references/bucle-y-presupuesto.md` (las
+`tool_calls` pueden llegar enteras al final; el vigilante tiene que durar más que
+generar `max_tokens`; mirar el `finish_reason`).
 
-Como en el handoff anterior (§1.4 de `361946b`), más la línea del reloj: gris,
-con la marca de las notas, debajo de lo último pintado. Solo cuenta mientras se
-espera al modelo: no durante un `correr` (su fila ya gira) ni durante la pregunta
-de borrar. Una ventana que se conecta a mitad de paso empieza a contar al
-conectarse: cuenta de menos, nunca de más. La terminal no tiene reloj.
+**Cómo se probó** [VERIFICADO]: 12 de las 13 en rojo antes del código; la 13.ª,
+«y una que acaba bien, no», es la guarda del caso normal y pasa desde el
+principio. Roturas a propósito, una por vez con `cp` y `cmp`: **17 de 17 en
+rojo** (`espera.ts` 8, `ARCHIVOS` 1, `bucle.ts` 4, `modelo.ts` 4).
 
 ---
 
 ## 2. Decisiones de esta sesión
 
-- **Descartado el contador de KB** que proponía el handoff anterior («Escribiendo
-  index.html… 12 KB»): NVIDIA no manda nada mientras se escriben los argumentos
-  (medido con GLM y Nemotron), así que no podría moverse. En su lugar, el tiempo
-  que se lleva esperando, que es verdad con cualquier proveedor.
-- **El reloj va al final del hilo** (el usuario lo eligió entre esto, la píldora o
-  los dos, con vista previa). No en la píldora: es `aria-live`, y un reloj ahí se
-  leería en voz alta cada segundo.
-- **Umbral de 5 s, no 3** (lo que se le enseñó al usuario): [medido] razonando con
-  normalidad hubo huecos de 3,0 s entre trozos, y con 3 s la línea parpadearía.
-  Se le dijo al usuario.
-- **`SILENCIO_MAX` a 300 s** (usuario: sí). El coste: un proveedor colgado de
-  verdad tarda 5 min en detectarse en vez de 3; el reloj lo deja ver y cortar.
-- **Una respuesta cortada por el tope se le dice al modelo** (usuario: sí), y a la
-  persona con un `aviso`. **No** se tocó `max_tokens` (8.192) ni el esquema de
-  `escribir_archivo` (§3, propuesta).
-- **Usar la API de NVIDIA** para el 127 y para medir (usuario: «usa la api de
-  nvidia»; y «sí, mídelo» para Nemotron).
+- **Un reloj de espera, no un contador de KB.** El handoff anterior proponía
+  «Escribiendo index.html… 12 KB». Descartado por la medida: NVIDIA no manda los
+  argumentos mientras se escriben (§4), así que no se movería. Lo que es verdad
+  con cualquier proveedor es cuánto se lleva esperando.
+- **Al final del hilo** (lo eligió el usuario con vista previa, entre eso, la
+  píldora de arriba o los dos): es donde mira cuando parece colgado. No en la
+  píldora: es `aria-live` y un reloj ahí se leería en voz alta cada segundo.
+- **Umbral de 5 s, no 3** (se le enseñaron 3 y se le dijo el cambio): razonando
+  con normalidad hubo huecos de 3,0 s entre trozos [VERIFICADO, proxy], y con 3 s
+  la línea parpadearía.
+- **Solo cuenta mientras se espera al modelo:** un `correr` puede tardar minutos y
+  la pregunta de borrar espera a la persona; decir ahí «esperando al modelo»
+  sería mentir.
+- **`SILENCIO_MAX` a 300 s** (usuario: sí). Alternativa: dejar 180 s, que mata la
+  escritura de un archivo grande de Nemotron (197,7 s para 8.192 tokens). Coste:
+  un proveedor colgado de verdad tarda 5 min en detectarse; el reloj deja verlo
+  y cortarlo antes.
+- **`finish_reason: "length"` se le dice al modelo** (usuario: sí), con `CORTADA`
+  y un `aviso` a la persona, en vez del empujón genérico, con el que repetía la
+  misma escritura. **No** se subió `max_tokens`: alargaría los silencios y
+  obligaría a subir otra vez el vigilante.
+- **El tope en el esquema de `escribir_archivo`: evaluado y aplazado** a la
+  sesión siguiente por decisión del usuario («tenemos 400k de contexto, anótalo
+  para hacer en la otra sesión»). Detalle en §3.1.
 - **El 127: sin causa no se toca código** (regla del handoff anterior). No se tocó.
-- **De sesiones anteriores siguen en pie** las que ya son reglas en `CLAUDE.md`,
-  y estas, del usuario: las claves de Token Harbor y UnoRouter no se rotan
-  (14-09); un texto sin herramientas cierra si solo se miró (`c136a29`); macOS no
-  corre en cada push; guardar el hilo sin filtrar secretos por contenido; nada en
-  la ventana que no funcione «de momento»; el aspecto es la maqueta del usuario.
+- **Medir antes de construir:** el proxy (§5) en vez de suponer qué llega; la
+  API de NVIDIA la autorizó el usuario («usa la api de nvidia», «sí, mídelo»).
+- **Siguen en pie** las decisiones que ya son reglas en `CLAUDE.md` y estas, del
+  usuario: las claves de Token Harbor y UnoRouter no se rotan (14-09); un texto
+  sin herramientas cierra si solo se miró (`c136a29`); macOS no corre en cada
+  push; guardar el hilo sin filtrar secretos por contenido; nada en la ventana
+  que no funcione «de momento»; el aspecto es la maqueta del usuario.
 
 ---
 
 ## 3. Qué falta, por prioridad
 
-1. **El tope en el esquema de `escribir_archivo`** — evaluado al final de la
-   sesión y **decidido por el usuario para la siguiente** («anótalo para hacer en
-   la otra sesión»). Va antes que medir con Nemotron, porque sin esto `CORTADA`
-   pide algo que el esquema prohíbe:
-   - **El problema (§4.1):** `contenido` dice «el archivo ENTERO, no un
-     fragmento» (`src/herramientas.ts`), y `CORTADA` y el error de argumentos
-     cortados le piden «escribe una primera parte con escribir_archivo». El
-     esquema se lee justo antes de llamar: manda él (regla de `CLAUDE.md`).
-   - **Los números [VERIFICADO, proxy, GLM 5.3]:** en escrituras grandes, 3,1 a
-     4,6 caracteres de argumentos por token de salida. 8.192 tokens son como
-     mucho ~25.000 caracteres SIN razonar, y el razonamiento sale del mismo
-     tope. La petición #5 escribió 19.686 caracteres con 6.561 tokens (80 % del
-     tope): GLM ya va rozándolo.
-   - **Por partes ya funciona hoy:** tras `escribir_archivo` el archivo cuenta
-     como leído entero (`caja.ts`, `leidos.set` en `escribirArchivo`), así que
-     `editar_archivo` puede seguir sin leer; cada trozo sustituye un final único
-     (`</body>`) por trozo + final. Un paso por trozo.
+1. **El tope en el esquema de `escribir_archivo`** (decidido por el usuario; sin
+   gastar API). Va antes que todo porque hoy `CORTADA` pide lo que el esquema
+   prohíbe:
+   - **El problema:** `contenido` dice «el archivo ENTERO, no un fragmento»
+     (`src/herramientas.ts`), y `CORTADA` y el error de argumentos cortados
+     (`src/bucle.ts`) piden «escribe una primera parte con escribir_archivo».
+     El esquema se lee justo antes de llamar: manda él (regla de `CLAUDE.md`).
+   - **Números [VERIFICADO, proxy, GLM 5.3]:** en escrituras grandes, 3,1–4,6
+     caracteres de argumentos por token de salida. 8.192 tokens son como mucho
+     unos 25.000 caracteres sin razonar nada, y el razonamiento sale del mismo
+     tope. La petición #5 escribió 19.686 caracteres con 6.561 tokens (80 %).
+   - **Por partes ya se puede:** tras `escribir_archivo` el archivo cuenta como
+     leído entero (`Caja.escribirArchivo`), así que `editar_archivo` sigue sin
+     leer; cada trozo sustituye un final único (`</body>`) por trozo + final. Un
+     paso por trozo.
    - **Qué hacer:** reescribir la descripción de `escribir_archivo` y de
-     `contenido` diciendo el tope (tu respuesta entera, razonamiento incluido:
-     8.192 tokens, unos 20 KB de código) y cómo partir, **sin perder lo que
-     protege «no un fragmento»**: lo que se manda ES el archivo tal como quedará
-     (nada de `// ... resto igual ...`); si no cabe, una primera parte válida y
-     el resto con `editar_archivo`. La cifra, del `max_tokens` de verdad:
-     `crearPedir` ya construye el esquema (`esquemaParaElModelo()`); pasarle
-     `opciones.maxTokens ?? 8_192` para que no se desincronicen. Pruebas en rojo
-     antes, como la de `leer_archivo` en `modelo.test.ts`: la descripción trae la
-     cifra y nombra `editar_archivo`; ya no dice «no un fragmento» a secas; la
-     cifra sigue al `max_tokens`. Unas 30 líneas.
-   - **Coste:** ~50 tokens más por petición (0,3–1,5 % del prompt, casi todo en
-     caché). **Riesgo:** que parta archivos que caben —cada trozo es un paso, y
-     con Nemotron un paso son 1,5–3 min—: por eso una cifra y no «archivos
-     grandes».
-   - **Lo que no arregla:** los cortes por razonar de más (la #2 de GLM: 8.192
-     tokens pensando, 233 s, sin actuar). Eso es el razonamiento o el
-     `max_tokens`, no la herramienta.
-   - **Después, medir si obedece** (punto 2) y corregir la skill
-     `agente-herramientas`: dice que caben ~40 KB, y con 8.192 tokens no caben
-     nunca.
-2. **Comprobar los arreglos con Nemotron de verdad:** la misma landing por el
-   proxy (§5) y ver que ahora acaba, contando los cortes (`fin=length`) antes y
-   después del punto 1. Si se corta por el tope, mirar que el modelo entienda
-   `CORTADA` y lo haga por partes. Hasta entonces, los arreglos solo están
-   probados contra servidores de mentira. Gasta API de NVIDIA (gratis): con el
-   sí del usuario.
-3. **La identidad** (§4.1): decidir antes si decirle al modelo quién es va en el
-   prompt, contra la regla de `CLAUDE.md` (§7). Ya no es cosa de Nemotron: GLM
-   5.3 dice lo mismo.
-4. **El 127** (§4.1): no se reprodujo. Toda prueba de la app, con el vigía (§5):
-   si vuelve a morir, deja el código entero sin esfuerzo.
-5. **El selector ofrece modelos que la cuenta no puede usar** (§4.1): 404 al
-   primer mensaje.
-6. **Los `? Error` de Nemotron** (§4.1): el proxy ya guarda en crudo esos trozos;
-   la próxima medida lo dirá.
-7. **Probar a mano con NVIDIA** (del handoff anterior): elegir otra carpeta con el
-   selector de Windows (clic humano) y retomar un hilo con un modelo de verdad.
-8. **Mirar el CI** de lo subido el 24-09; «Auto» → modo plan (sin respuesta del
-   usuario); **Electron**; deshacer desde la ventana; tareas más difíciles para
-   el banco.
+     `contenido` con el tope (la respuesta entera, razonamiento incluido: 8.192
+     tokens, unos 20 KB de código) y cómo partir, **sin perder lo que protege «no
+     un fragmento»**: lo que se manda ES el archivo tal como quedará, nada de
+     `// ... resto igual ...`; si no cabe, una primera parte válida y el resto con
+     `editar_archivo`. La cifra, del `max_tokens` de verdad: `crearPedir` ya
+     llama a `esquemaParaElModelo()`; pasarle `opciones.maxTokens ?? 8_192`.
+     Pruebas en rojo antes, como la de `leer_archivo` en `modelo.test.ts`: la
+     descripción trae la cifra y nombra `editar_archivo`; ya no dice «no un
+     fragmento» a secas; la cifra sigue al `max_tokens`. Unas 30 líneas.
+   - **Coste:** unos 50 tokens más por petición, casi todo en caché. **Riesgo:**
+     que parta archivos que sí caben (cada trozo es un paso; con Nemotron, 1,5–3
+     min): por eso una cifra y no «archivos grandes».
+   - **No arregla** los cortes por razonar de más (§4, GLM #2).
+   - **Después:** corregir la skill `agente-herramientas`: dice que caben ~40 KB,
+     y con 8.192 tokens no caben nunca.
+2. **La landing con Nemotron por el proxy** (§5), con el sí del usuario para la
+   API: ¿acaba?, ¿cuántos `fin=length`?, ¿parte el archivo? Antes y después de
+   §3.1. Hasta entonces los arreglos de `4a46e84` solo están probados contra
+   servidores de mentira.
+3. **La identidad:** que el usuario decida si decirle al modelo quién es va en el
+   prompt, contra la regla de `CLAUDE.md` de ponerlo en el esquema (§7).
+4. **El selector y los 404** (§4) y **los `? Error` de Nemotron** (§4), este con
+   el proxy, que ya guarda en crudo los trozos vacíos.
+5. **El 127:** toda prueba de la app, con el vigía (§5). Si vuelve a morir, deja
+   el código entero.
+6. **Lo que sigue del handoff anterior:** probar a mano con NVIDIA (elegir
+   carpeta con el selector, retomar un hilo), mirar el CI, «Auto» → modo plan
+   (§7), **Electron** (`app.ts` a proceso principal, `selector-carpeta.ts` a
+   `dialog.showOpenDialog`; instalarlo pide permiso), deshacer desde la ventana,
+   tareas más difíciles para el banco.
 
 ---
 
 ## 4. Bugs abiertos
 
-### 4.1 Nuevos o cambiados hoy
-
-- **La app murió con 127 el 24-09 a las 19:19:50** (1.ª app contra NVIDIA, por
-  Git Bash). **Causa [DESCONOCIDO].** Medido hoy: ese 127 puede ser `0xC0000409`
-  (el mismo aborto nativo que tumba a `modelo.test.ts`, §4.2) o `0xFFFFFFFF`
-  (matada desde fuera), y nadie la paró a mano. [SUPUESTO: es el aborto nativo;
-  los dos pasan mientras Node espera una respuesta HTTP de un modelo.] En 21 min
-  de uso con el vigía no se repitió.
-- **Nemotron no podía escribir un archivo grande** — arreglado hoy (vigilante a
-  300 s y `CORTADA`), **[DESCONOCIDO: si ahora lo consigue]** (§3.2). Con el tope
-  de 8.192 tokens, un index.html entero de Nemotron no cabe: acabará en
-  `CORTADA` y tendrá que hacerlo por partes.
-- **El esquema de `escribir_archivo` contradice a `CORTADA`** (y al error de
-  argumentos cortados): uno dice «ENTERO, no un fragmento» y los otros «escribe
-  una primera parte». Encontrado al evaluar la propuesta; el arreglo, en §3.1.
-- **GLM también se corta por el tope, pero razonando:** la petición #2 gastó los
-  8.192 tokens en 233 s de razonamiento y acabó con `fin=length` sin actuar
-  (antes de `CORTADA` recibía el empujón; ahora recibe `CORTADA`, cuyo texto
-  habla de un archivo y aquí no lo había). [DESCONOCIDO: si pasa a menudo.]
-- **Los modelos dicen ser Claude.** Nemotron («Soy Claude 3.5 Sonnet de
-  Anthropic», 24-09) y hoy GLM 5.3 («Soy Claude (modelo Sonnet, de Anthropic)»,
-  preguntado si era GLM). En el código, «Claude» y «Anthropic» solo salen en
-  comentarios (`grep -i -E "claude|anthropic" src/*.ts`).
-- **El selector ofrece modelos que dan 404** con esta cuenta: `meta/codellama-70b`
-  y `moonshotai/kimi-k2.6` (`404 Function '…': Not found for account`). La lista
-  sale de `/models`, que no dice cuáles puede usar la cuenta.
-- **Nemotron devuelve respuestas de un solo trozo vacío** que la CLI cuenta como
-  `? Error` y reintenta. [SUPUESTO: es «Service temporarily overloaded» dentro
-  del stream; hoy se vio ese 503 pidiendo directo.]
-- **Cuatro turnos que el usuario cortó a los 6–8 s** no habían recibido nada
-  (DeepSeek v4.1 flash, GLM 5.3 flash, Kimi k3, Muse Glimmer). [DESCONOCIDO: si
-  habrían contestado.]
-- **Una ventana que se conecta tarde dice «Sin contestar: el turno acabó antes»**
-  aunque la pregunta de borrar se contestara en otra ventana (de antes).
-
-### 4.2 De antes, siguen abiertos
-
-- **El aborto nativo en `modelo.test.ts`** (`Worker exited unexpectedly with exit
-  code 3221226505` = `0xC0000409`): hoy 0 de 3 baterías. Causa [DESCONOCIDO].
-- **`medir.js` murió con 127 y sin decir nada** (22-09, Token Harbor): mismo
-  síntoma que el de la app; ese 127 tampoco distingue nada.
-- **Un turno que revienta con una excepción que no es del proveedor** deja un
-  historial con una llamada sin su `tool`.
-- **El registro del servidor crece sin tope** en una sesión larga.
-- **`app.ts` repite la configuración de `cli.ts`**.
-- **`npm pack` no se ha probado** con el HTML, el CSS, el `.webp` y ahora
-  `espera.js`.
-- **Tras un corte, al modelo se le dice que algo sigue en el disco aunque no se
-  hiciera nada** (`TRAS_UN_CORTE.usuario`).
-- **`ESCUADRON_PRECIOS` no tiene precio de caché** (`src/uso.ts`).
-- **El comentario de `medir.js:16` no dice la verdad sobre «cerró».**
-- **No hay muro contra código dirigido**, **un encargo puede cerrarse a medias con
-  un texto** (`c136a29`), **una búsqueda sin coincidencias puede lanzar dos más**
-  y **un `.env` en subcarpeta ignorada no entra en el punto**.
+- **La app murió con 127 el 24-09 a las 19:19:50** (1.ª app contra NVIDIA,
+  lanzada por Git Bash). Literal: la tarea acabó `[exited with code 127]`; en su
+  salida, solo las dos líneas de arranque. Qué se sabe [VERIFICADO]: Git Bash
+  pone 127 a todo NTSTATUS que no conoce (`CLAUDE.md`), así que puede ser
+  `0xC0000409` (el aborto de vitest, abajo) o `0xFFFFFFFF` (matada desde fuera);
+  el registro de aquella sesión muestra que nadie la paró (solo corría un bucle
+  de `grep`/`sleep`); el último evento fue a las 19:19:48, un `paso` tras
+  `editar_archivo`; no hay `Application Error` de `node.exe` el 24-09 (tampoco de
+  los abortos de vitest). Qué se probó: 21 min con el vigía, sin caída. Causa
+  [DESCONOCIDO]. [SUPUESTO: es el aborto nativo; los dos pasan con Node
+  esperando una respuesta HTTP de un modelo.]
+- **Nemotron no podía escribir un archivo grande** (arreglado en `4a46e84`, sin
+  comprobar). Literal de la CLI antes del arreglo: `! ? Error; reintento 1/6 en
+  2s` (varias) y al final `✗ Error: El proveedor lleva 180 s sin mandar nada
+  (timeout).`, con la carpeta vacía (767 s, 13 peticiones). Causa [VERIFICADO,
+  proxy]: NVIDIA guarda los argumentos de la herramienta; Nemotron razonó 9–26 s
+  y se calló hasta que el vigilante (180 s) cortó, 3 veces. Pedido directo sin
+  vigilante (`curl --max-time 900`): 197,7 s callado y el stream cerró con
+  `finish_reason: "length"`, `completion_tokens: 8192` y **ninguna** herramienta.
+- **El esquema de `escribir_archivo` contradice a `CORTADA`** — §3.1.
+- **GLM también se corta por el tope, pero pensando:** la petición #2 gastó los
+  8.192 tokens en 233 s de razonamiento (28.201 caracteres) y acabó con
+  `fin=length` sin actuar [VERIFICADO, proxy]. Con `4a46e84` recibiría
+  `CORTADA`, que habla de un archivo que aquí no había. [DESCONOCIDO: si pasa a
+  menudo.]
+- **Los modelos dicen ser Claude.** Nemotron (24-09): «Soy **Claude 3.5 Sonnet**
+  de Anthropic.» GLM 5.3 (hoy, preguntado «eres glm 5.3 o ke»): «Nop, no soy GLM
+  😄. Soy **Claude** (modelo Sonnet, de Anthropic)». En el código, Claude y
+  Anthropic solo salen en comentarios [VERIFICADO: `grep -n -i -E
+  "claude|anthropic|sonnet" src/*.ts`], y en las carpetas de prueba no había un
+  `CLAUDE.md` que `notas.ts` pudiera meter en el prompt.
+- **El selector ofrece modelos que la cuenta no puede usar.** Literal: `ERROR
+  Error: 404 {"status":404,"title":"Not Found","detail":"Function '<id>': Not
+  found for account '<cuenta>'"}` con `meta/codellama-70b` y
+  `moonshotai/kimi-k2.6` [VERIFICADO, uso del usuario]. La lista sale de
+  `/models`, que no dice cuáles puede usar la cuenta.
+- **Los `? Error` de Nemotron:** 8 de sus 13 peticiones fueron un solo trozo que
+  el proxy vio vacío y la CLI contó como `? Error`. [SUPUESTO: «Service
+  temporarily overloaded» dentro del stream; pidiendo directo se vio ese 503:
+  `{"error":{"message":"Service temporarily overloaded","type":"Service
+  Unavailable","code":503}}`.] El proxy ya los guarda en crudo.
+- **El aborto nativo en `modelo.test.ts`**: `Worker exited unexpectedly with exit
+  code 3221226505` (= `0xC0000409`). Hoy 0 de 3 baterías [VERIFICADO]. Causa
+  [DESCONOCIDO]; qué hacer si sale, en `CLAUDE.md`.
+- **De antes, sin tocar hoy** [MEDIDO o visto en sesiones anteriores; detalle en
+  `git show 361946b:handoff.md`, §4]: `medir.js` murió con 127 y sin decir nada
+  (22-09); un turno que revienta con una excepción que no es del proveedor deja
+  una llamada sin su `tool`; una ventana que se conecta tarde dice «Sin
+  contestar: el turno acabó antes» aunque se contestara en otra; el registro del
+  servidor crece sin tope; `app.ts` repite la configuración de `cli.ts`; `npm
+  pack` sin probar (ahora también con `espera.js`); `TRAS_UN_CORTE.usuario` dice
+  que algo sigue en el disco aunque no se hiciera nada; `ESCUADRON_PRECIOS` sin
+  precio de caché; el comentario de `medir.js:16` sobre «cerró»; y lo de siempre
+  de la caja (no hay muro contra código dirigido).
 
 ---
 
-## 5. Trampas y recetas nuevas
+## 5. Trampas nuevas y recetas
 
-Lo permanente ya está en `CLAUDE.md` (el 127 de Git Bash, el silencio de NVIDIA).
-Aquí, lo de hoy que no es regla. **Los guiones viven en el scratchpad de esta
-sesión y se pierden**; cada uno son 40–150 líneas y se rehacen así:
+Lo permanente ya está en `CLAUDE.md`. Aquí, lo de hoy:
 
-- **El vigía** (`vigia.ps1`): pone el entorno de NVIDIA (receta de `CLAUDE.md`,
-  `LOCALAPPDATA` en el scratchpad), lanza `node --require latido.cjs
-  --report-on-fatalerror --report-uncaught-exception --report-directory=…
-  dist/app.js --dir …` con `Start-Process -PassThru -RedirectStandardOutput/Error
-  -WindowStyle Hidden`, hace `$null = $p.Handle`, `WaitForExit()` y escribe
-  `ExitCode` en decimal y en hex. Se lanza como tarea de fondo del PowerShell:
-  avisa sola al morir. `latido.cjs` apunta cada segundo la hora, el RSS y los MB
-  libres, y el `exit` si Node llega a darlo.
-- **El proxy de medida** (`proxy.mjs`): escucha en 127.0.0.1, reenvía todo a
-  `https://integrate.api.nvidia.com` y apunta la hora de CADA trozo SSE y qué
-  trae (`r+N` razonamiento, `c+N` texto, `a[i:herramienta]+N` argumentos, `fin=`,
-  `uso=`, y en crudo lo vacío o un `error`), con un resumen por petición y sus
-  tres huecos más largos. Se usa con `OPENAI_BASE_URL=http://127.0.0.1:<puerto>/v1`.
-- **El oyente de eventos**, ahora con la hora de cada evento sin juntar los
-  trozos (`oyente.mjs`), y un **proveedor de mentira que calla** (`falso.mjs`):
-  razona, escribe un texto, 12 s callado y la herramienta de golpe; luego un
-  `correr` de 8 s y `terminar`.
-- **El registro de una sesión anterior de Claude sobrevive** en
-  `~/.claude/projects/<proyecto>/<sesión>.jsonl`, con la hora de cada llamada, y
-  su scratchpad en `%TEMP%\claude\<proyecto>\<sesión>\`. Así se supo qué hacía
-  Claude a las 19:19:50.
-- **El usuario usa la ventana mientras pruebas** (otra vez hoy): cambió de modelo
-  y escribió. Antes de mandar encargos tuyos, pregúntale; una conversación nueva
-  borraría la suya.
-- **La herramienta de edición no casa texto que no copies del archivo tal cual**:
-  hoy dos ediciones de `CLAUDE.md` fallaron por los saltos de línea. Léelo antes.
+- **El usuario manda a segundo plano los comandos largos:** sale `Command was
+  manually backgrounded by user with ID: …`. No se relanza: el resultado llega
+  como aviso de tarea terminada.
+- **El usuario usa la ventana mientras pruebas** (hoy cambió de modelo y
+  escribió 19 mensajes). Pregúntale antes de mandar encargos tuyos: una
+  conversación nueva le borraría la suya.
+- **`Edit` falla si el texto no se copia del archivo tal cual:** `String to
+  replace not found in file.` Dos veces en `CLAUDE.md` por los saltos de línea;
+  léelo antes.
+- **Panel del navegador:** `preview_stop` con el id de `preview_start` da
+  `preview_stop takes a process id from preview_list, not the session
+  previewId.` (para cerrar, `tabs_close` de la pestaña), y `zoom` da `region
+  crop not yet supported in the Browser pane; full screenshot returned`.
+- **Recetas (sus guiones vivían en el scratchpad y se perdieron):**
+  - *Vigía:* PowerShell con el entorno de NVIDIA (receta de `CLAUDE.md`,
+    `LOCALAPPDATA` en el scratchpad) que lanza `node --require latido.cjs
+    --report-on-fatalerror --report-uncaught-exception --report-directory=…
+    dist/app.js --dir …` con `Start-Process -PassThru`, toca `$p.Handle`,
+    espera y escribe el `ExitCode` en decimal y hex. Como tarea de fondo del
+    PowerShell avisa sola al morir. `latido.cjs`: cada segundo, hora, RSS y MB
+    libres; el `exit` si Node lo da.
+  - *Proxy de medida:* en `CLAUDE.md` («Medir»).
+  - *Oyente:* `GET /api/eventos` con `x-escuadron-token`, una línea con hora por
+    evento, sin juntar los trozos; cuenta como ventana conectada.
+  - *Proveedor de mentira que calla:* razona, escribe un texto, 12 s callado y la
+    herramienta de golpe; luego un `correr` de 8 s y `terminar`. Con
+    `--sin-ventana` y el panel del navegador se ve el reloj.
 
 ---
 
 ## 6. Entorno — dónde están las cosas, nunca sus valores
 
-Como en el handoff anterior (§6 de `361946b`). Cambios:
+| Variable | La lee | Dónde vive |
+|---|---|---|
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `ESCUADRON_MODELO` | `src/cli.ts`, `src/app.ts`; `medir.js` solo del entorno | El `.env` de la carpeta desde la que se lanza (`escuadron-v2\.env`: DeepSeek por Token Harbor). Lo del entorno manda |
+| `NVIDIA_API_KEY_MUSE` | `medir.js` sin `OPENAI_API_KEY`; para la app y la CLI, a mano (receta en `CLAUDE.md`) | `..\escuadron\.env` (también `_NEMOTRON` y `_GEMMA`, sin uso en el v2) |
+| `ESCUADRON_MODELOS` | `src/app.ts` → `src/modelos.ts` | Entorno, opcional: la lista del selector |
+| `ESCUADRON_PRECIOS` | `src/uso.ts` | Entorno, opcional |
+| `ESCUADRON_SIN_INDICE` | `src/caja.ts`, `medir.js` | Solo para el A/B del banco |
+| `NO_COLOR` | `src/cli.ts` | Apaga el color |
+| `LOCALAPPDATA` | datos de la app (`escuadron\{puntos,comandos,hilos,ventana}`) | Cámbiala al scratchpad al probar, para no mezclar con los hilos del usuario |
 
-- **La máquina hoy:** 207–560 MB libres según lo abierto.
-- **NVIDIA:** la cuenta ve 82 modelos por `/models`, pero no puede usar todos
-  (§4.1). Nemotron ultra da 503 «Service temporarily overloaded» a ratos.
-  [DESCONOCIDO: el cupo de la cuenta; hoy no se agotó.]
+- **Máquina:** 3,7 GB de RAM; hoy 142–596 MB libres según lo abierto
+  [VERIFICADO, latido]. Tema oscuro. Se suspende a los 15 min enchufada.
+  PowerShell 5.1, sin `pwsh`. Edge en `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`.
+  Node v24.15.0 [VERIFICADO: `node -v`].
+- **NVIDIA:** `/models` da 82 modelos, no todos usables por la cuenta (§4).
+  Nemotron ultra da 503 a ratos [VERIFICADO]. [DESCONOCIDO: el cupo de la
+  cuenta; hoy no se agotó.]
+- **GitHub:** `origin` privado (`neonxzzproxzz-stack/escuadron-v2`), con Git
+  Credential Manager; sin `gh`.
+- [DESCONOCIDO: si la cuenta de Token Harbor sigue sirviendo.] [DESCONOCIDO: si la
+  clave de NVIDIA que el usuario pegó en el chat el 23-09 es la misma que
+  `NVIDIA_API_KEY_MUSE` y si se regeneró.]
 
 ---
 
 ## 7. Preguntas abiertas
 
-- **[DESCONOCIDO: si decirle al modelo quién es va en el prompt]**, contra la regla
-  de `CLAUDE.md` de ponerlo en el esquema. Lo decide el usuario (§3.3).
-- **[DESCONOCIDO: por qué murió la app con 127]** y si es el aborto de vitest.
-- **[DESCONOCIDO: si el usuario quiere el «Auto» de Claude como modo plan desde
-  la ventana.]** Se le preguntó el 24-09 por la tarde; no contestó.
-- **[DESCONOCIDO: si hay que recordar el modelo y la carpeta elegidos al cerrar
-  la app.]**
-- **[DESCONOCIDO: qué modelos de NVIDIA saben usar herramientas]**, y cuáles puede
-  usar la cuenta.
-- **[DESCONOCIDO: la licencia de la ilustración de fondo]**, si la app se vende.
-- **[DESCONOCIDO: cuánta RAM gasta la ventana nueva]**, y cuánta gastaría Electron.
-- **[DESCONOCIDO: qué se quiere traer de Codex.]**
-- **[DESCONOCIDO: qué dio el CI]** de lo subido el 24-09 y de `f0b471f`.
-- **[DESCONOCIDO: quién reinició el PC a las 19:39 del 24-09.]**
+- [DESCONOCIDO: si decirle al modelo quién es va en el prompt, contra la regla de
+  ponerlo en el esquema.] La decide el usuario.
+- [DESCONOCIDO: por qué murió la app con 127, y si es el aborto de vitest.]
+- [DESCONOCIDO: si el usuario quiere el «Auto» de Claude como modo plan desde la
+  ventana.] Se le preguntó el 24-09 por la tarde; no contestó.
+- [DESCONOCIDO: si hay que recordar el modelo y la carpeta elegidos al cerrar la
+  app.]
+- [DESCONOCIDO: qué modelos de NVIDIA saben usar herramientas y cuáles puede usar
+  la cuenta.]
+- [DESCONOCIDO: si los modelos obedecerán un tope en el esquema] (§3.1–3.2).
+- [DESCONOCIDO: la licencia de la ilustración de fondo], si la app se vende.
+- [DESCONOCIDO: cuánta RAM gasta la ventana nueva, y cuánta gastaría Electron.]
+- [DESCONOCIDO: qué se quiere traer de Codex.]
+- [DESCONOCIDO: qué dio el CI de los push del 24-09.]
 
 ---
 
 ## 8. Próximos pasos
 
-1. **Verificar el punto de partida, sin gastar API**, con la app y Edge cerrados:
+1. **Verificar el punto de partida, sin gastar API**, con la app y Edge de la
+   app cerrados:
 
    ```
    cd C:\Users\samuel\escuadron-v2
@@ -315,18 +342,17 @@ Como en el handoff anterior (§6 de `361946b`). Cambios:
    node banco/lectura/comprobar.js         # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
 
-   Un `Worker exited unexpectedly … 3221226505`: esa suite sola y la batería
-   otra vez. Un rojo por plazo: esa suite sola y mira los MB libres. Otra cosa:
-   para, el estado ya no es el de este documento.
-2. **El tope en el esquema de `escribir_archivo`** (§3.1): decidido por el
-   usuario, con prueba en rojo primero. Sin gastar API.
+   Un `Worker exited unexpectedly … 3221226505`: esa suite sola y la batería otra
+   vez. Un rojo por plazo: esa suite sola y mira los MB libres. Otra cosa: para,
+   el estado ya no es el de este documento.
+2. **El tope en el esquema de `escribir_archivo`** (§3.1), con prueba en rojo
+   primero. Sin gastar API.
 3. **La landing con Nemotron por el proxy** (§3.2), con el sí del usuario para la
-   API: ¿acaba?, ¿cuántos cortes?, ¿parte el archivo?
+   API: ¿acaba, cuántos cortes, parte el archivo?
 4. **La identidad** (§3.3), cuando el usuario decida lo de la regla.
-5. **El selector y los 404**, y los `? Error` de Nemotron con el proxy.
-6. **Electron** (§3.8).
+5. **El selector y los 404, y los `? Error` de Nemotron** (§3.4).
 
 ---
 
-*24 de septiembre de 2026, noche. Último commit con código: **`4a46e84`**. Este
+*24 de septiembre de 2026. Último commit con código: **`4a46e84`**. Este
 documento va en el commit siguiente y no puede llevar su propio hash.*

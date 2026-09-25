@@ -483,6 +483,19 @@ proveedor saturado mide la cola, no el agente, y una petición mínima lo dice e
 segundos. **Con 15/15 el banco ya no mide el acierto**, solo pasos y tokens: una
 tarea nueva solo sirve si hoy falla.
 
+**Qué manda el proveedor y cuándo lo dice un proxy, no los eventos.** Los eventos
+no ven lo que el proveedor no manda, ni lo que `modelo.ts` acumula sin emitir
+(los argumentos). Un proxy en 127.0.0.1 que reenvíe a la URL de verdad y apunte
+la hora y el tipo de CADA trozo SSE (razonamiento, texto, argumentos de qué
+herramienta, `finish_reason`, `usage`, y en crudo lo que no sea nada de eso), con
+`OPENAI_BASE_URL=http://127.0.0.1:<puerto>/v1`. Así se midió el 24-09 que NVIDIA
+guarda los argumentos (arriba). Unas 150 líneas; se rehace cada vez.
+
+**Lo que hizo una sesión anterior de Claude se puede leer:** su registro, con la
+hora de cada llamada, está en `~/.claude/projects/<proyecto>/<sesión>.jsonl`, y
+su scratchpad suele seguir en `%TEMP%\claude\<proyecto>\<sesión>\`. Así se supo
+el 24-09 que nadie paró la app a las 19:19:50.
+
 **«Cierra» solo dice que el turno no se agotó.** El comentario de `medir.js`
 dice que es haber llamado a `terminar`, pero el código solo mira que el turno no
 devuelva `null`, y un turno que acaba con texto devuelve el texto
