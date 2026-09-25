@@ -11,7 +11,7 @@
  * doble Ctrl+C para salir son de la terminal; los botones, de la ventana.
  */
 
-import { TRAS_UN_CORTE, loEscribioElBucle, normalizarPlan, pistaDe } from "./bucle.js";
+import { INICIO_DEL_CAMBIO, TRAS_UN_CORTE, loEscribioElBucle, normalizarPlan, pistaDe } from "./bucle.js";
 import type { Conversacion, OpcionesDeTurno, Permiso } from "./bucle.js";
 import { carpetaDeComandos, expandir, leerComando, noExiste, nombreInvocado } from "./comandos.js";
 import type { EventoDeSesion } from "./eventos.js";
@@ -310,8 +310,12 @@ export function repasar(mensajes: Mensaje[]): EventoDeSesion[] {
 
 /** Lo que la persona escribio en un mensaje de usuario, sin el encuadre ni las notas que le pone el bucle. */
 function loQueEscribio(contenido: string): string[] {
-  const notas = Object.values(TRAS_UN_CORTE).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const nota = `(?:(?:${notas.join("|")})\\n\\n)?`;
+  const escapar = (n: string): string => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const notas = Object.values(TRAS_UN_CORTE).map(escapar);
+  // El de cambio de modelo lleva los nombres dentro: se reconoce por el principio y es una sola linea.
+  notas.push(`${escapar(INICIO_DEL_CAMBIO)}[^\\n]*\\)`);
+  // Puede haber mas de uno: un cambio de modelo tras un turno que murio.
+  const nota = `(?:(?:${notas.join("|")})\\n\\n)*`;
   const sinEncuadre = contenido.replace(/^Carpeta de trabajo: [^\n]*\n\nMensaje del usuario: /, "");
   return sinEncuadre
     .split(new RegExp(`\\n\\n${nota}Mensaje nuevo del usuario: `))

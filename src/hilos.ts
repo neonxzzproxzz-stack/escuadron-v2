@@ -113,6 +113,9 @@ const HILO = z.object({
   estado: z.object({
     mensajes: z.array(MENSAJE).min(1),
     corte: z.enum(["usuario", "error"]).nullable(),
+    // Acaba dentro de un aviso al modelo (`notaDeCambioDeModelo`): una sola
+    // linea y corta, o un hilo editado a mano le colaria parrafos enteros.
+    modelo: z.string().regex(/^[^\r\n]{1,200}$/).optional(),
   }),
 });
 

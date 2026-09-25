@@ -255,7 +255,13 @@ problema. Desde Git Bash, `npm` normal funciona.
 - **Lo que el modelo necesita saber de sí mismo va en el esquema de la
   herramienta, no en el prompt.** El esquema lo lee justo antes de llamar; el
   prompt, veinte mensajes antes. Y lo que se le oculte de sus límites se lo
-  inventa, siempre hacia arriba.
+  inventa, siempre hacia arriba. **Lo que no es de ninguna herramienta y cambia
+  de un turno a otro** —el presupuesto de pasos, qué modelo es— va en
+  `sistemaDelTurno`, que se rehace en cada turno (usuario, 25-09). **Cambiar de
+  modelo a mitad de conversación se le dice al nuevo** en el mensaje siguiente
+  (`notaDeCambioDeModelo`), y también al retomar un hilo con otro modelo: hereda
+  el historial y, sin aviso, toma como suyas las respuestas del otro [medido por
+  el usuario, 25-09: GLM le corrigió que «no hay cambio de modelo»].
 - **Editar por texto exacto, jamás por número de línea.** Si aparece dos veces,
   no se toca nada. Todo o nada, escritura atómica, y se respetan CRLF y BOM.
 - **Los tramos leídos, no un booleano.** Pisar un archivo entero exige haberlo

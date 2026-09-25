@@ -1455,4 +1455,82 @@ describe("cambiar de modelo entre turnos (el selector de la ventana)", () => {
     expect(b.llamadas).toBe(0);
     expect(inicios()).toEqual(["modelo-a"]);
   });
+
+  // [medido por el usuario, 25-09-2026, la ventana contra NVIDIA] Nemotron dijo
+  // ser "de NVIDIA" (el 24-09, "Claude 3.5 Sonnet de Anthropic"). El usuario
+  // cambio a GLM 5.3 en el selector, y GLM dijo ser GLM, que "antes" se habia
+  // equivocado, y le corrigio a el: "soy el mismo modelo durante toda la
+  // conversacion. No hay cambio de modelo a mitad del chat". Ninguno sabia
+  // quien era, y el nuevo heredo como suyas las respuestas del otro.
+  const ultimoDelUsuario = (m: ModeloDeMentira, vuelta: number): string => {
+    const ultimo = m.vistos[vuelta]?.at(-1);
+    return ultimo?.role === "user" ? ultimo.content : "";
+  };
+
+  it("el sistema le dice que modelo es, y en cada turno el de ese turno", async () => {
+    const a = new ModeloDeMentira(contesta("Hola."));
+    const b = new ModeloDeMentira(contesta("Hola otra vez."));
+    const conversacion = new Conversacion(banco.caja, a.pedir, "nvidia/nemotron-3-ultra-550b-a55b");
+    await conversacion.turno("eres nemotron?", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+    conversacion.cambiarModelo("z-ai/glm-5.3", b.pedir);
+    await conversacion.turno("y ahora?", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(a.sistema).toContain("`nvidia/nemotron-3-ultra-550b-a55b`");
+    expect(b.sistema).toContain("`z-ai/glm-5.3`");
+    expect(b.sistema).not.toContain("nemotron");
+    invariantes(conversacion);
+  });
+
+  it("el primer mensaje tras cambiar dice quien contestaba y quien contesta ahora; el siguiente, no", async () => {
+    const a = new ModeloDeMentira(contesta("Soy a."));
+    const b = new ModeloDeMentira(contesta("Soy b."), contesta("Sigo siendo b."));
+    const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
+    await conversacion.turno("hola", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+    conversacion.cambiarModelo("modelo-b", b.pedir);
+    await conversacion.turno("y ahora?", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+    await conversacion.turno("otra", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    const tras = ultimoDelUsuario(b, 0);
+    expect(tras).toContain("`modelo-a`");
+    expect(tras).toContain("`modelo-b`");
+    expect(tras.endsWith("y ahora?")).toBe(true);
+    expect(ultimoDelUsuario(b, 1)).toBe("otra");
+    invariantes(conversacion);
+  });
+
+  it("cambiar antes de empezar, o ir y volver al mismo, no dice nada", async () => {
+    const a = new ModeloDeMentira(contesta("Soy a."));
+    const b = new ModeloDeMentira(contesta("Soy b."), contesta("Otra vez b."));
+    const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
+    conversacion.cambiarModelo("modelo-b", b.pedir); // antes del primer turno: nadie ha contestado
+    await conversacion.turno("hola", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+    conversacion.cambiarModelo("modelo-a", a.pedir);
+    conversacion.cambiarModelo("modelo-b", b.pedir); // ida y vuelta: sigue contestando el mismo
+    await conversacion.turno("sigues?", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(a.llamadas).toBe(0);
+    expect(JSON.stringify(b.vistos)).not.toContain("modelo-a");
+    expect(ultimoDelUsuario(b, 1)).toBe("sigues?");
+  });
+
+  it("un hilo guardado recuerda quien lo escribio, y retomarlo con otro modelo lo dice", async () => {
+    const a = new ModeloDeMentira(contesta("Soy a."));
+    const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
+    await conversacion.turno("hola", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+    const estado = conversacion.estado()!;
+    expect(estado.modelo).toBe("modelo-a");
+
+    const b = new ModeloDeMentira(contesta("Soy b."));
+    const otra = new Conversacion(banco.caja, b.pedir, "modelo-b");
+    otra.retomar(estado);
+    await otra.turno("sigues?", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+    expect(ultimoDelUsuario(b, 0)).toContain("`modelo-a`");
+
+    // Con el mismo modelo no hay nada que avisar.
+    const a2 = new ModeloDeMentira(contesta("Sigo."));
+    const misma = new Conversacion(banco.caja, a2.pedir, "modelo-a");
+    misma.retomar(estado);
+    await misma.turno("sigues?", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+    expect(ultimoDelUsuario(a2, 0)).toBe("sigues?");
+  });
 });

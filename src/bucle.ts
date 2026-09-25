@@ -338,6 +338,27 @@ export const TRAS_UN_CORTE = {
 } as const;
 
 /**
+ * Lo que se le antepone al primer mensaje tras cambiar de modelo a mitad de
+ * conversacion: el nuevo recibe el historial entero, y sin esto toma como suyas
+ * las respuestas del anterior.
+ *
+ * [medido por el usuario, 25-09-2026, la ventana contra NVIDIA] Tras pasar de
+ * Nemotron a GLM 5.3 en el selector, GLM dijo que antes "se habia equivocado"
+ * al decir que era de NVIDIA, y le corrigio al usuario: "soy el mismo modelo
+ * durante toda la conversacion. No hay cambio de modelo a mitad del chat".
+ *
+ * Una sola linea y siempre con el mismo principio (`INICIO_DEL_CAMBIO`): al
+ * repintar un hilo se reconoce y se quita (`repasar`, en `sesion.ts`).
+ */
+export const INICIO_DEL_CAMBIO = "(Cambio de modelo: ";
+export function notaDeCambioDeModelo(antes: string, ahora: string): string {
+  return (
+    `${INICIO_DEL_CAMBIO}hasta aqui contestaba \`${antes}\`; desde este mensaje contestas tu, ` +
+    `\`${ahora}\`. Las respuestas anteriores del asistente las escribio ese otro modelo, no tu.)`
+  );
+}
+
+/**
  * Lo que hace falta para seguir una conversacion en otra sesion (`hilos.ts`).
  *
  * Sin el mensaje de sistema: se rehace en cada turno con las notas, las reglas
@@ -347,6 +368,11 @@ export interface EstadoDeConversacion {
   mensajes: Mensaje[];
   /** Como acabo el ultimo turno si no acabo bien: el siguiente se lo dice al modelo. */
   corte: keyof typeof TRAS_UN_CORTE | null;
+  /**
+   * El modelo que contesto el ultimo turno. Retomar con otro se le dice al nuevo
+   * (`notaDeCambioDeModelo`). Los hilos de antes del 25-09 no lo traen.
+   */
+  modelo?: string;
 }
 
 export class Conversacion {
@@ -369,6 +395,8 @@ export class Conversacion {
   private enCurso: { contador: Contador; pidiendo: boolean; pudoTocar: boolean } | null = null;
   /** Como acabo el turno anterior, si no acabo bien. Lo lee el siguiente. */
   private corte: keyof typeof TRAS_UN_CORTE | null = null;
+  /** Quien contesto lo anterior, si ahora contesta otro. Lo lee el turno siguiente. */
+  private cambioDesde: string | null = null;
 
   constructor(
     readonly caja: Caja,
@@ -401,6 +429,10 @@ export class Conversacion {
    */
   cambiarModelo(modelo: string, pedir: Pedir): void {
     if (this.enCurso) throw new Error("hay un turno en marcha: el modelo se cambia entre turnos");
+    // El PRIMERO de una racha de cambios entre dos turnos: a -> b -> c es "de a a
+    // c", y a -> b -> a no es nada. Antes del primer turno no se dice nada porque
+    // el primer mensaje no lleva avisos.
+    if (modelo !== this.modeloActual) this.cambioDesde ??= this.modeloActual;
     this.modeloActual = modelo;
     this.pedir = pedir;
   }
@@ -434,7 +466,7 @@ export class Conversacion {
    */
   estado(): EstadoDeConversacion | null {
     if (!this.empezada || this.enCurso) return null;
-    return structuredClone({ mensajes: this.mensajes.slice(1), corte: this.corte });
+    return structuredClone({ mensajes: this.mensajes.slice(1), corte: this.corte, modelo: this.modeloActual });
   }
 
   /**
@@ -449,6 +481,7 @@ export class Conversacion {
     if (roto) throw new Error(`el hilo no se puede retomar: ${roto}`);
     this.mensajes.push(...structuredClone(estado.mensajes));
     this.corte = estado.corte;
+    if (estado.modelo && estado.modelo !== this.modeloActual) this.cambioDesde = estado.modelo;
   }
 
   /**
@@ -468,12 +501,21 @@ export class Conversacion {
    * El modo plan se dice AQUI y no solo se aplica al rechazar: un modelo que no
    * sabe que no puede escribir gasta el turno chocando con herramientas
    * apagadas en vez de estudiar y proponer.
+   *
+   * Y quien es. No va en el esquema de ninguna herramienta porque no es de
+   * ninguna, y cambia de un turno a otro como el presupuesto (usuario, 25-09).
+   * [medido por el usuario, 24 y 25-09] Sin esto Nemotron dijo ser "Claude 3.5
+   * Sonnet de Anthropic" y luego "de NVIDIA", y GLM 5.3, "Claude".
    */
   private sistemaDelTurno(maxPasos: number, soloPlan: boolean): void {
     this.mensajes[0] = {
       role: "system",
       content:
         SISTEMA +
+        `\n\nEres el modelo \`${this.modelo}\`: el nombre con el que te llama ahora la API. Si te ` +
+        `preguntan que modelo eres o quien te hizo, contesta con eso, sin presentarte con otro ` +
+        `nombre ni como producto de otra empresa. El usuario puede cambiar de modelo entre ` +
+        `mensajes; si pasa, se te avisa en su mensaje.` +
         `\n\nEn este turno tienes ${maxPasos} pasos. Cada llamada a una herramienta ` +
         `gasta uno, MENOS \`plan\`: mantener el plan al dia es gratis. Varias ` +
         `herramientas en la MISMA respuesta cuentan como un solo paso. Cuando te ` +
@@ -529,8 +571,13 @@ export class Conversacion {
     // lo que el modelo cree que le han pedido. Con "Tarea: hola" delante, un
     // saludo llega convertido en encargo y el modelo se inventa uno para poder
     // cumplirlo. [medido en el v1: costo un `saludo.py` en disco.]
-    const nota = this.corte ? `${TRAS_UN_CORTE[this.corte]}\n\n` : "";
+    const cambio =
+      this.cambioDesde !== null && this.cambioDesde !== this.modelo
+        ? `${notaDeCambioDeModelo(this.cambioDesde, this.modelo)}\n\n`
+        : "";
+    const nota = cambio + (this.corte ? `${TRAS_UN_CORTE[this.corte]}\n\n` : "");
     this.corte = null;
+    this.cambioDesde = null;
     const ultimo = this.mensajes.at(-1);
     if (primero) {
       this.mensajes.push({ role: "user", content: `Carpeta de trabajo: ${this.caja.raiz}\n\nMensaje del usuario: ${texto}` });

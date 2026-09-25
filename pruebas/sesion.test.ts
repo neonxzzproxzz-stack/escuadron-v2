@@ -17,10 +17,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { TRAS_UN_CORTE, notaDeCambioDeModelo } from "../src/bucle.js";
 import type { Pedir } from "../src/bucle.js";
 import type { EventoDeSesion } from "../src/eventos.js";
 import type { Hilo } from "../src/hilos.js";
-import { Sesion } from "../src/sesion.js";
+import { Sesion, repasar } from "../src/sesion.js";
 import type { OpcionesDeSesion } from "../src/sesion.js";
 import { Banco, ModeloDeMentira, contesta, llamada } from "./banco.js";
 
@@ -338,5 +339,22 @@ describe("el hilo se guarda al acabar cada turno", () => {
     expect(guardados[1]!.id).toBe(hilo.id);
     expect(guardados[1]!.creado).toBe(hilo.creado);
     expect(delUsuario(modelo).join("\n")).toContain("me llamo Ana");
+  });
+});
+
+describe("repintar un hilo guardado", () => {
+  it("el aviso de cambio de modelo no sale como si lo hubiera escrito la persona", () => {
+    const cambio = notaDeCambioDeModelo("nvidia/nemotron-3-ultra-550b-a55b", "z-ai/glm-5.3");
+    const eventos = repasar([
+      { role: "user", content: "Carpeta de trabajo: C:\\trabajo\n\nMensaje del usuario: hola" },
+      { role: "assistant", content: "Hola." },
+      { role: "user", content: `${cambio}\n\neres nemotron?` },
+      { role: "assistant", content: "Soy GLM." },
+      // Con el turno anterior muerto sin respuesta, los avisos van en el mismo mensaje.
+      { role: "user", content: `y ahora\n\n${cambio}\n\n${TRAS_UN_CORTE.error}\n\nMensaje nuevo del usuario: sigue` },
+      { role: "assistant", content: "Sigo." },
+    ]);
+    const escrito = eventos.flatMap((e) => (e.tipo === "usuario" ? [e.texto] : []));
+    expect(escrito).toEqual(["hola", "eres nemotron?", "y ahora", "sigue"]);
   });
 });
