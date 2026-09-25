@@ -296,7 +296,13 @@ problema. Desde Git Bash, `npm` normal funciona.
   Nemotron, que tardó 197,7 s en 8.192 tokens. **Una respuesta con
   `finish_reason: "length"` llega `cortada` y se le dice al modelo (`CORTADA`),
   no se le empuja:** NVIDIA tira la llamada a medias, y con el empujón de
-  siempre repetía la misma escritura, que se volvía a cortar.
+  siempre repetía la misma escritura, que se volvía a cortar. **Y decírselo no
+  basta: tras 4 cortadas seguidas sin una llamada entera se para el turno**
+  (`CORTADAS_SEGUIDAS_MAX`) [medido, 25-09: Nemotron se cortó 19 veces seguidas
+  con el CSS de una landing, 35 min, diciendo cada vez que lo haría por partes].
+  El tope se le dice en el esquema de `escribir_archivo` con la cifra de
+  `MAX_TOKENS` (`modelo.ts`), que es la misma que va en la petición: no la
+  escribas a mano.
 - **`buscar` con regex corre en otro hilo** (`buscarEnOtroHilo`, con el código
   como texto en `BUSCADOR`) y se corta entero al acabarse el tiempo: una regex
   exponencial no la para ningún reloj mirado entre líneas. Tapar y recortar se
@@ -469,6 +475,13 @@ su número, o no vale.
   de ancho aunque se pidan menos: la vista estrecha se mira en el panel.
 - **El panel del navegador deja de pintar si la ventana de Claude queda detrás**
   de otra: la ventana de escuadron se desconecta y la app se apaga a los 15 s.
+- **Otra sesión de Claude puede estar editando esta misma carpeta** (el usuario
+  lanza tareas en paralelo) [medido, 25-09]. Entonces una batería verde aquí
+  incluye sus cambios, y un `git add .` se los lleva. Commit solo de tus
+  archivos, y la batería de lo tuyo, en una copia limpia: `git worktree add` en
+  el scratchpad, tu patch encima y `node_modules` enlazado con `mklink /J`.
+  **Al acabar, `rmdir` de ese enlace ANTES de `git worktree remove`**, o el
+  borrado puede llevarse el `node_modules` de verdad.
 - **Una tarea de fondo del Bash que paras tú (`Stop-Process`) sale como "failed
   with exit code 127"** [medido, 24-09, 4 veces]: es el `0xFFFFFFFF` de
   `TerminateProcess` pasado por Git Bash (ver el 127 de `process.exit`, arriba).
