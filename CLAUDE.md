@@ -61,7 +61,10 @@ account» [medido, 24 y 25-09]. Por eso **al elegir uno se comprueba antes de
 cambiar**, con una petición de 1 token (`puedeUsar`, `src/modelos.ts`; tarda
 0,2–0,9 s): solo un 404 lo rechaza, y lo quita de la lista hasta cerrar la app.
 Otro error no dice nada de la cuenta y se cambia igual. No se comprueban los 66
-de golpe al abrir la lista: el cupo por minuto no se sabe.
+de golpe al abrir la lista: el cupo por minuto no se sabe. **El de arrancar se
+comprueba al abrir la app** (usuario, 25-09), sin frenar el arranque: con 404 se
+veta y la ventana lo dice con un `aviso`, que se repite al empezar otra
+conversación mientras siga siendo ese modelo.
 
 **La app (y la CLI) con NVIDIA gratis**, en PowerShell, desde `escuadron-v2`:
 `OPENAI_API_KEY` = la `NVIDIA_API_KEY_MUSE` de `..\escuadron\.env`,

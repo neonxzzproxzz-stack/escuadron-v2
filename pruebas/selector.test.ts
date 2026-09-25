@@ -95,6 +95,69 @@ function api(metodo: "GET" | "POST", ruta: string, cuerpo?: unknown): Promise<{ 
   });
 }
 
+/**
+ * Lo que recibe una ventana al conectarse (el saludo y lo pasado), hasta que
+ * `basta` diga que ya o pase el plazo. Luego se desconecta.
+ */
+function eventos(basta: (vistos: Record<string, unknown>[]) => boolean, plazo = 2_000): Promise<Record<string, unknown>[]> {
+  return new Promise((listo, fallo) => {
+    const vistos: Record<string, unknown>[] = [];
+    let resto = "";
+    const peticion = request(
+      { host: "127.0.0.1", port: servidor!.puerto, method: "GET", path: "/api/eventos", headers: { "x-escuadron-token": TOKEN } },
+      (res) => {
+        res.setEncoding("utf8");
+        res.on("data", (trozo: string) => {
+          resto += trozo;
+          const lineas = resto.split("\n");
+          resto = lineas.pop() ?? "";
+          for (const linea of lineas) if (linea.trim()) vistos.push(JSON.parse(linea) as Record<string, unknown>);
+          if (basta(vistos)) acabar();
+        });
+      },
+    );
+    const reloj = setTimeout(() => acabar(), plazo);
+    function acabar(): void {
+      clearTimeout(reloj);
+      peticion.destroy();
+      listo(vistos);
+    }
+    peticion.on("error", (error) => (peticion.destroyed ? undefined : fallo(error)));
+    peticion.end();
+  });
+}
+
+const hayAviso = (vistos: Record<string, unknown>[]): boolean => vistos.some((e) => e["tipo"] === "aviso");
+
+describe("el modelo con el que arranca la app", () => {
+  // [usuario, 25-09-2026] El de arrancar no se comprobaba: si la cuenta no podia
+  // usarlo, se veia en el primer mensaje, con el 404 del proveedor en crudo.
+  it("se comprueba al abrir: si la cuenta no puede usarlo, se dice y se pide elegir otro", async () => {
+    await arrancar((modelo) => modelo !== "a");
+
+    const vistos = await eventos(hayAviso);
+    const aviso = vistos.find((e) => e["tipo"] === "aviso");
+    expect(comprobados).toEqual(["a"]);
+    expect(String(aviso?.["texto"])).toMatch(/no puede usar a\b/);
+    expect(String(aviso?.["texto"])).toContain("elige otro");
+
+    // Una conversacion nueva borra lo pintado: sigue siendo ese modelo, y se repite.
+    expect((await api("POST", "/api/nueva")).estado).toBe(200);
+    expect(hayAviso(await eventos(hayAviso))).toBe(true);
+
+    // Se cambia a otro, y el de arrancar sale de la lista como cualquier vetado.
+    expect((await api("POST", "/api/modelo", { modelo: "b" })).estado).toBe(200);
+    expect((await api("GET", "/api/modelos")).datos["modelos"]).toEqual(["b", "vetado"]);
+  });
+
+  it("si vale, o no se sabe, no se dice nada", async () => {
+    await arrancar(() => null);
+    const vistos = await eventos(hayAviso, 500);
+    expect(comprobados).toEqual(["a"]);
+    expect(hayAviso(vistos)).toBe(false);
+  });
+});
+
 describe("el selector y los modelos que la cuenta no puede usar", () => {
   it("uno que la cuenta no puede usar no se elige: se dice por que y sale de la lista", async () => {
     await arrancar((modelo) => modelo !== "vetado");
@@ -126,6 +189,8 @@ describe("el selector y los modelos que la cuenta no puede usar", () => {
     const otraVez = await api("POST", "/api/modelo", { modelo: "vetado" });
 
     expect(otraVez.estado).toBe(400);
-    expect(comprobados).toEqual(["vetado"]);
+    // "a" una vez, al arrancar (ver "el modelo con el que arranca la app"); al
+    // elegirlo siendo el de ahora, no.
+    expect(comprobados).toEqual(["a", "vetado"]);
   });
 });

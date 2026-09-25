@@ -214,12 +214,31 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
     anterior?.cerrarEntrada();
     for (const ventana of ventanas) enviar(ventana, saludo());
     for (const evento of repaso) anotar(evento);
+    // Empezar borra lo pintado: si el de ahora es uno que la cuenta no puede
+    // usar, se repite, o el primer mensaje acabaria en el 404 sin explicar.
+    if (vetados.has(modelo)) anotar({ tipo: "aviso", texto: avisoDeVetado(modelo) });
     sesion.atender().catch((error: unknown) => {
       if (esta === numero) anotar({ tipo: "error", texto: `La sesion se paro: ${(error as Error).message}` });
     });
   };
 
   empezar();
+
+  // El de arrancar tambien se comprueba (usuario, 25-09-2026): si no, un 404
+  // salia en el primer mensaje. Sin frenar el arranque: la ventana se abre
+  // mientras tanto, y si la persona ya cambio de modelo cuando llega la
+  // respuesta, solo se apunta el veto.
+  const deArranque = modelo;
+  if (opciones.pedirPara && opciones.comprobarModelo) {
+    opciones.comprobarModelo(deArranque).then(
+      (puede) => {
+        if (puede !== false) return;
+        vetados.add(deArranque);
+        if (modelo === deArranque) anotar({ tipo: "aviso", texto: avisoDeVetado(deArranque) });
+      },
+      () => {},
+    );
+  }
 
   /**
    * La lista que se ofrece, con el de ahora delante. Si el proveedor no la da,
@@ -344,11 +363,7 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
         // y el modelo se quedaba en la lista. El de ahora no se comprueba.
         if (pedido !== modelo && (await opciones.comprobarModelo?.(pedido)) === false) {
           vetados.add(pedido);
-          return json(res, 400, {
-            motivo:
-              `tu cuenta no puede usar ${pedido}: el proveedor contesta 404 (no lo tiene para ` +
-              `esta cuenta). Lo quito de la lista; elige otro.`,
-          });
+          return json(res, 400, { motivo: `${noPuedeUsar(pedido)} Lo quito de la lista; elige otro.` });
         }
         // Mientras se pedia la lista, o se comprobaba el modelo, pudo empezar un turno.
         if (sesion.ocupada) return json(res, 409, { motivo: EN_MARCHA });
@@ -445,6 +460,10 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
 const OCUPADA = "Hay un turno en marcha: detenlo antes de empezar otra conversacion.";
 const EN_MARCHA = "Hay un turno en marcha: el modelo se cambia entre turnos.";
 const CARPETA_EN_MARCHA = "Hay un turno en marcha: detenlo antes de cambiar de carpeta.";
+const noPuedeUsar = (modelo: string): string =>
+  `tu cuenta no puede usar ${modelo}: el proveedor contesta 404 (no lo tiene para esta cuenta).`;
+const avisoDeVetado = (modelo: string): string =>
+  `${noPuedeUsar(modelo)} Cada mensaje acabaria en ese error: elige otro en el selector de modelo.`;
 
 /** Existe y es una carpeta. Sin esto, la caja la crearia al arrancar (`mkdirSync`). */
 function esCarpeta(ruta: string): boolean {
