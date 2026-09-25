@@ -3,9 +3,11 @@
 **24 de septiembre de 2026, noche (segunda sesión del día).** Último commit con
 código: **`4a46e84`** (el reloj de espera de la ventana, el vigilante del
 silencio a 300 s y el aviso de respuesta cortada; §1.3). Encima, solo
-documentación (este handoff y `CLAUDE.md`). Rama `master`. **No se ha subido:**
-`origin/master` sigue en `361946b`, dos commits por detrás. Cada push, con un sí
-del usuario (`CLAUDE.md`).
+documentación (este handoff y `CLAUDE.md`). Rama `master`. **Subido** con el sí
+del usuario (`361946b..618c48e`, y esta corrección encima): `origin/master` =
+`master`. Cada push, con un sí del usuario (`CLAUDE.md`).
+**[DESCONOCIDO: qué dio el CI de estos push]**: no se miró (pide la sesión de
+GitHub del usuario en el panel).
 
 **No hubo compactación de contexto.**
 
@@ -308,7 +310,7 @@ Como en el handoff anterior (§6 de `361946b`). Cambios:
 
    ```
    cd C:\Users\samuel\escuadron-v2
-   git status -sb; git log --oneline -4   # limpio; por encima de 4a46e84, solo documentacion
+   git status -sb; git log --oneline -4   # limpio y al dia con origin; por encima de 4a46e84, solo documentacion
    npm.cmd run todo                        # 438 passed | 3 skipped (441), 17 archivos, sin "error TS"
    node banco/lectura/comprobar.js         # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
