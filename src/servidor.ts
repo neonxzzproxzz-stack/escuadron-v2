@@ -101,6 +101,7 @@ const ARCHIVOS: Record<string, { archivo: string; tipo: string }> = {
   "/estilo.css": { archivo: "estilo.css", tipo: "text/css; charset=utf-8" },
   "/ventana.js": { archivo: "ventana.js", tipo: "text/javascript; charset=utf-8" },
   "/marcado.js": { archivo: "marcado.js", tipo: "text/javascript; charset=utf-8" },
+  "/espera.js": { archivo: "espera.js", tipo: "text/javascript; charset=utf-8" },
   "/fondo.webp": { archivo: "fondo.webp", tipo: "image/webp" },
 };
 

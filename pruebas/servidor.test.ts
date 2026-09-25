@@ -13,11 +13,12 @@
  * contesta la pregunta de borrar).
  */
 
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Conversacion } from "../src/bucle.js";
@@ -218,6 +219,27 @@ describe("lo que se sirve", () => {
     expect(r.cabeceras["content-type"]).toBe("image/webp");
     expect(r.cabeceras["x-content-type-options"]).toBe("nosniff");
     expect(r.cuerpo).toContain("WEBP");
+  });
+
+  it("cada modulo que importa la ventana esta en la lista: uno que falte la deja en blanco", async () => {
+    // En el navegador, un `import` de un archivo que no se sirve es un 404: el
+    // modulo no carga y la ventana sale vacia sin decir por que. Se leen los
+    // `import` de verdad de `src/ventana/` (los de solo tipos se borran al compilar).
+    const carpeta = fileURLToPath(new URL("../src/ventana/", import.meta.url));
+    const modulos = new Set<string>();
+    for (const archivo of readdirSync(carpeta).filter((a) => a.endsWith(".ts"))) {
+      const fuente = readFileSync(path.join(carpeta, archivo), "utf8");
+      for (const m of fuente.matchAll(/^import (?!type )[^;]*? from "\.\/([\w-]+\.js)";/gm)) modulos.add(m[1]!);
+    }
+    expect(modulos.size).toBeGreaterThan(0);
+    for (const m of modulos) writeFileSync(path.join(ventana, m), "export {};");
+    await arrancar();
+
+    for (const m of modulos) {
+      const r = await http("GET", `/${m}`);
+      expect(r.estado, m).toBe(200);
+      expect(r.cabeceras["content-type"], m).toMatch(/^text\/javascript/);
+    }
   });
 });
 

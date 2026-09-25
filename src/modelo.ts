@@ -43,12 +43,18 @@ export const ESPERA_BASE = 2_000; // ms
  * Cuanto puede estar el proveedor sin mandar NADA --ni cabeceras, ni un trozo
  * de texto, ni uno de razonamiento-- antes de darlo por colgado.
  *
- * Tres minutos y no menos: [medido, v1] un modelo grande en nivel gratuito
- * tardaba de 1,5 a 3 minutos por paso, y el primer trozo puede llegar tarde si
- * el proveedor encola. Como el reloj se reinicia con CADA trozo, un modelo que
- * razona en voz alta no lo dispara aunque tarde diez minutos.
+ * Cinco minutos. El reloj se reinicia con CADA trozo, y un modelo que razona en
+ * voz alta no lo dispara aunque tarde diez minutos; pero no todo llega en
+ * trozos. [medido, 24-09-2026, proxy contra NVIDIA] NVIDIA NO manda los
+ * argumentos de una herramienta segun se escriben: los guarda y los manda
+ * enteros al final. Nemotron ultra estuvo 197,7 s sin mandar un byte mientras
+ * generaba 8.192 tokens (el `max_tokens` de abajo), y con los 180 s de antes el
+ * vigilante corto tres veces seguidas la escritura de un index.html: el turno
+ * murio con la carpeta vacia. Con el tope de 8.192 y esa velocidad, 300 s deja
+ * margen; lo que se pierde es tardar dos minutos mas en ver un proveedor
+ * colgado de verdad, y eso la ventana ya lo ensena ("Esperando al modelo").
  */
-export const SILENCIO_MAX = 180_000; // ms
+export const SILENCIO_MAX = 300_000; // ms
 
 /**
  * Lo mas que se espera en UN paso entre reintentos, sumando todas las esperas:
@@ -198,10 +204,13 @@ export class Ensamblador {
    * reenviar el razonamiento pagaria sus tokens otra vez en cada vuelta.
    */
   pensado = "";
+  /** El `finish_reason` del proveedor, si lo dijo. "length" es el tope de tokens. */
+  fin: string | null = null;
   private readonly porIndice = new Map<number, LlamadaDeHerramienta>();
 
   anadir(trozo: {
     choices?: Array<{
+      finish_reason?: string | null;
       delta?: {
         content?: string | null;
         reasoning_content?: string | null;
@@ -214,6 +223,10 @@ export class Ensamblador {
       };
     }>;
   }): string {
+    // Antes de mirar el delta: [medido, 24-09-2026] NVIDIA manda el
+    // `finish_reason` en un trozo propio, sin nada que anadir.
+    const fin = trozo.choices?.[0]?.finish_reason;
+    if (fin) this.fin = fin;
     const delta = trozo.choices?.[0]?.delta;
     if (!delta) return "";
 
@@ -250,7 +263,7 @@ export class Ensamblador {
         // proveedor no lo manda, se inventa uno estable en vez de fallar.
         id: llamada.id || `call_${indice}_${Date.now()}`,
       }));
-    return { texto: this.texto, llamadas };
+    return { texto: this.texto, llamadas, ...(this.fin === "length" ? { cortada: true } : {}) };
   }
 }
 

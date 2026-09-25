@@ -13,6 +13,7 @@
  */
 
 import type { EventoDeVentana, PasoDelPlan, ResumenDeCambios, Saludo, UsoDelTurno } from "../eventos.js";
+import { esperaTras, textoDeEspera } from "./espera.js";
 import { bloques } from "./marcado.js";
 import type { Bloque, Parte } from "./marcado.js";
 
@@ -442,6 +443,33 @@ function nota(frase: string, signo: Signo = "aviso"): HTMLSpanElement {
   return cuerpo;
 }
 
+// ── El reloj de espera ─────────────────────────────────────────
+
+/**
+ * "Esperando al modelo · 1:05", la ultima linea del hilo mientras el modelo no
+ * manda nada (cuando cuenta y por que existe, en `espera.ts`). Fuera de lo que
+ * lee el lector de pantalla: cambia cada segundo y el hilo es `aria-live`; que
+ * hay un turno en marcha ya lo dice la pildora de arriba.
+ */
+const lineaEspera = el("div", "nota espera");
+lineaEspera.setAttribute("aria-hidden", "true");
+const textoEspera = el("span", "nota-cuerpo");
+lineaEspera.append(el("span", "nota-signo", "◌"), textoEspera);
+let esperaDesde: number | null = null;
+
+function pintarEspera(): void {
+  const texto = textoDeEspera(esperaDesde, Date.now());
+  if (texto === null) {
+    lineaEspera.remove();
+    return;
+  }
+  textoEspera.textContent = texto;
+  // Siempre la ultima: lo que se anadio despues la dejaria en medio del hilo.
+  if (hayMensajes && columna.lastElementChild !== lineaEspera) columna.append(lineaEspera);
+}
+
+setInterval(pintarEspera, 1000);
+
 function lineaDeCierre(datos: {
   tocados?: string[] | undefined;
   cambios?: ResumenDeCambios | undefined;
@@ -531,6 +559,7 @@ function cerrarTurno(): void {
 }
 
 function pintar(evento: EventoDeVentana): void {
+  esperaDesde = esperaTras(evento.tipo, Date.now(), esperaDesde);
   // Como en la terminal: cualquier cosa que no sea seguir pensando cierra el
   // pensamiento, y cualquier cosa que no sea texto cierra el parrafo.
   if (evento.tipo !== "pensando") cerrarPensamiento();
@@ -721,6 +750,7 @@ function pintar(evento: EventoDeVentana): void {
       void sinPintar;
     }
   }
+  pintarEspera();
 }
 
 // ── Hablar con el servidor ─────────────────────────────────────
@@ -794,6 +824,9 @@ async function conectar(): Promise<void> {
 }
 
 function reintentar(): void {
+  // Sin conexion no se sabe que hace el modelo: el reloj no puede seguir contando.
+  esperaDesde = null;
+  pintarEspera();
   ponerEstado("sin-conexion", "Sin conexión");
   avisoConexion.textContent = "Sin conexión con el agente. Reintentando…";
   avisoConexion.hidden = false;

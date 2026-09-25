@@ -984,6 +984,17 @@ svg {
   font: 0.78rem var(--mono);
 }
 
+/* El reloj de "Esperando al modelo" (`espera.ts`): late como la pildora de
+   arriba, para que se lea vivo y no colgado; las cifras no bailan al contar. */
+.espera .nota-signo {
+  color: var(--acento);
+  animation: latido 1.3s ease-in-out infinite;
+}
+
+.espera .nota-cuerpo {
+  font-variant-numeric: tabular-nums;
+}
+
 .boton-texto {
   padding: 0;
   background: none;

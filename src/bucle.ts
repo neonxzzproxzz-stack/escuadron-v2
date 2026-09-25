@@ -62,6 +62,12 @@ export interface Respuesta {
    * cero: es "no lo dijo", y se cuenta aparte (ver `Contador` en `uso.ts`).
    */
   uso?: Uso | null;
+  /**
+   * El proveedor la corto por el tope de tokens de salida (`finish_reason:
+   * "length"`). Lo que iba escribiendo puede no estar: [medido, 24-09-2026]
+   * NVIDIA tira entera la llamada a medias, y llega una respuesta vacia.
+   */
+  cortada?: boolean;
 }
 
 /**
@@ -191,11 +197,21 @@ export const EMPUJE = "Usa las herramientas para hacer el trabajo, o llama a `te
 const AVISO_DEL_FINAL = "AVISO: te quedan ";
 
 /**
+ * Lo que se le dice al modelo cuando el proveedor corto su respuesta por el tope
+ * de tokens. El empujon de siempre no vale: sin saber que se corto, repite la
+ * misma escritura grande y se vuelve a cortar.
+ */
+export const CORTADA =
+  "ERROR: tu respuesta se corto al llegar al tope de tokens de salida, y lo que estabas escribiendo " +
+  "se perdio: no se ha ejecutado nada. Si era un archivo grande, no cabe en una respuesta: escribe " +
+  "una primera parte con escribir_archivo y anade el resto por trozos con editar_archivo.";
+
+/**
  * Si un mensaje de usuario del historial lo escribio el bucle y no la persona.
  * Para repintar un hilo guardado sin ensenarle como suyo lo que no dijo.
  */
 export function loEscribioElBucle(contenido: string): boolean {
-  return contenido === EMPUJE || contenido.startsWith(AVISO_DEL_FINAL);
+  return contenido === EMPUJE || contenido === CORTADA || contenido.startsWith(AVISO_DEL_FINAL);
 }
 
 export function codigoDeSalida(resultado: string): number | null {
@@ -677,6 +693,17 @@ export class Conversacion {
         // Contestar con texto no adelanta trabajo, pero ha costado una llamada:
         // si no gastara, un modelo callado daria vueltas gratis.
         gastados++;
+        // Cortada por el tope no es ni una contestacion ni un despiste: se le
+        // dice que se corto, antes de la charla y en vez del empujon.
+        if (respuesta.cortada) {
+          alEvento({
+            tipo: "aviso",
+            texto: "la respuesta se corto al llegar al tope de tokens de salida; se le pide que lo haga por partes",
+          });
+          if (gastados >= maxPasos) break;
+          this.mensajes.push({ role: "user", content: CORTADA });
+          continue;
+        }
         // Si en todo el turno solo ha mirado, esto no es un agente distraido: es
         // la contestacion a un saludo o a una pregunta, y ya salio por pantalla.
         // Empujarlo al trabajo AQUI le obliga a tener una tarea para obedecer,

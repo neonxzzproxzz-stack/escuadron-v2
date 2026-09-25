@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { APIError } from "openai";
 
-import { Ensamblador, crearPedir, esTransitorio, esperaPedida, rechazaElUso } from "../src/modelo.js";
+import { Ensamblador, SILENCIO_MAX, crearPedir, esTransitorio, esperaPedida, rechazaElUso } from "../src/modelo.js";
 import { esquemaParaElModelo, NOMBRES } from "../src/herramientas.js";
 
 /** Un trozo del stream, con la forma que manda la API. */
@@ -538,6 +538,53 @@ describe("crearPedir no se cuelga ni reintenta a escondidas", () => {
     expect(trozos.join("")).toBe("hola");
     expect(respuesta.texto).toBe("hola");
   }, 20_000);
+
+  it("una respuesta que el proveedor corta por el tope sale marcada como cortada", async () => {
+    // [medido, 24-09-2026, NVIDIA con Nemotron ultra] Se quedo sin `max_tokens` a
+    // mitad de un archivo y el proveedor tiro la llamada entera: solo llego
+    // `finish_reason: "length"`, en su propio trozo. Sin la marca, el bucle lo
+    // veia como una respuesta vacia cualquiera.
+    await levantar((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const manda = (obj: unknown) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+      manda({ choices: [{ delta: { reasoning_content: "Escribo el archivo." } }] });
+      manda({ choices: [], usage: { prompt_tokens: 381, completion_tokens: 8192, total_tokens: 8573 } });
+      manda({ choices: [{ finish_reason: "length" }] });
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 0 });
+
+    const respuesta = await pedir([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {} });
+
+    expect(respuesta.cortada).toBe(true);
+    expect(respuesta.llamadas).toEqual([]);
+  }, 20_000);
+
+  it("y una que acaba bien, no", async () => {
+    await levantar((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "hola" }, finish_reason: "stop" }] })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 0 });
+
+    const respuesta = await pedir([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {} });
+
+    expect(respuesta.cortada ?? false).toBe(false);
+  }, 20_000);
+});
+
+describe("el vigilante del silencio", () => {
+  it("deja acabar lo que el proveedor retiene hasta el final", () => {
+    // [medido, 24-09-2026, NVIDIA con Nemotron ultra] NVIDIA no manda los
+    // argumentos de una herramienta segun se escriben: 197,7 s sin un byte
+    // mientras generaba 8.192 tokens (el `max_tokens` de siempre). Con 180 s el
+    // vigilante corto tres veces seguidas la escritura de un index.html, y el
+    // turno murio con "180 s sin mandar nada" y la carpeta vacia.
+    expect(SILENCIO_MAX).toBeGreaterThan(197_700);
+  });
 });
 
 describe("el esquema que ve el modelo sale de UNA declaracion", () => {

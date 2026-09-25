@@ -13,7 +13,16 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Banco, ModeloDeMentira, contesta, deTipo, llamada } from "./banco.js";
 import { eventosRotos } from "../src/eventos.js";
 import { historialRoto } from "../src/historial.js";
-import { Conversacion, normalizarPlan, planesGratis, umbralDeAviso, verificaAlgo } from "../src/bucle.js";
+import {
+  CORTADA,
+  Conversacion,
+  EMPUJE,
+  loEscribioElBucle,
+  normalizarPlan,
+  planesGratis,
+  umbralDeAviso,
+  verificaAlgo,
+} from "../src/bucle.js";
 import { reglaQueBloquea } from "../src/permisos.js";
 import type { Pedir, PeticionDePermiso, Respuesta } from "../src/bucle.js";
 import type { Evento } from "../src/eventos.js";
@@ -596,6 +605,57 @@ describe("se le devuelve al trabajo, pero solo si ya estaba trabajando", () => {
     expect(salida).toBe("Ya voy.");
     expect(conversacion.mensajes.some((m) => m.role === "user" && m.content.includes("Usa las herramientas"))).toBe(true);
     invariantes(conversacion);
+  });
+});
+
+describe("una respuesta que el proveedor corto por el tope de tokens", () => {
+  // [medido, 24-09-2026, NVIDIA con Nemotron ultra] Pidiendo un index.html entero
+  // genero 8.192 tokens en 197,7 s, se quedo sin `max_tokens` a mitad del archivo
+  // y NVIDIA tiro la llamada entera: llego `finish_reason: "length"` y ninguna
+  // herramienta. Con el empujon de siempre el modelo no sabe que se corto, repite
+  // la misma escritura y se vuelve a cortar.
+  it("se le dice que se corto y como seguir, en vez del empujon a ciegas", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("plan", { pasos: [{ texto: "escribir la landing", estado: "haciendo" }] })]),
+      { texto: "", llamadas: [], cortada: true },
+      contesta("", [llamada("terminar", { resumen: "Lo escribo por partes." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("haz la landing", {
+      maxPasos: 8,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(salida).toBe("Lo escribo por partes.");
+    expect(modelo.vistos[2]?.at(-1)).toEqual({ role: "user", content: CORTADA });
+    expect(conversacion.mensajes.some((m) => m.role === "user" && m.content === EMPUJE)).toBe(false);
+    // La persona tambien: tras minutos de "Esperando al modelo", el paso siguiente
+    // empezaria sin que nadie dijera por que.
+    expect(deTipo(banco.eventos, "aviso").some((a) => a.texto.includes("tope de tokens"))).toBe(true);
+    invariantes(conversacion);
+  });
+
+  it("cortada con texto a medias no se da por contestada", async () => {
+    // Sin trabajo en el turno, un texto sin herramientas cierra como charla. Uno
+    // cortado no es una contestacion: lo que iba detras se perdio.
+    const modelo = new ModeloDeMentira(
+      { texto: "Voy a escribir la pagina completa.", llamadas: [], cortada: true },
+      contesta("", [llamada("terminar", { resumen: "Hecha por partes." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("haz la landing", {
+      maxPasos: 8,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(modelo.llamadas).toBe(2);
+    expect(banco.tipos()).not.toContain("charla");
+    expect(salida).toBe("Hecha por partes.");
+    invariantes(conversacion);
+  });
+
+  it("al repintar un hilo, el aviso no sale como si lo hubiera escrito la persona", () => {
+    expect(loEscribioElBucle(CORTADA)).toBe(true);
   });
 });
 
