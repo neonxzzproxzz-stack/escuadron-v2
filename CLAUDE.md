@@ -344,11 +344,15 @@ problema. Desde Git Bash, `npm` normal funciona.
   respuesta del modelo (un corte, un fallo del proveedor), el mensaje nuevo se
   junta con el suyo y se le dice al modelo qué pasó.
 - **Un texto sin herramientas cierra el turno solo si en el turno solo se ha
-  MIRADO** (`trabajando` en `bucle.ts`). `plan` y cualquier herramienta que no
-  sea de solo lectura cuentan como trabajo, y entonces se le empuja a seguir. No
+  MIRADO** (`trabajando` en `bucle.ts`). Solo cuenta como trabajo una
+  herramienta que no sea de solo lectura, y entonces se le empuja a seguir. No
   hagas que leer cuente como trabajo: una pregunta que pide leer antes de
   contestar volvería a costar un paso de más [medido por el usuario, 14-09].
-  Y esa `charla` lleva lo gastado, igual que `fin`.
+  **Ni `plan`** (usuario, 25-09): contaba, y una pregunta del modelo después
+  del plan se empujaba en bucle [medido por el usuario, 25-09: 4 empujones, la
+  misma pregunta]. El coste aceptado: un plan seguido de «ahora lo escribo» sin
+  llamar a nada cierra el turno. Y esa `charla` lleva lo gastado, igual que
+  `fin`.
 - **Un error es un paso perdido.** Cada mensaje de error lleva lo necesario para
   que el siguiente intento acierte — si sabes cuál es el texto bueno, dáselo.
 - **La ambigüedad no se resuelve, se rechaza.**

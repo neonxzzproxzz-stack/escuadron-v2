@@ -586,25 +586,57 @@ describe("no se cierra afirmando lo que no se ha visto correr", () => {
 
 describe("se le devuelve al trabajo, pero solo si ya estaba trabajando", () => {
   it("si se distrae a mitad, se le empuja una vez", async () => {
-    // "Trabajando" es haber hecho `plan` o algo que no sea mirar. Hasta el 14-09
-    // bastaba un `listar`, y esta prueba empezaba asi: se cambio a proposito,
-    // porque con esa regla una pregunta que pedia leer antes de contestar nunca
-    // se cerraba con su respuesta (ver "una pregunta que pide leer antes de
-    // contestar se cierra con la respuesta"). El empujon se sigue exigiendo.
+    // "Trabajando" es haber hecho algo que no sea mirar. Hasta el 14-09 bastaba
+    // un `listar`, y hasta el 25-09 un `plan`: esta prueba empezo con uno y
+    // luego con el otro. Se cambio las dos veces a proposito, porque con esas
+    // reglas una respuesta que llegaba tras solo mirar no cerraba el turno (ver
+    // "una pregunta que pide leer antes de contestar se cierra con la
+    // respuesta" y "una pregunta despues de `plan` y de leer se contesta"). El
+    // empujon se sigue exigiendo.
     const modelo = new ModeloDeMentira(
-      contesta("", [llamada("plan", { pasos: [{ texto: "mirar la carpeta", estado: "haciendo" }, { texto: "contarlo", estado: "pendiente" }] })]),
-      contesta("", [llamada("listar", {})]),
+      contesta("", [llamada("plan", { pasos: [{ texto: "escribir la nota", estado: "haciendo" }, { texto: "contarla", estado: "pendiente" }] })]),
+      contesta("", [llamada("escribir_archivo", { ruta: "nota.txt", contenido: "hola\n" })]),
       contesta("Bueno, ¿que te cuento?"),
       contesta("", [llamada("terminar", { resumen: "Ya voy." })]),
     );
     const conversacion = banco.conversacion(modelo);
-    const salida = await conversacion.turno("mira la carpeta", {
+    const salida = await conversacion.turno("escribe una nota", {
       maxPasos: 8,
       alEvento: (e) => banco.eventos.push(e),
     });
 
     expect(salida).toBe("Ya voy.");
     expect(conversacion.mensajes.some((m) => m.role === "user" && m.content.includes("Usa las herramientas"))).toBe(true);
+    invariantes(conversacion);
+  });
+
+  it("una pregunta despues de `plan` y de leer se contesta, no se empuja", async () => {
+    // [medido por el usuario, 25-09-2026, hilo 20260925-052235-25f0] "puedes
+    // crear un agentte": `plan`, `listar`, tres `leer_archivo` y "¿Que tipo de
+    // agente quieres crear?". Con `plan` contando como trabajo, el bucle le
+    // mando el empujon y el volvio a preguntar: 4 veces, hasta que el usuario
+    // corto el turno.
+    writeFileSync(path.join(banco.carpeta, "hola.js"), "console.log('hola');\n");
+    const pregunta = "¿Que tipo de agente quieres crear?";
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("plan", { pasos: [{ texto: "ver que hay", estado: "haciendo" }, { texto: "crear el agente", estado: "pendiente" }] })]),
+      contesta("", [llamada("listar", {}), llamada("leer_archivo", { ruta: "hola.js" })]),
+      contesta(pregunta),
+      // Lo que hizo el modelo de verdad cada vez que se le empujo.
+      contesta(pregunta),
+      contesta(pregunta),
+      contesta(pregunta),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("puedes crear un agentte", {
+      maxPasos: 8,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(salida).toBe(pregunta);
+    expect(modelo.llamadas).toBe(3);
+    expect(banco.tipos()).toContain("charla");
+    expect(conversacion.mensajes.some((m) => m.role === "user" && m.content === EMPUJE)).toBe(false);
     invariantes(conversacion);
   });
 });

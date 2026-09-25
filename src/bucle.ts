@@ -625,10 +625,10 @@ export class Conversacion {
       });
     }
 
-    // Mientras esto sea false, en el turno solo se ha MIRADO: ni `plan`, ni nada
-    // que toque el disco o ejecute. El texto que llegue asi es una respuesta --a
-    // un saludo, o a una pregunta que pedia leer antes--, no un agente que se
-    // distrae.
+    // Mientras esto sea false, en el turno solo se ha MIRADO (y quiza hecho un
+    // `plan`): nada que toque el disco o ejecute. El texto que llegue asi es una
+    // respuesta --a un saludo, a una pregunta que pedia leer antes, o una
+    // pregunta suya antes de empezar--, no un agente que se distrae.
     let trabajando = false;
     let avisadoDelFinal = false;
     /** Lo escrito que todavia no ha demostrado que corre. */
@@ -823,12 +823,15 @@ export class Conversacion {
         continue;
       }
 
-      // `plan` cuenta como trabajo aunque no toque nada: el prompt obliga a
-      // llamarlo en cuanto HAY trabajo, asi que es la senal de que no era una
-      // pregunta. Una herramienta desconocida tambien (`soloLee` la da por
-      // escritura): equivocarse hacia aqui cuesta un empujon de mas, no un
-      // turno cerrado a medias.
-      trabajando ||= llamadas.some((ll) => ll.function.name === "plan" || !soloLee(ll.function.name));
+      // `plan` NO cuenta como trabajo (usuario, 25-09-2026). Contaba, como senal
+      // de que habia encargo, y una pregunta suya despues del plan se empujaba en
+      // bucle [medido por el usuario, hilo 20260925-052235-25f0: 4 empujones y
+      // la misma pregunta, hasta que corto]. El coste aceptado: un plan seguido
+      // de "ahora lo escribo" sin llamar a nada cierra el turno, y la persona
+      // dice "sigue". Una herramienta desconocida si cuenta (`soloLee` la da por
+      // escritura): equivocarse hacia aqui cuesta un empujon de mas, no un turno
+      // cerrado a medias.
+      trabajando ||= llamadas.some((ll) => !soloLee(ll.function.name));
       // Gratis solo si en toda la vuelta no hizo mas que planificar. Un `plan`
       // junto a un `escribir_archivo` viaja con el trabajo y se cobra con el.
       const soloPlan = llamadas.every((ll) => ll.function.name === "plan");
