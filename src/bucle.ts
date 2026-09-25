@@ -229,11 +229,38 @@ export const CORTADA =
   "una primera parte con escribir_archivo y anade el resto por trozos con editar_archivo.";
 
 /**
+ * Lo que se le dice cuando da el turno por acabado --con `terminar` o con un
+ * texto-- habiendo escrito codigo que no ha corrido.
+ */
+const PREFIJO_SIN_CORRER = "ERROR: todavia no. Escribiste ";
+function frenoSinCorrer(archivos: string[]): string {
+  return (
+    `${PREFIJO_SIN_CORRER}${archivos.slice(0, 5).join(", ")} y no lo has ejecutado. Correlo con ` +
+    "`correr` y mira el codigo de salida; si falla, arreglalo. Un cambio sin correr no esta terminado."
+  );
+}
+
+/** Lo que se le dice cuando cierra con texto y su plan aun tiene pasos sin hacer. */
+const PREFIJO_PLAN_PENDIENTE = "Tu plan todavia tiene pasos sin hacer: ";
+function planPendiente(pasos: string[]): string {
+  return (
+    `${PREFIJO_PLAN_PENDIENTE}${pasos.map((p) => `"${p}"`).join(", ")}. Hazlos con las herramientas; ` +
+    "si ya estan hechos o sobran, actualiza el plan y llama a `terminar`."
+  );
+}
+
+/**
  * Si un mensaje de usuario del historial lo escribio el bucle y no la persona.
  * Para repintar un hilo guardado sin ensenarle como suyo lo que no dijo.
  */
 export function loEscribioElBucle(contenido: string): boolean {
-  return contenido === EMPUJE || contenido === CORTADA || contenido.startsWith(AVISO_DEL_FINAL);
+  return (
+    contenido === EMPUJE ||
+    contenido === CORTADA ||
+    contenido.startsWith(AVISO_DEL_FINAL) ||
+    contenido.startsWith(PREFIJO_SIN_CORRER) ||
+    contenido.startsWith(PREFIJO_PLAN_PENDIENTE)
+  );
 }
 
 export function codigoDeSalida(resultado: string): number | null {
@@ -512,10 +539,14 @@ export class Conversacion {
       role: "system",
       content:
         SISTEMA +
-        `\n\nEres el modelo \`${this.modelo}\`: el nombre con el que te llama ahora la API. Si te ` +
-        `preguntan que modelo eres o quien te hizo, contesta con eso, sin presentarte con otro ` +
-        `nombre ni como producto de otra empresa. El usuario puede cambiar de modelo entre ` +
-        `mensajes; si pasa, se te avisa en su mensaje.` +
+        // El nombre del agente, sin autor (usuario, 25-09-2026): preguntado como se
+        // llamaba y quien lo hizo, GLM contesto que no tenia nombre propio.
+        `\n\nTe llamas escuadron: eres un agente de codigo. El modelo que te mueve ahora es ` +
+        `\`${this.modelo}\`, el nombre con el que te llama la API. Si te preguntan como te ` +
+        `llamas, eres escuadron; si te preguntan que modelo eres, \`${this.modelo}\`. Si te ` +
+        `preguntan quien te hizo, di que eres escuadron movido por ese modelo, sin atribuir ` +
+        `escuadron a ninguna persona ni empresa y sin presentarte como producto de otra. El ` +
+        `usuario puede cambiar de modelo entre mensajes; si pasa, se te avisa en su mensaje.` +
         `\n\nEn este turno tienes ${maxPasos} pasos. Cada llamada a una herramienta ` +
         `gasta uno, MENOS \`plan\`: mantener el plan al dia es gratis. Varias ` +
         `herramientas en la MISMA respuesta cuentan como un solo paso. Cuando te ` +
@@ -650,6 +681,8 @@ export class Conversacion {
     let gastados = 0;
     let regalados = 0;
     let ultimoPlan = "";
+    /** Los pasos del ultimo plan que no estan hechos: frenan el cierre con texto. */
+    let pendientesDelPlan: string[] = [];
     /** Ver `CORTADAS_SEGUIDAS_MAX`. */
     let cortadasSeguidas = 0;
 
@@ -815,6 +848,38 @@ export class Conversacion {
           alEvento({ tipo: "charla", paso, texto: respuesta.texto.trim(), ...gasto() });
           return respuesta.texto.trim();
         }
+        // Tras trabajar, un texto que da el trabajo por hecho ("Listo. Cree
+        // index.html...") cierra el turno como `terminar` (usuario, 25-09-2026).
+        // [medido, hilo 20260925-045557-18a8] Con el empujon de siempre, el paso
+        // siguiente era solo para llamar a `terminar`: una peticion de mas. Lo
+        // frenan dos cosas, y se le dice cual en vez del empujon a ciegas: pasos
+        // del plan sin hacer (un "ahora escribo el CSS" que no llama a nada se
+        // quedaria a medias) y codigo escrito sin correr (lo que le diria
+        // `terminar`, con su mismo limite: una vez, y si le quedan pasos).
+        if (respuesta.texto.trim()) {
+          let freno: string | null = null;
+          if (pendientesDelPlan.length) {
+            freno = planPendiente(pendientesDelPlan);
+          } else if (sinVerificar.length && !frenadoUnaVez && maxPasos - paso >= 2) {
+            frenadoUnaVez = true;
+            freno = frenoSinCorrer(sinVerificar);
+          }
+          if (freno === null) {
+            const resumen = respuesta.texto.trim();
+            alEvento({
+              tipo: "fin",
+              resumen,
+              tocados: this.caja.listaTocados(),
+              pasosUsados: paso,
+              ...gasto(),
+              ...deshacer(),
+            });
+            return resumen;
+          }
+          if (gastados >= maxPasos) break;
+          this.mensajes.push({ role: "user", content: freno });
+          continue;
+        }
         if (gastados >= maxPasos) break;
         this.mensajes.push({
           role: "user",
@@ -864,6 +929,7 @@ export class Conversacion {
             const huella = JSON.stringify(pasos);
             planUtil ||= huella !== ultimoPlan;
             ultimoPlan = huella;
+            pendientesDelPlan = pasos.filter((p) => p.estado !== "hecho").map((p) => p.texto);
             alEvento({ tipo: "plan", paso, pasos });
             const hechos = pasos.filter((p) => p.estado === "hecho").length;
             resultado = `Plan actualizado: ${hechos}/${pasos.length} pasos hechos.`;
@@ -883,10 +949,7 @@ export class Conversacion {
           // ultimo mataria el turno sin cierre, y eso es peor.
           if (sinVerificar.length && !frenadoUnaVez && maxPasos - paso >= 2) {
             frenadoUnaVez = true;
-            const freno =
-              `ERROR: todavia no. Escribiste ${sinVerificar.slice(0, 5).join(", ")} y no lo ` +
-              `has ejecutado. Correlo con \`correr\` y mira el codigo de salida; si falla, ` +
-              `arreglalo. Un cambio sin correr no esta terminado.`;
+            const freno = frenoSinCorrer(sinVerificar);
             responder(llamada.id, freno);
             // Los dos eventos, y en este orden: la interfaz tira el `resultado`
             // que no traiga su `herramienta` delante, y un agente que se frena

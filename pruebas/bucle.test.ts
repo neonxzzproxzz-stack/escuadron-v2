@@ -96,17 +96,26 @@ describe("un saludo no es un encargo", () => {
     expect(charla?.uso?.texto).toContain("30 tokens");
   });
 
-  it("pero si ya cambio algo en el disco, el texto no cierra", async () => {
+  it("pero si escribio codigo y no lo corrio, el texto no cierra: se le dice cual", async () => {
+    // Hasta el 25-09 bastaba con haber escrito algo, y se le mandaba el empujon
+    // a ciegas. Ahora un texto tras escribir cierra (ver "tras escribir, un
+    // «Listo» cierra el turno"), salvo que quede codigo sin correr: lo mismo que
+    // le diria `terminar`.
     const modelo = new ModeloDeMentira(
-      contesta("", [llamada("escribir_archivo", { ruta: "nota.txt", contenido: "hola\n" })]),
-      contesta("Escrita la nota, sigo."),
+      contesta("", [llamada("escribir_archivo", { ruta: "suma.js", contenido: "console.log(2 + 3);\n" })]),
+      contesta("Escrito suma.js, listo."),
       contesta("", [llamada("terminar", { resumen: "Listo." })]),
     );
     const conversacion = banco.conversacion(modelo);
-    const salida = await conversacion.turno("escribe una nota", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+    const salida = await conversacion.turno("escribe suma.js", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
 
     expect(salida).toBe("Listo.");
     expect(modelo.llamadas).toBe(3);
+    const dicho = modelo.vistos[2]?.at(-1);
+    expect(dicho?.role).toBe("user");
+    expect(dicho?.content).toContain("suma.js");
+    expect(dicho?.content).toContain("no lo has ejecutado");
+    expect(loEscribioElBucle(String(dicho?.content))).toBe(true);
     invariantes(conversacion);
   });
 
@@ -585,14 +594,15 @@ describe("no se cierra afirmando lo que no se ha visto correr", () => {
 });
 
 describe("se le devuelve al trabajo, pero solo si ya estaba trabajando", () => {
-  it("si se distrae a mitad, se le empuja una vez", async () => {
+  it("si se distrae a mitad, con pasos del plan sin hacer, se le dicen cuales", async () => {
     // "Trabajando" es haber hecho algo que no sea mirar. Hasta el 14-09 bastaba
     // un `listar`, y hasta el 25-09 un `plan`: esta prueba empezo con uno y
     // luego con el otro. Se cambio las dos veces a proposito, porque con esas
     // reglas una respuesta que llegaba tras solo mirar no cerraba el turno (ver
     // "una pregunta que pide leer antes de contestar se cierra con la
-    // respuesta" y "una pregunta despues de `plan` y de leer se contesta"). El
-    // empujon se sigue exigiendo.
+    // respuesta" y "una pregunta despues de `plan` y de leer se contesta").
+    // Desde el 25-09 un texto tras escribir tambien cierra, y lo que lo frena
+    // es el plan: con pasos sin hacer, no ha terminado.
     const modelo = new ModeloDeMentira(
       contesta("", [llamada("plan", { pasos: [{ texto: "escribir la nota", estado: "haciendo" }, { texto: "contarla", estado: "pendiente" }] })]),
       contesta("", [llamada("escribir_archivo", { ruta: "nota.txt", contenido: "hola\n" })]),
@@ -606,7 +616,40 @@ describe("se le devuelve al trabajo, pero solo si ya estaba trabajando", () => {
     });
 
     expect(salida).toBe("Ya voy.");
-    expect(conversacion.mensajes.some((m) => m.role === "user" && m.content.includes("Usa las herramientas"))).toBe(true);
+    const dicho = modelo.vistos[3]?.at(-1);
+    expect(dicho?.role).toBe("user");
+    expect(dicho?.content).toContain("escribir la nota");
+    expect(dicho?.content).toContain("contarla");
+    expect(loEscribioElBucle(String(dicho?.content))).toBe(true);
+    invariantes(conversacion);
+  });
+
+  it("tras escribir, un «Listo» cierra el turno como `terminar`", async () => {
+    // [medido, 25-09-2026, hilo 20260925-045557-18a8] Escribio index.html y
+    // contesto "Listo. Cree `index.html`…" sin `terminar`: le llego el empujon
+    // y el paso siguiente fue solo para llamar a `terminar`. Una peticion de mas
+    // (usuario, 25-09: "cierra si ya verifico"). HTML no es codigo que correr.
+    const listo = "Listo. Cree `index.html` con un saludo.";
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "index.html", contenido: "<h1>hola</h1>\n" })]),
+      contesta(listo),
+      contesta("", [llamada("terminar", { resumen: "Lo que hacia antes." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("algo en html", {
+      maxPasos: 8,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(salida).toBe(listo);
+    expect(modelo.llamadas).toBe(2);
+    // Como `terminar`, no como una charla: toco el disco, y la cara ensena lo
+    // tocado y como deshacerlo.
+    const fin = deTipo(banco.eventos, "fin")[0];
+    expect(fin?.resumen).toBe(listo);
+    expect(fin?.tocados.join(" ")).toContain("index.html");
+    expect(banco.tipos()).not.toContain("charla");
+    expect(conversacion.mensajes.some((m) => m.role === "user" && m.content === EMPUJE)).toBe(false);
     invariantes(conversacion);
   });
 
@@ -689,6 +732,9 @@ describe("una respuesta que el proveedor corto por el tope de tokens", () => {
 
   it("al repintar un hilo, el aviso no sale como si lo hubiera escrito la persona", () => {
     expect(loEscribioElBucle(CORTADA)).toBe(true);
+    // Y lo que viene de la persona, aunque empiece parecido, si es suyo.
+    expect(loEscribioElBucle("Tu plan me gusta, sigue")).toBe(false);
+    expect(loEscribioElBucle("ERROR: no me funciona")).toBe(false);
   });
 
   /** Una respuesta cortada de la que no llego nada: lo que manda NVIDIA. */
@@ -1511,6 +1557,20 @@ describe("cambiar de modelo entre turnos (el selector de la ventana)", () => {
     expect(b.sistema).toContain("`z-ai/glm-5.3`");
     expect(b.sistema).not.toContain("nemotron");
     invariantes(conversacion);
+  });
+
+  it("y que el agente se llama escuadron, sin atribuirlo a nadie", async () => {
+    // [medido por el usuario, 25-09-2026] "como te llamas como agente y kien te
+    // desarrolla": GLM contesto "Como agente no tengo un nombre propio en
+    // especial". El usuario decidio el mismo dia: escuadron, sin autor.
+    const a = new ModeloDeMentira(contesta("Soy escuadron."));
+    const conversacion = new Conversacion(banco.caja, a.pedir, "z-ai/glm-5.3");
+    await conversacion.turno("como te llamas y quien te hizo?", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(a.sistema).toContain("Te llamas escuadron");
+    expect(a.sistema).toContain("ninguna persona ni empresa");
+    // Lo del modelo sigue: son dos preguntas distintas.
+    expect(a.sistema).toContain("`z-ai/glm-5.3`");
   });
 
   it("el primer mensaje tras cambiar dice quien contestaba y quien contesta ahora; el siguiente, no", async () => {

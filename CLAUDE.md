@@ -266,7 +266,9 @@ problema. Desde Git Bash, `npm` normal funciona.
   prompt, veinte mensajes antes. Y lo que se le oculte de sus límites se lo
   inventa, siempre hacia arriba. **Lo que no es de ninguna herramienta y cambia
   de un turno a otro** —el presupuesto de pasos, qué modelo es— va en
-  `sistemaDelTurno`, que se rehace en cada turno (usuario, 25-09). **Cambiar de
+  `sistemaDelTurno`, que se rehace en cada turno (usuario, 25-09). Ahí va también
+  **su nombre: escuadron, sin autor** (usuario, 25-09), junto al modelo que lo
+  mueve: son dos preguntas distintas y el texto contesta las dos. **Cambiar de
   modelo a mitad de conversación se le dice al nuevo** en el mensaje siguiente
   (`notaDeCambioDeModelo`), y también al retomar un hilo con otro modelo: hereda
   el historial y, sin aviso, toma como suyas las respuestas del otro [medido por
@@ -346,16 +348,27 @@ problema. Desde Git Bash, `npm` normal funciona.
 - **Nunca dos mensajes de usuario seguidos.** Si el turno anterior murió sin
   respuesta del modelo (un corte, un fallo del proveedor), el mensaje nuevo se
   junta con el suyo y se le dice al modelo qué pasó.
-- **Un texto sin herramientas cierra el turno solo si en el turno solo se ha
-  MIRADO** (`trabajando` en `bucle.ts`). Solo cuenta como trabajo una
-  herramienta que no sea de solo lectura, y entonces se le empuja a seguir. No
-  hagas que leer cuente como trabajo: una pregunta que pide leer antes de
-  contestar volvería a costar un paso de más [medido por el usuario, 14-09].
-  **Ni `plan`** (usuario, 25-09): contaba, y una pregunta del modelo después
-  del plan se empujaba en bucle [medido por el usuario, 25-09: 4 empujones, la
-  misma pregunta]. El coste aceptado: un plan seguido de «ahora lo escribo» sin
-  llamar a nada cierra el turno. Y esa `charla` lleva lo gastado, igual que
-  `fin`.
+- **Un texto sin herramientas cierra el turno, de dos maneras** (`bucle.ts`, la
+  rama sin `llamadas`):
+  - **Si en el turno solo se ha MIRADO** (`trabajando` apagado), cierra como
+    `charla`. Solo cuenta como trabajo una herramienta que no sea de solo
+    lectura. No hagas que leer cuente: una pregunta que pide leer antes de
+    contestar volvería a costar un paso de más [medido por el usuario, 14-09].
+    **Ni `plan`** (usuario, 25-09): contaba, y una pregunta del modelo después
+    del plan se empujaba en bucle [medido por el usuario, 25-09: 4 empujones,
+    la misma pregunta]. Coste aceptado: un plan seguido de «ahora lo escribo»
+    sin llamar a nada cierra el turno.
+  - **Si ya trabajó, cierra como `terminar`** (evento `fin`, con lo tocado y el
+    punto), salvo dos frenos que se le DICEN en vez del empujón a ciegas: pasos
+    del plan sin hacer (`planPendiente`), y código escrito sin correr
+    (`frenoSinCorrer`, el mismo texto y el mismo límite que en `terminar`: una
+    vez, y si le quedan pasos) (usuario, 25-09: «cierra si ya verificó»)
+    [medido, 25-09: tras escribir `index.html`, «Listo…» sin `terminar` costaba
+    una petición solo para llamarlo]. Un mensaje nuevo que el bucle meta como
+    `user` tiene que reconocerlo `loEscribioElBucle`, o al repintar un hilo
+    sale como si lo hubiera escrito la persona.
+
+  Las dos llevan lo gastado.
 - **Un error es un paso perdido.** Cada mensaje de error lleva lo necesario para
   que el siguiente intento acierte — si sabes cuál es el texto bueno, dáselo.
 - **La ambigüedad no se resuelve, se rechaza.**
