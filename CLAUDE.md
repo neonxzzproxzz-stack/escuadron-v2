@@ -66,7 +66,7 @@ tal cual. Lo que se elige no se recuerda al cerrar la app.
 
 **La ventana se sirve desde `dist/ventana/`.** Editar `src/ventana/` y no
 construir es ver la ventana vieja (`construir` copia también `fondo.webp`). Las
-pruebas no la cubren: solo `marcado.ts`, que es puro. Lo que pinta se comprueba
+pruebas no la cubren: solo `marcado.ts` y `espera.ts`, que son puros. Lo que pinta se comprueba
 abriéndola (`--sin-ventana` y el panel del navegador) contra un proveedor de
 mentira que conteste `/chat/completions` en streaming y `/models`, no contra un
 modelo de pago. **Deja siempre una ventana conectada mientras pruebas:** la app
@@ -214,7 +214,9 @@ problema. Desde Git Bash, `npm` normal funciona.
   `Host` y el `Origin` tienen que ser los nuestros; los POST son solo JSON; y
   los archivos salen de la lista `ARCHIVOS`, nunca de la ruta de la URL. La
   llave llega a la ventana en el fragmento (`#t=`), que no viaja en ninguna
-  petición, y por eso los eventos van por `fetch` y no por `EventSource`.
+  petición, y por eso los eventos van por `fetch` y no por `EventSource`. Un
+  módulo nuevo de la ventana que no esté en `ARCHIVOS` es un 404, y la ventana
+  sale en blanco sin decir por qué: lo vigila una prueba de `servidor.test.ts`.
   Cualquier cambio ahí, con prueba vista en rojo en `pruebas/servidor.test.ts`.
 - **Cambiar de modelo o de carpeta desde la ventana: solo entre turnos y solo a
   algo de una lista blanca.** Modelo (`/api/modelo`): uno de la lista del
@@ -270,6 +272,17 @@ problema. Desde Git Bash, `npm` normal funciona.
   `Retry-After` se obedece, pero las esperas de un paso se suman y no pasan de
   `ESPERA_MAX_POR_PASO` (5 min): con el techo por reintento eran 6 × 5 min.
   Nunca menos que el primer escalón del retroceso, aunque el proveedor diga 0.
+- **Un silencio de minutos del proveedor no es un cuelgue.** [medido, 24-09,
+  proxy] NVIDIA no manda los argumentos de una herramienta según se escriben: los
+  guarda y los manda enteros al final (116,9 s callado y 15.984 caracteres de
+  golpe). Por eso no hay contador de lo que va escribiendo, y la ventana enseña
+  "Esperando al modelo · 1:05" (`src/ventana/espera.ts`), que solo cuenta
+  mientras se espera AL MODELO. Por eso también `SILENCIO_MAX` (5 min) no puede
+  bajar de lo que tarda en generarse `max_tokens` entero: con 180 s cortaba a
+  Nemotron, que tardó 197,7 s en 8.192 tokens. **Una respuesta con
+  `finish_reason: "length"` llega `cortada` y se le dice al modelo (`CORTADA`),
+  no se le empuja:** NVIDIA tira la llamada a medias, y con el empujón de
+  siempre repetía la misma escritura, que se volvía a cortar.
 - **`buscar` con regex corre en otro hilo** (`buscarEnOtroHilo`, con el código
   como texto en `BUSCADOR`) y se corta entero al acabarse el tiempo: una regex
   exponencial no la para ningún reloj mirado entre líneas. Tapar y recortar se
@@ -363,14 +376,16 @@ su número, o no vale.
   `Assertion failed ... src\win\async.c`, código 127 en vez de 1) [medido el
   12-09, en PowerShell]. Se sale con `process.exitCode`. **Pero un 127 no es
   siempre esto:** [medido, 22-09] `medir.js`, que sale con `exitCode`, murió con
-  127 y sin decir nada (handoff). Y ese lo dio `$?` en Git Bash, que puede
-  quedarse con el byte bajo de un código de Windows más largo (sin comprobar):
-  el código entero lo da `$LASTEXITCODE` en PowerShell. [medido, 24-09] La app
-  contra NVIDIA terminó igual, con 127 y sin una línea (handoff §4), pero ese
-  127 lo dio una tarea de fondo del Bash, que da el mismo número cuando otro
-  proceso la mata (abajo): no prueba que Node reventara. Para saber algo,
-  lánzala desde PowerShell con `Start-Process -RedirectStandardError` y
-  `--report-on-fatalerror`, y lee el `ExitCode` del proceso.
+  127 y sin decir nada (handoff). Y ese lo dio `$?` en Git Bash, **que no da el
+  código entero:** [medido, 24-09] a todo código de Windows de tipo NTSTATUS que
+  no conoce le pone 127. `0xC0000409` (el aborto nativo de vitest, abajo) y
+  `0xFFFFFFFF` (un proceso matado desde fuera) salen los dos **127**;
+  `0xC0000005` sale 139, `0xC000013A` 130 y `0xC0000017` 138. Un 127 de Git
+  Bash no distingue un aborto de un asesinato; la app contra NVIDIA murió así el
+  24-09 (handoff §4). Para saber algo, lánzala desde PowerShell con
+  `Start-Process -PassThru -RedirectStandardError`, toca `$p.Handle` justo
+  después (sin eso PowerShell 5.1 puede dar `ExitCode` vacío),
+  `--report-on-fatalerror`, y lee `$p.ExitCode` tras `WaitForExit()`.
 - **`medir.js` no lee el `.env`** (la CLI sí). Para medir otro proveedor, las
   variables van en la línea de órdenes; la cabecera de la tabla dice qué modelo
   se midió, míralo.
@@ -439,9 +454,8 @@ su número, o no vale.
 - **El panel del navegador deja de pintar si la ventana de Claude queda detrás**
   de otra: la ventana de escuadron se desconecta y la app se apaga a los 15 s.
 - **Una tarea de fondo del Bash que paras tú (`Stop-Process`) sale como "failed
-  with exit code 127"** [medido, 24-09, 4 veces]. Así que un 127 de una tarea de
-  fondo no dice si el programa reventó o si lo mató otro proceso (ver el 127 de
-  `process.exit`, arriba).
+  with exit code 127"** [medido, 24-09, 4 veces]: es el `0xFFFFFFFF` de
+  `TerminateProcess` pasado por Git Bash (ver el 127 de `process.exit`, arriba).
 - **`Worker exited unexpectedly with exit code 3221226505` es un aborto nativo**
   (`0xC0000409`) del proceso de vitest, no una aserción: las pruebas que no
   llegó a correr ni cuentan como falladas, y el `Tests` del resumen engaña; mira
