@@ -12,7 +12,10 @@ ejecuta en la carpeta de trabajo. Reescritura del v1 (`..\escuadron`, Python).
 TypeScript; la ventana es HTML y CSS, como la de Claude** (su `app.asar` lleva
 6 `.html`, 13 `.css` y 284 `.js` [medido, 23-09]). La ventana no puede depender
 de Edge, para que pase a Electron sin cambios. Y la app tiene que caber en el
-equipo del usuario, que tiene 4 GB de RAM.
+equipo del usuario, que tiene 4 GB de RAM. **El aspecto de la ventana es el de
+la maqueta del usuario (24-09)**: la ilustración de fondo, paneles de vidrio y
+el redactor como el de Claude (dónde trabaja en chips arriba, ↵ dentro de la
+caja sin tecla rellena, el modelo abajo). No se cambia sin preguntarle.
 
 **Esto son solo las reglas que hay que obedecer mientras se trabaja.** El
 estado, lo que ya se probó, lo que falló y el porqué largo de casi todo está en
@@ -49,6 +52,11 @@ node dist/cli.js /fallo "X"               un comando guardado tuyo (ver abajo)
 Las líneas con `VAR=x comando` son de Git Bash. En PowerShell, que es la
 terminal del usuario: `$env:VAR='x'; comando`.
 
+**El selector de modelo de la ventana** ofrece la lista del proveedor (`GET
+<base>/models`, metadatos: no gasta tokens) sin los que por el nombre no
+conversan (`src/modelos.ts`), o, si existe, la de `ESCUADRON_MODELOS=a,b,c`
+tal cual. Lo que se elige no se recuerda al cerrar la app.
+
 **La app (y la CLI) con NVIDIA gratis**, en PowerShell, desde `escuadron-v2`:
 `OPENAI_API_KEY` = la `NVIDIA_API_KEY_MUSE` de `..\escuadron\.env`,
 `OPENAI_BASE_URL='https://integrate.api.nvidia.com/v1'` y
@@ -57,9 +65,13 @@ terminal del usuario: `$env:VAR='x'; comando`.
 `process.loadEnvFile` no pisa una variable que ya existe [medido, 23-09].
 
 **La ventana se sirve desde `dist/ventana/`.** Editar `src/ventana/` y no
-construir es ver la ventana vieja. Las pruebas no la cubren: solo `marcado.ts`,
-que es puro. Lo que pinta se comprueba abriéndola (`--sin-ventana` y el panel
-del navegador) contra un proveedor de mentira, no contra un modelo de pago.
+construir es ver la ventana vieja (`construir` copia también `fondo.webp`). Las
+pruebas no la cubren: solo `marcado.ts`, que es puro. Lo que pinta se comprueba
+abriéndola (`--sin-ventana` y el panel del navegador) contra un proveedor de
+mentira que conteste `/chat/completions` en streaming y `/models`, no contra un
+modelo de pago. **Deja siempre una ventana conectada mientras pruebas:** la app
+se apaga 15 s después de cerrarse la última, y una captura con Edge sin ventana
+(`--headless --screenshot`) cuenta como una ventana que se abre y se cierra.
 
 **La batería corre también en GitHub en cada push** (`.github/workflows/pruebas.yml`):
 Linux con Node 22.13 y con 24, y Windows con 24. macOS solo a mano, desde la
@@ -203,6 +215,17 @@ problema. Desde Git Bash, `npm` normal funciona.
   llave llega a la ventana en el fragmento (`#t=`), que no viaja en ninguna
   petición, y por eso los eventos van por `fetch` y no por `EventSource`.
   Cualquier cambio ahí, con prueba vista en rojo en `pruebas/servidor.test.ts`.
+- **Cambiar de modelo o de carpeta desde la ventana: solo entre turnos y solo a
+  algo de una lista blanca.** Modelo (`/api/modelo`): uno de la lista del
+  proveedor o de `ESCUADRON_MODELOS`. Carpeta (`/api/carpeta`,
+  `/api/elegir-carpeta`): la de arrancar, una de los hilos guardados o una
+  elegida en el selector del sistema; una ruta escrita a mano no llega a la
+  caja, y una que no existe se rechaza ANTES (la caja la crearía con
+  `mkdirSync`). El servidor es la única fuente del modelo y la carpeta de
+  ahora, y se los pasa a `crearSesion(alEvento, modelo, carpeta)`. Cambiar de
+  carpeta es empezar otra conversación (un hilo es de su carpeta); cambiar de
+  modelo no: `Conversacion.cambiarModelo` sigue la misma y lanza con un turno en
+  marcha, porque las cuentas del turno irían a nombre de dos modelos.
 - **Nada del modelo entra en la ventana como HTML.** `marcado.ts` convierte el
   Markdown en un árbol de texto y `ventana.ts` lo monta con `textContent`. Ni un
   `innerHTML`: un `<img onerror>` leído de un README y repetido por el modelo
@@ -211,7 +234,14 @@ problema. Desde Git Bash, `npm` normal funciona.
 - **La ventana solo habla HTTP con 127.0.0.1.** Nada de APIs de Edge ni de
   Electron dentro de `src/ventana/`: es lo que permite cambiar de envoltorio sin
   tocarla. Lo que dependa del envoltorio va en `app.ts` (hoy abre Edge con
-  `--app` y un perfil propio en `LOCALAPPDATA\escuadron\ventana`).
+  `--app` y un perfil propio en `LOCALAPPDATA\escuadron\ventana`) y en
+  `src/selector-carpeta.ts` (el selector de carpetas: PowerShell 5.1 con
+  `IFileOpenDialog` compilado con `Add-Type`; en Electron, `dialog.showOpenDialog`).
+  A ese PowerShell no se le pega nada de fuera en el guion: el C# y la carpeta
+  de partida viajan en variables de entorno, sin claves (`entornoSinClaves`).
+- **En la ventana no se pone nada que no funcione** (usuario, 24-09). De una
+  maqueta se copia lo que tiene función de verdad; un botón que no haría nada
+  se deja fuera, no apagado ni con "Próximamente".
 - **`pedir` se inyecta**, no se importa. Es lo que permite probar el bucle
   entero sin gastar una llamada.
 - **Lo que el modelo necesita saber de sí mismo va en el esquema de la
@@ -333,7 +363,11 @@ su número, o no vale.
   siempre esto:** [medido, 22-09] `medir.js`, que sale con `exitCode`, murió con
   127 y sin decir nada (handoff). Y ese lo dio `$?` en Git Bash, que puede
   quedarse con el byte bajo de un código de Windows más largo (sin comprobar):
-  el código entero lo da `$LASTEXITCODE` en PowerShell.
+  el código entero lo da `$LASTEXITCODE` en PowerShell. [medido, 24-09] La app
+  contra NVIDIA murió igual, con 127 y sin una línea, esperando la respuesta
+  de un paso (handoff §4). Lánzala desde PowerShell con `Start-Process
+  -RedirectStandardError` y `--report-on-fatalerror` para tener algo la
+  próxima vez.
 - **`medir.js` no lee el `.env`** (la CLI sí). Para medir otro proveedor, las
   variables van en la línea de órdenes; la cabecera de la tabla dice qué modelo
   se midió, míralo.
@@ -384,13 +418,32 @@ su número, o no vale.
   cambiada, la función aún sin escribir) tumbó dos pruebas de la CLI con
   `ReferenceError: pistaDe is not defined`. Con un guion de roturas en marcha
   pasa lo mismo al revés: el archivo que ves puede ser la versión rota.
+- **Git Bash convierte en ruta un argumento que empieza por `//`** (MSYS):
+  `node guion.cjs archivo "// ── Marca"` le llega como `/ ── Marca`, y el guion
+  casa a mitad de línea. [medido, 24-09] Dejó dos comentarios de `ventana.ts`
+  con `///` y `/`. Pasa esas marcas en un archivo, o con `MSYS_NO_PATHCONV=1`.
+  Y `/tmp` de Git Bash no es el `/tmp` de un `node -e`: usa rutas de Windows.
+- **Romper a propósito buscando `\n` en un archivo con CRLF no rompe nada**, y la
+  prueba sale en verde por eso, no por no probar. [medido, 24-09, `src/bucle.ts`]
+  Rompe por línea (quita la que casa, ya recortada) y comprueba que el archivo
+  cambió antes de leer el resultado.
+- **Un JSON con tildes mandado con `curl -d` desde Git Bash llega roto** (`qu�`).
+  Desde archivo, con `--data-binary @archivo`.
+- **Una captura con Edge sin ventana (`--virtual-time-budget`) puede salir con
+  una transición a medias** (el plan medio tachado con el DOM bien): con
+  `--run-all-compositor-stages-before-draw` sale bien. Y no baja de unos 500 px
+  de ancho aunque se pidan menos: la vista estrecha se mira en el panel.
+- **El panel del navegador deja de pintar si la ventana de Claude queda detrás**
+  de otra: la ventana de escuadron se desconecta y la app se apaga a los 15 s.
+- **Una tarea de fondo del Bash que paras tú (`Stop-Process`) sale como "failed
+  with exit code 127".** No es el 127 de abajo.
 - **`Worker exited unexpectedly with exit code 3221226505` es un aborto nativo**
   (`0xC0000409`) del proceso de vitest, no una aserción: las pruebas que no
   llegó a correr ni cuentan como falladas, y el `Tests` del resumen engaña; mira
   `Test Files` y `Errors`. [medido, 22-09] Salió en `modelo.test.ts` 2 de 6
   veces con 535 y 501 MB libres (hubo una verde con 409), y la suite sola pasa.
   La causa no se sabe (handoff): córrela sola, repite la batería y no toques
-  código por esto.
+  código por esto. [medido, 24-09] 1 de 4 baterías: sola, 37/37; repetida, 16/16.
 - **Una prueba de `correr` que revienta a medias puede dejar procesos `node`
   vivos.** Si algo temporizado se pone rojo sin motivo, míralos antes de tocar
   código: `Get-CimInstance Win32_Process -Filter "Name='node.exe'"`.
