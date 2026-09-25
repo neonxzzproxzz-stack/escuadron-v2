@@ -85,8 +85,6 @@ anterior, `git show 4deea94:handoff.md`.
 - **Nemotron no termina la landing de barbería:** el CSS no le cabe, y el tope
   en el esquema no le hace partirlo (§4). El freno cortaría el bucle, pero la
   landing seguiría sin CSS.
-- **Quedan 58 hilos de prueba en la carpeta real del usuario** (§4). La causa
-  está arreglada en `1d38f27`; borrarlos, con su sí.
 - **El nombre del agente:** preguntado «como te llamas como agente y kien te
   desarrolla», GLM dijo «Como agente no tengo un nombre propio en especial». El
   usuario lo aplazó (25-09: «no hagamos eso de momento»).
@@ -180,28 +178,25 @@ identidad y el cambio de modelo).
 
 ## 3. Qué falta, por prioridad
 
-1. **Los 58 hilos de prueba de su carpeta real** (§4). El arreglo ya entró
-   (`1d38f27`); falta preguntarle al usuario si se borran. Los 8 suyos (§4) no
-   se tocan.
-2. **El empujón tras `plan`** (§4). Toca la decisión de `c136a29` («un texto sin
+1. **El empujón tras `plan`** (§4). Toca la decisión de `c136a29` («un texto sin
    herramientas cierra si solo se miró»), así que se le pregunta al usuario
    antes. Una idea: que un texto que acaba en pregunta cierre el turno como
    charla aunque haya un `plan`, para que el usuario conteste. Prueba en rojo
    primero, con el hilo `20260925-052235-25f0` como modelo del caso. De paso,
    el cierre con texto tras escribir, que cuesta una petición de más.
-3. **Nemotron y los archivos grandes** (§4): subir `max_tokens` (decisión
+2. **Nemotron y los archivos grandes** (§4): subir `max_tokens` (decisión
    cerrada, la reabre el usuario) o pedirle que reparta el CSS en varios
    archivos. Dato para decidir [VERIFICADO: proxy, 25-09]: de sus 22
    respuestas cortadas de 8.192 tokens, 21 tardaron entre 59 y 106 s, y la
    primera 193 s, con 148 s de silencio. El 24-09, una tardó 197,7 s. Con el
    doble de tope, la lenta pasaría de los 300 s de `SILENCIO_MAX`.
-4. **Los `? Error` de Nemotron** («Service temporarily overloaded» dentro del
+3. **Los `? Error` de Nemotron** («Service temporarily overloaded» dentro del
    stream), con el proxy, que guarda en crudo los trozos raros.
-5. **El selector:** comprobar también el modelo de arranque. ¿Recordar los
+4. **El selector:** comprobar también el modelo de arranque. ¿Recordar los
    vetados? Preguntarlo antes: guardar estado tiene coste.
-6. **El nombre del agente**, cuando el usuario quiera.
-7. **Mirar el CI** con la sesión de GitHub del usuario en el panel.
-8. **Lo que sigue del handoff anterior:** Electron (`app.ts` a proceso
+5. **El nombre del agente**, cuando el usuario quiera.
+6. **Mirar el CI** con la sesión de GitHub del usuario en el panel.
+7. **Lo que sigue del handoff anterior:** Electron (`app.ts` a proceso
    principal, `selector-carpeta.ts` a `dialog.showOpenDialog`; instalarlo pide
    permiso), «Auto» → modo plan, recordar el modelo y la carpeta al cerrar,
    deshacer desde la ventana, tareas más difíciles para el banco, `npm pack`.
@@ -249,10 +244,13 @@ identidad y el cambio de modelo).
   carpetas recientes de la ventana. **Arreglado en `1d38f27`**: esos dos
   `guardar` y un `setupFiles` de vitest (`pruebas/aislar.ts`) que manda los datos
   de la app a un temporal [VERIFICADO: la batería del 25-09 a las 13:51 no dejó
-  ninguno, con 66 archivos antes y después]. Al cerrar hay 66 hilos: 58 de prueba y 8
-  del usuario (`20260924-042340-9006`, `-042942-8867`, `-043426-50d6`,
+  ninguno, con 66 archivos antes y después]. Los 58 hilos de prueba que habían
+  quedado se mandaron a la **Papelera** (recuperables) el 25-09 por la tarde, con
+  el sí del usuario [VERIFICADO: los 58 tenían título «hola», 2 mensajes y la
+  carpeta en `Temp\escuadron-*`; los 8 que quedan son exactamente los suyos:
+  `20260924-042340-9006`, `-042942-8867`, `-043426-50d6`,
   `20260925-045557-18a8`, `-051538-7ad0`, `-052235-25f0`, `-052743-abfe` y
-  `-053402-a4be`).
+  `-053402-a4be`].
 - **En el hilo «hi», un turno murió por «un fallo al hablar con el modelo»**
   [VERIFICADO: la nota de `TRAS_UN_CORTE.error` en `20260925-051538-7ad0`].
   [DESCONOCIDO: qué error. La app no lo guarda fuera de su registro en memoria
@@ -373,7 +371,6 @@ la clave de NVIDIA que el usuario pegó en el chat el 23-09 es la misma que
   `c136a29`.
 - [DESCONOCIDO: si se sube `max_tokens` para Nemotron, o se le pide repartir en
   archivos.]
-- [DESCONOCIDO: si se borran los 58 hilos de prueba.]
 - [DESCONOCIDO: si el usuario vio «Esperando al modelo · m:ss» con un modelo de
   verdad.] Se le preguntó; no contestó.
 - [DESCONOCIDO: por qué murió la app con 127 el 24-09.] Hoy, 62 min sin caerse.
@@ -402,10 +399,9 @@ la clave de NVIDIA que el usuario pegó en el chat el 23-09 es la misma que
    Un `Worker exited unexpectedly … 3221226505`: esa suite sola y la batería otra
    vez. Un rojo por plazo: esa suite sola y mira los MB libres. Otra cosa: para,
    el estado ya no es el de este documento.
-2. **Preguntar si se borran los 58 hilos de prueba** (§3.1).
-3. **El empujón tras `plan`** (§3.2), preguntando antes lo de `c136a29`.
-4. **Nemotron y los archivos grandes** (§3.3), cuando el usuario decida.
-5. **Los `? Error` de Nemotron** y **el selector** (§3.4 y §3.5).
+2. **El empujón tras `plan`** (§3.1), preguntando antes lo de `c136a29`.
+3. **Nemotron y los archivos grandes** (§3.2), cuando el usuario decida.
+4. **Los `? Error` de Nemotron** y **el selector** (§3.3 y §3.4).
 
 ---
 
