@@ -25,7 +25,7 @@ estado, lo que ya se probó, lo que falló y el porqué largo de casi todo está
 
 ```
 npm run todo          tipos + todas las comprobaciones. Antes de dar nada por bueno
-npm test              solo las comprobaciones (~95-290 s en esta maquina segun la RAM libre, ninguna gasta API)
+npm test              solo las comprobaciones (~95-300 s en esta maquina segun la RAM libre, ninguna gasta API)
 npm test -- caja      una suite suelta
 npm run construir     tsc -> dist/, la ventana (su tsconfig) -> dist/ventana/, y copia su HTML, CSS y fondo.webp
 node dist/app.js --dir Y                  la app: servidor en 127.0.0.1 + ventana de Edge en modo app

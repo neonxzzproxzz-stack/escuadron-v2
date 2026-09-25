@@ -1,12 +1,14 @@
 # Handoff — escuadron v2 (TypeScript)
 
 **No hubo compactación de contexto en esta sesión** (del 24-09 a las 22:55 al
-25-09 hacia la 01:10; la conversación entera siguió en contexto).
+25-09 de madrugada; la conversación entera siguió en contexto).
 
-**Último commit con código: `85b23ee`.** Encima, solo este documento y
-`CLAUDE.md`, en el commit siguiente. Rama `master`, subida con el sí del
-usuario hasta `85b23ee` [VERIFICADO: tras `git fetch`, `HEAD` y `origin/master`
-→ `85b23ee`]. Sin stash [VERIFICADO].
+**Último commit con código: `85b23ee`.** Encima, solo documentación: `d9acd4e`
+(primera versión de este cierre) y el commit que lleva este texto. Rama
+`master`. `origin/master` = `85b23ee`, subido con el sí del usuario; los de
+documentación no se han subido [VERIFICADO: `git fetch` y `git status` → «ahead
+of 'origin/master' by 1 commit» antes de este]. Sin stash [VERIFICADO: `git
+stash list` vacío].
 
 **El árbol NO queda limpio, y lo que hay no es de esta sesión:** 5 archivos de
 otra sesión de Claude que el usuario lanzó en paralelo (la tarea «Stop server
@@ -97,7 +99,9 @@ anterior, `git show 4deea94:handoff.md`.
 ### 1.2 Lo que cambió en esta sesión
 
 `git diff --stat 4deea94..85b23ee`: 16 archivos, +699 −29 [VERIFICADO]. Pruebas:
-de 438 a 459.
+de 438 a 459. Por archivo: `modelo.test.ts` +4, `bucle.test.ts` +8,
+`hilos.test.ts` +2, `sesion.test.ts` +1, `modelos.test.ts` +3 y
+`selector.test.ts` (nuevo) 3.
 
 | Commit | Archivos | Qué hace |
 |---|---|---|
@@ -127,18 +131,32 @@ identidad y el cambio de modelo).
   3,1 a 4,6 y el razonamiento sale del mismo tope) son 20.000 caracteres. Y «si
   cabe, entero», para no partir lo que cabe. Coste: el esquema pasa de 7.822 a
   8.482 caracteres por petición, más que los ~50 tokens que calculaba el handoff
-  anterior.
+  anterior. *Descartado:* decir «archivos grandes» sin cifra, porque partiría
+  archivos que caben y cada trozo es un paso; y una segunda cifra por defecto
+  en `herramientas.ts`, que se desincronizaría de la petición.
 - **El freno, a 4 y no a 2** (el usuario aceptó «por ejemplo 2»; se le dijo el
   cambio y por qué): ese día el `index.html` se cortó 3 veces y a la cuarta cupo.
-- **`max_tokens` NO se subió.** Sigue la decisión de la sesión anterior. Se le
-  ofreció al usuario como opción frente al freno, y eligió el freno.
+  Solo cuentan las respuestas cortadas de las que no se ejecutó nada: una tanda
+  que aún hizo algo es un modelo que avanza. *Descartado:* 2 o 3, que habrían
+  tirado ese `index.html`; y otro texto en `CORTADA`, porque el modelo ya
+  entendía la orden y no la sabía cumplir.
+- **`max_tokens` NO se subió.** Sigue la decisión de la sesión anterior (alarga
+  los silencios y obligaría a subir otra vez `SILENCIO_MAX`). Se le ofreció al
+  usuario como opción frente al freno, y eligió el freno.
 - **La identidad va en el mensaje de sistema** (usuario, 25-09: «dale hazlo así
   las 2»). Es una excepción a la regla de «el esquema, no el prompt», y quedó
   escrita en `CLAUDE.md`: no es de ninguna herramienta y cambia de un turno a
-  otro, como el presupuesto. Más el aviso al cambiar de modelo.
+  otro, como el presupuesto. Más el aviso al cambiar de modelo, y el hilo
+  guarda el modelo para avisar también al retomarlo. *Descartado:* ponerla en
+  el esquema de una herramienta (no es de ninguna); y nombrar a Claude o a
+  otras empresas en el texto, que podría sugerírselo.
 - **El nombre del agente y quién lo desarrolla, aplazado** por el usuario.
-- **El selector comprueba al elegir, no al listar:** los 66 de golpe serían 66
-  peticiones contra un cupo que no se sabe. Solo un 404 rechaza.
+- **El selector comprueba al elegir, no al listar.** Solo un 404 rechaza; los
+  vetados se guardan en memoria. *Descartado:* comprobar los 66 al abrir la
+  lista (66 peticiones contra un cupo que no se sabe); comprobar en segundo
+  plano y volver atrás si falla (más estados, y la comprobación tarda menos de
+  1 s); guardar los vetados en disco (estado nuevo que caducaría si la cuenta
+  gana acceso); y dar el error del turno en crudo, que era lo de antes.
 - **La API de NVIDIA, con el sí del usuario** («seguimos con nemotron», «gasta
   la api si es necesario»). **Cada commit y cada push, con su sí.**
 - **Siguen en pie** las decisiones que ya son reglas en `CLAUDE.md` y estas, del
@@ -252,6 +270,14 @@ Lo permanente ya está en `CLAUDE.md`. Aquí, lo de hoy:
      `node_modules` de verdad.
 - **Los ids de los hilos van en hora UTC:** `20260925-045102` son las 23:51 del
   24-09 en el reloj del usuario.
+- **`git rev-parse --short HEAD origin/master` falla** con `fatal: Needed a
+  single revision`: `--short` quiere una sola referencia. Una llamada por
+  referencia.
+- **Git Bash no trae `bc`:** `bash: bc: command not found`. Para comparar
+  fechas o números, `awk`.
+- **Un `git stash push -- src` y su `pop` reescriben las fechas de `src/`**
+  aunque el contenido vuelva igual (ya en `CLAUDE.md`, lo de `medir.js`). Se
+  hizo una vez hoy sin necesidad; después se construyó y `dist/` quedó al día.
 - **Reiniciar la app del usuario:**
   1. `CloseMainWindow()` sobre el proceso de Edge que lleva `escuadron\ventana`
      en la línea de órdenes y no lleva `--type=`.
@@ -285,10 +311,22 @@ Lo permanente ya está en `CLAUDE.md`. Aquí, lo de hoy:
 
 ## 6. Entorno — dónde están las cosas, nunca sus valores
 
-La tabla de variables no cambió: `git show 4deea94:handoff.md`, §6. Hoy se usó
-`NVIDIA_API_KEY_MUSE` de `..\escuadron\.env`, sin imprimirla nunca. Las pruebas
-y las medidas, con `LOCALAPPDATA` en el scratchpad; la app del usuario, con el
-de verdad.
+| Variable | La lee | Dónde vive |
+|---|---|---|
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `ESCUADRON_MODELO` | `src/cli.ts`, `src/app.ts`; `medir.js` solo del entorno | El `.env` de la carpeta desde la que se lanza (`escuadron-v2\.env`: DeepSeek por Token Harbor). Lo del entorno manda |
+| `NVIDIA_API_KEY_MUSE` | `medir.js` sin `OPENAI_API_KEY`; para la app y la CLI, a mano (receta en `CLAUDE.md`) | `..\escuadron\.env` (también `_NEMOTRON` y `_GEMMA`, sin uso en el v2) |
+| `ESCUADRON_MODELOS` | `src/app.ts` → `src/modelos.ts` | Entorno, opcional: la lista del selector (también se comprueba al elegir) |
+| `ESCUADRON_PRECIOS` | `src/uso.ts` | Entorno, opcional |
+| `ESCUADRON_SIN_INDICE` | `src/caja.ts`, `medir.js` | Solo para el A/B del banco |
+| `NO_COLOR` | `src/cli.ts` | Apaga el color |
+| `LOCALAPPDATA` | datos de la app (`escuadron\{puntos,comandos,hilos,ventana}`) | Cámbiala al scratchpad al probar; la app del usuario, con la de verdad |
+
+Hoy se usó `NVIDIA_API_KEY_MUSE`, sin imprimirla nunca: los guiones la leían
+del `.env` y la pasaban por el entorno [VERIFICADO: funcionó en la CLI, la app,
+la sonda y la prueba de identidad]. No se abrió el `.env` del repo.
+[DESCONOCIDO: si la cuenta de Token Harbor sigue sirviendo.] [DESCONOCIDO: si
+la clave de NVIDIA que el usuario pegó en el chat el 23-09 es la misma que
+`NVIDIA_API_KEY_MUSE` y si se regeneró.]
 
 - **Máquina:** de 124 a 747 MB libres según lo abierto [VERIFICADO: latido];
   Node v24.15.0.
@@ -336,7 +374,7 @@ de verdad.
 
    ```
    cd C:\Users\samuel\escuadron-v2
-   git status -sb; git log --oneline -6   # master = origin/master; por encima de 85b23ee, solo documentacion. Ojo: 5 archivos de la otra sesion (arriba)
+   git status -sb; git log --oneline -7   # por encima de 85b23ee, solo documentacion (d9acd4e y el siguiente); ojo: 5 archivos de la otra sesion (arriba)
    npm.cmd run todo                        # 459 passed | 3 skipped (462), 18 archivos; con los de la otra sesion sin commit, un archivo mas
    node banco/lectura/comprobar.js         # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
