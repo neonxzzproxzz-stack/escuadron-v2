@@ -54,7 +54,9 @@ anterior, `git show 23b837b:handoff.md`.
   priority waiting request… exists»), y el 14 pasó. Dos avisos de GitHub, sin
   fallo: `actions/checkout@v4`, `setup-node@v4` y `setup-python@v5` son de Node
   20 y ya se fuerzan a Node 24; y `ubuntu-latest` pasa a Ubuntu 26 desde el
-  19-10-2026. [DESCONOCIDO: qué da el CI del push de este cierre; no se miró.]
+  19-10-2026. **El push del cierre (`97a822f`, run 22), también en verde**
+  [VERIFICADO]: Linux con Node 22.13 y con 24, 478/478; Windows con 24, 475 y
+  3 saltadas. El commit que corrige esta línea solo toca `handoff.md`.
 - **Una pregunta del modelo después de `plan` cierra el turno** (`b9bbea3`)
   [VERIFICADO: la prueba calcada del hilo `20260925-052235-25f0`]. Con GLM 5.3,
   1 pasada: preguntó y el turno cerró, **pero esa vez no llamó a `plan`**: el
@@ -309,7 +311,6 @@ el 23-09 es la misma que `NVIDIA_API_KEY_MUSE` y si se regeneró.]
 - [DESCONOCIDO: quién cerró la tercera corrida de la app el 25-09 de
   madrugada.] Preguntado; sin respuesta.
 - [DESCONOCIDO: por qué murió la app con 127 el 24-09.]
-- [DESCONOCIDO: qué da el CI del push de este cierre.]
 - **Siguen abiertas de antes:** la licencia de la ilustración, la RAM de
   Electron, qué traer de Codex, qué modelos de NVIDIA saben usar herramientas.
 
@@ -329,8 +330,7 @@ el 23-09 es la misma que `NVIDIA_API_KEY_MUSE` y si se regeneró.]
    Un `Worker exited unexpectedly … 3221226505`: esa suite sola y la batería otra
    vez. Un rojo por plazo: esa suite sola y mira los MB libres. Otra cosa: para,
    el estado ya no es el de este documento.
-2. **Mirar el CI del push de este cierre** (el panel ya tiene la sesión).
-3. **Seguir §3 por la fase 5**, o por la 6 si el usuario prefiere las funciones.
+2. **Seguir §3 por la fase 5**, o por la 6 si el usuario prefiere las funciones.
 
 ---
 
