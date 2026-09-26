@@ -1,19 +1,22 @@
 # Handoff — escuadron v2 (TypeScript)
 
 **No hubo compactación de contexto en esta sesión** (25-09 por la noche, de
-las 18:36 a las 20:20 más o menos, justo después de la de la tarde). El
-usuario la cerró con unos 384k de contexto gastados; lo que falta va a una
-sesión nueva (§3).
+las 18:36 a las 22:20 más o menos, justo después de la de la tarde; los
+commits: `a62cbdd` a las 19:06, `b9ff10f` a las 22:10 y `e0e0b58` a las 22:15,
+hora −05:00 [VERIFICADO: `git log --date=iso` y `Get-Date`]). El usuario la
+cerró diciendo «tenés 384k de token de contexto» (no se comprobó si eran los
+gastados o los que quedaban); lo que falta va a una sesión nueva (§3).
 
 **Último commit con código: `b9ff10f`** (el selector Auto / Plan). Antes,
-`a62cbdd` (recordar la carpeta y el modelo). Rama `master`. El commit de este
-documento lleva también la corrección de unas fechas (§5) y una línea de
-`CLAUDE.md`. **El push va justo después**, con el sí del usuario («commit y
-push»): si `git status -sb` dice «ahead», no llegó a hacerse. `a62cbdd` ya
-estaba subido [VERIFICADO: `afe803d..a62cbdd master -> master`]. Sin stash
-[VERIFICADO al empezar: `git stash list` vacío]. Ninguna otra sesión tocó
-`master` mientras tanto [VERIFICADO: `git fetch` + `git status -sb` antes de
-cada commit].
+`a62cbdd` (recordar la carpeta y el modelo). Rama `master`. Este documento
+entró en `e0e0b58`, con la corrección de unas fechas (§5) y una línea de
+`CLAUDE.md`, y se subió con el sí del usuario [VERIFICADO: `a62cbdd..e0e0b58
+master -> master`]. **Luego se releyó contra la máquina y se corrigió** en un
+commit aparte (lo que se daba por cierto y no lo era; el usuario dijo «sí,
+corrige»): su push va con el sí del usuario, y si `git status -sb` dice
+«ahead», no se hizo. Sin stash [VERIFICADO al empezar y al cerrar]. Ninguna
+otra sesión tocó `master` mientras tanto [VERIFICADO: `git fetch` + `git
+status -sb` antes de cada commit].
 
 **Rumbo (usuario, 23-09): una app de escritorio para Windows, como la de
 Claude.** Hoy, dos de las tres funciones de la fase 6 (§3).
@@ -38,11 +41,15 @@ mensaje de commit (`git show a62cbdd b9ff10f`); el handoff anterior,
 
 **Funciona:**
 - **La batería:** 510 pasan, 3 saltadas (513), 21 archivos, sin `error TS`,
-  código 0, 205 s [VERIFICADO: `npm run todo` con `b9ff10f`, 713 MB libres al
-  empezar]. Después solo cambiaron comentarios y textos de prueba (las
-  fechas, §5). Al empezar la sesión: 475 + 3 (478), código 0, en la segunda
-  batería; la primera dio el aborto nativo en `servidor.test.ts` con 512 MB
-  libres (sola, 30/30) [VERIFICADO].
+  código 0, 205 s [VERIFICADO: `npm run todo` con el código de `b9ff10f`, 713
+  MB libres al empezar; mientras corría cambié un comentario de
+  `src/bucle.ts`, cosa que `CLAUDE.md` prohíbe]. En `e0e0b58` solo cambiaron
+  comentarios y textos de prueba (las fechas, §5), y **no se pasó la batería
+  entera**: los tipos, `construir` y la suite `recuerdo` (16/16)
+  [VERIFICADO]. Los 513 en el último commit se deducen; no se midieron. Al
+  empezar la sesión: 475 + 3 (478), código 0, en la segunda batería; la
+  primera dio el aborto nativo en `servidor.test.ts` con 512 MB libres (sola,
+  30/30) [VERIFICADO].
 - **La app arranca con la carpeta y el modelo de la última vez** (`a62cbdd`,
   `src/recuerdo.ts`) [VERIFICADO: 16 pruebas en rojo antes del código, 17
   roturas 17/17, y la app compilada de extremo a extremo en 9 casos con clave
@@ -52,7 +59,11 @@ mensaje de commit (`git show a62cbdd b9ff10f`); el handoff anterior,
   clave en ningún sitio]. **Con uso de verdad:** tras la app del usuario,
   `%LOCALAPPDATA%\escuadron\recuerdo.json` guarda `escuadron-v2\trabajo` y
   `z-ai/glm-5.3` para NVIDIA [VERIFICADO]. **Que al reabrirla sin nada lo use,
-  solo con la app compilada en pruebas**, no con el usuario.
+  solo con la app compilada en pruebas**, no con el usuario. **Ojo: con
+  `ESCUADRON_MODELO` puesta al lanzar, manda ella y el modelo guardado no se
+  usa** (así es la decisión de §2). La receta de NVIDIA de `CLAUDE.md` la
+  ponía, y el vigía de §5 también: siguiendo la documentación, parecía que
+  recordar el modelo no funcionaba. `CLAUDE.md` ya lo dice.
 - **El selector «Auto / Plan»** (`b9ff10f`) [VERIFICADO: 16 pruebas, en rojo
   antes del código salvo 2 de control; 18 roturas 18/18; la ventana en el
   panel contra un proveedor de mentira: en Plan, `escribir_archivo` sale
@@ -76,16 +87,22 @@ mensaje de commit (`git show a62cbdd b9ff10f`); el handoff anterior,
   found») [VERIFICADO]; el usuario eligió mirarlo al final y cerró antes.
 - **El modo Plan con un modelo de verdad: nunca.** En el hilo del usuario
   (`20260926-003613-fe10`, que es el 25-09 a las 19:36: el id va en UTC) los
-  15 turnos fueron en Auto, casi todos charla [VERIFICADO: `soloPlan: false`
-  en el estado]. `CLAUDE.md` pide una prueba corta con NVIDIA cuando se toca
-  lo que se le dice al modelo; se le ofreció al usuario y no contestó.
+  13 turnos fueron en Auto, casi todos charla [VERIFICADO: 12 mensajes del
+  usuario, uno juntado tras el turno cortado de flash, ningún aviso de cambio
+  de modo, y `soloPlan: false` en el estado]. **`CLAUDE.md` pide una prueba
+  corta con NVIDIA, sin preguntar, cuando se toca lo que se le dice al modelo
+  (`b9ff10f` lo toca), y no se hizo:** apliqué a toda la sesión el «sin gastar
+  API» que el usuario puso solo para la verificación del principio. Se le
+  ofreció al final y no contestó.
 - **Bug nuevo, sin arreglar ni prueba: el aviso de cambio de modelo miente si
   el modelo de en medio no llegó a contestar.** En ese hilo: GLM 5.3 →
   `glm-5.3-flash` (su turno se cortó sin respuesta) → GLM 5.3. El mensaje
   siguiente llevó las dos notas, y la segunda dice que «las respuestas
   anteriores del asistente las escribió» flash, que no escribió ninguna
-  [VERIFICADO: el mensaje de usuario del hilo]. Está en
-  `Conversacion.turnoEnMarcha` (`cambioDesde`) y en `retomar`.
+  [VERIFICADO: el mensaje de usuario del hilo]. Sale de `cambioDesde`
+  (`cambiarModelo` y la nota de `turnoEnMarcha`). [SUPUESTO, leyendo el
+  código: también al `retomar` un hilo cuyo último turno murió con otro
+  modelo, porque `estado()` guarda `modeloActual`. No se ha visto.]
 - **Retomar en el otro modo un hilo de antes de `b9ff10f` no avisa**: no guarda
   el modo, y no se sabe cuál era. A propósito.
 - **Un modelo guardado que da 404 sigue guardado** hasta que se elige otro: el
@@ -106,7 +123,8 @@ mensaje de commit (`git show a62cbdd b9ff10f`); el handoff anterior,
 |---|---|---|
 | `a62cbdd` | `recuerdo.ts` (nuevo), `app.ts`, `servidor.ts`, `recuerdo.test.ts` (nueva), `servidor.test.ts`, `aislamiento.test.ts`, `CLAUDE.md` | La app arranca con la carpeta y el modelo de la última vez; `alCambiar` del servidor los guarda al arrancar y en cada cambio |
 | `b9ff10f` | `sesion.ts`, `servidor.ts`, `bucle.ts`, `hilos.ts`, `eventos.ts`, `ventana/{ventana.ts,index.html,estilo.css,espera.ts}`, 4 archivos de pruebas, `CLAUDE.md` | `Sesion.cambiarModo`, `/api/modo` y el evento `modo`; el servidor pone el modo a cada sesión que nace; `notaDeCambioDeModo`; el hilo guarda `soloPlan`; el selector en la ventana |
-| (este) | `handoff.md`, fechas en 5 archivos, `CLAUDE.md` | §5 |
+| `e0e0b58` | `handoff.md`, las fechas en 4 archivos y en `CLAUDE.md`, y una línea más de `CLAUDE.md` | §5 |
+| (este) | `handoff.md`, `CLAUDE.md` | Lo que se daba por cierto y no lo era, releído contra la máquina |
 
 Pruebas: de 478 a 513 (+16 `recuerdo`, +3 y +5 `servidor`, +6 `bucle`, +4
 `sesion`, +1 `hilos`).
@@ -149,7 +167,7 @@ Del usuario, salvo donde se dice:
    Preguntarla ANTES de tocar nada; se le ofrecieron dos ejemplos (un botón en
    cada punto de retorno del hilo, o una lista de puntos para elegir). Toca
    `servidor.ts`, `ventana.ts` y `puntos.ts`, y reescribe archivos del
-   usuario: esfuerzo alto o máximo (así se le dijo).
+   usuario: esfuerzo Extra, o máximo si se diseña a la vez (así se le dijo).
 3. **El bug del aviso de cambio de modelo** (§1.1), con prueba en rojo
    primero. Pequeño.
 4. **Fase 5, probar con cosas de verdad** (ver `git show afe803d:handoff.md`
@@ -185,8 +203,10 @@ Lo permanente ya está en `CLAUDE.md`. Aquí, lo de hoy:
   `a62cbdd` («Precisado con el (26-09)»); todo era el 25-09. El
   código y las pruebas ya van corregidos en el commit de este documento; los
   mensajes de commit no se reescriben. **La fecha de hoy la dice el sistema
-  (`Get-Date` en PowerShell), no un id.** Y el `date` de Git Bash sale con una
-  zona rara (`HPS`) y otra hora.
+  (`Get-Date` en PowerShell), no un id.** El `date` de Git Bash da la misma
+  hora que PowerShell y que git; solo la etiqueta de la zona sale rara
+  (`HPS`) [VERIFICADO: 22:18 y 22:19, −05:00]. Primero escribí que daba otra
+  hora: era el tiempo que había pasado entre una mirada y otra.
 - **Un guion con barras invertidas o `${…}` no se pasa por heredoc ni por
   `node -e`:** [VERIFICADO, hoy] el JSON de las roturas llegó con `\\` hecho
   `\`, y un `String.raw` también sustituye `${…}`. Dos roturas «no casaban» por
@@ -220,6 +240,9 @@ Lo permanente ya está en `CLAUDE.md`. Aquí, lo de hoy:
     sin imprimirla, pone GLM 5.3 y NVIDIA, arranca `dist/app.js --dir
     escuadron-v2\trabajo` con `--report-on-fatalerror`, y apunta en `vigia.txt`
     la hora, el `ExitCode` y los minutos. Usa el `LOCALAPPDATA` de verdad.
+    **Pone `ESCUADRON_MODELO` y pasa `--dir`, así que no prueba el
+    recuerdo**: para eso, quita las dos (NVIDIA ya tiene `z-ai/glm-5.3`
+    guardado).
 
 ---
 
@@ -235,8 +258,10 @@ Lo mismo que en `git show afe803d:handoff.md` §6, y además:
   `ESCUADRON_MODELO`** [VERIFICADO: solo los nombres, con `grep -o
   '^[A-Za-z_]*='`; los valores no se abrieron].
 - **Máquina:** de 512 a 713 MB libres hoy [VERIFICADO].
-- **NVIDIA:** hoy solo la usó el usuario, 35 min con GLM 5.3 y un rato con
-  `glm-5.3-flash`. Yo no gasté ninguna llamada.
+- **NVIDIA:** la usó el usuario, 35 min con GLM 5.3 y un rato con
+  `glm-5.3-flash`. Mías, una: la comprobación de arranque (1 token) que hizo
+  la app al abrírsela. Todas las demás pruebas fueron contra un proveedor de
+  mentira o uno inexistente.
 - **GitHub:** la sesión del panel ya no está iniciada [VERIFICADO].
 - [DESCONOCIDO, de antes: si la cuenta de Token Harbor sigue sirviendo; si la
   clave de NVIDIA pegada en el chat el 23-09 es `NVIDIA_API_KEY_MUSE`; el cupo
@@ -266,7 +291,7 @@ Lo mismo que en `git show afe803d:handoff.md` §6, y además:
 
    ```
    cd C:\Users\samuel\escuadron-v2
-   git fetch; git status -sb; git log --oneline -4   # al dia con origin; arriba este handoff, b9ff10f y a62cbdd
+   git fetch; git status -sb; git log --oneline -5   # al dia con origin; arriba la correccion del handoff, e0e0b58, b9ff10f y a62cbdd
    npm.cmd run todo                                  # 513 pruebas, 21 archivos: 510 passed | 3 skipped
    node banco/lectura/comprobar.js                   # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
@@ -280,5 +305,5 @@ Lo mismo que en `git show afe803d:handoff.md` §6, y además:
 ---
 
 *25 de septiembre de 2026, por la noche. Último commit con código:
-**`b9ff10f`**. Este documento va en el commit siguiente y no puede llevar su
-propio hash.*
+**`b9ff10f`**. Este documento entró en `e0e0b58` y su corrección va en el
+commit siguiente, que no puede llevar su propio hash.*

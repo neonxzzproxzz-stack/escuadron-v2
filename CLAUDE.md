@@ -29,7 +29,7 @@ npm test              solo las comprobaciones (~95-300 s en esta maquina segun l
 npm test -- caja      una suite suelta
 npm run construir     tsc -> dist/, la ventana (su tsconfig) -> dist/ventana/, y copia su HTML, CSS y fondo.webp
 node dist/app.js --dir Y                  la app: servidor en 127.0.0.1 + ventana de Edge en modo app
-node dist/app.js                          sin --dir ni --modelo: la carpeta y el modelo de la ultima vez
+node dist/app.js                          sin --dir, --modelo ni ESCUADRON_MODELO en el entorno: la carpeta y el modelo de la ultima vez
 node dist/app.js --dir Y --sin-ventana    solo el servidor; imprime la direccion (con la llave) para abrirla a mano
 node dist/app.js --dir Y --navegador <ruta>   otro Chromium (Chrome, Brave) en vez de Edge
                                           los errores y avisos de sus turnos: %LOCALAPPDATA%\escuadron\registro.log
@@ -79,6 +79,12 @@ conversación mientras siga siendo ese modelo.
 `ESCUADRON_MODELO='nvidia/nemotron-3-ultra-550b-a55b'`, y `node dist/app.js
 --dir X`. Lo que se pone en el entorno MANDA sobre el `.env` de la carpeta:
 `process.loadEnvFile` no pisa una variable que ya existe [medido, 23-09].
+**Con `ESCUADRON_MODELO` puesta, el modelo recordado no se usa** (manda lo de
+esa vez, `recuerdo.ts`), y lo mismo con `--dir` y la carpeta. Ponla solo para
+cambiar de modelo, o la primera vez con un proveedor: sin ella y sin nada
+guardado para NVIDIA, se usaría el `ESCUADRON_MODELO` del `.env` del repo, que
+es de otro proveedor [SUPUESTO: la comprobación de arranque lo vetaría con un
+aviso]. Desde el 25-09, NVIDIA tiene `z-ai/glm-5.3` guardado.
 
 **La ventana se sirve desde `dist/ventana/`.** Editar `src/ventana/` y no
 construir es ver la ventana vieja (`construir` copia también `fondo.webp`). Las
@@ -274,7 +280,8 @@ problema. Desde Git Bash, `npm` normal funciona.
   marcha, porque las cuentas del turno irían a nombre de dos modelos.
 - **La app arranca con la carpeta y el modelo de la última vez** (`src/recuerdo.ts`,
   `recuerdo.json` al lado de `registro.log`) (usuario, 25-09). Orden del
-  modelo: `--modelo` o `ESCUADRON_MODELO` puesta AL LANZAR → el guardado para
+  modelo: `--modelo` o `ESCUADRON_MODELO` puesta AL LANZAR (la receta de NVIDIA
+  de arriba la pone) → el guardado para
   ese proveedor → el `ESCUADRON_MODELO` del `.env` → `gpt-4o-mini`. El `.env`
   va por debajo a propósito: el del repo trae `ESCUADRON_MODELO`, y si mandara,
   lanzando desde allí nunca se usaría lo guardado. Por eso `app.ts` lee la
@@ -317,7 +324,9 @@ problema. Desde Git Bash, `npm` normal funciona.
   modelo a mitad de conversación se le dice al nuevo** en el mensaje siguiente
   (`notaDeCambioDeModelo`), y también al retomar un hilo con otro modelo: hereda
   el historial y, sin aviso, toma como suyas las respuestas del otro [medido por
-  el usuario, 25-09: GLM le corrigió que «no hay cambio de modelo»].
+  el usuario, 25-09: GLM le corrigió que «no hay cambio de modelo»]. **Bug
+  abierto (handoff §4):** si el modelo de en medio no llegó a contestar (su
+  turno murió), la nota le atribuye respuestas que no escribió.
 - **Editar por texto exacto, jamás por número de línea.** Si aparece dos veces,
   no se toca nada. Todo o nada, escritura atómica, y se respetan CRLF y BOM.
 - **Los tramos leídos, no un booleano.** Pisar un archivo entero exige haberlo
@@ -627,7 +636,10 @@ se pregunta lo que se puede averiguar corriendo algo**.
   pedir permiso porque no cobra, pero su cupo no se sabe: una por cambio, no una por
   ajuste. El modelo de mentira prueba el código; solo el de verdad prueba que el
   proveedor contesta como se espera. El banco sigue necesitando que el encargo lo
-  diga, y al retomar una sesión no se gasta nada.
+  diga, y al retomar una sesión no se gasta nada. **«Al retomar» es la
+  verificación del principio, no la sesión entera:** un «sin gastar API» del
+  usuario vale para lo que lo dijo. [25-09] Por leerlo para toda la sesión, la
+  prueba corta de `b9ff10f` no se hizo.
 - **Revisiones:** reportar TODO lo encontrado, ordenado por gravedad, y filtrar
   después. "Solo lo grave" hace que se reporte menos de lo que hay.
 - **Prisa real** ("tengo 20 minutos"): lo mínimo que lo arregle, y lo demás se
