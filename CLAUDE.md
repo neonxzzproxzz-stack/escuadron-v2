@@ -609,8 +609,9 @@ su número, o no vale.
   baterías; por la tarde, 2 en `servidor.test.ts`: uno corriendo `selector` y
   `servidor` juntos (sola, 28/28), y otro al agente de la fase 4 con
   `servidor` sola y unos 723 MB libres, según su informe (repetida, 30/30). Las
-  baterías de después, sin ninguno. Por la noche, 1 de 4 baterías, otra vez en
-  `servidor.test.ts`, con 512 MB libres (sola, 30/30; repetida, verde).
+  baterías de después, sin ninguno. Por la noche, 1 de 7 baterías, otra vez en
+  `servidor.test.ts`, con 512 MB libres (sola, 30/30; repetida, verde); las 3
+  de la sesión de las 22:28, sin ninguno, con 336 a 651 MB libres.
 - **Una prueba de `correr` que revienta a medias puede dejar procesos `node`
   vivos.** Si algo temporizado se pone rojo sin motivo, míralos antes de tocar
   código: `Get-CimInstance Win32_Process -Filter "Name='node.exe'"`.

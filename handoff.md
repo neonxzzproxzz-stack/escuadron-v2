@@ -1,16 +1,18 @@
 # Handoff — escuadron v2 (TypeScript)
 
 **No hubo compactación de contexto en esta sesión** (del 25-09 a las 22:28 al
-26-09 pasada la medianoche, hora −05:00 [VERIFICADO: `Get-Date` y `git log
---date=iso`]). El usuario la cerró con «arregla los 2 y ya cerramos».
+26-09 a las 00:56, hora −05:00 [VERIFICADO: `Get-Date`, `git log --date=iso`
+y el registro de la sesión]). El código se cerró con «arregla los 2 y ya
+cerramos»; después se habló del piloto hasta las 00:56.
 
-**Último commit con código: `4071531`** (25-09 23:36, el deshacer desde la
-ventana), subido con el sí del usuario [VERIFICADO: `b62b6af..4071531 master
--> master`]. **Los dos arreglos de después y este documento van en el commit
-siguiente**, que no puede llevar su propio hash; su push va con el sí del
-usuario, y si `git status -sb` dice «ahead», no se hizo. Sin stash
-[VERIFICADO al empezar]. Ninguna otra sesión tocó `master` [VERIFICADO: `git
-fetch` + `git status -sb` antes de cada commit].
+**Último commit con código: `cd49c40`** (26-09 00:31: los dos arreglos, y este
+documento en su primera versión). Antes, `4071531` (25-09 23:36, el deshacer
+desde la ventana). Los dos, subidos con el sí del usuario [VERIFICADO:
+`b62b6af..4071531` y `4071531..cd49c40`]. **El 26-09 por la mañana se releyó
+contra la máquina y se corrigió** en un commit aparte (el usuario dijo «si
+corrije»): su push va con el sí del usuario, y si `git status -sb` dice
+«ahead», no se hizo. Sin stash [VERIFICADO]. Ninguna otra sesión tocó
+`master` [VERIFICADO: `git fetch` + `git status -sb` antes de cada commit].
 
 **Rumbo (usuario, 23-09): una app de escritorio para Windows, como la de
 Claude.** Hoy se cerró la fase 6 (6.3, deshacer), y el usuario abrió una idea
@@ -40,9 +42,11 @@ mensaje de commit (`git show 4071531`); el handoff anterior,
   183 s [VERIFICADO].
 - **El CI, todo en verde** [VERIFICADO, el usuario inició la sesión de GitHub
   en el panel]: #25 (`a62cbdd`), #26 (`e0e0b58`, que lleva `b9ff10f`: se
-  subieron juntos), #27 (`b62b6af`) y #28 (`4071531`: 530/530 en los dos
-  Linux, 527 + 3 saltadas en Windows). macOS no corre (solo a mano). El CI del
-  commit de los arreglos: sin mirar.
+  subieron juntos), #27 (`b62b6af`), #28 (`4071531`: 530/530 en los dos
+  Linux, 527 + 3 saltadas en Windows) y #29 (`cd49c40`: 541 + 1 saltada en
+  los dos Linux, 538 + 4 saltadas en Windows). En Linux corrió y pasa la
+  prueba que Windows se salta («fuera de Windows esos nombres valen»). macOS
+  no corre (solo a mano).
 - **Deshacer desde la ventana (fase 6.3, `4071531`)**: el botón «Volver a
   antes de este mensaje» bajo cada mensaje con punto, la caja que enseña qué
   vuelve atrás y pide que sí, «Rehacer» hasta el turno siguiente, y la nota al
@@ -76,8 +80,9 @@ mensaje de commit (`git show 4071531`); el handoff anterior,
 - **La app arranca con la carpeta y el modelo de la última vez, con uso de
   verdad** [VERIFICADO: lanzada sin `ESCUADRON_MODELO` ni `--dir`, la
   cabecera dijo `escuadron-v2\trabajo · z-ai/glm-5.3`]. Era lo que quedaba sin
-  probar de `a62cbdd`. El usuario la usó 29,7 min: `ExitCode=0`, stderr vacío,
-  sin `registro.log` [VERIFICADO: `vigia.txt`, 23:37:38 → 00:07:22].
+  probar de `a62cbdd`. El usuario la usó dos veces: 29,7 min (23:37:38 →
+  00:07:22) y 11,7 min (00:40:44 → 00:52:27), las dos con `ExitCode=0`,
+  stderr vacío y sin `registro.log` [VERIFICADO: `vigia.txt`].
 - **Lo de antes sigue** [MEDIDO el 25-09, ver `git show b62b6af:handoff.md`
   §1.1]: el selector Auto / Plan, los cierres de turno, el nombre, la
   comprobación del modelo de arranque, `registro.log`.
@@ -105,7 +110,8 @@ mensaje de commit (`git show 4071531`); el handoff anterior,
 | Commit | Archivos | Qué hace |
 |---|---|---|
 | `4071531` | `bucle.ts`, `sesion.ts`, `servidor.ts`, `eventos.ts`, `puntos.ts`, `cli.ts`, `ventana/{ventana.ts,estilo.css,espera.ts}`, 3 de pruebas, `CLAUDE.md` | Deshacer desde cada mensaje: `Conversacion.volverA`/`cambiosAlVolver`, `notaDeDeshacer`, `Sesion.volverA`, `/api/deshacer` y `/api/deshacer-previa`, los eventos `deshecho`/`rehecho`, el botón y la caja. Se quitan los «Copiar orden para deshacer» |
-| (el siguiente) | `caja.ts`, `bucle.ts`, `sesion.ts`, `servidor.ts`, `hilos.ts`, 5 de pruebas, `CLAUDE.md`, `handoff.md` | `caracterQueWindowsNoAdmite` en `resolver`; `estado.puntos` y `estado.deshecho`, `repasar` con puntos, guardar el hilo al deshacer; dos trampas en `CLAUDE.md` |
+| `cd49c40` | `caja.ts`, `bucle.ts`, `sesion.ts`, `servidor.ts`, `hilos.ts`, 5 de pruebas, `CLAUDE.md`, `handoff.md` | `caracterQueWindowsNoAdmite` en `resolver`; `estado.puntos` y `estado.deshecho`, `repasar` con puntos, guardar el hilo al deshacer; dos trampas en `CLAUDE.md` |
+| (el siguiente) | `handoff.md`, `CLAUDE.md` | Lo que se daba por cierto y no lo era, releído contra la máquina |
 
 Pruebas: de 513 a 530 con `4071531`, y 11 más con los arreglos (+1 que solo
 corre fuera de Windows).
@@ -142,26 +148,23 @@ Míos:
 
 ## 3. Qué falta, por prioridad
 
-1. **Mirar el CI del commit de los arreglos** (5 min, con la sesión de GitHub
-   del usuario en el panel). Ese commit lleva la prueba que solo corre fuera de
-   Windows.
-2. **El piloto del orquestador (idea del usuario, 25-09):** que escuadron le
+1. **El piloto del orquestador (idea del usuario, 26-09):** que escuadron le
    pase un encargo a Claude Code (`claude -p`), lea el resultado y lo juzgue
    con la batería. Una sola tarea sin decisiones: el bug del aviso de cambio de
    modelo. Los límites propuestos, en §7. [DESCONOCIDO: la forma; preguntarla
    antes de tocar nada.]
-3. **El bug del aviso de cambio de modelo** (si no lo hace el piloto), con
+2. **El bug del aviso de cambio de modelo** (si no lo hace el piloto), con
    prueba en rojo primero.
-4. **Un banco que hoy falle** (10–15 tareas): con 15/15 el de ahora ya no mide
+3. **Un banco que hoy falle** (10–15 tareas): con 15/15 el de ahora ya no mide
    el acierto, y sin eso la automejora no tiene juez.
-5. **Lo que el usuario quiere darle a escuadron: shell real y «ojos».**
+4. **Lo que el usuario quiere darle a escuadron: shell real y «ojos».**
    - La shell reabre una regla cerrada de `CLAUDE.md` («`correr` NUNCA usa
      shell»): hace falta su decisión explícita. Propuesta: una herramienta
      aparte que pregunte cada comando, obedezca `escuadron.json` y no herede
      claves.
    - Los ojos: [DESCONOCIDO: si GLM 5.3, u otro de NVIDIA, acepta imágenes;
      se comprueba con una petición mínima].
-6. **Fase 5** (probar con cosas de verdad), **los pulidos de Auto / Plan** y
+5. **Fase 5** (probar con cosas de verdad), **los pulidos de Auto / Plan** y
    **Electron** (antes, medir la RAM): como estaban.
 - **Sin decidir, de antes:** subir las acciones de Node 20 en `pruebas.yml`
   (el CI lo sigue avisando), el primer run tras el 19-10-2026 (Ubuntu 26), las
@@ -194,9 +197,12 @@ backticks en Git Bash, y los finales de línea mezclados). Aquí, lo de hoy:
 - **La app que abre su ventana de Edge le quita el sitio al panel**: el panel
   deja de pintar, y los clics fallan con «not on screen». Se sigue con el DOM
   (`.click()`, `requestSubmit()`), que pasa por los mismos manejadores.
-- **Una app lanzada con el vigía sigue viva mientras su ventana de Edge siga
-  abierta**, aunque el usuario diga que la cerró. No se mata: el vigía
-  apuntaría un asesinato y no un cierre. Se le pide que cierre la ventana.
+- **Una app lanzada con el vigía no se mata aunque parezca abandonada:** el
+  vigía apuntaría un asesinato y no un cierre. Se le pide al usuario que cierre
+  su ventana. [VERIFICADO: dijo «ya lo cerré» a las 23:42:23, su hilo se
+  escribió a las 23:43:21 y la app se cerró a las 00:07:22: seguía usándola.
+  La otra vez, cerró y la app se apagó sola, 00:52:27.] [SUPUESTO, no visto:
+  que Edge la mantenga viva en segundo plano con la ventana cerrada.]
 - **El proveedor de mentira tiene que leer solo el texto de la persona**: las
   notas del bucle citan mensajes de antes («crea nuevo.txt») y lo confundían.
 - **Recetas.** Sus guiones están en el scratchpad de esta sesión
@@ -222,15 +228,15 @@ Lo mismo que en `git show b62b6af:handoff.md` §6, y además:
 - **Hilos con deshacer:** desde hoy llevan `estado.puntos` y
   `estado.deshecho`. Los de antes no los traen: se retoman sin botones.
 - **Máquina:** entre 336 y 651 MB libres hoy [VERIFICADO].
-- **NVIDIA:** mías, 4 llamadas (la prueba corta) y la comprobación de arranque
-  de la app. El usuario, ~30 min con GLM 5.3.
+- **NVIDIA:** mías, 4 llamadas (la prueba corta) y las dos comprobaciones de
+  arranque de la app (la abrí dos veces). El usuario, ~41 min con GLM 5.3.
 - **GitHub:** el usuario inició la sesión en el panel hoy [VERIFICADO].
 
 ---
 
 ## 7. Preguntas abiertas e ideas del usuario
 
-- **El orquestador (idea, 25-09).** Que escuadron le dé los encargos a Claude
+- **El orquestador (idea, 26-09).** Que escuadron le dé los encargos a Claude
   Code (y más adelante a Codex y Cursor), con límites. Los que se propusieron,
   sin decidir:
   1. solo tareas de una lista que el usuario aprueba;
@@ -256,9 +262,9 @@ Lo mismo que en `git show b62b6af:handoff.md` §6, y además:
   lanzar:** lo lanza el usuario y se cobra aparte; el piloto solo puede
   sugerirlo. [DESCONOCIDO: la opción de `claude -p` para elegir el esfuerzo;
   mirarla en la documentación antes de construir.]
-- **Automejora (idea, 25-09):** el juez siempre fuera del agente (la batería,
+- **Automejora (idea, 26-09):** el juez siempre fuera del agente (la batería,
   el banco con N=5, y el usuario al fusionar). Requisito: el banco que hoy
-  falle (§3.4).
+  falle (§3.3).
 - **Hermes Agent** (Nous Research): se habló y se dejó por ahora. En Windows
   pide WSL2, y con 4 GB no cabe. Si algún día, en otra máquina y solo en ramas.
 - [DESCONOCIDO: si un modelo guardado que da 404 debe borrarse solo.]
@@ -274,7 +280,7 @@ Lo mismo que en `git show b62b6af:handoff.md` §6, y además:
 
    ```
    cd C:\Users\samuel\escuadron-v2
-   git fetch; git status -sb; git log --oneline -3   # al dia con origin; arriba el commit de los arreglos y 4071531
+   git fetch; git status -sb; git log --oneline -3   # al dia con origin; arriba la correccion del handoff, cd49c40 y 4071531
    npm.cmd run todo                                  # 542 pruebas, 21 archivos: 538 passed | 4 skipped
    node banco/lectura/comprobar.js                   # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
@@ -282,11 +288,11 @@ Lo mismo que en `git show b62b6af:handoff.md` §6, y además:
    Un `Worker exited unexpectedly … 3221226505`: esa suite sola y la batería otra
    vez. Un rojo por plazo: esa suite sola y mira los MB libres. Otra cosa: para,
    el estado ya no es el de este documento.
-2. **Mirar el CI del commit de los arreglos.**
-3. **Preguntar al usuario por dónde sigue** (§3): el piloto del orquestador
+2. **Preguntar al usuario por dónde sigue** (§3): el piloto del orquestador
    (con su forma), el bug del aviso, el banco que falle, o la shell y los ojos.
 
 ---
 
-*26 de septiembre de 2026, pasada la medianoche. Último commit con código:
-**`4071531`**; los arreglos y este documento, en el commit siguiente.*
+*26 de septiembre de 2026, pasada la medianoche; releído y corregido esa
+mañana. Último commit con código: **`cd49c40`**; la corrección, en el commit
+siguiente.*
