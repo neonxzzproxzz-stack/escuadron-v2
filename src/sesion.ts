@@ -11,7 +11,7 @@
  * doble Ctrl+C para salir son de la terminal; los botones, de la ventana.
  */
 
-import { INICIO_DEL_CAMBIO, TRAS_UN_CORTE, loEscribioElBucle, normalizarPlan, pistaDe } from "./bucle.js";
+import { INICIO_DEL_CAMBIO, INICIO_DEL_MODO, TRAS_UN_CORTE, loEscribioElBucle, normalizarPlan, pistaDe } from "./bucle.js";
 import type { Conversacion, OpcionesDeTurno, Permiso } from "./bucle.js";
 import { carpetaDeComandos, expandir, leerComando, noExiste, nombreInvocado } from "./comandos.js";
 import type { EventoDeSesion } from "./eventos.js";
@@ -56,15 +56,34 @@ export class Sesion {
   private hilo: Pick<Hilo, "id" | "creado" | "titulo" | "carpeta"> | null = null;
   private guardado = false;
   private avisadoSinGuardar = false;
+  /** El modo de los turnos que vengan: el de `base` al nacer, y el que se elija despues. */
+  private modoPlan: boolean;
 
   constructor(
     readonly conversacion: Conversacion,
     private readonly opciones: OpcionesDeSesion,
-  ) {}
+  ) {
+    this.modoPlan = Boolean(opciones.base?.soloPlan);
+  }
 
   /** Hay un turno en marcha. */
   get ocupada(): boolean {
     return this.control !== null;
+  }
+
+  /** Si el turno siguiente va en modo plan. */
+  get soloPlan(): boolean {
+    return this.modoPlan;
+  }
+
+  /**
+   * Cambia de modo (el selector «Auto / Plan» de la ventana) para los turnos que
+   * vengan. Solo entre turnos, como el modelo: un turno es de un modo, y el
+   * sistema que lo dice ya se le mando al empezar.
+   */
+  cambiarModo(soloPlan: boolean): void {
+    if (this.ocupada) throw new Error("hay un turno en marcha: el modo se cambia entre turnos");
+    this.modoPlan = soloPlan;
   }
 
   /** El hilo, si ya se guardo alguna vez: sin esto no hay orden para seguirlo. */
@@ -149,6 +168,7 @@ export class Sesion {
     try {
       return await this.conversacion.turno(encargo, {
         ...this.opciones.base,
+        soloPlan: this.modoPlan,
         alEvento: this.opciones.alEvento,
         senal: control.signal,
         ...(quien ? { permiso: quien } : {}),
@@ -312,9 +332,9 @@ export function repasar(mensajes: Mensaje[]): EventoDeSesion[] {
 function loQueEscribio(contenido: string): string[] {
   const escapar = (n: string): string => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const notas = Object.values(TRAS_UN_CORTE).map(escapar);
-  // El de cambio de modelo lleva los nombres dentro: se reconoce por el principio y es una sola linea.
-  notas.push(`${escapar(INICIO_DEL_CAMBIO)}[^\\n]*\\)`);
-  // Puede haber mas de uno: un cambio de modelo tras un turno que murio.
+  // Los de cambio de modelo y de modo se reconocen por el principio y son una sola linea.
+  notas.push(`${escapar(INICIO_DEL_CAMBIO)}[^\\n]*\\)`, `${escapar(INICIO_DEL_MODO)}[^\\n]*\\)`);
+  // Puede haber mas de uno: un cambio de modelo, uno de modo y un turno que murio.
   const nota = `(?:(?:${notas.join("|")})\\n\\n)*`;
   const sinEncuadre = contenido.replace(/^Carpeta de trabajo: [^\n]*\n\nMensaje del usuario: /, "");
   return sinEncuadre

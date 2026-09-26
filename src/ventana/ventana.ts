@@ -53,6 +53,10 @@ const menuModelos = $<HTMLDivElement>("menu-modelos");
 const buscarModelo = $<HTMLInputElement>("buscar-modelo");
 const listaModelos = $<HTMLUListElement>("lista-modelos");
 const notaModelos = $<HTMLParagraphElement>("nota-modelos");
+const modoBoton = $<HTMLButtonElement>("modo-boton");
+const modoNombre = $<HTMLSpanElement>("modo-nombre");
+const menuModos = $<HTMLDivElement>("menu-modos");
+const opcionesDeModo = [...menuModos.querySelectorAll<HTMLButtonElement>(".modo-opcion")];
 
 /**
  * El token llega en el fragmento de la URL, que no viaja en ninguna peticion.
@@ -241,12 +245,17 @@ function ponerOcupada(si: boolean): void {
   nueva.disabled = si;
   // El modelo y la carpeta se cambian entre turnos: con uno en marcha, ni se abren.
   modeloBoton.disabled = si;
+  modoBoton.disabled = si;
   donde.disabled = si;
   if (si) {
     cerrarMenu();
+    cerrarMenuModos();
     cerrarMenuCarpetas();
   }
-  if (saludo) ponerModelo(saludo.modelo);
+  if (saludo) {
+    ponerModelo(saludo.modelo);
+    ponerModo(saludo.soloPlan);
+  }
   actualizarRedactor();
 }
 
@@ -427,8 +436,8 @@ function pintarPlan(pasos: PasoDelPlan[]): void {
   for (const sobra of filas.slice(pasos.length)) sobra.remove();
 }
 
-type Signo = "aviso" | "punto" | "comando" | "modelo";
-const SIGNOS: Record<Signo, string> = { aviso: "!", punto: "↺", comando: "/", modelo: "⇄" };
+type Signo = "aviso" | "punto" | "comando" | "modelo" | "modo";
+const SIGNOS: Record<Signo, string> = { aviso: "!", punto: "↺", comando: "/", modelo: "⇄", modo: "◐" };
 
 /** Una nota del registro. Devuelve su cuerpo, por si hay que colgarle un boton. */
 function nota(frase: string, signo: Signo = "aviso"): HTMLSpanElement {
@@ -572,7 +581,7 @@ function pintar(evento: EventoDeVentana): void {
       enviados.length = 0;
       pintarCola();
       titulo.textContent = "Conversación nueva";
-      chipPlan.hidden = !evento.soloPlan;
+      ponerModo(evento.soloPlan);
       dondeCarpeta.textContent = nombreDe(evento.carpeta);
       barraCarpeta.textContent = nombreDe(evento.carpeta);
       dondeRuta.textContent = evento.carpeta;
@@ -603,7 +612,7 @@ function pintar(evento: EventoDeVentana): void {
       nota(evento.texto);
       break;
     case "inicio":
-      chipPlan.hidden = !evento.soloPlan;
+      if (saludo) saludo.soloPlan = evento.soloPlan;
       ponerOcupada(true);
       break;
     case "paso":
@@ -743,6 +752,19 @@ function pintar(evento: EventoDeVentana): void {
       // En el hilo queda dicho desde donde contesta otro, para leerlo despues.
       if (hayMensajes) nota(`Desde aquí responde ${evento.modelo}`, "modelo");
       pintarModelos();
+      break;
+    case "modo":
+      if (saludo) saludo.soloPlan = evento.soloPlan;
+      ponerModo(evento.soloPlan);
+      // Como con el modelo: en el hilo queda dicho desde donde cambio.
+      if (hayMensajes) {
+        nota(
+          evento.soloPlan ? "Desde aquí, modo Plan: solo lee y propone" : "Desde aquí, modo Auto: puede escribir y correr",
+          "modo",
+        );
+      } else {
+        vacio(); // la explicacion del inicio depende del modo
+      }
       break;
     default: {
       // Un evento nuevo sin pintar no compila, como en la terminal.
@@ -1003,6 +1025,7 @@ function moverActivo(nuevo: number): void {
 
 async function abrirMenu(): Promise<void> {
   cerrarMenuCarpetas();
+  cerrarMenuModos();
   menuModelos.hidden = false;
   modeloBoton.setAttribute("aria-expanded", "true");
   buscarModelo.value = "";
@@ -1071,6 +1094,76 @@ document.addEventListener("click", (e) => {
   if (!menuModelos.hidden && !(e.target as HTMLElement).closest("#selector")) cerrarMenu();
 });
 
+// ── El selector de modo (Auto / Plan) ──────────────────────────
+
+/**
+ * Junto al modelo, y como el: se elige entre turnos, y el cambio lo pinta el
+ * evento `modo`, que llega a todas las ventanas. «Plan» es el `--plan` de
+ * antes: el servidor se lo pone a cada turno, y la ventana solo lo ensena.
+ */
+function ponerModo(soloPlan: boolean): void {
+  const nombre = soloPlan ? "Plan" : "Auto";
+  modoNombre.textContent = nombre;
+  modoBoton.dataset["plan"] = String(soloPlan);
+  modoBoton.setAttribute("aria-label", `Modo: ${nombre}. Cambiar de modo`);
+  modoBoton.title = ocupada
+    ? "Espera a que acabe el turno para cambiar de modo"
+    : soloPlan
+      ? "Plan: solo lee y te propone cómo lo haría"
+      : "Auto: lee, escribe y corre";
+  for (const opcion of opcionesDeModo) {
+    opcion.setAttribute("aria-checked", String(opcion.dataset["plan"] === String(soloPlan)));
+  }
+  chipPlan.hidden = !soloPlan;
+}
+
+function abrirMenuModos(): void {
+  cerrarMenu();
+  cerrarMenuCarpetas();
+  menuModos.hidden = false;
+  modoBoton.setAttribute("aria-expanded", "true");
+  (opcionesDeModo.find((o) => o.getAttribute("aria-checked") === "true") ?? opcionesDeModo[0])?.focus();
+}
+
+function cerrarMenuModos(devolverFoco = false): void {
+  if (menuModos.hidden) return;
+  menuModos.hidden = true;
+  modoBoton.setAttribute("aria-expanded", "false");
+  if (devolverFoco) modoBoton.focus();
+}
+
+function elegirModo(soloPlan: boolean): void {
+  cerrarMenuModos(true);
+  if (soloPlan === saludo?.soloPlan) return;
+  llamar("/api/modo", { plan: soloPlan }).catch((error: Error) => nota(`No se cambió el modo: ${error.message}`));
+}
+
+modoBoton.addEventListener("click", () => {
+  if (menuModos.hidden) abrirMenuModos();
+  else cerrarMenuModos();
+});
+
+for (const opcion of opcionesDeModo) {
+  opcion.addEventListener("click", () => elegirModo(opcion.dataset["plan"] === "true"));
+}
+
+menuModos.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    cerrarMenuModos(true);
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const i = opcionesDeModo.indexOf(document.activeElement as HTMLButtonElement);
+    const n = opcionesDeModo.length;
+    opcionesDeModo[(i + (e.key === "ArrowDown" ? 1 : -1) + n) % n]?.focus();
+  }
+});
+
+document.addEventListener("click", (e) => {
+  if (!menuModos.hidden && !(e.target as HTMLElement).closest("#selector-modo")) cerrarMenuModos();
+});
+
 // ── El menu de la carpeta ──────────────────────────────────────
 
 /**
@@ -1091,6 +1184,7 @@ const mismaRuta = (a: string, b: string): boolean =>
 
 async function abrirMenuCarpetas(): Promise<void> {
   cerrarMenu();
+  cerrarMenuModos();
   menuCarpetas.hidden = false;
   donde.setAttribute("aria-expanded", "true");
   listaCarpetas.replaceChildren(el("li", "sin-modelos", "Buscando las recientes…"));

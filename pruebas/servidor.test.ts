@@ -127,7 +127,10 @@ const api = (ruta: string, cuerpo: unknown = {}): Promise<Contestado> =>
  */
 interface Escucha {
   eventos: Array<
-    EventoDeSesion | { tipo: "hola"; sesion: number; carpeta: string; modelo: string } | { tipo: "modelo"; modelo: string }
+    | EventoDeSesion
+    | { tipo: "hola"; sesion: number; carpeta: string; modelo: string; soloPlan: boolean }
+    | { tipo: "modelo"; modelo: string }
+    | { tipo: "modo"; soloPlan: boolean }
   >;
   hasta: (basta: (e: Escucha["eventos"][number]) => boolean, plazo?: number) => Promise<void>;
   cerrar: () => void;
@@ -184,7 +187,7 @@ function escuchar(): Promise<Escucha> {
 }
 
 const soloDelMotor = (eventos: Escucha["eventos"]): Evento[] =>
-  eventos.filter((e): e is Evento => !["hola", "modelo", "usuario", "comando", "sinComando", "permiso", "listo", "esperando"].includes(e.tipo));
+  eventos.filter((e): e is Evento => !["hola", "modelo", "modo", "usuario", "comando", "sinComando", "permiso", "listo", "esperando"].includes(e.tipo));
 
 describe("lo que se sirve", () => {
   it("la ventana, sin token, y con una CSP que no deja correr scripts de fuera", async () => {
@@ -889,5 +892,103 @@ describe("lo que se recuerda para la proxima vez", () => {
     expect(cambio.estado).toBe(200);
     expect(carpeta.estado).toBe(200);
     expect(lista.actual).toBe("b");
+  });
+});
+
+describe("elegir el modo desde la ventana (Auto / Plan)", () => {
+  /**
+   * [usuario, 25-09-2026] Un selector «Auto / Plan» junto al del modelo, que se
+   * cambia entre turnos; «Plan» es lo que hoy es `--plan`. El servidor es la
+   * unica fuente del modo de ahora, como del modelo y la carpeta: se lo pone a
+   * cada sesion que nace, sin fiarse de que `crearSesion` lo traiga.
+   */
+  const escribe = (): ReturnType<typeof contesta>[] => [
+    contesta("", [llamada("escribir_archivo", { ruta: "nuevo.txt", contenido: "x" })]),
+    contesta("", [llamada("terminar", { resumen: "Listo, o lo que haria." })]),
+  ];
+  const creado = (): boolean => existsSync(path.join(banco.carpeta, "nuevo.txt"));
+  const modo = (plan: unknown): Promise<Contestado> => api("/api/modo", { plan });
+
+  it("a Plan: las ventanas se enteran, el saludo lo dice y el turno siguiente no escribe", async () => {
+    modelo = new ModeloDeMentira(...escribe());
+    await arrancar();
+    const escucha = await escuchar();
+    const r = await modo(true);
+    await escucha.hasta((e) => e.tipo === "modo");
+    await api("/api/mensaje", { texto: "crea nuevo.txt" });
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+    const otra = await escuchar();
+    await otra.hasta((e) => e.tipo === "hola");
+    otra.cerrar();
+
+    expect(r.estado).toBe(200);
+    expect(JSON.parse(r.cuerpo)).toEqual({ soloPlan: true });
+    expect(escucha.eventos).toContainEqual({ tipo: "modo", soloPlan: true });
+    expect(escucha.eventos).toContainEqual(expect.objectContaining({ tipo: "inicio", soloPlan: true }));
+    expect(creado()).toBe(false);
+    expect(otra.eventos[0]).toMatchObject({ tipo: "hola", soloPlan: true });
+  });
+
+  it("una conversacion nueva nace con el modo de ahora, aunque `crearSesion` no lo traiga", async () => {
+    modelo = new ModeloDeMentira(...escribe());
+    await arrancar();
+    expect((await modo(true)).estado).toBe(200);
+    expect((await api("/api/nueva")).estado).toBe(200);
+    const escucha = await escuchar();
+    await api("/api/mensaje", { texto: "crea nuevo.txt" });
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+
+    expect(escucha.eventos[0]).toMatchObject({ tipo: "hola", soloPlan: true });
+    expect(escucha.eventos).toContainEqual(expect.objectContaining({ tipo: "inicio", soloPlan: true }));
+    expect(creado()).toBe(false);
+  });
+
+  it("con --plan arranca en Plan; de vuelta a Auto, el turno siguiente escribe", async () => {
+    modelo = new ModeloDeMentira(...escribe(), ...escribe());
+    await arrancar({ soloPlan: true });
+    const escucha = await escuchar();
+    await api("/api/mensaje", { texto: "crea nuevo.txt" });
+    await escucha.hasta((e) => e.tipo === "listo");
+    const antes = creado();
+    expect((await modo(false)).estado).toBe(200);
+    await escucha.hasta((e) => e.tipo === "modo");
+    await api("/api/mensaje", { texto: "ahora si, crealo" });
+    await escucha.hasta(() => escucha.eventos.filter((e) => e.tipo === "listo").length === 2);
+    escucha.cerrar();
+
+    expect(escucha.eventos[0]).toMatchObject({ tipo: "hola", soloPlan: true });
+    expect(antes).toBe(false);
+    expect(escucha.eventos.flatMap((e) => (e.tipo === "inicio" ? [e.soloPlan] : []))).toEqual([true, false]);
+    expect(creado()).toBe(true);
+  });
+
+  it("con un turno en marcha no se cambia", async () => {
+    let soltar: () => void = () => {};
+    pedir = () => new Promise((listo) => (soltar = () => listo(contesta("ya"))));
+    await arrancar();
+    const escucha = await escuchar();
+    await api("/api/mensaje", { texto: "hola" });
+    await escucha.hasta((e) => e.tipo === "inicio");
+    const ocupada = await modo(true);
+    soltar();
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+
+    expect(ocupada.estado).toBe(409);
+    expect(ocupada.cuerpo).toContain("entre turnos");
+    expect(escucha.eventos.some((e) => e.tipo === "modo")).toBe(false);
+    expect(servidor.sesion().soloPlan).toBe(false);
+  });
+
+  it("lo que no es true o false no se acepta, y no cambia nada", async () => {
+    await arrancar();
+    const texto = await modo("si");
+    const nada = await api("/api/modo", {});
+
+    expect(texto.estado).toBe(400);
+    expect(nada.estado).toBe(400);
+    expect(servidor.sesion().soloPlan).toBe(false);
   });
 });

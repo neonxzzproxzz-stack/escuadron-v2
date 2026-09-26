@@ -116,6 +116,8 @@ const HILO = z.object({
     // Acaba dentro de un aviso al modelo (`notaDeCambioDeModelo`): una sola
     // linea y corta, o un hilo editado a mano le colaria parrafos enteros.
     modelo: z.string().regex(/^[^\r\n]{1,200}$/).optional(),
+    // Sin esto zod lo quitaria al leer, y retomar en el otro modo no se diria.
+    soloPlan: z.boolean().optional(),
   }),
 });
 

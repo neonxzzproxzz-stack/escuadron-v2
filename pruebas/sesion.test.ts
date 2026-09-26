@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { TRAS_UN_CORTE, notaDeCambioDeModelo } from "../src/bucle.js";
+import { TRAS_UN_CORTE, notaDeCambioDeModelo, notaDeCambioDeModo } from "../src/bucle.js";
 import type { Pedir } from "../src/bucle.js";
 import type { EventoDeSesion } from "../src/eventos.js";
 import type { Hilo } from "../src/hilos.js";
@@ -356,5 +356,66 @@ describe("repintar un hilo guardado", () => {
     ]);
     const escrito = eventos.flatMap((e) => (e.tipo === "usuario" ? [e.texto] : []));
     expect(escrito).toEqual(["hola", "eres nemotron?", "y ahora", "sigue"]);
+  });
+});
+
+describe("el modo (Auto / Plan) se cambia entre turnos", () => {
+  // [usuario, 25-09-2026] El selector «Auto / Plan» de la ventana. La sesion es
+  // quien lleva el turno: el modo es suyo, como la cola y el corte.
+  it("el turno siguiente va en el modo nuevo: en Plan no escribe; de vuelta en Auto, si", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "plan.txt", contenido: "x" })]),
+      contesta("", [llamada("terminar", { resumen: "Te propongo crear plan.txt." })]),
+      contesta("", [llamada("escribir_archivo", { ruta: "auto.txt", contenido: "x" })]),
+      contesta("", [llamada("terminar", { resumen: "Creado." })]),
+    );
+    const s = sesion(modelo.pedir);
+    expect(s.soloPlan).toBe(false);
+    s.cambiarModo(true);
+    expect(s.soloPlan).toBe(true);
+    await s.turno("crea plan.txt");
+    s.cambiarModo(false);
+    await s.turno("crea auto.txt");
+
+    expect(eventos.flatMap((e) => (e.tipo === "inicio" ? [e.soloPlan] : []))).toEqual([true, false]);
+    expect(existsSync(path.join(banco.carpeta, "plan.txt"))).toBe(false);
+    expect(existsSync(path.join(banco.carpeta, "auto.txt"))).toBe(true);
+  });
+
+  it("arranca en el de `base` (el `--plan` de la app y de la CLI)", () => {
+    const s = sesion(new ModeloDeMentira().pedir, { base: { maxPasos: 8, soloPlan: true } });
+    expect(s.soloPlan).toBe(true);
+  });
+
+  it("con un turno en marcha no se cambia: ese turno es de un modo", async () => {
+    const s = sesion(pedirQueEspera);
+    const turno = s.turno("piensa mucho");
+    await new Promise((listo) => setImmediate(listo));
+    expect(() => s.cambiarModo(true)).toThrow(/turno en marcha/);
+    expect(s.soloPlan).toBe(false);
+    s.cortar();
+    await turno;
+    // Acabado el turno, si.
+    s.cambiarModo(true);
+    expect(s.soloPlan).toBe(true);
+  });
+});
+
+describe("repintar un hilo guardado, con cambios de modo", () => {
+  it("el aviso de cambio de modo no sale como si lo hubiera escrito la persona", () => {
+    const aPlan = notaDeCambioDeModo(true);
+    const aAuto = notaDeCambioDeModo(false);
+    const cambio = notaDeCambioDeModelo("modelo-a", "modelo-b");
+    const eventos = repasar([
+      { role: "user", content: "Carpeta de trabajo: C:\trabajo\n\nMensaje del usuario: hola" },
+      { role: "assistant", content: "Hola." },
+      { role: "user", content: `${aPlan}\n\ncomo lo harias?` },
+      { role: "assistant", content: "Asi." },
+      // Con los dos cambios y el turno anterior muerto, los avisos van juntos.
+      { role: "user", content: `hazlo\n\n${cambio}\n\n${aAuto}\n\n${TRAS_UN_CORTE.error}\n\nMensaje nuevo del usuario: ya` },
+      { role: "assistant", content: "Hecho." },
+    ]);
+    const escrito = eventos.flatMap((e) => (e.tipo === "usuario" ? [e.texto] : []));
+    expect(escrito).toEqual(["hola", "como lo harias?", "hazlo", "ya"]);
   });
 });

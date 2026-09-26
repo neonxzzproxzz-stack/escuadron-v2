@@ -94,6 +94,24 @@
 
           <div class="caja-pie">
             <span class="pista" id="pista">Enter envía · Mayús+Enter, otra línea · Esc detiene</span>
+            <!-- El modo, junto al modelo (usuario, 25-09): «Plan» es el --plan de antes. -->
+            <div class="selector selector-modo" id="selector-modo">
+              <button class="selector-boton modo-boton" id="modo-boton" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-modos">
+                <span id="modo-nombre">Auto</span>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" /></svg>
+              </button>
+              <div class="menu menu-modos" id="menu-modos" role="menu" aria-label="Elegir modo" hidden>
+                <button class="modo-opcion" type="button" role="menuitemradio" aria-checked="true" data-plan="false">
+                  <span class="modo-titulo">Auto</span>
+                  <span class="modo-detalle">Lee, escribe y corre lo que haga falta.</span>
+                </button>
+                <button class="modo-opcion" type="button" role="menuitemradio" aria-checked="false" data-plan="true">
+                  <span class="modo-titulo">Plan</span>
+                  <span class="modo-detalle">Solo lee y te propone cómo lo haría. No escribe, no borra y no corre nada.</span>
+                </button>
+                <p class="menu-nota">El cambio vale desde el mensaje siguiente.</p>
+              </div>
+            </div>
             <div class="selector" id="selector">
               <button class="selector-boton" id="modelo-boton" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="menu-modelos">
                 <span class="donde-modelo" id="donde-modelo"></span>

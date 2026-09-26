@@ -968,7 +968,8 @@ svg {
 
 .nota-signo[data-signo="punto"],
 .nota-signo[data-signo="comando"],
-.nota-signo[data-signo="modelo"] {
+.nota-signo[data-signo="modelo"],
+.nota-signo[data-signo="modo"] {
   color: var(--tinta-3);
 }
 
@@ -1431,6 +1432,57 @@ svg {
   right: 0;
 }
 
+/* El modo: en Plan, con el color del chip de arriba, para que se vea que solo mira. */
+.modo-boton[data-plan="true"] {
+  color: var(--acento);
+}
+
+.menu-modos {
+  right: 0;
+  width: min(19rem, 90vw);
+}
+
+.modo-opcion {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1rem;
+  gap: 0.1rem 0.6rem;
+  width: 100%;
+  padding: 0.5rem 0.6rem;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  text-align: left;
+  transition: background 120ms;
+}
+
+.modo-opcion:hover,
+.modo-opcion:focus-visible {
+  background: rgba(255, 255, 255, 0.1);
+  outline: none;
+}
+
+.modo-titulo {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.modo-detalle {
+  grid-column: 1;
+  color: var(--tinta-3);
+  font-size: 0.75rem;
+}
+
+.modo-opcion::after {
+  content: "";
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.modo-opcion[aria-checked="true"]::after {
+  content: "✓";
+  color: var(--acento);
+}
+
 .menu-carpetas {
   left: 0;
   width: min(26rem, 90vw);
@@ -1683,6 +1735,22 @@ svg {
   .selector {
     max-width: 100%;
     margin-left: auto;
+  }
+
+  /* El modo va pegado al modelo: con los dos en `auto`, el hueco se repartia
+     y el modo quedaba en medio. */
+  .caja-pie .selector + .selector {
+    margin-left: 0;
+  }
+
+  /* Su menu, colgado de la fila y no del boton: desde el boton, a 375 px,
+     se salia 126 px por la izquierda [medido, 26-09]. */
+  .caja-pie {
+    position: relative;
+  }
+
+  .selector-modo {
+    position: static;
   }
 
   .sugerencia {

@@ -170,8 +170,17 @@ export interface CambioDeModelo {
   modelo: string;
 }
 
+/**
+ * Se eligio el otro modo (Auto / Plan) en una ventana: todas lo pintan. Como
+ * `CambioDeModelo`, no va al registro: el `Saludo` ya lo dice.
+ */
+export interface CambioDeModo {
+  tipo: "modo";
+  soloPlan: boolean;
+}
+
 /** Lo que viaja del servidor a la ventana, una linea JSON por evento. */
-export type EventoDeVentana = Saludo | CambioDeModelo | EventoDeSesion;
+export type EventoDeVentana = Saludo | CambioDeModelo | CambioDeModo | EventoDeSesion;
 
 /** Receptor por defecto: si nadie escucha, los eventos se tiran. */
 export const alVacio: AlEvento = () => {};

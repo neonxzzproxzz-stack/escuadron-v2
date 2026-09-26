@@ -386,6 +386,28 @@ export function notaDeCambioDeModelo(antes: string, ahora: string): string {
 }
 
 /**
+ * Lo que se le antepone al primer mensaje tras cambiar de modo (el selector
+ * «Auto / Plan» de la ventana, o retomar con otro modo un hilo guardado).
+ *
+ * El sistema ya dice el modo de cada turno, pero el historial sigue diciendo
+ * el de antes: los "ERROR: estas en MODO PLAN" y su propio "esto es lo que
+ * haria". Con el modelo pasaba lo mismo y el nuevo tomo lo de antes como
+ * vigente [medido por el usuario, 25-09-2026, ver `notaDeCambioDeModelo`]; con
+ * el modo no se ha medido, y avisar cuesta una linea.
+ *
+ * Una sola linea y con el mismo principio, como el cambio de modelo: al
+ * repintar un hilo se reconoce y se quita (`repasar`, en `sesion.ts`).
+ */
+export const INICIO_DEL_MODO = "(Cambio de modo: ";
+export function notaDeCambioDeModo(soloPlan: boolean): string {
+  return soloPlan
+    ? `${INICIO_DEL_MODO}desde este mensaje estas en MODO PLAN. Solo puedes leer, buscar y listar; ` +
+        `escribir, editar, mover, borrar y correr te los van a rechazar.)`
+    : `${INICIO_DEL_MODO}desde este mensaje ya no estas en modo plan: ya puedes escribir, editar, ` +
+        `mover, borrar y correr. Lo que antes se te rechazo por el modo plan ahora si se puede hacer.)`;
+}
+
+/**
  * Lo que hace falta para seguir una conversacion en otra sesion (`hilos.ts`).
  *
  * Sin el mensaje de sistema: se rehace en cada turno con las notas, las reglas
@@ -400,6 +422,11 @@ export interface EstadoDeConversacion {
    * (`notaDeCambioDeModelo`). Los hilos de antes del 25-09 no lo traen.
    */
   modelo?: string;
+  /**
+   * Si el ultimo turno fue en modo plan. Retomar en el otro se le dice
+   * (`notaDeCambioDeModo`). Los hilos de antes del 26-09 no lo traen.
+   */
+  soloPlan?: boolean;
 }
 
 export class Conversacion {
@@ -424,6 +451,8 @@ export class Conversacion {
   private corte: keyof typeof TRAS_UN_CORTE | null = null;
   /** Quien contesto lo anterior, si ahora contesta otro. Lo lee el turno siguiente. */
   private cambioDesde: string | null = null;
+  /** Si el turno anterior fue en modo plan: si el siguiente va en el otro, se le dice. null = ninguno aun. */
+  private ultimoModo: boolean | null = null;
 
   constructor(
     readonly caja: Caja,
@@ -493,7 +522,12 @@ export class Conversacion {
    */
   estado(): EstadoDeConversacion | null {
     if (!this.empezada || this.enCurso) return null;
-    return structuredClone({ mensajes: this.mensajes.slice(1), corte: this.corte, modelo: this.modeloActual });
+    return structuredClone({
+      mensajes: this.mensajes.slice(1),
+      corte: this.corte,
+      modelo: this.modeloActual,
+      ...(this.ultimoModo !== null ? { soloPlan: this.ultimoModo } : {}),
+    });
   }
 
   /**
@@ -509,6 +543,7 @@ export class Conversacion {
     this.mensajes.push(...structuredClone(estado.mensajes));
     this.corte = estado.corte;
     if (estado.modelo && estado.modelo !== this.modeloActual) this.cambioDesde = estado.modelo;
+    if (estado.soloPlan !== undefined) this.ultimoModo = estado.soloPlan;
   }
 
   /**
@@ -558,8 +593,10 @@ export class Conversacion {
             `mover, borrar y correr estan apagados y te los van a rechazar, asi que no los ` +
             `intentes ni busques otra via. Estudia el proyecto lo que haga falta y cierra con ` +
             `\`terminar\` explicando el plan que seguirias: los pasos en orden, que archivos ` +
-            `tocarias y como se comprobaria que funciona. El usuario lo ejecutara despues sin ` +
-            `--plan.`
+            // "Fuera del modo plan" y no "sin --plan": en la ventana es un
+            // selector, y el modelo podria repetirle al usuario una opcion que no ve.
+            `tocarias y como se comprobaria que funciona. El usuario lo ejecutara despues, ` +
+            `fuera del modo plan.`
           : "") +
         (this.notas ?? ""),
     };
@@ -595,7 +632,8 @@ export class Conversacion {
     if (this.reglas === null) this.reglas = leerReglas(this.caja.raiz);
     const reglas = this.reglas;
 
-    this.sistemaDelTurno(maxPasos, Boolean(opciones.soloPlan));
+    const enModoPlan = Boolean(opciones.soloPlan);
+    this.sistemaDelTurno(maxPasos, enModoPlan);
 
     const primero = !this.empezada;
     // "Mensaje del usuario" y no "Tarea": la palabra que se elija aqui decide
@@ -606,9 +644,12 @@ export class Conversacion {
       this.cambioDesde !== null && this.cambioDesde !== this.modelo
         ? `${notaDeCambioDeModelo(this.cambioDesde, this.modelo)}\n\n`
         : "";
-    const nota = cambio + (this.corte ? `${TRAS_UN_CORTE[this.corte]}\n\n` : "");
+    const cambioDeModo =
+      this.ultimoModo !== null && this.ultimoModo !== enModoPlan ? `${notaDeCambioDeModo(enModoPlan)}\n\n` : "";
+    const nota = cambio + cambioDeModo + (this.corte ? `${TRAS_UN_CORTE[this.corte]}\n\n` : "");
     this.corte = null;
     this.cambioDesde = null;
+    this.ultimoModo = enModoPlan;
     const ultimo = this.mensajes.at(-1);
     if (primero) {
       this.mensajes.push({ role: "user", content: `Carpeta de trabajo: ${this.caja.raiz}\n\nMensaje del usuario: ${texto}` });
@@ -630,7 +671,7 @@ export class Conversacion {
       carpeta: this.caja.raiz,
       pasos: maxPasos,
       permitidos: [...PERMITIDOS].sort(),
-      soloPlan: Boolean(opciones.soloPlan),
+      soloPlan: enModoPlan,
     });
 
     // Lo que el archivo intentaba PERMITIR no se obedece, y se VE: callarlo
@@ -995,7 +1036,7 @@ export class Conversacion {
             `ERROR: estas en MODO PLAN y '${nombre}' toca el disco, asi que NO se ha ` +
             `ejecutado. Aqui solo puedes leer, buscar y listar. Estudia lo que haga falta y ` +
             `cierra con \`terminar\` explicando el plan que seguirias: los pasos en orden y ` +
-            `que archivos tocarias. El usuario lo ejecutara despues sin --plan.`;
+            `que archivos tocarias. El usuario lo ejecutara despues, fuera del modo plan.`;
           alEvento({ tipo: "herramienta", paso, nombre, pista });
           alEvento({ tipo: "resultado", paso, nombre, texto: negado, fallo: true });
           responder(llamada.id, negado);

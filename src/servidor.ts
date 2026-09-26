@@ -46,6 +46,7 @@ export interface OpcionesDeServidor {
   carpeta: string;
   /** El modelo al arrancar. Desde la ventana se puede cambiar (ver `modelos`). */
   modelo: string;
+  /** El modo al arrancar (`--plan`). Desde la ventana se cambia (`/api/modo`). */
   soloPlan: boolean;
   /** Como se llama a la CLI en esta maquina (ver `Saludo.llamada`). */
   llamada?: string;
@@ -175,6 +176,8 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
   let modelo = opciones.modelo;
   /** Donde trabaja la conversacion de ahora. Cambiarla es empezar otra. */
   let carpeta = opciones.carpeta;
+  /** El modo de ahora: el turno siguiente es suyo, y las conversaciones nuevas nacen con el. */
+  let soloPlan = opciones.soloPlan;
   /** Las que la persona eligio en el selector del sistema: desde entonces valen. */
   const elegidas = new Set<string>();
   /** Los que la cuenta no puede usar: salen de la lista hasta cerrar la app. */
@@ -185,7 +188,7 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
     sesion: numero,
     carpeta,
     modelo,
-    soloPlan: opciones.soloPlan,
+    soloPlan,
     ocupada: sesion.ocupada,
     llamada: opciones.llamada ?? "escuadron",
   });
@@ -237,6 +240,9 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
     const nueva = opciones.crearSesion((evento) => {
       if (esta === numero) anotar(evento);
     }, modelo, carpeta);
+    // Aqui y no en `crearSesion`: el modo plan es un cerrojo, y no puede
+    // depender de que quien fabrica la sesion se acuerde de ponerlo.
+    nueva.cambiarModo(soloPlan);
     const repaso = preparar?.(nueva) ?? [];
     const anterior = numero > 0 ? sesion : null;
     numero = esta;
@@ -416,6 +422,17 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
         }
         return json(res, 200, { modelo });
       }
+      case "/api/modo": {
+        const plan = datos["plan"];
+        if (typeof plan !== "boolean") return json(res, 400, { motivo: "falta `plan`, y tiene que ser true o false" });
+        if (sesion.ocupada) return json(res, 409, { motivo: MODO_EN_MARCHA });
+        if (plan !== soloPlan) {
+          sesion.cambiarModo(plan);
+          soloPlan = plan;
+          for (const ventana of ventanas) enviar(ventana, { tipo: "modo", soloPlan });
+        }
+        return json(res, 200, { soloPlan });
+      }
       case "/api/carpeta": {
         const pedida = datos["ruta"];
         if (typeof pedida !== "string") return json(res, 400, { motivo: "falta `ruta`, y tiene que ser texto" });
@@ -502,6 +519,7 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
 
 const OCUPADA = "Hay un turno en marcha: detenlo antes de empezar otra conversacion.";
 const EN_MARCHA = "Hay un turno en marcha: el modelo se cambia entre turnos.";
+const MODO_EN_MARCHA = "Hay un turno en marcha: el modo se cambia entre turnos.";
 const CARPETA_EN_MARCHA = "Hay un turno en marcha: detenlo antes de cambiar de carpeta.";
 const noPuedeUsar = (modelo: string): string =>
   `tu cuenta no puede usar ${modelo}: el proveedor contesta 404 (no lo tiene para esta cuenta).`;

@@ -45,7 +45,7 @@ ESCUADRON_SIN_INDICE=1 node medir.js 5    el mismo banco sin el indice (el A/B)
 node banco/generar-tarifas.mjs            rehace el archivo grande de la tarea edicion
 node dist/cli.js --puntos --dir X         los puntos de retorno de una carpeta
 node dist/cli.js --deshacer <punto> --dir X
-node dist/cli.js "X" --plan --dir Y       modo plan: solo lee, no toca nada
+node dist/cli.js "X" --plan --dir Y       modo plan: solo lee, no toca nada (en la ventana, el selector Auto / Plan)
 node dist/cli.js --dir Y                  en una terminal: modo chat (tambien --chat)
 node dist/cli.js --seguir --dir Y         retoma la ultima conversacion de esa carpeta
 node dist/cli.js --hilos --dir Y          las guardadas; --hilo <id> retoma una concreta
@@ -173,6 +173,17 @@ problema. Desde Git Bash, `npm` normal funciona.
   cuál lo es, y `NO_VERIFICAN` responde a otra pregunta (tiene `git` y `pip`
   dentro). Y se le DICE al modelo en el sistema: si no sabe que no puede
   escribir, gasta el turno chocando con herramientas apagadas.
+- **En la ventana, el modo se cambia con el selector «Auto / Plan»**, junto
+  al del modelo (usuario, 25-09), y solo entre turnos (`/api/modo`, 409 con
+  uno en marcha, y solo `true`/`false`). `--plan` es solo el modo de arrancar.
+  El modo es de la `Sesion` (`cambiarModo`), y **el servidor se lo pone a cada
+  sesión que nace** (`empezar`), sin fiarse de que `crearSesion` lo traiga: es
+  un cerrojo. Cambiar de modo se le dice al modelo en el mensaje siguiente
+  (`notaDeCambioDeModo`, como el cambio de modelo), y el hilo guarda el modo
+  (`soloPlan` en el estado; retomar en el otro también se dice). Esa nota,
+  como la de modelo, la quita `repasar` al repintar. Los textos del modo plan
+  dicen «fuera del modo plan», no «sin --plan»: en la ventana no hay tal
+  opción.
 - **Un `escuadron.json` del proyecto solo puede RESTRINGIR** (`src/permisos.ts`).
   `deny: ["correr(npm *)", "escribir_archivo(migraciones/*)"]` se obedece; lo
   que intente `allow` o `ask` se ignora **y se avisa en el hilo**. El porqué no

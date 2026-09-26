@@ -68,6 +68,12 @@ describe("guardar y leer un hilo", () => {
     expect(leerHilo(guardado.id, carpeta)).toEqual({ hilo: guardado });
   });
 
+  it("con el modo en que acabo: retomarlo en el otro se le dice al modelo", () => {
+    const guardado = hilo({ estado: { mensajes: conversacion(), corte: null, soloPlan: true } });
+    guardarHilo(guardado, carpeta);
+    expect(leerHilo(guardado.id, carpeta)).toEqual({ hilo: guardado });
+  });
+
   it("se escribe de una vez: no queda ningun temporal al lado", () => {
     guardarHilo(hilo(), carpeta);
     expect(readdirSync(carpeta)).toEqual([`${hilo().id}.json`]);

@@ -18,6 +18,7 @@ import {
   CORTADAS_SEGUIDAS_MAX,
   Conversacion,
   EMPUJE,
+  INICIO_DEL_MODO,
   loEscribioElBucle,
   normalizarPlan,
   planesGratis,
@@ -1624,5 +1625,112 @@ describe("cambiar de modelo entre turnos (el selector de la ventana)", () => {
     misma.retomar(estado);
     await misma.turno("sigues?", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
     expect(ultimoDelUsuario(a2, 0)).toBe("sigues?");
+  });
+});
+
+describe("cambiar de modo entre turnos (el selector Auto / Plan de la ventana)", () => {
+  /**
+   * [usuario, 25-09-2026] Un selector «Auto / Plan» junto al del modelo, que se
+   * cambia entre turnos; «Plan» es lo que hoy es `--plan`. El modo ya se decide
+   * por turno (`soloPlan` en `OpcionesDeTurno`) y el sistema se rehace en cada
+   * uno; lo nuevo es que cambie a mitad de conversacion. Como con el modelo
+   * (`notaDeCambioDeModelo`, medido por el usuario el 25-09), el historial
+   * sigue diciendo lo de antes --"ERROR: estas en MODO PLAN", su propio "esto
+   * es lo que haria"--, y sin aviso el modelo lo toma como vigente.
+   */
+  const ultimoDelUsuario = (m: ModeloDeMentira, vuelta: number): string => {
+    const ultimo = m.vistos[vuelta]?.at(-1);
+    return ultimo?.role === "user" ? ultimo.content : "";
+  };
+  const sistemaDe = (m: ModeloDeMentira, vuelta: number): string => {
+    const primero = m.vistos[vuelta]?.[0];
+    return primero?.role === "system" ? primero.content : "";
+  };
+  const turno = (conversacion: Conversacion, texto: string, soloPlan: boolean): Promise<string | null> =>
+    conversacion.turno(texto, { maxPasos: 8, soloPlan, alEvento: (e) => banco.eventos.push(e) });
+
+  it("el sistema de cada turno dice el modo de ESE turno", async () => {
+    const modelo = new ModeloDeMentira(contesta("Te propongo esto."), contesta("Hecho."));
+    const conversacion = banco.conversacion(modelo);
+    await turno(conversacion, "como lo harias?", true);
+    await turno(conversacion, "hazlo", false);
+
+    expect(sistemaDe(modelo, 0)).toContain("MODO PLAN");
+    expect(sistemaDe(modelo, 1)).not.toContain("MODO PLAN");
+    invariantes(conversacion);
+  });
+
+  it("de Plan a Auto: el primer mensaje le dice que ya puede escribir; el siguiente, nada", async () => {
+    const modelo = new ModeloDeMentira(contesta("Te propongo esto."), contesta("Voy."), contesta("Sigo."));
+    const conversacion = banco.conversacion(modelo);
+    await turno(conversacion, "como lo harias?", true);
+    await turno(conversacion, "hazlo", false);
+    await turno(conversacion, "y lo otro", false);
+
+    const tras = ultimoDelUsuario(modelo, 1);
+    expect(tras.startsWith(INICIO_DEL_MODO)).toBe(true);
+    expect(tras).toMatch(/ya puedes escribir/);
+    expect(tras.endsWith("hazlo")).toBe(true);
+    expect(ultimoDelUsuario(modelo, 2)).toBe("y lo otro");
+  });
+
+  it("de Auto a Plan tambien se dice, y los rechazos siguen", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("Hola."),
+      contesta("", [llamada("escribir_archivo", { ruta: "nuevo.txt", contenido: "x" })]),
+      contesta("", [llamada("terminar", { resumen: "Te propongo crear nuevo.txt." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await turno(conversacion, "hola", false);
+    await turno(conversacion, "crea nuevo.txt", true);
+
+    const tras = ultimoDelUsuario(modelo, 1);
+    expect(tras.startsWith(INICIO_DEL_MODO)).toBe(true);
+    expect(tras).toMatch(/MODO PLAN/);
+    expect(archivos()).not.toContain("nuevo.txt");
+  });
+
+  it("empezar en un modo, o seguir en el mismo, no dice nada", async () => {
+    const modelo = new ModeloDeMentira(contesta("Uno."), contesta("Dos."));
+    const conversacion = banco.conversacion(modelo);
+    await turno(conversacion, "hola", true);
+    await turno(conversacion, "sigue", true);
+
+    expect(JSON.stringify(modelo.vistos)).not.toContain(INICIO_DEL_MODO);
+  });
+
+  it("un hilo guardado recuerda el modo, y retomarlo en el otro lo dice", async () => {
+    const a = new ModeloDeMentira(contesta("Te propongo esto."));
+    const conversacion = banco.conversacion(a);
+    await turno(conversacion, "como lo harias?", true);
+    const estado = conversacion.estado()!;
+    expect(estado.soloPlan).toBe(true);
+
+    const b = new ModeloDeMentira(contesta("Voy."));
+    const otra = banco.conversacion(b);
+    otra.retomar(estado);
+    await turno(otra, "hazlo", false);
+    expect(ultimoDelUsuario(b, 0).startsWith(INICIO_DEL_MODO)).toBe(true);
+
+    // En el mismo modo no hay nada que avisar.
+    const c = new ModeloDeMentira(contesta("Sigo."));
+    const misma = banco.conversacion(c);
+    misma.retomar(estado);
+    await turno(misma, "sigue", true);
+    expect(ultimoDelUsuario(c, 0)).toBe("sigue");
+  });
+
+  it("ni el sistema ni el rechazo hablan de `--plan`: en la ventana es un selector", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "nuevo.txt", contenido: "x" })]),
+      contesta("", [llamada("terminar", { resumen: "Te propongo crear nuevo.txt." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await turno(conversacion, "crea nuevo.txt", true);
+
+    const rechazo = deTipo(banco.eventos, "resultado").find((r) => r.nombre === "escribir_archivo")!;
+    expect(rechazo.texto).toContain("MODO PLAN");
+    expect(rechazo.texto).not.toContain("--plan");
+    expect(sistemaDe(modelo, 0)).not.toContain("--plan");
   });
 });
