@@ -1014,6 +1014,28 @@ svg {
   text-decoration-color: currentColor;
 }
 
+.boton-texto:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+  text-decoration: none;
+}
+
+/* Debajo de un mensaje con punto de retorno: volver a antes de el, como en
+   Claude Code. Pegado al mensaje, no al hueco de la columna. */
+.usuario-acciones {
+  align-self: flex-end;
+  margin-top: calc(var(--hueco) * -0.6);
+}
+
+.usuario-acciones .boton-texto {
+  font-size: 0.78rem;
+  color: var(--tinta-3);
+}
+
+.usuario-acciones .boton-texto:hover:not(:disabled) {
+  color: var(--tinta);
+}
+
 .cierre {
   display: grid;
   gap: 0.6rem;
@@ -1125,6 +1147,11 @@ svg {
 
 .pregunta code {
   font: 0.9em var(--mono);
+}
+
+.pregunta .pregunta-nota {
+  color: var(--tinta-2);
+  font-size: 0.8438rem;
 }
 
 .pregunta-botones {

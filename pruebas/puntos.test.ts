@@ -38,6 +38,7 @@ vi.setConfig({ testTimeout: 30_000 });
 
 import { Banco, ModeloDeMentira, contesta, deTipo, llamada } from "./banco.js";
 import { Conversacion } from "../src/bucle.js";
+import type { Pedir } from "../src/bucle.js";
 import { eventosRotos } from "../src/eventos.js";
 import { historialRoto } from "../src/historial.js";
 import { Puntos, describirCambios } from "../src/puntos.js";
@@ -435,6 +436,12 @@ class EspiaDePuntos implements RedDeSeguridad {
     return { archivos: 0, anadidas: 0, quitadas: 0, rutas: [] };
   }
 
+  readonly motivoAlVolver = "";
+
+  volverA(): string | null {
+    return null;
+  }
+
   get veces(): number {
     return this.vistas.length;
   }
@@ -592,5 +599,175 @@ describe("enganchado al bucle", () => {
     expect(red.volverA(fin.punto!)).toBeTruthy();
     expect(existsSync(path.join(banco.carpeta, "nuevo.md"))).toBe(false);
     expect(existsSync(path.join(banco.carpeta, "existia.md"))).toBe(true);
+  });
+});
+
+/**
+ * Deshacer desde la ventana: el boton de cada mensaje con punto (usuario,
+ * 25-09-2026: «un boton en cada punto de retorno como claude»; solo los
+ * archivos). Vuelve la conversacion, no la CLI: el punto tiene que ser de ESTA
+ * conversacion --detras hay un `reset --hard` sobre la carpeta de alguien--, y
+ * el modelo tiene que enterarse, porque su historial sigue diciendo que esos
+ * archivos existen.
+ */
+describe("deshacer desde la conversacion, entre turnos", () => {
+  let banco: Banco;
+  beforeEach(() => (banco = new Banco()));
+  afterEach(() => banco.cerrar());
+
+  const escribe = (ruta: string) => contesta("", [llamada("escribir_archivo", { ruta, contenido: "# x\n" })]);
+  const termina = (resumen = "Ya.") => contesta("", [llamada("terminar", { resumen })]);
+  const existe = (ruta: string) => existsSync(path.join(banco.carpeta, ruta));
+  const conGit = (modelo: { pedir: Pedir }) =>
+    new Conversacion(banco.caja, modelo.pedir, "(de mentira)", new Puntos(banco.carpeta, { almacenes }));
+  const turnoDe = (c: Conversacion, texto: string) =>
+    c.turno(texto, { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+  const puntos = () => deTipo(banco.eventos, "punto").map((p) => p.punto);
+  /** El mensaje de usuario que vio el modelo en su llamada numero `n` (desde 0). */
+  const vioEnLaLlamada = (modelo: ModeloDeMentira, n: number) =>
+    modelo.vistos[n]!.filter((m) => m.role === "user").at(-1)!.content;
+
+  it("vuelve a antes del mensaje: lo que escribio ese turno desaparece, y dice que cambio", async () => {
+    writeFileSync(path.join(banco.carpeta, "existia.md"), "# de antes\n");
+    const c = conGit(new ModeloDeMentira(escribe("nuevo.md"), termina()));
+    await turnoDe(c, "crea\n  nuevo.md");
+
+    const vuelta = c.volverA(puntos()[0]!);
+
+    expect(vuelta).toMatchObject({ tipo: "deshecho", antesDe: "crea nuevo.md" });
+    expect("tipo" in vuelta && vuelta.cambios.rutas).toEqual(["nuevo.md"]);
+    expect("tipo" in vuelta && vuelta.cambios.texto).toContain("1 archivo");
+    expect(existe("nuevo.md")).toBe(false);
+    expect(existe("existia.md")).toBe(true);
+  });
+
+  it("solo a un punto de ESTA conversacion: uno del mismo almacen pero ajeno no toca nada", async () => {
+    // Detras hay un `reset --hard`. Si valiera cualquier hash del almacen, una
+    // peticion con uno viejo --de otra sesion, de la CLI-- devolveria la carpeta
+    // a donde nadie ha pedido en esta conversacion.
+    const ajeno = new Puntos(banco.carpeta, { almacenes }).crear("de otra sesion")!;
+    expect(ajeno).toMatch(/^[0-9a-f]{40}$/);
+    const c = conGit(new ModeloDeMentira(escribe("nuevo.md"), termina()));
+    await turnoDe(c, "crea nuevo.md");
+
+    for (const punto of [ajeno, ajeno.slice(0, 12), "--hard", ""]) {
+      const vuelta = c.volverA(punto);
+      expect(vuelta, punto).toEqual({ motivo: expect.stringContaining("no es de esta conversacion") });
+      expect(c.cambiosAlVolver(punto), punto).toEqual({ motivo: expect.stringContaining("no es de esta conversacion") });
+    }
+    expect(existe("nuevo.md")).toBe(true);
+  });
+
+  it("con un turno en marcha no se vuelve: ese turno esta escribiendo", async () => {
+    const modelo = new ModeloDeMentira(escribe("nuevo.md"));
+    let segunda: () => void = () => {};
+    const llegoLaSegunda = new Promise<void>((listo) => (segunda = listo));
+    // La primera llamada escribe (y crea el punto); la segunda espera hasta el corte.
+    const pedir: Pedir = (mensajes, contexto) => {
+      if (modelo.llamadas === 0) return modelo.pedir(mensajes, contexto);
+      segunda();
+      return new Promise((_listo, fallo) =>
+        contexto.senal?.addEventListener("abort", () => fallo(new Error("Interrumpido por el usuario.")), { once: true }));
+    };
+    const c = conGit({ pedir });
+    const control = new AbortController();
+    const turno = c.turno("crea nuevo.md", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e), senal: control.signal });
+    await llegoLaSegunda;
+
+    expect(c.volverA(puntos()[0]!)).toEqual({ motivo: expect.stringContaining("turno en marcha") });
+    expect(c.cambiosAlVolver(puntos()[0]!)).toEqual({ motivo: expect.stringContaining("turno en marcha") });
+    expect(existe("nuevo.md")).toBe(true);
+    control.abort();
+    await turno;
+    // Acabado el turno, si.
+    expect(c.volverA(puntos()[0]!)).toMatchObject({ tipo: "deshecho" });
+    expect(existe("nuevo.md")).toBe(false);
+  });
+
+  it("el turno siguiente se lo dice al modelo, UNA vez, con lo que volvio atras", async () => {
+    // Su historial sigue diciendo que escribio nuevo.md: sin aviso, lo daria por
+    // hecho y editaria un archivo que ya no esta.
+    const modelo = new ModeloDeMentira(escribe("nuevo.md"), termina(), contesta("Vale."), contesta("Ok."));
+    const c = conGit(modelo);
+    await turnoDe(c, "crea nuevo.md");
+    c.volverA(puntos()[0]!);
+    await turnoDe(c, "y ahora?");
+    await turnoDe(c, "otra");
+
+    const avisado = vioEnLaLlamada(modelo, 2);
+    expect(avisado).toMatch(/^\(Deshacer: [^\n]*\)\n\ny ahora\?$/);
+    expect(avisado).toContain("nuevo.md");
+    expect(avisado).toContain("crea nuevo.md");
+    expect(vioEnLaLlamada(modelo, 3)).toBe("otra");
+    expect(historialRoto(c.mensajes)).toBe("");
+  });
+
+  it("rehacer: el rescate devuelve lo deshecho, y entonces no hay nada que decirle", async () => {
+    const modelo = new ModeloDeMentira(escribe("nuevo.md"), termina(), contesta("Vale."));
+    const c = conGit(modelo);
+    await turnoDe(c, "crea nuevo.md");
+    const vuelta = c.volverA(puntos()[0]!);
+    if (!("tipo" in vuelta) || vuelta.tipo !== "deshecho") throw new Error(`no volvio: ${JSON.stringify(vuelta)}`);
+
+    expect(c.cambiosAlVolver(vuelta.rescate)).toMatchObject({ cambios: { rutas: ["nuevo.md"] } });
+    const rehecho = c.volverA(vuelta.rescate);
+
+    expect(rehecho).toMatchObject({ tipo: "rehecho", cambios: { rutas: ["nuevo.md"] } });
+    expect(existe("nuevo.md")).toBe(true);
+    // Un rescate se usa una vez. Antes del turno siguiente: ese ya los vacia todos.
+    expect(c.volverA(vuelta.rescate)).toHaveProperty("motivo");
+    await turnoDe(c, "y ahora?");
+    expect(vioEnLaLlamada(modelo, 2)).toBe("y ahora?");
+  });
+
+  it("rehacer solo hasta el turno siguiente: despues, el rescate ya no vale", async () => {
+    // Con un turno en medio, rehacer se llevaria lo que ese turno escribio, y la
+    // nota que ya se le dio al modelo quedaria mintiendo.
+    const c = conGit(new ModeloDeMentira(escribe("nuevo.md"), termina(), contesta("Vale.")));
+    await turnoDe(c, "crea nuevo.md");
+    const vuelta = c.volverA(puntos()[0]!);
+    if (!("tipo" in vuelta) || vuelta.tipo !== "deshecho") throw new Error(`no volvio: ${JSON.stringify(vuelta)}`);
+    await turnoDe(c, "y ahora?");
+
+    expect(c.volverA(vuelta.rescate)).toEqual({ motivo: expect.stringContaining("no es de esta conversacion") });
+    expect(existe("nuevo.md")).toBe(false);
+    // El punto del turno, en cambio, sigue valiendo.
+    expect(c.cambiosAlVolver(puntos()[0]!)).toHaveProperty("cambios");
+  });
+
+  it("antes de confirmar se ve que cambiaria, sin tocar nada", async () => {
+    const c = conGit(new ModeloDeMentira(escribe("nuevo.md"), termina()));
+    await turnoDe(c, "crea nuevo.md");
+
+    const previa = c.cambiosAlVolver(puntos()[0]!);
+
+    expect(previa).toMatchObject({ cambios: { archivos: 1, rutas: ["nuevo.md"] } });
+    expect(existe("nuevo.md")).toBe(true);
+  });
+
+  it("dos veces seguidas: la nota nombra el mensaje mas viejo y los archivos de las dos", async () => {
+    const modelo = new ModeloDeMentira(
+      escribe("a.md"), termina(), escribe("b.md"), termina(), contesta("Vale."),
+    );
+    const c = conGit(modelo);
+    await turnoDe(c, "crea a.md");
+    await turnoDe(c, "crea b.md");
+    const [pa, pb] = puntos();
+    expect(c.volverA(pb!)).toMatchObject({ tipo: "deshecho", antesDe: "crea b.md" });
+    expect(c.volverA(pa!)).toMatchObject({ tipo: "deshecho", antesDe: "crea a.md" });
+    await turnoDe(c, "y ahora?");
+
+    const avisado = vioEnLaLlamada(modelo, 4);
+    expect(avisado).toContain("crea a.md");
+    // a.md tambien fuera del nombre del mensaje: en la lista de lo que volvio atras.
+    expect(avisado.split("crea a.md").join("")).toContain("a.md");
+    expect(avisado).toContain("b.md");
+    expect(existe("a.md") || existe("b.md")).toBe(false);
+  });
+
+  it("sin red no hay a donde volver, y se dice", async () => {
+    const c = new Conversacion(banco.caja, new ModeloDeMentira(escribe("nuevo.md"), termina()).pedir, "(de mentira)");
+    await turnoDe(c, "crea nuevo.md");
+    expect(c.volverA("0".repeat(40))).toEqual({ motivo: expect.stringContaining("no tiene puntos de retorno") });
   });
 });

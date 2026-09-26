@@ -44,7 +44,7 @@ node medir.js 5 edicion                   una tarea suelta (lectura, edicion, tu
 ESCUADRON_SIN_INDICE=1 node medir.js 5    el mismo banco sin el indice (el A/B)
 node banco/generar-tarifas.mjs            rehace el archivo grande de la tarea edicion
 node dist/cli.js --puntos --dir X         los puntos de retorno de una carpeta
-node dist/cli.js --deshacer <punto> --dir X
+node dist/cli.js --deshacer <punto> --dir X   (en la ventana, el boton bajo cada mensaje)
 node dist/cli.js "X" --plan --dir Y       modo plan: solo lee, no toca nada (en la ventana, el selector Auto / Plan)
 node dist/cli.js --dir Y                  en una terminal: modo chat (tambien --chat)
 node dist/cli.js --seguir --dir Y         retoma la ultima conversacion de esa carpeta
@@ -278,6 +278,20 @@ problema. Desde Git Bash, `npm` normal funciona.
   carpeta es empezar otra conversación (un hilo es de su carpeta); cambiar de
   modelo no: `Conversacion.cambiarModelo` sigue la misma y lanza con un turno en
   marcha, porque las cuentas del turno irían a nombre de dos modelos.
+- **Deshacer desde la ventana: un botón bajo cada mensaje cuyo turno guardó
+  punto, «Volver a antes de este mensaje», como en Claude Code** (usuario,
+  25-09). **Solo los archivos**: la conversación sigue. A qué punto se puede
+  volver lo decide el motor (`Conversacion.volverA`), no la ventana: a uno de
+  ESTA conversación (`puntosPropios`) o a un rescate de lo deshecho desde el
+  último turno (rehacer). Cualquier otro hash del almacén se rechaza aunque
+  exista: detrás hay un `reset --hard` sobre la carpeta de alguien. Solo entre
+  turnos (`enCurso`; el servidor da 409). Antes de volver, la ventana enseña qué
+  cambia (`/api/deshacer-previa`, no toca la carpeta) y pide que sí, con el foco
+  en «Cancelar». Rehacer vale hasta que empieza otro turno, y en `inicio` la
+  ventana QUITA su botón, no lo apaga. El turno siguiente se lo dice al modelo
+  (`notaDeDeshacer`, una línea; la quita `repasar`) [medido con GLM 5.3, 25-09:
+  releyó el archivo y dijo que ya no existía]. Un hilo retomado no trae
+  botones: los puntos no se guardan en el hilo.
 - **La app arranca con la carpeta y el modelo de la última vez** (`src/recuerdo.ts`,
   `recuerdo.json` al lado de `registro.log`) (usuario, 25-09). Orden del
   modelo: `--modelo` o `ESCUADRON_MODELO` puesta AL LANZAR (la receta de NVIDIA

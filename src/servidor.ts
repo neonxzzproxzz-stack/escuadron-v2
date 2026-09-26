@@ -4,7 +4,7 @@
  * Sirve la ventana (HTML, CSS y JS de una lista fija) y le pasa los eventos de
  * la sesion como NDJSON, una linea por evento, por una respuesta que no se
  * cierra. Lo que la ventana pide --un mensaje, cortar, contestar la pregunta de
- * borrar, otra conversacion-- llega por POST.
+ * borrar, otra conversacion, deshacer-- llega por POST.
  *
  * Vale igual para la prueba con Edge en modo app y para Electron: los dos
  * cargan `http://127.0.0.1:<puerto>/` y hablan por aqui. La ventana no sabe en
@@ -433,6 +433,19 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
         }
         return json(res, 200, { soloPlan });
       }
+      // Deshacer desde la ventana (usuario, 25-09-2026): el boton de cada mensaje
+      // con punto, y el "Rehacer" con su rescate. Detras hay un `reset --hard`
+      // sobre la carpeta de la persona: que el punto sea de esta conversacion lo
+      // decide el motor (`Conversacion.volverA`), no lo que mande la ventana.
+      case "/api/deshacer":
+      case "/api/deshacer-previa": {
+        const punto = datos["punto"];
+        if (typeof punto !== "string") return json(res, 400, { motivo: "falta `punto`, y tiene que ser texto" });
+        if (sesion.ocupada) return json(res, 409, { motivo: DESHACER_EN_MARCHA });
+        const hecho = ruta === "/api/deshacer" ? sesion.volverA(punto) : sesion.cambiosAlVolver(punto);
+        if ("motivo" in hecho) return json(res, 400, { motivo: hecho.motivo });
+        return json(res, 200, hecho);
+      }
       case "/api/carpeta": {
         const pedida = datos["ruta"];
         if (typeof pedida !== "string") return json(res, 400, { motivo: "falta `ruta`, y tiene que ser texto" });
@@ -521,6 +534,7 @@ const OCUPADA = "Hay un turno en marcha: detenlo antes de empezar otra conversac
 const EN_MARCHA = "Hay un turno en marcha: el modelo se cambia entre turnos.";
 const MODO_EN_MARCHA = "Hay un turno en marcha: el modo se cambia entre turnos.";
 const CARPETA_EN_MARCHA = "Hay un turno en marcha: detenlo antes de cambiar de carpeta.";
+const DESHACER_EN_MARCHA = "Hay un turno en marcha: se deshace entre turnos.";
 const noPuedeUsar = (modelo: string): string =>
   `tu cuenta no puede usar ${modelo}: el proveedor contesta 404 (no lo tiene para esta cuenta).`;
 const avisoDeVetado = (modelo: string): string =>

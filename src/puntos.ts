@@ -128,11 +128,17 @@ export interface EntradaDeHistoria {
  * Es una interfaz para poder espiarla en las pruebas: lo que se prueba del
  * bucle es CUANDO se crea el punto, y para eso hace falta ver como estaba la
  * carpeta en ese momento, no un repositorio de verdad.
+ *
+ * `volverA` esta para deshacer desde la ventana (`Conversacion.volverA`), que
+ * es quien decide A QUE punto se puede volver: la red vuelve a cualquiera del
+ * almacen.
  */
 export interface RedDeSeguridad {
   crear(etiqueta: string): string | null;
   cambiosDesde(punto: string): Cambios;
+  volverA(punto: string): string | null;
   readonly motivo: string;
+  readonly motivoAlVolver: string;
 }
 
 /** Donde viven los almacenes de puntos en esta maquina. Fuera de cualquier proyecto. */

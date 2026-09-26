@@ -16,7 +16,7 @@
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
-import type { AlEvento, PasoDelPlan, ResumenDeCambios } from "./eventos.js";
+import type { AlEvento, EventoDeSesion, PasoDelPlan, ResumenDeCambios } from "./eventos.js";
 import { alVacio } from "./eventos.js";
 import type { LlamadaDeHerramienta, Mensaje } from "./historial.js";
 import { encogerResultadosViejos, historialRoto, podar } from "./historial.js";
@@ -30,7 +30,7 @@ import type { Reglas } from "./permisos.js";
 import type { Uso } from "./uso.js";
 import { Contador, describir, describirAlCortar } from "./uso.js";
 import type { UsoDelTurno } from "./eventos.js";
-import { describirCambios } from "./puntos.js";
+import { TOPE_RUTAS, describirCambios } from "./puntos.js";
 import type { RedDeSeguridad } from "./puntos.js";
 
 export const MAX_PASOS = 24;
@@ -408,6 +408,46 @@ export function notaDeCambioDeModo(soloPlan: boolean): string {
 }
 
 /**
+ * Lo que se antepone al primer mensaje tras deshacer desde la ventana (el
+ * boton de cada mensaje con punto; usuario, 25-09-2026). Vuelven los archivos,
+ * no la conversacion: el historial sigue diciendo que escribio lo que ya no
+ * esta, y sin aviso editaria un archivo que no existe o daria por hecho un
+ * trabajo que se fue. [SUPUESTO: por lo medido con el cambio de modelo, ver
+ * `notaDeCambioDeModelo`; con deshacer no se ha medido.]
+ *
+ * Una sola linea y con su principio, como las de modelo y modo: al repintar un
+ * hilo se reconoce y se quita (`repasar`, en `sesion.ts`). Por eso se aplastan
+ * los espacios: el mensaje o una ruta podrian traer un salto.
+ */
+export const INICIO_DEL_DESHACER = "(Deshacer: ";
+export function notaDeDeshacer(antesDe: string, rutas: string[], hayMas: boolean): string {
+  const cuales = rutas.length ? ` Los archivos que volvieron atras: ${rutas.join(", ")}${hayMas ? " y otros" : ""}.` : "";
+  return (
+    `${INICIO_DEL_DESHACER}el usuario devolvio la carpeta a como estaba antes de su mensaje "${antesDe}". ` +
+    `Lo que se hizo en el disco desde ese mensaje ya no esta, aunque siga en esta conversacion.${cuales} ` +
+    `Antes de apoyarte en algo de lo que escribiste despues, vuelve a leerlo.)`
+  ).replace(/\s+/g, " ");
+}
+
+/** Lo deshecho desde el ultimo turno, para decirselo al modelo en el siguiente. */
+interface Deshecho {
+  /** El mensaje mas viejo al que se volvio, en una linea. */
+  antesDe: string;
+  /** Lo que volvio atras, sumado si se deshizo mas de una vez. */
+  rutas: string[];
+  hayMas: boolean;
+}
+
+/**
+ * Lo que sale de volver a un punto entre turnos (`Conversacion.volverA`): lo
+ * que la sesion le dice a las caras, o por que no se pudo.
+ */
+export type Vuelta = Extract<EventoDeSesion, { tipo: "deshecho" | "rehecho" }> | { motivo: string };
+
+/** Un mensaje en una linea y recortado: lo que se ensena de el al deshacer. */
+const enUnaLinea = (texto: string): string => texto.replace(/\s+/g, " ").trim().slice(0, 70);
+
+/**
  * Lo que hace falta para seguir una conversacion en otra sesion (`hilos.ts`).
  *
  * Sin el mensaje de sistema: se rehace en cada turno con las notas, las reglas
@@ -453,6 +493,22 @@ export class Conversacion {
   private cambioDesde: string | null = null;
   /** Si el turno anterior fue en modo plan: si el siguiente va en el otro, se le dice. null = ninguno aun. */
   private ultimoModo: boolean | null = null;
+  /**
+   * Los puntos de ESTA conversacion, con el mensaje del que son: a donde deja
+   * volver `volverA`. El almacen tiene mas (otras sesiones, la CLI) y la red
+   * vuelve a cualquiera; detras hay un `reset --hard` sobre la carpeta de
+   * alguien, y una ventana no puede pedir uno que nadie le ha ensenado.
+   */
+  private readonly puntosPropios = new Map<string, string>();
+  /**
+   * Los rescates de lo deshecho desde el ultimo turno --volver a uno es
+   * rehacer--, con lo que habia deshecho cuando se tomo. Se vacia al empezar un
+   * turno: rehacer despues se llevaria lo que ese turno escribio, y la nota que
+   * ya se le dio al modelo quedaria mintiendo.
+   */
+  private readonly rescates = new Map<string, Deshecho | null>();
+  /** Lo deshecho desde el ultimo turno. Lo lee el siguiente. */
+  private deshecho: Deshecho | null = null;
 
   constructor(
     readonly caja: Caja,
@@ -491,6 +547,62 @@ export class Conversacion {
     if (modelo !== this.modeloActual) this.cambioDesde ??= this.modeloActual;
     this.modeloActual = modelo;
     this.pedir = pedir;
+  }
+
+  /** Por que no se puede volver a ese punto ahora, o "" si se puede. */
+  private motivoParaNoVolver(punto: string): string {
+    if (this.enCurso) return "hay un turno en marcha: se deshace entre turnos";
+    if (!this.red) return "esta conversacion no tiene puntos de retorno (sin red no hay deshacer)";
+    if (!this.puntosPropios.has(punto) && !this.rescates.has(punto)) {
+      return "ese punto no es de esta conversacion, o ya no se puede volver a el";
+    }
+    return "";
+  }
+
+  /**
+   * Lo que cambiaria volver a ese punto, para ensenarlo antes de confirmar. No
+   * toca la carpeta: compara en el indice del repositorio en la sombra.
+   */
+  cambiosAlVolver(punto: string): { cambios: ResumenDeCambios } | { motivo: string } {
+    const motivo = this.motivoParaNoVolver(punto);
+    if (motivo) return { motivo };
+    const cambios = this.red!.cambiosDesde(punto);
+    return { cambios: { ...cambios, texto: describirCambios(cambios) } };
+  }
+
+  /**
+   * Devuelve la carpeta a un punto de esta conversacion (deshacer), o a un
+   * rescate de lo deshecho desde el ultimo turno (rehacer). Solo entre turnos:
+   * el de ahora estaria escribiendo en ella. La conversacion no cambia; el
+   * turno siguiente se lo dice al modelo (`notaDeDeshacer`).
+   */
+  volverA(punto: string): Vuelta {
+    const motivo = this.motivoParaNoVolver(punto);
+    if (motivo) return { motivo };
+    const red = this.red!;
+    // Antes de volver: despues la carpeta ya es la del punto, y no queda diferencia que contar.
+    const cambios = red.cambiosDesde(punto);
+    const rescate = red.volverA(punto);
+    if (!rescate) return { motivo: red.motivoAlVolver || "git no pudo volver (sin detalle)" };
+    const resumen = { ...cambios, texto: describirCambios(cambios) };
+
+    if (this.rescates.has(punto)) {
+      // Rehacer deja la carpeta como cuando se tomo ese rescate: lo que habia
+      // que decirle al modelo es lo de entonces. El rescate que acaba de
+      // guardar `red.volverA` no se ofrece: para eso esta otra vez el boton.
+      this.deshecho = this.rescates.get(punto) ?? null;
+      this.rescates.delete(punto);
+      return { tipo: "rehecho", rescate: punto, cambios: resumen };
+    }
+    const antes = this.deshecho;
+    this.rescates.set(rescate, antes);
+    const rutas = [...new Set([...(antes?.rutas ?? []), ...cambios.rutas])];
+    this.deshecho = {
+      antesDe: this.puntosPropios.get(punto)!,
+      rutas: rutas.slice(0, TOPE_RUTAS),
+      hayMas: Boolean(antes?.hayMas) || cambios.archivos > cambios.rutas.length || rutas.length > TOPE_RUTAS,
+    };
+    return { tipo: "deshecho", rescate, antesDe: this.deshecho.antesDe, cambios: resumen };
   }
 
   /**
@@ -646,10 +758,15 @@ export class Conversacion {
         : "";
     const cambioDeModo =
       this.ultimoModo !== null && this.ultimoModo !== enModoPlan ? `${notaDeCambioDeModo(enModoPlan)}\n\n` : "";
-    const nota = cambio + cambioDeModo + (this.corte ? `${TRAS_UN_CORTE[this.corte]}\n\n` : "");
+    const deshecho = this.deshecho
+      ? `${notaDeDeshacer(this.deshecho.antesDe, this.deshecho.rutas, this.deshecho.hayMas)}\n\n`
+      : "";
+    const nota = cambio + cambioDeModo + deshecho + (this.corte ? `${TRAS_UN_CORTE[this.corte]}\n\n` : "");
     this.corte = null;
     this.cambioDesde = null;
     this.ultimoModo = enModoPlan;
+    this.deshecho = null;
+    this.rescates.clear();
     const ultimo = this.mensajes.at(-1);
     if (primero) {
       this.mensajes.push({ role: "user", content: `Carpeta de trabajo: ${this.caja.raiz}\n\nMensaje del usuario: ${texto}` });
@@ -1096,7 +1213,11 @@ export class Conversacion {
           punto = this.red.crear(etiquetaDelPunto);
           // En cuanto existe, no al cerrar: un Ctrl+C a mitad del turno dejaria
           // la carpeta cambiada y a la persona sin saber a donde volver.
-          if (punto) alEvento({ tipo: "punto", punto });
+          if (punto) {
+            // Desde aqui se puede volver a el desde la ventana (`volverA`).
+            this.puntosPropios.set(punto, enUnaLinea(texto));
+            alEvento({ tipo: "punto", punto });
+          }
           // Dicho, porque un usuario sin red Y sin saberlo es lo peor de los
           // dos mundos. Y una sola vez: un aviso en cada escritura se ignora.
           if (!punto && this.red.motivo) {

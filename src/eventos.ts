@@ -137,6 +137,15 @@ export type EventoDeSesion =
   | { tipo: "permiso"; detalle: string }
   /** Acabo un turno, salga como salga. `hilo` es su id si se pudo guardar. */
   | { tipo: "listo"; hilo: string | null }
+  /**
+   * La carpeta volvio a como estaba antes de un mensaje (el boton de la
+   * ventana). Solo los archivos: la conversacion sigue. `rescate` es como
+   * estaba justo antes de volver: volver a el es rehacer, y vale hasta el turno
+   * siguiente. `cambios`, lo que volvio atras.
+   */
+  | { tipo: "deshecho"; rescate: string; antesDe: string; cambios: ResumenDeCambios }
+  /** Se volvio a un rescate: lo deshecho esta otra vez. `rescate` es el que se uso. */
+  | { tipo: "rehecho"; rescate: string; cambios: ResumenDeCambios }
   /** No hay nada en la cola: se espera a la persona. */
   | { tipo: "esperando" };
 

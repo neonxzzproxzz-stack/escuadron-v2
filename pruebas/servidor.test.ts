@@ -28,6 +28,7 @@ import type { Evento, EventoDeSesion } from "../src/eventos.js";
 import { guardarHilo } from "../src/hilos.js";
 import { arrancarServidor } from "../src/servidor.js";
 import type { OpcionesDeServidor, Servidor } from "../src/servidor.js";
+import { Puntos } from "../src/puntos.js";
 import { Sesion } from "../src/sesion.js";
 import { Banco, ModeloDeMentira, contesta, llamada } from "./banco.js";
 
@@ -187,7 +188,7 @@ function escuchar(): Promise<Escucha> {
 }
 
 const soloDelMotor = (eventos: Escucha["eventos"]): Evento[] =>
-  eventos.filter((e): e is Evento => !["hola", "modelo", "modo", "usuario", "comando", "sinComando", "permiso", "listo", "esperando"].includes(e.tipo));
+  eventos.filter((e): e is Evento => !["hola", "modelo", "modo", "usuario", "comando", "sinComando", "permiso", "listo", "esperando", "deshecho", "rehecho"].includes(e.tipo));
 
 describe("lo que se sirve", () => {
   it("la ventana, sin token, y con una CSP que no deja correr scripts de fuera", async () => {
@@ -990,5 +991,116 @@ describe("elegir el modo desde la ventana (Auto / Plan)", () => {
     expect(texto.estado).toBe(400);
     expect(nada.estado).toBe(400);
     expect(servidor.sesion().soloPlan).toBe(false);
+  });
+});
+
+/**
+ * Deshacer desde la ventana (usuario, 25-09-2026: «un boton en cada punto de
+ * retorno como claude»; solo los archivos). Detras hay un `reset --hard` sobre
+ * la carpeta de la persona: solo entre turnos, y solo a un punto de ESTA
+ * conversacion (eso lo sujeta el motor; aqui, que la puerta lo respeta).
+ */
+describe("deshacer desde la ventana", { timeout: 30_000 }, () => {
+  const escribe = (ruta: string) => contesta("", [llamada("escribir_archivo", { ruta, contenido: "# x\n" })]);
+  const termina = () => contesta("", [llamada("terminar", { resumen: "Ya." })]);
+  const existe = (ruta: string) => existsSync(path.join(banco.carpeta, ruta));
+
+  const conGit = () =>
+    arrancar({
+      crearSesion: (alEvento, m) =>
+        new Sesion(new Conversacion(banco.caja, pedir, m, new Puntos(banco.carpeta, { almacenes: path.join(base, "puntos") })), {
+          carpeta: banco.carpeta,
+          base: { maxPasos: 8 },
+          preguntar: true,
+          alEvento,
+          guardar: (hilo) => guardarHilo(hilo, hilos),
+        }),
+    });
+
+  /** Un turno que crea `nuevo.md`, y su punto. */
+  async function unTurno(escucha: Escucha): Promise<string> {
+    await api("/api/mensaje", { texto: "crea nuevo.md" });
+    await escucha.hasta((e) => e.tipo === "listo");
+    return escucha.eventos.flatMap((e) => (e.tipo === "punto" ? [e.punto] : []))[0]!;
+  }
+
+  it("antes ensena que cambiaria sin tocar nada; luego vuelve, rehace, y todas las ventanas lo ven", async () => {
+    modelo = new ModeloDeMentira(escribe("nuevo.md"), termina());
+    await conGit();
+    const escucha = await escuchar();
+    const punto = await unTurno(escucha);
+
+    const previa = await api("/api/deshacer-previa", { punto });
+    expect(previa.estado).toBe(200);
+    expect(JSON.parse(previa.cuerpo)).toMatchObject({ cambios: { archivos: 1, rutas: ["nuevo.md"] } });
+    expect(existe("nuevo.md")).toBe(true);
+
+    const vuelta = await api("/api/deshacer", { punto });
+    await escucha.hasta((e) => e.tipo === "deshecho");
+    expect(vuelta.estado).toBe(200);
+    const { rescate } = JSON.parse(vuelta.cuerpo) as { rescate: string };
+    expect(rescate).toMatch(/^[0-9a-f]{40}$/);
+    expect(existe("nuevo.md")).toBe(false);
+
+    // Rehacer entra por la misma puerta, con el rescate.
+    const rehecho = await api("/api/deshacer", { punto: rescate });
+    await escucha.hasta((e) => e.tipo === "rehecho");
+    escucha.cerrar();
+    expect(rehecho.estado).toBe(200);
+    expect(existe("nuevo.md")).toBe(true);
+
+    // Quien se conecta tarde (una recarga) ve las dos cosas.
+    const tarde = await escuchar();
+    await tarde.hasta((e) => e.tipo === "rehecho");
+    tarde.cerrar();
+    expect(tarde.eventos.map((e) => e.tipo)).toContain("deshecho");
+  });
+
+  it("sin `punto`, o con uno que no es de esta conversacion: 400 con el motivo, y nada cambia", async () => {
+    modelo = new ModeloDeMentira(escribe("nuevo.md"), termina());
+    await conGit();
+    const escucha = await escuchar();
+    await unTurno(escucha);
+
+    for (const ruta of ["/api/deshacer", "/api/deshacer-previa"]) {
+      const sin = await api(ruta, {});
+      const numero = await api(ruta, { punto: 12 });
+      const ajeno = await api(ruta, { punto: "0".repeat(40) });
+      expect([sin.estado, numero.estado, ajeno.estado], ruta).toEqual([400, 400, 400]);
+      // Lo dice la puerta, no el motor: el motor diria "no es de esta conversacion".
+      expect(sin.cuerpo, ruta).toContain("falta `punto`");
+      expect(numero.cuerpo, ruta).toContain("falta `punto`");
+      expect(ajeno.cuerpo, ruta).toContain("no es de esta conversacion");
+    }
+    escucha.cerrar();
+    expect(existe("nuevo.md")).toBe(true);
+    expect(escucha.eventos.some((e) => e.tipo === "deshecho")).toBe(false);
+  });
+
+  it("con un turno en marcha: 409, y no se toca el disco", async () => {
+    let soltar: () => void = () => {};
+    pedir = () => new Promise((listo) => (soltar = () => listo(contesta("ya"))));
+    await conGit();
+    const escucha = await escuchar();
+    await api("/api/mensaje", { texto: "hola" });
+    await escucha.hasta((e) => e.tipo === "inicio");
+    const ocupada = await api("/api/deshacer", { punto: "a".repeat(40) });
+    const previa = await api("/api/deshacer-previa", { punto: "a".repeat(40) });
+    soltar();
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+
+    expect(ocupada.estado).toBe(409);
+    expect(ocupada.cuerpo).toContain("entre turnos");
+    expect(previa.estado).toBe(409);
+  });
+
+  it("sin token, no", async () => {
+    await conGit();
+    const r = await http("POST", "/api/deshacer", {
+      cabeceras: { "content-type": "application/json" },
+      cuerpo: JSON.stringify({ punto: "a".repeat(40) }),
+    });
+    expect(r.estado).toBe(403);
   });
 });

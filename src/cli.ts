@@ -230,6 +230,14 @@ function pintarSesion(evento: EventoDeSesion): void {
     case "permiso":
       process.stdout.write(`\n   ? ¿Borrar ${evento.detalle}? [s/N] `);
       break;
+    // La terminal no deshace asi (lo hace `--deshacer`, en otra ejecucion), pero
+    // si algun dia le llega, que lo diga.
+    case "deshecho":
+      console.log(gris(`\n  ↺ Archivos devueltos a antes de «${evento.antesDe}» (${evento.cambios.texto}).`));
+      break;
+    case "rehecho":
+      console.log(gris(`\n  ↺ Rehecho: los archivos vuelven a como estaban antes de deshacer (${evento.cambios.texto}).`));
+      break;
     default:
       // Sin caso aqui para un evento nuevo de la sesion, esto no compila: solo
       // los del motor caben en `pintarEnTerminal`.

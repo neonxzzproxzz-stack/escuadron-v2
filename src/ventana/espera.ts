@@ -66,6 +66,8 @@ export function esperaTras(tipo: EventoDeVentana["tipo"], ahora: number, desde: 
     case "hola":
     case "modelo":
     case "modo":
+    case "deshecho":
+    case "rehecho":
       return null;
     default: {
       // Un evento nuevo obliga a decidir si es esperar al modelo: sin esto,

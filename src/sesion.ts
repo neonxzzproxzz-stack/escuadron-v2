@@ -11,10 +11,12 @@
  * doble Ctrl+C para salir son de la terminal; los botones, de la ventana.
  */
 
-import { INICIO_DEL_CAMBIO, INICIO_DEL_MODO, TRAS_UN_CORTE, loEscribioElBucle, normalizarPlan, pistaDe } from "./bucle.js";
-import type { Conversacion, OpcionesDeTurno, Permiso } from "./bucle.js";
+import {
+  INICIO_DEL_CAMBIO, INICIO_DEL_DESHACER, INICIO_DEL_MODO, TRAS_UN_CORTE, loEscribioElBucle, normalizarPlan, pistaDe,
+} from "./bucle.js";
+import type { Conversacion, OpcionesDeTurno, Permiso, Vuelta } from "./bucle.js";
 import { carpetaDeComandos, expandir, leerComando, noExiste, nombreInvocado } from "./comandos.js";
-import type { EventoDeSesion } from "./eventos.js";
+import type { EventoDeSesion, ResumenDeCambios } from "./eventos.js";
 import { guardarHilo, idNuevo } from "./hilos.js";
 import type { Hilo } from "./hilos.js";
 import type { Mensaje } from "./historial.js";
@@ -84,6 +86,31 @@ export class Sesion {
   cambiarModo(soloPlan: boolean): void {
     if (this.ocupada) throw new Error("hay un turno en marcha: el modo se cambia entre turnos");
     this.modoPlan = soloPlan;
+  }
+
+  /**
+   * Lo que cambiaria volver a un punto, para ensenarlo antes de confirmar (el
+   * boton de cada mensaje en la ventana). Solo entre turnos, como volver.
+   *
+   * Lo de "entre turnos" lo decide la conversacion y no se repite aqui: entre
+   * que empieza un turno de la sesion y el `enCurso` del motor no hay ningun
+   * `await`, asi que las dos cosas no pueden diferir [leido en `turnoEnMarcha`,
+   * 25-09-2026].
+   */
+  cambiosAlVolver(punto: string): { cambios: ResumenDeCambios } | { motivo: string } {
+    return this.conversacion.cambiosAlVolver(punto);
+  }
+
+  /**
+   * Devuelve la carpeta a un punto de esta conversacion, o a un rescate para
+   * rehacer (`Conversacion.volverA`), y se lo dice a todas las caras: otra
+   * ventana abierta, o una que recarga, tiene que ver que la carpeta cambio.
+   * Solo entre turnos: el de ahora estaria escribiendo en ella.
+   */
+  volverA(punto: string): Vuelta {
+    const vuelta = this.conversacion.volverA(punto);
+    if ("tipo" in vuelta) this.opciones.alEvento(vuelta);
+    return vuelta;
   }
 
   /** El hilo, si ya se guardo alguna vez: sin esto no hay orden para seguirlo. */
@@ -332,9 +359,13 @@ export function repasar(mensajes: Mensaje[]): EventoDeSesion[] {
 function loQueEscribio(contenido: string): string[] {
   const escapar = (n: string): string => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const notas = Object.values(TRAS_UN_CORTE).map(escapar);
-  // Los de cambio de modelo y de modo se reconocen por el principio y son una sola linea.
-  notas.push(`${escapar(INICIO_DEL_CAMBIO)}[^\\n]*\\)`, `${escapar(INICIO_DEL_MODO)}[^\\n]*\\)`);
-  // Puede haber mas de uno: un cambio de modelo, uno de modo y un turno que murio.
+  // Los de cambio de modelo, de modo y de deshacer se reconocen por el principio y son una sola linea.
+  notas.push(
+    `${escapar(INICIO_DEL_CAMBIO)}[^\\n]*\\)`,
+    `${escapar(INICIO_DEL_MODO)}[^\\n]*\\)`,
+    `${escapar(INICIO_DEL_DESHACER)}[^\\n]*\\)`,
+  );
+  // Puede haber mas de uno: un cambio de modelo, uno de modo, un deshacer y un turno que murio.
   const nota = `(?:(?:${notas.join("|")})\\n\\n)*`;
   const sinEncuadre = contenido.replace(/^Carpeta de trabajo: [^\n]*\n\nMensaje del usuario: /, "");
   return sinEncuadre

@@ -17,10 +17,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { TRAS_UN_CORTE, notaDeCambioDeModelo, notaDeCambioDeModo } from "../src/bucle.js";
+import { Conversacion, TRAS_UN_CORTE, notaDeCambioDeModelo, notaDeCambioDeModo } from "../src/bucle.js";
 import type { Pedir } from "../src/bucle.js";
 import type { EventoDeSesion } from "../src/eventos.js";
 import type { Hilo } from "../src/hilos.js";
+import { Puntos } from "../src/puntos.js";
 import { Sesion, repasar } from "../src/sesion.js";
 import type { OpcionesDeSesion } from "../src/sesion.js";
 import { Banco, ModeloDeMentira, contesta, llamada } from "./banco.js";
@@ -417,5 +418,84 @@ describe("repintar un hilo guardado, con cambios de modo", () => {
     ]);
     const escrito = eventos.flatMap((e) => (e.tipo === "usuario" ? [e.texto] : []));
     expect(escrito).toEqual(["hola", "como lo harias?", "hazlo", "ya"]);
+  });
+});
+
+// Con git de verdad: con la maquina cargada no cabe en los 5 s de siempre (ver `puntos.test.ts`).
+describe("volver a un punto (el boton de cada mensaje en la ventana)", { timeout: 30_000 }, () => {
+  // [usuario, 25-09-2026] Fase 6.3. La sesion es quien sabe si hay un turno en
+  // marcha, y quien se lo dice a todas las caras: una ventana que recarga, u
+  // otra abierta, tienen que ver que la carpeta volvio atras.
+  let almacenes: string;
+  beforeEach(() => (almacenes = mkdtempSync(path.join(tmpdir(), "escuadron-almacenes-"))));
+  afterEach(() => rmSync(almacenes, { recursive: true, force: true, maxRetries: 3 }));
+
+  const escribe = (ruta: string) => contesta("", [llamada("escribir_archivo", { ruta, contenido: "# x\n" })]);
+  const termina = () => contesta("", [llamada("terminar", { resumen: "Ya." })]);
+  const existe = (ruta: string) => existsSync(path.join(banco.carpeta, ruta));
+  const conGit = (pedir: Pedir): Sesion =>
+    new Sesion(new Conversacion(banco.caja, pedir, "(de mentira)", new Puntos(banco.carpeta, { almacenes })), {
+      carpeta: banco.carpeta,
+      base: { maxPasos: 8 },
+      preguntar: true,
+      alEvento: (e) => eventos.push(e),
+      guardar: (hilo) => guardados.push(structuredClone(hilo)),
+      carpetaDeComandos: comandos,
+    });
+  const elPunto = (): string => eventos.flatMap((e) => (e.tipo === "punto" ? [e.punto] : []))[0]!;
+
+  it("se dice a todas las caras: `deshecho` al volver y `rehecho` al rehacer", async () => {
+    const s = conGit(new ModeloDeMentira(escribe("nuevo.md"), termina()).pedir);
+    await s.turno("crea nuevo.md");
+
+    expect(s.cambiosAlVolver(elPunto())).toMatchObject({ cambios: { rutas: ["nuevo.md"] } });
+    const vuelta = s.volverA(elPunto());
+    const deshecho = eventos.at(-1);
+
+    expect(vuelta).toMatchObject({ tipo: "deshecho" });
+    expect(deshecho).toMatchObject({ tipo: "deshecho", antesDe: "crea nuevo.md", cambios: { rutas: ["nuevo.md"] } });
+    expect(existe("nuevo.md")).toBe(false);
+    if (deshecho?.tipo !== "deshecho") throw new Error("no llego `deshecho`");
+
+    s.volverA(deshecho.rescate);
+    expect(eventos.at(-1)).toMatchObject({ tipo: "rehecho", rescate: deshecho.rescate, cambios: { rutas: ["nuevo.md"] } });
+    expect(existe("nuevo.md")).toBe(true);
+  });
+
+  it("lo que no se puede no emite nada: la cara recibe el motivo", async () => {
+    const s = conGit(new ModeloDeMentira(escribe("nuevo.md"), termina()).pedir);
+    await s.turno("crea nuevo.md");
+    const antes = eventos.length;
+
+    expect(s.volverA("0".repeat(40))).toHaveProperty("motivo");
+    expect(eventos.length).toBe(antes);
+    expect(existe("nuevo.md")).toBe(true);
+  });
+
+  it("con un turno en marcha, no: aunque el punto valga", async () => {
+    const modelo = new ModeloDeMentira(escribe("nuevo.md"), termina());
+    let lento = false;
+    const s = conGit((mensajes, contexto) => (lento ? pedirQueEspera(mensajes, contexto) : modelo.pedir(mensajes, contexto)));
+    await s.turno("crea nuevo.md");
+    lento = true;
+    const turno = s.turno("piensa mucho");
+    await new Promise((listo) => setImmediate(listo));
+
+    expect(s.ocupada).toBe(true);
+    expect(s.volverA(elPunto())).toEqual({ motivo: expect.stringContaining("turno en marcha") });
+    expect(s.cambiosAlVolver(elPunto())).toEqual({ motivo: expect.stringContaining("turno en marcha") });
+    s.cortar();
+    await turno;
+    expect(existe("nuevo.md")).toBe(true);
+  });
+
+  it("repintar el hilo no le ensena a la persona la nota de deshacer como suya", async () => {
+    const s = conGit(new ModeloDeMentira(escribe("nuevo.md"), termina(), contesta("Vale.")).pedir);
+    await s.turno("crea nuevo.md");
+    s.volverA(elPunto());
+    await s.turno("y ahora?");
+
+    const escrito = repasar(s.conversacion.mensajes.slice(1)).flatMap((e) => (e.tipo === "usuario" ? [e.texto] : []));
+    expect(escrito).toEqual(["crea nuevo.md", "y ahora?"]);
   });
 });

@@ -82,6 +82,10 @@ let hiloActual: string | null = null;
 let hayMensajes = false;
 /** Lo enviado con un turno en marcha: espera su `usuario` para salir de aqui. */
 const enviados: string[] = [];
+/** El ultimo mensaje de la persona: el `punto` de su turno le cuelga el boton de volver. */
+let ultimoMensaje: HTMLElement | null = null;
+/** Los "Rehacer" que siguen valiendo, por su rescate: hasta que empieza otro turno. */
+const rehaceres = new Map<string, HTMLButtonElement>();
 
 interface Turno {
   prosa: { el: HTMLDivElement; texto: string } | null;
@@ -247,10 +251,13 @@ function ponerOcupada(si: boolean): void {
   modeloBoton.disabled = si;
   modoBoton.disabled = si;
   donde.disabled = si;
+  // Deshacer, igual: entre turnos. Una confirmacion abierta se va con el turno.
+  for (const boton of columna.querySelectorAll<HTMLButtonElement>(".boton-volver")) ponerVolverDisponible(boton);
   if (si) {
     cerrarMenu();
     cerrarMenuModos();
     cerrarMenuCarpetas();
+    columna.querySelector(".pregunta-volver")?.remove();
   }
   if (saludo) {
     ponerModelo(saludo.modelo);
@@ -485,7 +492,6 @@ function lineaDeCierre(datos: {
   uso?: UsoDelTurno | undefined;
   gasto?: string | undefined;
   pasos?: number | undefined;
-  punto?: string | undefined;
 }): HTMLDivElement {
   // El parte: cada dato con su rotulo. Los valores son los textos del motor tal
   // cual, para que la ventana y la terminal cuenten lo mismo con las mismas palabras.
@@ -500,23 +506,132 @@ function lineaDeCierre(datos: {
   if (datos.uso) dato("Tokens", datos.uso.texto);
   if (datos.gasto) dato("Gasto", datos.gasto);
   if (datos.pasos !== undefined) dato("Pasos", String(datos.pasos));
-  // Sin cambios no hay nada que deshacer, aunque hubiera punto (correr lo crea por si acaso).
-  if (datos.punto && datos.cambios?.archivos !== 0) parte.append(botonDeshacer(datos.punto));
   return parte;
 }
 
-function botonDeshacer(punto: string): HTMLButtonElement {
-  const boton = el("button", "boton-texto", "Copiar orden para deshacer");
+// ── Deshacer: volver a antes de un mensaje ─────────────────────
+
+/**
+ * El boton de deshacer de un mensaje (usuario, 25-09-2026: «un boton en cada
+ * punto de retorno como claude»). Va debajo del mensaje cuyo turno guardo el
+ * punto: volver ahi deja la carpeta como estaba antes de mandarlo. Solo los
+ * archivos: la conversacion sigue, y el modelo se entera en el mensaje
+ * siguiente. Antes de tocar nada se ensena que cambia y se pide que si.
+ */
+function ponerVolver(mensaje: HTMLElement, punto: string): void {
+  if (mensaje.nextElementSibling?.classList.contains("usuario-acciones")) return; // uno por mensaje
+  const fila = el("div", "usuario-acciones");
+  const boton = el("button", "boton-texto boton-volver", "Volver a antes de este mensaje");
   boton.type = "button";
-  boton.title = "La orden de la terminal que devuelve la carpeta a como estaba antes de este turno";
-  boton.addEventListener("click", () => {
-    const orden = `${saludo?.llamada ?? "escuadron"} --deshacer ${punto} --dir "${saludo?.carpeta ?? "."}"`;
-    navigator.clipboard.writeText(orden).then(
-      () => (boton.textContent = "Orden copiada"),
-      () => (boton.textContent = orden),
-    );
+  boton.dataset["punto"] = punto;
+  boton.addEventListener("click", () => void confirmarVolver(fila, boton, punto));
+  fila.append(boton);
+  mensaje.after(fila);
+  ponerVolverDisponible(boton);
+}
+
+/** Con un turno en marcha no se deshace: ese turno esta escribiendo en la carpeta. */
+function ponerVolverDisponible(boton: HTMLButtonElement): void {
+  boton.disabled = ocupada;
+  boton.title = ocupada
+    ? "Espera a que acabe el turno para deshacer"
+    : "Deja los archivos de la carpeta como estaban antes de este mensaje";
+}
+
+/** "nuevo.md", o "3 archivos": lo que vuelve atras, en corto. */
+function archivosEnPalabras(cambios: ResumenDeCambios): string {
+  if (cambios.archivos === 1 && cambios.rutas[0]) return cambios.rutas[0];
+  return `${cambios.archivos} ${cambios.archivos === 1 ? "archivo" : "archivos"}`;
+}
+
+/** La caja de confirmar, debajo del boton. Una sola abierta a la vez. */
+async function confirmarVolver(fila: HTMLElement, boton: HTMLButtonElement, punto: string): Promise<void> {
+  columna.querySelector(".pregunta-volver")?.remove();
+  const rotulo = boton.textContent;
+  boton.disabled = true;
+  boton.textContent = "Mirando qué cambia…";
+  let cambios: ResumenDeCambios | null = null;
+  let fallo = "";
+  try {
+    ({ cambios } = (await llamar("/api/deshacer-previa", { punto })) as { cambios: ResumenDeCambios });
+  } catch (error) {
+    fallo = (error as Error).message;
+  }
+  boton.textContent = rotulo;
+  ponerVolverDisponible(boton);
+  // Mientras se miraba pudo empezar un turno: entonces no se ofrece nada.
+  if (ocupada) return;
+
+  const caja = el("div", "pregunta pregunta-volver");
+  caja.setAttribute("role", "alertdialog");
+  caja.setAttribute("aria-label", "Volver a antes de este mensaje");
+  caja.append(el("p", "pregunta-rotulo", "Volver a antes de este mensaje"));
+  const botones = el("div", "pregunta-botones");
+  const cerrar = (): void => {
+    caja.remove();
+    boton.focus();
+  };
+  const cancelar = el("button", "boton-sobrio", cambios?.archivos ? "Cancelar" : "Cerrar");
+  cancelar.type = "button";
+  cancelar.addEventListener("click", cerrar);
+  caja.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    e.stopPropagation();
+    cerrar();
   });
-  return boton;
+
+  if (!cambios) {
+    caja.append(el("p", undefined, `No se puede: ${fallo}.`));
+    botones.append(cancelar);
+  } else if (!cambios.archivos) {
+    caja.append(el("p", undefined, "La carpeta ya está como antes de este mensaje: no hay nada que deshacer."));
+    botones.append(cancelar);
+  } else {
+    const lista = el("p");
+    lista.append(`Vuelven atrás ${cambios.archivos} ${cambios.archivos === 1 ? "archivo" : "archivos"}: `);
+    cambios.rutas.forEach((ruta, i) => lista.append(i ? ", " : "", el("code", undefined, ruta)));
+    const resto = cambios.archivos - cambios.rutas.length;
+    lista.append(resto > 0 ? ` y ${resto} más.` : ".");
+    caja.append(
+      lista,
+      el(
+        "p",
+        "pregunta-nota",
+        "También vuelve atrás lo que hayas cambiado tú a mano en esta carpeta desde entonces. " +
+          "Antes se guarda cómo está ahora, para poder rehacerlo. La conversación no cambia.",
+      ),
+    );
+    const si = el("button", "boton-peligro", "Volver atrás");
+    si.type = "button";
+    si.addEventListener("click", () => {
+      si.disabled = true;
+      cancelar.disabled = true;
+      // Lo que cambio lo pinta el evento `deshecho`, en todas las ventanas.
+      llamar("/api/deshacer", { punto }).then(cerrar, (error: unknown) => {
+        botones.replaceChildren(cancelar);
+        cancelar.disabled = false;
+        cancelar.textContent = "Cerrar";
+        botones.before(el("p", undefined, `No se pudo: ${(error as Error).message}.`));
+        cancelar.focus();
+      });
+    });
+    botones.append(si, cancelar);
+  }
+  caja.append(botones);
+  fila.after(caja);
+  // Se esta mirando ese mensaje, no el final. [visto en el panel, 25-09-2026]
+  // Sin esto, con la vista abajo del todo, el hilo bajaba al crecer con la caja
+  // y la dejaba cortada por arriba.
+  seguir = false;
+  caja.scrollIntoView({ block: "nearest" });
+  // El foco va al boton que no destruye, como en la pregunta de borrar.
+  cancelar.focus({ preventScroll: true });
+}
+
+/** Rehacer vale hasta el turno siguiente (ver `Conversacion.volverA`): despues se quita, no se apaga. */
+function quitarRehaceres(): void {
+  for (const boton of rehaceres.values()) boton.remove();
+  rehaceres.clear();
 }
 
 function preguntar(detalle: string): void {
@@ -579,6 +694,8 @@ function pintar(evento: EventoDeVentana): void {
       saludo = evento;
       turno = turnoNuevo();
       enviados.length = 0;
+      ultimoMensaje = null;
+      rehaceres.clear();
       pintarCola();
       titulo.textContent = "Conversación nueva";
       ponerModo(evento.soloPlan);
@@ -600,7 +717,7 @@ function pintar(evento: EventoDeVentana): void {
       }
       if (!hayMensajes) titulo.textContent = evento.texto.split("\n")[0] ?? "";
       cerrarTurno();
-      anadir(el("div", "usuario", evento.texto));
+      ultimoMensaje = anadir(el("div", "usuario", evento.texto));
       // Un mensaje nuevo es mirar hacia abajo otra vez.
       seguir = true;
       break;
@@ -613,6 +730,7 @@ function pintar(evento: EventoDeVentana): void {
       break;
     case "inicio":
       if (saludo) saludo.soloPlan = evento.soloPlan;
+      quitarRehaceres();
       ponerOcupada(true);
       break;
     case "paso":
@@ -697,7 +815,34 @@ function pintar(evento: EventoDeVentana): void {
       break;
     case "punto": {
       const cuerpo = nota("Punto de retorno", "punto");
-      cuerpo.append(el("code", undefined, evento.punto.slice(0, 12)), botonDeshacer(evento.punto));
+      cuerpo.append(el("code", undefined, evento.punto.slice(0, 12)));
+      // El boton va en el mensaje, como en Claude Code: es "antes de ESTE mensaje".
+      if (ultimoMensaje) ponerVolver(ultimoMensaje, evento.punto);
+      break;
+    }
+    case "deshecho": {
+      const cuerpo = nota(`Archivos devueltos a antes de «${evento.antesDe}»`, "punto");
+      cuerpo.append(el("span", undefined, archivosEnPalabras(evento.cambios)));
+      const rehacer = el("button", "boton-texto", "Rehacer");
+      rehacer.type = "button";
+      rehacer.title = "Deja los archivos como estaban justo antes de deshacer";
+      rehacer.addEventListener("click", () => {
+        rehacer.disabled = true;
+        // Si sale bien, el evento `rehecho` lo quita en todas las ventanas.
+        llamar("/api/deshacer", { punto: evento.rescate }).catch((error: unknown) => {
+          rehacer.replaceWith(el("span", undefined, `No se pudo rehacer: ${(error as Error).message}`));
+          rehaceres.delete(evento.rescate);
+        });
+      });
+      cuerpo.append(rehacer);
+      rehaceres.set(evento.rescate, rehacer);
+      break;
+    }
+    case "rehecho": {
+      rehaceres.get(evento.rescate)?.remove();
+      rehaceres.delete(evento.rescate);
+      const cuerpo = nota("Rehecho: los archivos vuelven a como estaban antes de deshacer", "punto");
+      cuerpo.append(el("span", undefined, archivosEnPalabras(evento.cambios)));
       break;
     }
     case "charla":
