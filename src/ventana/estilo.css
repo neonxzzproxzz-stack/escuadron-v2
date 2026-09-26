@@ -1744,7 +1744,7 @@ svg {
   }
 
   /* Su menu, colgado de la fila y no del boton: desde el boton, a 375 px,
-     se salia 126 px por la izquierda [medido, 26-09]. */
+     se salia 126 px por la izquierda [medido, 25-09]. */
   .caja-pie {
     position: relative;
   }

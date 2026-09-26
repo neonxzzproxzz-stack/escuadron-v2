@@ -6,12 +6,12 @@
  * arranque (la hace el servidor con el que le llegue, sea de donde sea) y una
  * carpeta que ya no existe vuelve a la de por defecto.
  *
- * **«A mano» es lo de esa vez** (usuario, 26-09-2026): `--dir`, `--modelo` o
+ * **«A mano» es lo de esa vez** (usuario, 25-09-2026, noche): `--dir`, `--modelo` o
  * `ESCUADRON_MODELO` puesta al lanzar. El `ESCUADRON_MODELO` del `.env` va por
  * DEBAJO de lo guardado: el `.env` del repo la trae, y si mandara, lanzando
  * desde alli nunca se usaria el modelo recordado.
  *
- * **Un modelo por proveedor** (usuario, 26-09-2026), por su `OPENAI_BASE_URL`:
+ * **Un modelo por proveedor** (usuario, 25-09-2026, noche), por su `OPENAI_BASE_URL`:
  * el `.env` del repo va a un proveedor y la receta de NVIDIA a otro, y un
  * modelo de uno no existe en el otro. La carpeta es una sola.
  *

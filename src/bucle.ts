@@ -424,7 +424,7 @@ export interface EstadoDeConversacion {
   modelo?: string;
   /**
    * Si el ultimo turno fue en modo plan. Retomar en el otro se le dice
-   * (`notaDeCambioDeModo`). Los hilos de antes del 26-09 no lo traen.
+   * (`notaDeCambioDeModo`). Los hilos de antes del 25-09 por la noche no lo traen.
    */
   soloPlan?: boolean;
 }

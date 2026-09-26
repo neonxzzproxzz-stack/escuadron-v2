@@ -273,7 +273,7 @@ problema. Desde Git Bash, `npm` normal funciona.
   modelo no: `Conversacion.cambiarModelo` sigue la misma y lanza con un turno en
   marcha, porque las cuentas del turno irían a nombre de dos modelos.
 - **La app arranca con la carpeta y el modelo de la última vez** (`src/recuerdo.ts`,
-  `recuerdo.json` al lado de `registro.log`) (usuario, 25 y 26-09). Orden del
+  `recuerdo.json` al lado de `registro.log`) (usuario, 25-09). Orden del
   modelo: `--modelo` o `ESCUADRON_MODELO` puesta AL LANZAR → el guardado para
   ese proveedor → el `ESCUADRON_MODELO` del `.env` → `gpt-4o-mini`. El `.env`
   va por debajo a propósito: el del repo trae `ESCUADRON_MODELO`, y si mandara,
@@ -565,7 +565,8 @@ su número, o no vale.
   baterías; por la tarde, 2 en `servidor.test.ts`: uno corriendo `selector` y
   `servidor` juntos (sola, 28/28), y otro al agente de la fase 4 con
   `servidor` sola y unos 723 MB libres, según su informe (repetida, 30/30). Las
-  baterías de después, sin ninguno.
+  baterías de después, sin ninguno. Por la noche, 1 de 4 baterías, otra vez en
+  `servidor.test.ts`, con 512 MB libres (sola, 30/30; repetida, verde).
 - **Una prueba de `correr` que revienta a medias puede dejar procesos `node`
   vivos.** Si algo temporizado se pone rojo sin motivo, míralos antes de tocar
   código: `Get-CimInstance Win32_Process -Filter "Name='node.exe'"`.

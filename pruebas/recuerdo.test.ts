@@ -4,7 +4,7 @@
  * [usuario, 25-09-2026] «Recordar el modelo y la carpeta al cerrar: los dos.»
  * Lo que se pase a mano manda; el modelo guardado pasa por la comprobacion de
  * arranque (eso ya lo hace el servidor con el que le llegue); una carpeta que
- * ya no existe vuelve a la de por defecto. [usuario, 26-09-2026] «A mano» es lo
+ * ya no existe vuelve a la de por defecto. [usuario, 25-09-2026, noche] «A mano» es lo
  * de esa vez (`--modelo`, o la variable puesta al lanzar), no el `.env`: el del
  * repo trae `ESCUADRON_MODELO` y, si mandara, nunca se usaria lo guardado. Y un
  * modelo por proveedor: el de NVIDIA no existe en Token Harbor.
