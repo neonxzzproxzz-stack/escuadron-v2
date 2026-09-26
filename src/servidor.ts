@@ -393,7 +393,7 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
         const hilo = leido.hilo;
         empezar((nueva) => {
           nueva.retomar(hilo);
-          return repasar(hilo.estado.mensajes);
+          return repasar(hilo.estado.mensajes, hilo.estado.puntos);
         });
         return json(res, 200, { sesion: numero });
       }

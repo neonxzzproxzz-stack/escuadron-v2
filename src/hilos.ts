@@ -31,6 +31,7 @@ import { z } from "zod";
 
 import type { EstadoDeConversacion } from "./bucle.js";
 import { historialRoto } from "./historial.js";
+import { TOPE_RUTAS } from "./puntos.js";
 
 export interface Hilo {
   version: 1;
@@ -103,6 +104,9 @@ const MENSAJE = z.discriminatedUnion("role", [
   z.object({ role: z.literal("assistant"), content: z.string().nullable(), tool_calls: z.array(LLAMADA).optional() }),
   z.object({ role: z.literal("tool"), tool_call_id: z.string(), content: z.string() }),
 ]);
+/** Un texto que acaba dentro de un aviso al modelo: una linea y corta. */
+const UNA_LINEA = /^[^\r\n]{0,500}$/;
+
 const HILO = z.object({
   version: z.literal(1),
   id: z.string().regex(ID_VALIDO),
@@ -118,6 +122,26 @@ const HILO = z.object({
     modelo: z.string().regex(/^[^\r\n]{1,200}$/).optional(),
     // Sin esto zod lo quitaria al leer, y retomar en el otro modo no se diria.
     soloPlan: z.boolean().optional(),
+    // Los puntos de la conversacion: retomarla trae los botones de deshacer. El
+    // hash acaba en una orden de git, asi que 40 hexadecimales y nada mas.
+    puntos: z
+      .array(
+        z.object({
+          punto: z.string().regex(/^[0-9a-f]{40}$/),
+          mensaje: z.number().int().nonnegative(),
+          antesDe: z.string().regex(UNA_LINEA),
+        }),
+      )
+      .optional(),
+    // Lo deshecho que el modelo aun no sabe. Acaba dentro de un aviso para el:
+    // en una linea, como el modelo de arriba.
+    deshecho: z
+      .object({
+        antesDe: z.string().regex(UNA_LINEA),
+        rutas: z.array(z.string().regex(UNA_LINEA)).max(TOPE_RUTAS),
+        hayMas: z.boolean(),
+      })
+      .optional(),
   }),
 });
 

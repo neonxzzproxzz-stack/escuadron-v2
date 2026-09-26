@@ -127,6 +127,11 @@ problema. Desde Git Bash, `npm` normal funciona.
   lleva prueba antes que código, en `pruebas/caja.test.ts`.
 - **`resolver` mira la ruta REAL**, con enlaces y uniones resueltos, y rechaza
   el primer tramo `..`, no el prefijo (`..foo.txt` es de dentro).
+- **En Windows, `resolver` rechaza un nombre con `< > : " | ? *` o un carácter
+  de control diciendo CUÁL** (`caracterQueWindowsNoAdmite`, pura; los dos
+  puntos de `C:\` no cuentan, los de `a:b.txt` sí) [medido, 25-09: con `"` salía
+  un ENOENT sobre el temporal `….escribiendo`, y con `a:b.txt`, «queda fuera»].
+  Fuera de Windows esos nombres valen y no se rechazan.
 - **`correr` NUNCA usa shell.** Con `exec()` la lista blanca se salta con un
   `&&`. Un `.cmd` se lanza por su `.js` con `node`; si no aparece, se **rechaza
   diciéndolo**.
@@ -290,8 +295,14 @@ problema. Desde Git Bash, `npm` normal funciona.
   en «Cancelar». Rehacer vale hasta que empieza otro turno, y en `inicio` la
   ventana QUITA su botón, no lo apaga. El turno siguiente se lo dice al modelo
   (`notaDeDeshacer`, una línea; la quita `repasar`) [medido con GLM 5.3, 25-09:
-  releyó el archivo y dijo que ya no existía]. Un hilo retomado no trae
-  botones: los puntos no se guardan en el hilo.
+  releyó el archivo y dijo que ya no existía]. **Los puntos y lo deshecho
+  sin decir viajan en el hilo** (`estado.puntos`, con el índice de su mensaje;
+  `estado.deshecho`), y `Sesion.volverA` guarda el hilo al volver: retomarlo
+  trae los botones (`repasar` pinta cada `punto` detrás de su mensaje) y el
+  aviso, aunque la app se cierre antes del mensaje siguiente. Al leerlo, un
+  punto que no sea 40 hexadecimales rompe el hilo (acaba en una orden de git), y
+  uno que no cuelgue de un mensaje del usuario no se toma. Los rescates no
+  viajan: rehacer no sobrevive a cerrar la app.
 - **La app arranca con la carpeta y el modelo de la última vez** (`src/recuerdo.ts`,
   `recuerdo.json` al lado de `registro.log`) (usuario, 25-09). Orden del
   modelo: `--modelo` o `ESCUADRON_MODELO` puesta AL LANZAR (la receta de NVIDIA
@@ -555,6 +566,16 @@ su número, o no vale.
   casa a mitad de línea. [medido, 24-09] Dejó dos comentarios de `ventana.ts`
   con `///` y `/`. Pasa esas marcas en un archivo, o con `MSYS_NO_PATHCONV=1`.
   Y `/tmp` de Git Bash no es el `/tmp` de un `node -e`: usa rutas de Windows.
+- **En Git Bash, un `node -e "…"` entre comillas dobles EJECUTA lo que vaya
+  entre backticks** [medido, 25-09: se comió `` `puntos.test.ts` `` de un
+  comentario, sin error]. Un guion con backticks, barras o `${…}` se escribe con
+  la herramienta de archivos y se corre desde ahí.
+- **En el árbol de trabajo unos archivos salen en CRLF y otros en LF** (el
+  `autocrlf` de sistema; en el repositorio todo es LF) [medido, 25-09:
+  `bucle.ts`, `servidor.ts`, `cli.ts` en CRLF; `sesion.ts`, `ventana.ts` en LF].
+  Un guion que busca texto de varias líneas tiene que pasar a LF, editar y
+  devolver lo que había; y un `cat >> x` sobre uno en CRLF mezcla finales (git
+  lo arregla al hacer commit, pero el archivo queda raro). Cuéntalos con `tr`.
 - **Romper a propósito buscando `\n` en un archivo con CRLF no rompe nada**, y la
   prueba sale en verde por eso, no por no probar. [medido, 24-09, `src/bucle.ts`]
   Rompe por línea (quita la que casa, ya recortada) y comprueba que el archivo

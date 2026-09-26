@@ -160,6 +160,18 @@ const noSeTocaUnSecreto = (ruta: string): string =>
   `ERROR: ${ruta} guarda claves que no has visto (te llegan tapadas), asi que no lo borras ni ` +
   `lo mueves: si hay que hacerlo, diselo al usuario en tu resumen.`;
 
+/**
+ * El primer caracter de la ruta que Windows no admite en un nombre, o null.
+ * Los dos puntos de una letra de unidad (`C:\`) no cuentan; sin barra detras
+ * (`a:b.txt`) si: en Windows eso seria "b.txt en la carpeta actual de la unidad
+ * A", y nadie que lo escriba quiere decir eso. Pura, para probarla en cualquier
+ * sistema; la caja solo la aplica en Windows.
+ */
+export function caracterQueWindowsNoAdmite(ruta: string): string | null {
+  const sinUnidad = /^[A-Za-z]:[\\/]/.test(ruta) ? ruta.slice(2) : ruta;
+  return /[<>:"|?*\u0000-\u001f]/.exec(sinUnidad)?.[0] ?? null;
+}
+
 export class Caja {
   readonly raiz: string;
   /** La raiz con los enlaces resueltos, para compararla con rutas reales. */
@@ -192,6 +204,18 @@ export class Caja {
    * crea sin ser administrador-- llevaria a leer y escribir donde apunte.
    */
   resolver(ruta: string): string {
+    // Antes que nada: [medido, 25-09-2026] con un `"` el error salia como un
+    // ENOENT sobre el temporal (`a"b.txt.escribiendo`), y con `a:b.txt` como
+    // "queda fuera", y ninguno de los dos dice que cambiar. Solo en Windows:
+    // fuera de el esos nombres valen.
+    const malo = process.platform === "win32" ? caracterQueWindowsNoAdmite(ruta) : null;
+    if (malo !== null) {
+      const visto = malo < " " ? `U+${malo.charCodeAt(0).toString(16).padStart(4, "0").toUpperCase()}` : malo;
+      throw new Error(
+        `Windows no admite el caracter \`${visto}\` en un nombre de archivo (\`${ruta}\`): usa otro nombre. ` +
+          `Tampoco valen < > : " | ? * ni los caracteres de control.`,
+      );
+    }
     const destino = path.resolve(this.raiz, ruta);
     if (!dentroDe(this.raiz, destino) || !dentroDe(this.raizReal, rutaReal(destino))) {
       throw new Error(`'${ruta}' queda fuera de ${this.raiz}`);

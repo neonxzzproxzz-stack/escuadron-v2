@@ -430,7 +430,7 @@ export function notaDeDeshacer(antesDe: string, rutas: string[], hayMas: boolean
 }
 
 /** Lo deshecho desde el ultimo turno, para decirselo al modelo en el siguiente. */
-interface Deshecho {
+export interface Deshecho {
   /** El mensaje mas viejo al que se volvio, en una linea. */
   antesDe: string;
   /** Lo que volvio atras, sumado si se deshizo mas de una vez. */
@@ -467,6 +467,14 @@ export interface EstadoDeConversacion {
    * (`notaDeCambioDeModo`). Los hilos de antes del 25-09 por la noche no lo traen.
    */
   soloPlan?: boolean;
+  /**
+   * Los puntos de la conversacion, con el mensaje del usuario del que son
+   * (su indice en `mensajes`): retomarla trae los botones de deshacer, y
+   * `repasar` pinta cada uno detras de su mensaje. Desde el 25-09 a medianoche.
+   */
+  puntos?: Array<{ punto: string; mensaje: number; antesDe: string }>;
+  /** Lo deshecho que el modelo aun no sabe: se guarda al deshacer, y el turno siguiente se lo dice. */
+  deshecho?: Deshecho;
 }
 
 export class Conversacion {
@@ -497,9 +505,10 @@ export class Conversacion {
    * Los puntos de ESTA conversacion, con el mensaje del que son: a donde deja
    * volver `volverA`. El almacen tiene mas (otras sesiones, la CLI) y la red
    * vuelve a cualquiera; detras hay un `reset --hard` sobre la carpeta de
-   * alguien, y una ventana no puede pedir uno que nadie le ha ensenado.
+   * alguien, y una ventana no puede pedir uno que nadie le ha ensenado. Van
+   * con el hilo (`estado`), y retomarlo los trae.
    */
-  private readonly puntosPropios = new Map<string, string>();
+  private readonly puntosPropios = new Map<string, { mensaje: number; antesDe: string }>();
   /**
    * Los rescates de lo deshecho desde el ultimo turno --volver a uno es
    * rehacer--, con lo que habia deshecho cuando se tomo. Se vacia al empezar un
@@ -598,7 +607,7 @@ export class Conversacion {
     this.rescates.set(rescate, antes);
     const rutas = [...new Set([...(antes?.rutas ?? []), ...cambios.rutas])];
     this.deshecho = {
-      antesDe: this.puntosPropios.get(punto)!,
+      antesDe: this.puntosPropios.get(punto)!.antesDe,
       rutas: rutas.slice(0, TOPE_RUTAS),
       hayMas: Boolean(antes?.hayMas) || cambios.archivos > cambios.rutas.length || rutas.length > TOPE_RUTAS,
     };
@@ -639,6 +648,10 @@ export class Conversacion {
       corte: this.corte,
       modelo: this.modeloActual,
       ...(this.ultimoModo !== null ? { soloPlan: this.ultimoModo } : {}),
+      ...(this.puntosPropios.size
+        ? { puntos: [...this.puntosPropios].map(([punto, de]) => ({ punto, ...de })) }
+        : {}),
+      ...(this.deshecho ? { deshecho: this.deshecho } : {}),
     });
   }
 
@@ -656,6 +669,13 @@ export class Conversacion {
     this.corte = estado.corte;
     if (estado.modelo && estado.modelo !== this.modeloActual) this.cambioDesde = estado.modelo;
     if (estado.soloPlan !== undefined) this.ultimoModo = estado.soloPlan;
+    // Los puntos vuelven con el hilo, pero solo los que cuelgan de un mensaje
+    // del usuario: lo de disco no se da por bueno. Que existan en el almacen lo
+    // mira la red al volver.
+    for (const { punto, mensaje, antesDe } of estado.puntos ?? []) {
+      if (estado.mensajes[mensaje]?.role === "user") this.puntosPropios.set(punto, { mensaje, antesDe });
+    }
+    this.deshecho = estado.deshecho ? structuredClone(estado.deshecho) : null;
   }
 
   /**
@@ -780,6 +800,9 @@ export class Conversacion {
     } else {
       this.mensajes.push({ role: "user", content: `${nota}${texto}` });
     }
+    // El mensaje del usuario de este turno, contado como en `estado` (sin el
+    // sistema): de el colgara el punto. Siempre el ultimo: nuevo o juntado.
+    const mensajeDelTurno = this.mensajes.length - 2;
     podar(this.mensajes);
 
     alEvento({
@@ -1215,7 +1238,7 @@ export class Conversacion {
           // la carpeta cambiada y a la persona sin saber a donde volver.
           if (punto) {
             // Desde aqui se puede volver a el desde la ventana (`volverA`).
-            this.puntosPropios.set(punto, enUnaLinea(texto));
+            this.puntosPropios.set(punto, { mensaje: mensajeDelTurno, antesDe: enUnaLinea(texto) });
             alEvento({ tipo: "punto", punto });
           }
           // Dicho, porque un usuario sin red Y sin saberlo es lo peor de los

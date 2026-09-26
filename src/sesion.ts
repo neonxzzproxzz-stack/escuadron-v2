@@ -14,7 +14,7 @@
 import {
   INICIO_DEL_CAMBIO, INICIO_DEL_DESHACER, INICIO_DEL_MODO, TRAS_UN_CORTE, loEscribioElBucle, normalizarPlan, pistaDe,
 } from "./bucle.js";
-import type { Conversacion, OpcionesDeTurno, Permiso, Vuelta } from "./bucle.js";
+import type { Conversacion, EstadoDeConversacion, OpcionesDeTurno, Permiso, Vuelta } from "./bucle.js";
 import { carpetaDeComandos, expandir, leerComando, noExiste, nombreInvocado } from "./comandos.js";
 import type { EventoDeSesion, ResumenDeCambios } from "./eventos.js";
 import { guardarHilo, idNuevo } from "./hilos.js";
@@ -109,7 +109,11 @@ export class Sesion {
    */
   volverA(punto: string): Vuelta {
     const vuelta = this.conversacion.volverA(punto);
-    if ("tipo" in vuelta) this.opciones.alEvento(vuelta);
+    if (!("tipo" in vuelta)) return vuelta;
+    this.opciones.alEvento(vuelta);
+    // Lo deshecho viaja con el hilo hasta que el turno siguiente se lo diga al
+    // modelo: si la app se cierra antes, retomarlo no puede perder el aviso.
+    this.guardarElHilo();
     return vuelta;
   }
 
@@ -300,22 +304,25 @@ export class Sesion {
  * Una conversacion guardada, dicha como los eventos que la pintaron: para que
  * una ventana que retoma un hilo ensene lo que se dijo.
  *
- * Aproximado a proposito: el historial no guarda cuanto costo ni los puntos de
- * retorno, y los resultados viejos pueden estar encogidos. Lo que si respeta es
- * el contrato de la pantalla: cada `resultado` detras de su `herramienta`
- * (`eventosRotos`), y ninguna frase del bucle ensenada como si la hubiera
- * escrito la persona.
+ * Aproximado a proposito: el historial no guarda cuanto costo, y los
+ * resultados viejos pueden estar encogidos. Lo que si respeta es el contrato de
+ * la pantalla: cada `resultado` detras de su `herramienta` (`eventosRotos`), y
+ * ninguna frase del bucle ensenada como si la hubiera escrito la persona.
+ *
+ * Los puntos (`EstadoDeConversacion.puntos`) salen detras de su mensaje, como
+ * en vivo: la ventana cuelga de ahi el boton de volver.
  */
-export function repasar(mensajes: Mensaje[]): EventoDeSesion[] {
+export function repasar(mensajes: Mensaje[], puntos: EstadoDeConversacion["puntos"] = []): EventoDeSesion[] {
   const eventos: EventoDeSesion[] = [];
   /** Las llamadas que esperan su respuesta, para pintar cada una justo delante de ella. */
   const pendientes = new Map<string, { nombre: string; pista: string }>();
   let abierto = false;
-  for (const mensaje of mensajes) {
+  for (const [i, mensaje] of mensajes.entries()) {
     if (mensaje.role === "user") {
       if (loEscribioElBucle(mensaje.content)) continue;
       if (abierto) eventos.push({ tipo: "listo", hilo: null });
       for (const texto of loQueEscribio(mensaje.content)) eventos.push({ tipo: "usuario", texto });
+      for (const { punto, mensaje: de } of puntos) if (de === i) eventos.push({ tipo: "punto", punto });
       abierto = true;
     } else if (mensaje.role === "assistant") {
       if (mensaje.content?.trim()) eventos.push({ tipo: "textoFin", paso: 0, texto: mensaje.content.trim() });

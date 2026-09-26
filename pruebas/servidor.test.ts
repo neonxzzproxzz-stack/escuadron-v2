@@ -1056,6 +1056,30 @@ describe("deshacer desde la ventana", { timeout: 30_000 }, () => {
     expect(tarde.eventos.map((e) => e.tipo)).toContain("deshecho");
   });
 
+  it("un hilo retomado trae sus puntos al repintarse, y se puede volver a ellos", async () => {
+    // [usuario, 25-09-2026] Antes salia sin botones, y su punto daba 400.
+    modelo = new ModeloDeMentira(escribe("nuevo.md"), termina());
+    await conGit();
+    const escucha = await escuchar();
+    const punto = await unTurno(escucha);
+    const id = escucha.eventos.flatMap((e) => (e.tipo === "listo" && e.hilo ? [e.hilo] : []))[0]!;
+    await api("/api/nueva");
+    const retomado = await api("/api/retomar", { id });
+    const repintado = () => {
+      const desde = escucha.eventos.findIndex((e) => e.tipo === "hola" && e.sesion === 3);
+      return desde === -1 ? [] : escucha.eventos.slice(desde);
+    };
+    await escucha.hasta(() => repintado().some((e) => e.tipo === "punto"));
+
+    expect(retomado.estado).toBe(200);
+    const tipos = repintado().map((e) => e.tipo);
+    expect(tipos.indexOf("punto")).toBe(tipos.indexOf("usuario") + 1);
+    const vuelta = await api("/api/deshacer", { punto });
+    escucha.cerrar();
+    expect(vuelta.estado).toBe(200);
+    expect(existe("nuevo.md")).toBe(false);
+  });
+
   it("sin `punto`, o con uno que no es de esta conversacion: 400 con el motivo, y nada cambia", async () => {
     modelo = new ModeloDeMentira(escribe("nuevo.md"), termina());
     await conGit();

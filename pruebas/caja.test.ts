@@ -11,7 +11,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { CajaDePrueba } from "./banco.js";
-import { Caja, PERMITIDOS, banderasDeCaja } from "../src/caja.js";
+import { Caja, PERMITIDOS, banderasDeCaja, caracterQueWindowsNoAdmite } from "../src/caja.js";
 import { comoLanzar, partirComando, resolverEjecutable } from "../src/comando.js";
 import { banderaQueApaga } from "../src/jaula.js";
 import { verificaAlgo } from "../src/bucle.js";
@@ -78,6 +78,44 @@ describe("contencion de rutas", () => {
     expect(() => caja().resolver("puerta/secreto.txt")).toThrow(/fuera de/);
     expect(() => caja().escribirArchivo("puerta/nuevo.txt", "x")).toThrow(/fuera de/);
     expect(existsSync(path.join(fuera, "nuevo.txt"))).toBe(false);
+  });
+});
+
+/**
+ * [medido, 25-09-2026] En Windows, `escribir_archivo` con `a"b.txt` devolvia
+ * `ERROR del sistema: ENOENT ... open 'a"b.txt.escribiendo'`: nombra un
+ * temporal y no el caracter, y se lee como una carpeta que falta. Con
+ * `a:b.txt`, "queda fuera de la carpeta", que tampoco es la causa. Un error es
+ * un paso perdido: tiene que decir que cambiar.
+ */
+describe("un nombre que Windows no admite se dice, no sale como ENOENT", () => {
+  it("se encuentra el caracter, en cualquier sistema", () => {
+    for (const c of ['"', "<", ">", ":", "|", "?", "*", "\u0001"]) {
+      expect(caracterQueWindowsNoAdmite(`src/a${c}b.txt`), JSON.stringify(c)).toBe(c);
+    }
+    // Sin barra detras, `a:` no es una unidad: es un nombre con dos puntos.
+    expect(caracterQueWindowsNoAdmite("a:b.txt")).toBe(":");
+    expect(caracterQueWindowsNoAdmite("normal.txt")).toBeNull();
+    expect(caracterQueWindowsNoAdmite("src\\uno/dos.ts")).toBeNull();
+    // Los dos puntos de la letra de unidad no cuentan.
+    expect(caracterQueWindowsNoAdmite("C:\\Users\\x\\a.txt")).toBeNull();
+    expect(caracterQueWindowsNoAdmite("C:/Users/x/a.txt")).toBeNull();
+  });
+
+  it.runIf(process.platform === "win32")("en Windows, escribir dice el caracter, no un ENOENT", async () => {
+    for (const [ruta, c] of [['a"b.txt', '"'], ["a<b.txt", "<"], ["a|b.txt", "|"], ["a?b.txt", "?"], ["a*b.txt", "*"], ["a:b.txt", ":"]] as const) {
+      const r = await ejecutarHerramienta(caja(), "escribir_archivo", { ruta, contenido: "x" });
+      expect(r, ruta).toContain(`Windows no admite el caracter \`${c}\``);
+      expect(r, ruta).not.toMatch(/ENOENT|escribiendo|fuera de/);
+    }
+    // Una ruta absoluta de dentro sigue valiendo: sus dos puntos son los de la unidad.
+    const absoluta = await ejecutarHerramienta(caja(), "escribir_archivo", { ruta: dentro("bien.txt"), contenido: "x" });
+    expect(absoluta).toMatch(/^Escrito/);
+  });
+
+  it.skipIf(process.platform === "win32")("fuera de Windows esos nombres valen, y no se rechazan", async () => {
+    const r = await ejecutarHerramienta(caja(), "escribir_archivo", { ruta: 'a"b.txt', contenido: "x" });
+    expect(r).toMatch(/^Escrito/);
   });
 });
 

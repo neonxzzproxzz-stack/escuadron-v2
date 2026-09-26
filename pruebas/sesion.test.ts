@@ -489,6 +489,34 @@ describe("volver a un punto (el boton de cada mensaje en la ventana)", { timeout
     expect(existe("nuevo.md")).toBe(true);
   });
 
+  it("volver guarda el hilo: cerrar la app antes del mensaje siguiente no pierde el aviso", async () => {
+    const s = conGit(new ModeloDeMentira(escribe("nuevo.md"), termina()).pedir);
+    await s.turno("crea nuevo.md");
+    const antes = guardados.length;
+    s.volverA(elPunto());
+
+    expect(guardados.length).toBe(antes + 1);
+    expect(guardados.at(-1)!.estado.deshecho).toMatchObject({ antesDe: "crea nuevo.md", rutas: ["nuevo.md"] });
+    expect(guardados.at(-1)!.estado.puntos).toEqual([{ punto: elPunto(), mensaje: 0, antesDe: "crea nuevo.md" }]);
+  });
+
+  it("repintar un hilo con puntos pone cada uno detras de su mensaje: ahi cuelga la ventana el boton", () => {
+    const punto = "a".repeat(40);
+    const eventos = repasar(
+      [
+        { role: "user", content: "Carpeta de trabajo: C:\\trabajo\n\nMensaje del usuario: hola" },
+        { role: "assistant", content: "Hola." },
+        { role: "user", content: "crea x" },
+        { role: "assistant", content: "Hecho." },
+      ],
+      [{ punto, mensaje: 2, antesDe: "crea x" }],
+    );
+    expect(eventos.map((e) => (e.tipo === "usuario" ? `usuario:${e.texto}` : e.tipo))).toEqual([
+      "usuario:hola", "textoFin", "listo", "usuario:crea x", "punto", "textoFin", "listo",
+    ]);
+    expect(eventos.find((e) => e.tipo === "punto")).toEqual({ tipo: "punto", punto });
+  });
+
   it("repintar el hilo no le ensena a la persona la nota de deshacer como suya", async () => {
     const s = conGit(new ModeloDeMentira(escribe("nuevo.md"), termina(), contesta("Vale.")).pedir);
     await s.turno("crea nuevo.md");

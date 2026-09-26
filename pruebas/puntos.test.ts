@@ -765,6 +765,43 @@ describe("deshacer desde la conversacion, entre turnos", () => {
     expect(existe("a.md") || existe("b.md")).toBe(false);
   });
 
+  it("retomar el hilo trae sus puntos: se vuelve a ellos como en la sesion en que se hicieron", async () => {
+    // [usuario, 25-09-2026] Un hilo retomado salia sin botones: los puntos solo
+    // vivian en la conversacion de esa sesion.
+    const antes = conGit(new ModeloDeMentira(escribe("nuevo.md"), termina()));
+    await turnoDe(antes, "crea nuevo.md");
+    const ahora = conGit(new ModeloDeMentira());
+    ahora.retomar(antes.estado()!);
+
+    expect(ahora.volverA(puntos()[0]!)).toMatchObject({ tipo: "deshecho", antesDe: "crea nuevo.md" });
+    expect(existe("nuevo.md")).toBe(false);
+  });
+
+  it("lo deshecho y aun sin decir sobrevive a retomar: el modelo se entera igual", async () => {
+    const antes = conGit(new ModeloDeMentira(escribe("nuevo.md"), termina()));
+    await turnoDe(antes, "crea nuevo.md");
+    antes.volverA(puntos()[0]!);
+    const modelo = new ModeloDeMentira(contesta("Vale."));
+    const ahora = conGit(modelo);
+    ahora.retomar(antes.estado()!);
+    await turnoDe(ahora, "y ahora?");
+
+    expect(vioEnLaLlamada(modelo, 0)).toMatch(/^\(Deshacer: [^\n]*nuevo\.md[^\n]*\)\n\ny ahora\?$/);
+  });
+
+  it("un punto guardado que no cuelga de un mensaje del usuario no se toma", async () => {
+    // Lo de disco no se da por bueno: el mensaje 1 es del asistente.
+    const antes = conGit(new ModeloDeMentira(escribe("nuevo.md"), termina()));
+    await turnoDe(antes, "crea nuevo.md");
+    const estado = antes.estado()!;
+    estado.puntos = estado.puntos!.map((p) => ({ ...p, mensaje: 1 }));
+    const ahora = conGit(new ModeloDeMentira());
+    ahora.retomar(estado);
+
+    expect(ahora.volverA(puntos()[0]!)).toHaveProperty("motivo");
+    expect(existe("nuevo.md")).toBe(true);
+  });
+
   it("sin red no hay a donde volver, y se dice", async () => {
     const c = new Conversacion(banco.caja, new ModeloDeMentira(escribe("nuevo.md"), termina()).pedir, "(de mentira)");
     await turnoDe(c, "crea nuevo.md");
