@@ -1,0 +1,167 @@
+/**
+ * Lo que la app recuerda de la ultima vez: la carpeta de trabajo y el modelo.
+ *
+ * [usuario, 25-09-2026] «Recordar el modelo y la carpeta al cerrar: los dos.»
+ * Lo que se pase a mano manda, el modelo guardado pasa por la comprobacion de
+ * arranque (la hace el servidor con el que le llegue, sea de donde sea) y una
+ * carpeta que ya no existe vuelve a la de por defecto.
+ *
+ * **«A mano» es lo de esa vez** (usuario, 26-09-2026): `--dir`, `--modelo` o
+ * `ESCUADRON_MODELO` puesta al lanzar. El `ESCUADRON_MODELO` del `.env` va por
+ * DEBAJO de lo guardado: el `.env` del repo la trae, y si mandara, lanzando
+ * desde alli nunca se usaria el modelo recordado.
+ *
+ * **Un modelo por proveedor** (usuario, 26-09-2026), por su `OPENAI_BASE_URL`:
+ * el `.env` del repo va a un proveedor y la receta de NVIDIA a otro, y un
+ * modelo de uno no existe en el otro. La carpeta es una sola.
+ *
+ * Se guarda al arrancar y en cada cambio, no al cerrar (ver `alCambiar` en
+ * `servidor.ts`): la app puede morir sin cerrarse, y lo de ahora solo cambia
+ * por alli. Solo la app: la CLI no lo lee ni lo escribe.
+ */
+
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+import { z } from "zod";
+
+import { carpetaDeHilos } from "./hilos.js";
+
+export interface Recuerdo {
+  version: 1;
+  /** La ultima carpeta de trabajo, resuelta. */
+  carpeta?: string;
+  /** El ultimo modelo de cada proveedor, por `claveDeProveedor`. */
+  modelos: Record<string, string>;
+}
+
+/** Son una carpeta y unos nombres: pasado esto, alguien lo inflo a mano. */
+const TOPE_ARCHIVO = 64 * 1024;
+
+/**
+ * El modelo acaba en el sistema del turno (`sistemaDelTurno`): una sola linea y
+ * corta, como en un hilo, o un archivo editado a mano le colaria parrafos.
+ */
+const MODELO = z.string().regex(/^[^\r\n]{1,200}$/);
+
+const RECUERDO = z.object({
+  version: z.literal(1),
+  // Absoluta: una relativa se resolveria contra la carpeta desde la que se
+  // lanza, y seria otra cada vez.
+  carpeta: z
+    .string()
+    .regex(/^[^\r\n]{1,1000}$/)
+    .refine((ruta) => path.isAbsolute(ruta), "no es una ruta absoluta")
+    .optional(),
+  modelos: z.record(z.string().max(500), MODELO),
+});
+
+/** A donde va el cliente de OpenAI sin `baseURL`: guardar sin clave lo mezclaria con los demas. */
+const OPENAI = "https://api.openai.com/v1";
+
+/** `<datos>/escuadron/recuerdo.json`, al lado de los hilos, como `registro.log`. */
+export function rutaDelRecuerdo(): string {
+  return path.join(path.dirname(carpetaDeHilos()), "recuerdo.json");
+}
+
+/**
+ * El proveedor de un modelo guardado: su base URL, sin las barras del final
+ * (`.../v1/` y `.../v1` son el mismo). Sin ella, la de OpenAI.
+ */
+export function claveDeProveedor(baseURL: string | undefined): string {
+  const limpia = (baseURL ?? "").trim().replace(/\/+$/, "");
+  return limpia || OPENAI;
+}
+
+/**
+ * Lo guardado, o nada. No lanza: un archivo roto no puede impedir abrir la app.
+ * Que no exista no es un fallo (la primera vez); que no se pueda usar, si, y
+ * se dice en `motivo`.
+ */
+export function leerRecuerdo(ruta = rutaDelRecuerdo()): { recuerdo: Recuerdo | null; motivo?: string } {
+  let crudo: unknown;
+  try {
+    const tamano = statSync(ruta, { throwIfNoEntry: false })?.size;
+    if (tamano === undefined) return { recuerdo: null };
+    if (tamano > TOPE_ARCHIVO) return { recuerdo: null, motivo: `${ruta} pasa de ${TOPE_ARCHIVO} bytes` };
+    crudo = JSON.parse(readFileSync(ruta, "utf8"));
+  } catch (error) {
+    return { recuerdo: null, motivo: `${ruta} no se puede leer: ${(error as Error).message}` };
+  }
+  const leido = RECUERDO.safeParse(crudo);
+  if (!leido.success) return { recuerdo: null, motivo: `${ruta} no tiene la forma que se espera` };
+  return { recuerdo: leido.data as Recuerdo };
+}
+
+/**
+ * Guarda la carpeta y el modelo de ahora, sin tocar los modelos de otros
+ * proveedores. Uno roto se rehace con lo de ahora. Lanza si no puede escribir:
+ * quien llama decide (la app lo dice una vez por stderr).
+ *
+ * A un temporal y luego `rename`, como un hilo: un cierre a mitad deja el de
+ * antes entero, no un JSON cortado.
+ */
+export function recordar(
+  ahora: { carpeta: string; modelo: string; proveedor: string },
+  ruta = rutaDelRecuerdo(),
+): void {
+  const anterior = leerRecuerdo(ruta).recuerdo;
+  const nuevo: Recuerdo = {
+    version: 1,
+    carpeta: path.resolve(ahora.carpeta),
+    modelos: { ...anterior?.modelos, [ahora.proveedor]: ahora.modelo },
+  };
+  mkdirSync(path.dirname(ruta), { recursive: true });
+  const temporal = `${ruta}.${process.pid}.tmp`;
+  writeFileSync(temporal, JSON.stringify(nuevo), "utf8");
+  renameSync(temporal, ruta);
+}
+
+export interface EntradaDeArranque {
+  /** `--dir`, si se paso. */
+  dir?: string | undefined;
+  /** `--modelo`, o `ESCUADRON_MODELO` puesta al lanzar (no la del `.env`). */
+  modeloAMano?: string | undefined;
+  /** `ESCUADRON_MODELO` del `.env`: por debajo de lo guardado. */
+  modeloDelEnv?: string | undefined;
+  /** `claveDeProveedor` del de esta vez. */
+  proveedor: string;
+  recuerdo: Recuerdo | null;
+  /** Sin nada de lo anterior: `trabajo` resuelta y `gpt-4o-mini`. */
+  porDefecto: { carpeta: string; modelo: string };
+}
+
+/**
+ * Con que carpeta y que modelo arranca la app, y lo que haya que decirle a la
+ * persona (`notas`). La carpeta sale resuelta.
+ *
+ * Una carpeta guardada tiene que seguir existiendo: si no, la caja la crearia
+ * vacia (`mkdirSync`) y el agente trabajaria en una carpeta que la persona
+ * borro. Con `--dir` no se mira, como siempre: ahi la pidio ella.
+ */
+export function decidirArranque(entrada: EntradaDeArranque): { carpeta: string; modelo: string; notas: string[] } {
+  const notas: string[] = [];
+  const modelo =
+    entrada.modeloAMano ??
+    entrada.recuerdo?.modelos[entrada.proveedor] ??
+    entrada.modeloDelEnv ??
+    entrada.porDefecto.modelo;
+
+  let carpeta = path.resolve(entrada.porDefecto.carpeta);
+  const guardada = entrada.recuerdo?.carpeta;
+  if (entrada.dir !== undefined) {
+    carpeta = path.resolve(entrada.dir);
+  } else if (guardada !== undefined) {
+    if (esCarpeta(guardada)) carpeta = path.resolve(guardada);
+    else notas.push(`La carpeta de la ultima vez (${guardada}) ya no existe: trabajo en ${carpeta}.`);
+  }
+  return { carpeta, modelo, notas };
+}
+
+function esCarpeta(ruta: string): boolean {
+  try {
+    return statSync(ruta).isDirectory();
+  } catch {
+    return false;
+  }
+}

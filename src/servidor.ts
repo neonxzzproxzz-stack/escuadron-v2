@@ -94,6 +94,13 @@ export interface OpcionesDeServidor {
    * Si lanza, se traga: ver `anotar`.
    */
   registrar?: (evento: EventoParaRegistrar, contexto: { modelo: string; carpeta: string }) => void;
+  /**
+   * El modelo y la carpeta de ahora, al arrancar y cada vez que cambian: la app
+   * los guarda para la proxima vez (`recuerdo.ts`). Al arrancar y no al
+   * cerrar: la app puede morir sin cerrarse (el 127 del 24-09), y lo de ahora
+   * solo cambia por aqui. Si lanza, se traga, como `registrar`.
+   */
+  alCambiar?: (ahora: { modelo: string; carpeta: string }) => void;
 }
 
 /** Lo que va a `registrar`: lo que mata un turno y lo que avisa de que algo va mal. */
@@ -246,7 +253,17 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
     });
   };
 
+  /** Para la proxima vez. Un disco lleno no puede costar un cambio que ya se hizo. */
+  const recordarAhora = (): void => {
+    try {
+      opciones.alCambiar?.({ modelo, carpeta });
+    } catch {
+      // La app ya lo dice por stderr; aqui solo no se deja subir.
+    }
+  };
+
   empezar();
+  recordarAhora();
 
   // El de arrancar tambien se comprueba (usuario, 25-09-2026): si no, un 404
   // salia en el primer mensaje. Sin frenar el arranque: la ventana se abre
@@ -395,6 +412,7 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
           sesion.conversacion.cambiarModelo(pedido, opciones.pedirPara(pedido));
           modelo = pedido;
           for (const ventana of ventanas) enviar(ventana, { tipo: "modelo", modelo });
+          recordarAhora();
         }
         return json(res, 200, { modelo });
       }
@@ -433,6 +451,7 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
   function cambiarDeCarpeta(nueva: string): void {
     carpeta = path.resolve(nueva);
     empezar();
+    recordarAhora();
   }
 
   function conectar(req: IncomingMessage, res: ServerResponse): void {

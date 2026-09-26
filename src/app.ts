@@ -14,6 +14,9 @@
  *
  * Cerrar la ventana cierra esto (tras una gracia, para que F5 no lo tumbe), y
  * Ctrl+C aqui tambien: en los dos casos se corta el turno que hubiera.
+ *
+ * Sin `--dir` ni `--modelo`, arranca con la carpeta y el modelo de la ultima
+ * vez (`recuerdo.ts`).
  */
 
 import { spawn } from "node:child_process";
@@ -30,6 +33,7 @@ import { resolverEjecutable } from "./comando.js";
 import { crearPedir } from "./modelo.js";
 import { listarModelos, puedeUsar } from "./modelos.js";
 import { Puntos } from "./puntos.js";
+import { claveDeProveedor, decidirArranque, leerRecuerdo, recordar, rutaDelRecuerdo } from "./recuerdo.js";
 import { anadirAlRegistro, lineaDeRegistro, rutaDelRegistro } from "./registro.js";
 import { arrancarServidor } from "./servidor.js";
 import { elegirCarpetaEnWindows } from "./selector-carpeta.js";
@@ -73,7 +77,8 @@ function perfilDeLaVentana(): string {
 async function main(): Promise<number> {
   const { values } = parseArgs({
     options: {
-      dir: { type: "string", default: "trabajo" },
+      // Sin valor por defecto: sin `--dir` manda la carpeta de la ultima vez.
+      dir: { type: "string" },
       pasos: { type: "string" },
       modelo: { type: "string" },
       "base-url": { type: "string" },
@@ -82,14 +87,16 @@ async function main(): Promise<number> {
       navegador: { type: "string" },
     },
   });
-  const carpeta = path.resolve(values.dir ?? "trabajo");
-
   const maxPasos = values.pasos === undefined ? MAX_PASOS : Number(values.pasos);
   if (!Number.isInteger(maxPasos) || maxPasos < 1) {
     console.error(`\n  --pasos tiene que ser un entero mayor que 0 (llego '${values.pasos}').\n`);
     return 2;
   }
 
+  // Antes del .env: la variable puesta al lanzar manda sobre el modelo de la
+  // ultima vez, y la del .env no (ver `recuerdo.ts`). `loadEnvFile` no pisa una
+  // que ya exista, asi que despues ya no se distinguen.
+  const modeloDelEntorno = process.env["ESCUADRON_MODELO"] || undefined;
   // Como la CLI: la clave sale del entorno o del .env de la carpeta desde la
   // que se lanza.
   if (existsSync(".env")) process.loadEnvFile(".env");
@@ -99,8 +106,19 @@ async function main(): Promise<number> {
     return 1;
   }
 
-  const modelo = values.modelo ?? process.env["ESCUADRON_MODELO"] ?? "gpt-4o-mini";
   const baseURL = values["base-url"] ?? process.env["OPENAI_BASE_URL"];
+  const proveedor = claveDeProveedor(baseURL);
+  const archivoDelRecuerdo = rutaDelRecuerdo();
+  const leido = leerRecuerdo(archivoDelRecuerdo);
+  const { carpeta, modelo, notas } = decidirArranque({
+    dir: values.dir,
+    modeloAMano: values.modelo || modeloDelEntorno,
+    modeloDelEnv: modeloDelEntorno ? undefined : process.env["ESCUADRON_MODELO"] || undefined,
+    proveedor,
+    recuerdo: leido.recuerdo,
+    porDefecto: { carpeta: "trabajo", modelo: "gpt-4o-mini" },
+  });
+  let recuerdoRoto = false;
   // Un `pedir` por modelo, hecho la primera vez que hace falta: la ventana
   // deja elegir otro entre turnos (ver `/api/modelo` en `servidor.ts`).
   const pedidos = new Map<string, Pedir>();
@@ -175,6 +193,16 @@ async function main(): Promise<number> {
         console.error(`  No se pudo escribir en ${archivoDelRegistro} (${(error as Error).message}): solo queda en esta consola.`);
       }
     },
+    // Para la proxima vez: el servidor avisa al arrancar y en cada cambio.
+    alCambiar: (ahora) => {
+      try {
+        recordar({ ...ahora, proveedor }, archivoDelRecuerdo);
+      } catch (error) {
+        if (recuerdoRoto) return;
+        recuerdoRoto = true;
+        console.error(`  No se pudo guardar en ${archivoDelRecuerdo} (${(error as Error).message}): la proxima vez no lo recordare.`);
+      }
+    },
     alQuedarseSolo: () => {
       console.log("\n  Ventana cerrada. Hasta luego.\n");
       void cerrar();
@@ -196,6 +224,8 @@ async function main(): Promise<number> {
 
   console.log(`\n  escuadron  ·  ${carpeta}  ·  ${modelo}${values.plan ? "  ·  MODO PLAN" : ""}`);
   console.log(`  Errores y avisos: ${archivoDelRegistro}`);
+  if (leido.motivo) console.log(`  No uso lo de la ultima vez: ${leido.motivo}.`);
+  for (const nota of notas) console.log(`  ${nota}`);
 
   const navegador = values["sin-ventana"] ? null : buscarNavegador(values.navegador);
   if (navegador) {

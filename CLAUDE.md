@@ -29,6 +29,7 @@ npm test              solo las comprobaciones (~95-300 s en esta maquina segun l
 npm test -- caja      una suite suelta
 npm run construir     tsc -> dist/, la ventana (su tsconfig) -> dist/ventana/, y copia su HTML, CSS y fondo.webp
 node dist/app.js --dir Y                  la app: servidor en 127.0.0.1 + ventana de Edge en modo app
+node dist/app.js                          sin --dir ni --modelo: la carpeta y el modelo de la ultima vez
 node dist/app.js --dir Y --sin-ventana    solo el servidor; imprime la direccion (con la llave) para abrirla a mano
 node dist/app.js --dir Y --navegador <ruta>   otro Chromium (Chrome, Brave) en vez de Edge
                                           los errores y avisos de sus turnos: %LOCALAPPDATA%\escuadron\registro.log
@@ -57,7 +58,7 @@ terminal del usuario: `$env:VAR='x'; comando`.
 **El selector de modelo de la ventana** ofrece la lista del proveedor (`GET
 <base>/models`, metadatos: no gasta tokens) sin los que por el nombre no
 conversan (`src/modelos.ts`), o, si existe, la de `ESCUADRON_MODELOS=a,b,c`
-tal cual. Lo que se elige no se recuerda al cerrar la app. `/models` no dice
+tal cual. Lo que se elige se recuerda para la próxima vez (abajo, `recuerdo.ts`). `/models` no dice
 cuáles puede usar la cuenta: con NVIDIA, algunos dan 404 «Not found for
 account» [medido, 24 y 25-09]. Por eso **al elegir uno se comprueba antes de
 cambiar**, con una petición de 1 token (`puedeUsar`, `src/modelos.ts`; tarda
@@ -260,6 +261,21 @@ problema. Desde Git Bash, `npm` normal funciona.
   carpeta es empezar otra conversación (un hilo es de su carpeta); cambiar de
   modelo no: `Conversacion.cambiarModelo` sigue la misma y lanza con un turno en
   marcha, porque las cuentas del turno irían a nombre de dos modelos.
+- **La app arranca con la carpeta y el modelo de la última vez** (`src/recuerdo.ts`,
+  `recuerdo.json` al lado de `registro.log`) (usuario, 25 y 26-09). Orden del
+  modelo: `--modelo` o `ESCUADRON_MODELO` puesta AL LANZAR → el guardado para
+  ese proveedor → el `ESCUADRON_MODELO` del `.env` → `gpt-4o-mini`. El `.env`
+  va por debajo a propósito: el del repo trae `ESCUADRON_MODELO`, y si mandara,
+  lanzando desde allí nunca se usaría lo guardado. Por eso `app.ts` lee la
+  variable ANTES de `loadEnvFile`: después ya no se distinguen. **Un modelo por
+  proveedor**, por su `OPENAI_BASE_URL` (`claveDeProveedor`): el de NVIDIA no
+  existe en Token Harbor. La carpeta: `--dir` → la guardada si sigue existiendo
+  (si no, se dice y se usa `trabajo`: la caja la crearía vacía) → `trabajo`. El
+  modelo guardado pasa por la comprobación de arranque como cualquiera. **Se
+  guarda al arrancar y en cada cambio** (`alCambiar` del servidor), no al
+  cerrar: la app puede morir sin cerrarse. Lo leído se valida con zod como un
+  hilo (modelo de una línea, carpeta absoluta, tope de tamaño) y uno roto no
+  impide arrancar: se dice y se rehace. La CLI no lo lee ni lo escribe.
 - **Nada del modelo entra en la ventana como HTML.** `marcado.ts` convierte el
   Markdown en un árbol de texto y `ventana.ts` lo monta con `textContent`. Ni un
   `innerHTML`: un `<img onerror>` leído de un README y repetido por el modelo

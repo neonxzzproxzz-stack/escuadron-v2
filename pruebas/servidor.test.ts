@@ -820,3 +820,74 @@ describe("lo que va al registro de la app", () => {
     );
   });
 });
+
+describe("lo que se recuerda para la proxima vez", () => {
+  /**
+   * [usuario, 25-09-2026] La app recuerda el modelo y la carpeta al cerrar. Se
+   * guardan al arrancar y en cada cambio, no al cerrar: la app puede morir sin
+   * cerrarse (el 127 del 24-09), y lo de ahora solo cambia por aqui.
+   */
+  let recordados: Array<{ modelo: string; carpeta: string }>;
+  let otra: string;
+
+  beforeEach(() => {
+    recordados = [];
+    otra = path.join(base, "otra");
+    mkdirSync(otra);
+  });
+
+  const conTodo = (alCambiar: OpcionesDeServidor["alCambiar"]): Partial<OpcionesDeServidor> => ({
+    modelo: "a",
+    modelos: async () => ["a", "b"],
+    pedirPara: () => new ModeloDeMentira().pedir,
+    elegirCarpeta: async () => otra,
+    crearSesion: (alEvento, m, donde) =>
+      new Sesion(new Conversacion(banco.caja, new ModeloDeMentira().pedir, m), {
+        carpeta: donde,
+        base: { maxPasos: 8 },
+        preguntar: true,
+        alEvento,
+        guardar: (hilo) => guardarHilo(hilo, hilos),
+      }),
+    ...(alCambiar ? { alCambiar } : {}),
+  });
+
+  it("al arrancar y en cada cambio de modelo o de carpeta; un cambio rechazado no", async () => {
+    await arrancar(conTodo((ahora) => recordados.push(ahora)));
+    expect(recordados).toEqual([{ modelo: "a", carpeta: banco.carpeta }]);
+
+    expect((await api("/api/modelo", { modelo: "b" })).estado).toBe(200);
+    expect((await api("/api/modelo", { modelo: "c" })).estado).toBe(400);
+    expect((await api("/api/elegir-carpeta")).estado).toBe(200);
+    expect((await api("/api/carpeta", { ruta: base })).estado).toBe(400);
+    expect((await api("/api/carpeta", { ruta: banco.carpeta })).estado).toBe(200);
+
+    expect(recordados).toEqual([
+      { modelo: "a", carpeta: banco.carpeta },
+      { modelo: "b", carpeta: banco.carpeta },
+      { modelo: "b", carpeta: otra },
+      { modelo: "b", carpeta: banco.carpeta },
+    ]);
+  });
+
+  it("elegir el modelo que ya es el de ahora no es un cambio", async () => {
+    await arrancar(conTodo((ahora) => recordados.push(ahora)));
+    expect((await api("/api/modelo", { modelo: "a" })).estado).toBe(200);
+    expect(recordados).toHaveLength(1);
+  });
+
+  it("un `alCambiar` que lanza no tumba ni el arranque ni el cambio", async () => {
+    await arrancar(
+      conTodo(() => {
+        throw new Error("disco lleno");
+      }),
+    );
+    const cambio = await api("/api/modelo", { modelo: "b" });
+    const carpeta = await api("/api/elegir-carpeta");
+    const lista = JSON.parse((await http("GET", "/api/modelos", { cabeceras: conToken() })).cuerpo) as { actual: string };
+
+    expect(cambio.estado).toBe(200);
+    expect(carpeta.estado).toBe(200);
+    expect(lista.actual).toBe("b");
+  });
+});
