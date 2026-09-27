@@ -7,11 +7,10 @@ la carpeta de scratchpad de la sesión (de `6cc37431-…` a `d0d9769a-…`)
 [VERIFICADO]; [SUPUESTO] la app reanudó la sesión.
 
 **Último commit con código: `554c2a9`** (27-09 18:31, el informe del piloto
-sugiere `--no-ff`). El handoff va en el commit siguiente. **Al escribir esto,
-`554c2a9` y este commit están sin subir**; todo lo anterior, subido, y el CI de
-`102f709` en verde en los tres trabajos (corrida 34) [VERIFICADO: `git status`,
-«ahead of 'origin/master' by 1 commit» antes de este]. Sin stash [VERIFICADO:
-`git stash list` vacío].
+sugiere `--no-ff`). Después, solo texto. **Todo subido hasta `e378b78`**, y su
+CI (corrida 37, con `554c2a9` dentro) en verde en los tres trabajos
+[VERIFICADO]. El apunte del cierre repetido (§4) va en el último commit. Sin
+stash [VERIFICADO: `git stash list` vacío].
 
 **Rumbo (usuario, 23-09): una app de escritorio para Windows, como la de
 Claude.** Y desde el 26-09, que escuadron dirija a Claude Code (y más adelante
@@ -167,15 +166,18 @@ Míos (reversibles, con su porqué en el código o en el commit):
 ## 3. Qué falta, por prioridad
 
 1. **Subir `554c2a9` y este commit**, con el sí del usuario, y mirar el CI.
-2. **La segunda tarea del piloto: el índice del deshacer tras `podar`** (§4).
+   (Hecho a las 18:40: corrida 37 verde en los tres trabajos [VERIFICADO].)
+2. **El cierre que repite la respuesta del agente** (§4): pequeño, no gasta
+   plan ni API. Va antes de la segunda tarea.
+3. **La segunda tarea del piloto: el índice del deshacer tras `podar`** (§4).
    Después del reinicio del miércoles 30 a las 04:00. Su encargo se escribe
    sobre el `master` de ese día y se commitea en `piloto/tareas/`; esfuerzo
    `max` (toca qué archivos del usuario vuelven atrás). [DESCONOCIDO: el uso
    del plan ahora; hoy no se midió. El 27-09 a las 02:14 la semana iba al 89%,
    y esta sesión también gastó.] Al revisarla, contar las negativas.
-3. **La noche:** el criterio acordado son 3 tareas de día bien juzgadas (van
+4. **La noche:** el criterio acordado son 3 tareas de día bien juzgadas (van
    2). Falta la orden para programarlo de noche y su tope.
-4. **De antes, como estaban:** un banco que hoy falle (10–15 tareas), la shell
+5. **De antes, como estaban:** un banco que hoy falle (10–15 tareas), la shell
    y los «ojos», la Fase 5, los pulidos de Auto / Plan, Electron (antes, medir
    la RAM), las ideas de `notas/autocritica-del-agente.md`, y las acciones de
    Node 20 en `pruebas.yml`: el CI avisa de que las fuerza a Node 24
@@ -189,6 +191,21 @@ Cerrados hoy: el aviso de corte tras un turno muerto de otro modelo, las
 pruebas del piloto en Linux, git roto en la caja con `GIT_CONFIG_*`, y el
 `--ff-only` del informe.
 
+- **El cierre repite entera la respuesta del agente** (visto por el usuario
+  en la ventana, 27-09 18:50, con GLM 5.3: el texto sale una vez como prosa y
+  otra debajo de «Hecho», antes de la línea de tokens). No es que el modelo lo
+  mandara dos veces. Causa [VERIFICADO leyendo el código]: cuando el turno
+  cierra con texto DESPUÉS de trabajar (`src/bucle.ts`, la rama sin
+  `llamadas`, el cierre del 25-09), se emite `textoFin` con el texto y luego
+  `fin` con `resumen` = ese mismo texto; la ventana pinta los dos
+  (`ventana.ts`, `case "fin"`), y la terminal también (`cli.ts`: el `✓` del
+  cierre). Con `terminar` no se nota: su resumen es otro. Arreglo propuesto
+  (el usuario lo dejó para la próxima sesión): una marca en ese `fin` («el
+  resumen es el texto ya enseñado»), sin quitar `resumen` (lo usan
+  `bucle.test.ts:652` y el valor que devuelve el turno); con ella, las dos
+  caras enseñan solo «Hecho» / `✓` y la línea de cierre. Pruebas en rojo en
+  `bucle.test.ts` y `cli.test.ts`; la ventana, abierta contra un proveedor de
+  mentira (`CLAUDE.md`). Sin gastar API.
 - [SUPUESTO, por lectura; lo vio el piloto] **El índice de los puntos de
   deshacer tras `podar`.** Sin error literal: nadie lo ha reproducido. En
   `turnoEnMarcha` (`src/bucle.ts`), `mensajeDelTurno` se calcula ANTES de
@@ -266,7 +283,6 @@ verdad, la carpeta de datos del piloto, NVIDIA en `..\escuadron\.env` como
 ## 7. Preguntas abiertas
 
 - [DESCONOCIDO: ¿qué día va la segunda tarea, ya pasado el miércoles 30?]
-- [DESCONOCIDO: ¿se suben `554c2a9` y este commit?]
 - [DESCONOCIDO: cómo se programa el piloto de noche (tarea de Windows,
   `/schedule` o la app) y con qué tope por noche.]
 - [DESCONOCIDO: si las sesiones de `claude -p` salen en la lista de sesiones de
@@ -284,7 +300,7 @@ verdad, la carpeta de datos del piloto, NVIDIA en `..\escuadron\.env` como
 
    ```
    cd C:\Users\samuel\escuadron-v2
-   git fetch; git status -sb; git log --oneline -3   # arriba este handoff y 554c2a9; "ahead 2" si no se subieron
+   git fetch; git status -sb; git log --oneline -3   # arriba el apunte del cierre repetido, e378b78 y 554c2a9
    npm.cmd run todo                                  # 659 pruebas, 28 archivos: 655 passed | 4 skipped
    npm.cmd run construir; node dist/piloto/cli.js --lista   # aviso-de-corte, aviso-modelo
    node banco/lectura/comprobar.js                   # TIENE que fallar: 2 caso(s) mal, codigo 1
@@ -294,7 +310,8 @@ verdad, la carpeta de datos del piloto, NVIDIA en `..\escuadron\.env` como
    otra vez (hoy pasó una vez, en `modelo.test.ts`). Un rojo por plazo: esa
    suite sola y mira los MB libres. Otra cosa: para, el estado ya no es el de
    este documento.
-2. **Si no se subieron:** preguntar y subir, y mirar el CI (§5).
+2. **Arreglar el cierre que repite la respuesta** (§4, con el arreglo
+   propuesto allí), y ver la ventana con un proveedor de mentira.
 3. **Pasado el miércoles 30 a las 04:00:** preguntar el día de la segunda
    tarea, escribir su encargo sobre el `master` de entonces, commitearlo en
    `piloto/tareas/` y lanzarla con `--esfuerzo max` (como proceso aparte:
