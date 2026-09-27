@@ -19,6 +19,7 @@ import {
   Conversacion,
   EMPUJE,
   INICIO_DEL_MODO,
+  TRAS_UN_CORTE,
   loEscribioElBucle,
   normalizarPlan,
   notaDeCambioDeModelo,
@@ -1727,6 +1728,199 @@ describe("cambiar de modelo entre turnos (el selector de la ventana)", () => {
     expect(aviso).toContain("desde el aviso de cambio de modelo anterior");
     const deAaB = notaDeCambioDeModelo("modelo-a", "modelo-b");
     expect(a.vistos[1]!.some((m) => m.role === "user" && m.content.startsWith(deAaB))).toBe(true);
+    invariantes(conversacion);
+  });
+});
+
+describe("el aviso de un turno cortado dice de quien era y si llego a tocar algo", () => {
+  /**
+   * [visto con GLM 5.3 por NVIDIA, 27-09-2026, con `9b27677` ya fusionado] GLM
+   * 5.3 contesta; se cambia a un modelo cuyo turno muere sin contestar (404); se
+   * vuelve a GLM 5.3. El mensaje siguiente ya no llevaba un cambio de modelo
+   * falso, pero si `TRAS_UN_CORTE.error`: "Tu turno anterior se corto [...] Lo
+   * que llegaste a hacer sigue en el disco". Ni era suyo ni hizo nada, y GLM
+   * dudo de su propia respuesta de antes: "pudo escribirla otro modelo, porque
+   * me consta que ese turno se corto".
+   */
+  const ultimoDelUsuario = (vistos: Mensaje[][], vuelta: number): string => {
+    const ultimo = vistos[vuelta]?.at(-1);
+    return ultimo?.role === "user" ? ultimo.content : "";
+  };
+  const turno = (conversacion: Conversacion, texto: string, senal?: AbortSignal): Promise<string | null> =>
+    conversacion.turno(texto, { maxPasos: 8, alEvento: (e) => banco.eventos.push(e), ...(senal ? { senal } : {}) });
+  /** Un Ctrl+C dado antes de empezar: el turno se corta sin pedirle nada al modelo. */
+  const yaCortado = (): AbortSignal => {
+    const control = new AbortController();
+    control.abort();
+    return control.signal;
+  };
+  /**
+   * Un modelo que sigue su guion y, donde pone "fallar", lanza como el 404 del
+   * proveedor; donde pone "cortar", la persona corta el turno mientras se le pide.
+   */
+  const conGuion = (control: AbortController | null, ...guion: Array<Respuesta | "fallar" | "cortar">) => {
+    const vistos: Mensaje[][] = [];
+    const pedir: Pedir = async (mensajes) => {
+      vistos.push(JSON.parse(JSON.stringify(mensajes)) as Mensaje[]);
+      const siguiente = guion.shift();
+      if (siguiente === undefined) throw new Error("el bucle pidio mas vueltas de las previstas");
+      if (siguiente === "fallar") throw new Error("404 Not found for account");
+      if (siguiente === "cortar") {
+        control!.abort();
+        throw new Error("cortado");
+      }
+      return siguiente;
+    };
+    return { pedir, vistos };
+  };
+  const escribe = (ruta: string) => contesta("", [llamada("escribir_archivo", { ruta, contenido: "x\n" })]);
+
+  it("el de en medio murio sin contestar: al volver, al de antes no se le dice que ese turno era suyo", async () => {
+    const a = conGuion(null, contesta("uno"), contesta("Lo dije yo."));
+    const conversacion = new Conversacion(banco.caja, a.pedir, "z-ai/glm-5.3");
+    await turno(conversacion, "di uno");
+    conversacion.cambiarModelo("otro/modelo", conGuion(null, "fallar").pedir);
+    expect(await turno(conversacion, "y ahora?")).toBeNull();
+    conversacion.cambiarModelo("z-ai/glm-5.3", a.pedir);
+    await turno(conversacion, "quien dijo uno?");
+
+    const tras = ultimoDelUsuario(a.vistos, 1);
+    expect(tras).not.toContain(TRAS_UN_CORTE.error);
+    expect(tras).not.toMatch(/tu turno anterior/i);
+    // Ese turno no llego a ejecutar nada: no hay nada suyo "en el disco".
+    expect(tras).not.toMatch(/llegaste a hacer|sigue en el disco/);
+    expect(tras).toMatch(/no era tuyo/);
+    // Lo que pregunto la persona sigue entero, y el otro modelo no se nombra.
+    expect(tras).toContain("y ahora?");
+    expect(tras).toContain("quien dijo uno?");
+    expect(JSON.stringify(a.vistos[1])).not.toContain("otro/modelo");
+    invariantes(conversacion);
+  });
+
+  it("lo mismo si al de en medio lo corto la persona antes de contestar", async () => {
+    const a = conGuion(null, contesta("uno"), contesta("Sigo."));
+    const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
+    await turno(conversacion, "di uno");
+    conversacion.cambiarModelo("modelo-b", conGuion(null).pedir);
+    expect(await turno(conversacion, "y ahora?", yaCortado())).toBeNull();
+    conversacion.cambiarModelo("modelo-a", a.pedir);
+    await turno(conversacion, "sigue");
+
+    const tras = ultimoDelUsuario(a.vistos, 1);
+    expect(tras).not.toContain(TRAS_UN_CORTE.usuario);
+    expect(tras).not.toMatch(/tu turno anterior/i);
+    expect(tras).not.toMatch(/llegaste a hacer|sigue en el disco/);
+    expect(tras).toMatch(/no era tuyo/);
+    invariantes(conversacion);
+  });
+
+  it("si el de en medio escribio antes de morir, lo hecho sigue en el disco, pero no es del que vuelve", async () => {
+    const a = conGuion(null, contesta("uno"), contesta("Lo miro."));
+    const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
+    await turno(conversacion, "di uno");
+    conversacion.cambiarModelo("modelo-b", conGuion(null, escribe("b.txt"), "fallar").pedir);
+    expect(await turno(conversacion, "escribe b.txt")).toBeNull();
+    expect(existsSync(path.join(banco.carpeta, "b.txt"))).toBe(true);
+    conversacion.cambiarModelo("modelo-a", a.pedir);
+    await turno(conversacion, "sigue");
+
+    const tras = ultimoDelUsuario(a.vistos, 1);
+    // b llego a contestar: el aviso de cambio de modelo lo nombra, y el del corte no se lo da a a.
+    expect(tras.startsWith(notaDeCambioDeModelo("modelo-b", "modelo-a"))).toBe(true);
+    expect(tras).not.toContain(TRAS_UN_CORTE.error);
+    expect(tras).not.toMatch(/tu turno anterior|llegaste/i);
+    expect(tras).toMatch(/no era tuyo/);
+    expect(tras).toMatch(/sigue en el disco/);
+    invariantes(conversacion);
+  });
+
+  it("si el turno cortado era del mismo modelo y escribio algo, el aviso es el de siempre", async () => {
+    // Aqui el aviso de antes dice la verdad: era suyo, y lo escrito sigue ahi.
+    const a = conGuion(null, escribe("a.txt"), "fallar", contesta("Sigo."));
+    const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
+    expect(await turno(conversacion, "escribe a.txt")).toBeNull();
+    await turno(conversacion, "sigue");
+    expect(ultimoDelUsuario(a.vistos, 2)).toBe(`${TRAS_UN_CORTE.error}\n\nsigue`);
+
+    const control = new AbortController();
+    const b = conGuion(control, escribe("b.txt"), "cortar", contesta("Vale."));
+    const cortada = new Conversacion(banco.caja, b.pedir, "modelo-a");
+    expect(await turno(cortada, "escribe b.txt", control.signal)).toBeNull();
+    expect(deTipo(banco.eventos, "cancelado")[0]).toMatchObject({ pudoTocar: true });
+    await turno(cortada, "sigue");
+    expect(ultimoDelUsuario(b.vistos, 2)).toBe(`${TRAS_UN_CORTE.usuario}\n\nsigue`);
+    invariantes(cortada);
+  });
+
+  it("si el turno cortado era suyo pero no llego a tocar nada, no le dice que lo hecho sigue en el disco", async () => {
+    const a = conGuion(null, contesta("uno"), "fallar", contesta("Sigo."));
+    const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
+    await turno(conversacion, "di uno");
+    expect(await turno(conversacion, "y ahora?")).toBeNull();
+    await turno(conversacion, "sigue");
+
+    const tras = ultimoDelUsuario(a.vistos, 2);
+    expect(tras).toContain("Tu turno anterior se corto");
+    expect(tras).not.toMatch(/llegaste a hacer|sigue en el disco/);
+    expect(tras).toMatch(/no llegaste a tocar nada/i);
+
+    // Cortado por la persona, igual.
+    const b = conGuion(null, contesta("uno"), contesta("Sigo."));
+    const cortada = new Conversacion(banco.caja, b.pedir, "modelo-a");
+    await turno(cortada, "di uno");
+    expect(await turno(cortada, "y ahora?", yaCortado())).toBeNull();
+    await turno(cortada, "sigue");
+    const trasCorte = ultimoDelUsuario(b.vistos, 1);
+    expect(trasCorte).toMatch(/interrumpio tu turno anterior/);
+    expect(trasCorte).not.toMatch(/llegaste a hacer|sigue en el disco/);
+    expect(trasCorte).toMatch(/no llegaste a tocar nada/i);
+    invariantes(cortada);
+  });
+
+  it("retomar un hilo cuyo ultimo turno murio con otro modelo tampoco se lo atribuye al que contesta", async () => {
+    const a = conGuion(null, contesta("uno"));
+    const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
+    await turno(conversacion, "di uno");
+    conversacion.cambiarModelo("modelo-b", conGuion(null, "fallar").pedir);
+    expect(await turno(conversacion, "y ahora?")).toBeNull();
+    const estado = conversacion.estado()!;
+
+    const a2 = conGuion(null, contesta("Lo dije yo."));
+    const misma = new Conversacion(banco.caja, a2.pedir, "modelo-a");
+    misma.retomar(estado);
+    await turno(misma, "quien dijo uno?");
+    const tras = ultimoDelUsuario(a2.vistos, 0);
+    expect(tras).not.toContain(TRAS_UN_CORTE.error);
+    expect(tras).not.toMatch(/tu turno anterior|sigue en el disco/i);
+    expect(tras).toMatch(/no era tuyo/);
+    invariantes(misma);
+
+    // Retomado con el del turno que murio, ese turno si era suyo; pero no toco nada.
+    const b2 = conGuion(null, contesta("Soy b."));
+    const conB = new Conversacion(banco.caja, b2.pedir, "modelo-b");
+    conB.retomar(estado);
+    await turno(conB, "sigues?");
+    const deB = ultimoDelUsuario(b2.vistos, 0);
+    expect(deB).toContain("Tu turno anterior se corto");
+    expect(deB).not.toMatch(/sigue en el disco/);
+  });
+
+  it("un hilo de antes, sin el dato de quien era el turno cortado, avisa como hasta ahora", async () => {
+    // Los guardados antes del 27-09 solo traen COMO acabo: no se sabe de quien
+    // era ni si escribio, y se sigue diciendo lo de siempre.
+    const a = conGuion(null, contesta("Sigo."));
+    const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
+    conversacion.retomar({
+      mensajes: [
+        { role: "user", content: "Carpeta de trabajo: x\n\nMensaje del usuario: hola" },
+        { role: "assistant", content: "Hola." },
+        { role: "user", content: "y ahora?" },
+      ],
+      corte: "error",
+      modelo: "modelo-a",
+    });
+    await turno(conversacion, "sigue");
+    expect(ultimoDelUsuario(a.vistos, 0)).toBe(`y ahora?\n\n${TRAS_UN_CORTE.error}\n\nMensaje nuevo del usuario: sigue`);
     invariantes(conversacion);
   });
 });
