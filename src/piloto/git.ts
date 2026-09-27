@@ -12,9 +12,16 @@
  * al del repo, como en la receta de `CLAUDE.md`. Y la trampa de esa receta es
  * la razon de `quitarCopia`: **el enlace se quita ANTES que el worktree**, o el
  * borrado puede entrar por el y llevarse el `node_modules` de verdad.
+ *
+ * **Y git no tiene que ver el enlace** (`excluirEnlace`). [medido, CI run 30,
+ * 27-09-2026] Fuera de Windows es un symlink, y para git un symlink es un
+ * archivo: el `node_modules/` del `.gitignore` (con barra) solo ignora
+ * carpetas. El `git add -A` de Claude lo commiteaba en su rama, y al quitar el
+ * enlace la copia quedaba "modificada": `git worktree remove` se negaba y la
+ * tarea salia NO PASA. En Windows la union es una carpeta para git y no se veia.
  */
 
-import { lstatSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
+import { appendFileSync, lstatSync, mkdirSync, readFileSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
 import path from "node:path";
 
 import { lanzar, programa, type Hecho } from "./proceso.js";
@@ -123,6 +130,7 @@ export async function crearCopia(repo: string, base: string, carpeta: string, ra
   const modulos = path.join(repo, "node_modules");
   try {
     if (lstatSync(modulos).isDirectory()) {
+      await excluirEnlace(repo);
       const enlace = path.join(carpeta, "node_modules");
       // `junction` en Windows no pide permisos de administrador; fuera, es un symlink normal.
       symlinkSync(modulos, enlace, "junction");
@@ -132,6 +140,30 @@ export async function crearCopia(repo: string, base: string, carpeta: string, ra
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
   return copia;
+}
+
+const EXCLUSION = "/node_modules";
+
+/**
+ * Que git no vea el enlace en ninguna copia: `/node_modules`, sin barra (casa
+ * con un archivo, un symlink o una carpeta), en `info/exclude` del repo. Ese
+ * archivo es comun a todos los worktrees y no se versiona: no cambia la rama de
+ * nadie, y en la carpeta de la persona no cambia nada, porque su `node_modules`
+ * ya lo ignora el `.gitignore`. Una sola vez, al final de lo que hubiera.
+ */
+async function excluirEnlace(repo: string): Promise<void> {
+  const comun = path.resolve(repo, (await git(repo, ["rev-parse", "--git-common-dir"])).trim());
+  const archivo = path.join(comun, "info", "exclude");
+  let actual = "";
+  try {
+    actual = readFileSync(archivo, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (actual.split(/\r?\n/).includes(EXCLUSION)) return;
+  mkdirSync(path.dirname(archivo), { recursive: true });
+  const salto = actual && !actual.endsWith("\n") ? "\n" : "";
+  appendFileSync(archivo, `${salto}# el enlace de las copias del piloto de escuadron\n${EXCLUSION}\n`);
 }
 
 /**
@@ -161,9 +193,10 @@ export function quitarEnlace(enlace: string): void {
  */
 export async function quitarCopia(repo: string, copia: Copia, desechable = false): Promise<string | null> {
   if (!desechable) {
+    // El enlace no sale: lo excluye `excluirEnlace`.
     const sucio = (await git(copia.carpeta, ["status", "--porcelain", "--untracked-files=all"]))
       .split(/\r?\n/)
-      .filter((l) => l && !/^\?\? node_modules\/?$/.test(l));
+      .filter(Boolean);
     if (sucio.length) return `quedaron ${sucio.length} cambio(s) sin commit en ${copia.carpeta}; no la quito`;
   }
   if (copia.enlace) quitarEnlace(copia.enlace);

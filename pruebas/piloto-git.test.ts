@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { archivoEn, commitDe, crearCopia, diferenciasDeHuella, huella, quitarCopia, quitarEnlace } from "../src/piloto/git.js";
+import { archivoEn, commitDe, crearCopia, diferenciasDeHuella, git, huella, quitarCopia, quitarEnlace } from "../src/piloto/git.js";
 import { leerEncargo, leerTarea, listarTareas, rellenarEncargo } from "../src/piloto/tareas.js";
 import { repoDePrueba, type RepoDePrueba } from "./piloto-ayuda.js";
 
@@ -62,6 +62,41 @@ describe("la copia aparte", () => {
     expect(await quitarCopia(repo.raiz, copia, true)).toBeNull();
     expect(existsSync(copia.carpeta)).toBe(false);
     expect(existsSync(path.join(repo.raiz, "node_modules", "paquete", "index.js"))).toBe(true);
+  });
+
+  it("git no ve el enlace aunque el .gitignore no lo cubra: ni un `git add -A` lo mete en la rama", async () => {
+    // [medido, CI run 30, 27-09-2026] En Linux el enlace es un symlink, y para
+    // git un symlink es un archivo: `node_modules/` (con barra) solo ignora
+    // carpetas. El `git add -A` de Claude lo commiteaba; al quitar el enlace, la
+    // copia quedaba "modificada", `git worktree remove` se negaba y la tarea
+    // salia NO PASA. En Windows la union es una carpeta para git y no se veia.
+    // Sin `.gitignore` se ve en los dos sistemas.
+    repo.git("rm", "-q", ".gitignore");
+    repo.git("commit", "-qm", "sin gitignore");
+    const destino = path.join(path.dirname(repo.raiz), "copia");
+    const copia = await crearCopia(repo.raiz, "master", destino, "piloto/add");
+
+    expect(await git(destino, ["status", "--porcelain", "--untracked-files=all"])).toBe("");
+    writeFileSync(path.join(destino, "arreglo.txt"), "hecho\n");
+    await git(destino, ["add", "-A"]);
+    await git(destino, ["-c", "commit.gpgsign=false", "commit", "-qm", "arreglo"]);
+    expect(repo.git("ls-tree", "-r", "--name-only", "piloto/add")).not.toMatch(/node_modules/);
+
+    expect(await quitarCopia(repo.raiz, copia)).toBeNull();
+    expect(existsSync(destino)).toBe(false);
+    expect(existsSync(path.join(repo.raiz, "node_modules", "paquete", "index.js"))).toBe(true);
+  });
+
+  it("la exclusion del enlace va una sola vez y no pisa lo que la persona tenia en info/exclude", async () => {
+    const exclude = path.join(repo.raiz, ".git", "info", "exclude");
+    mkdirSync(path.dirname(exclude), { recursive: true });
+    writeFileSync(exclude, "# de la persona\n*.log");
+    await crearCopia(repo.raiz, "master", path.join(path.dirname(repo.raiz), "una"), "piloto/una");
+    await crearCopia(repo.raiz, "master", path.join(path.dirname(repo.raiz), "otra"), null);
+
+    const texto = readFileSync(exclude, "utf8");
+    expect(texto.startsWith("# de la persona\n*.log\n")).toBe(true);
+    expect(texto.split(/\r?\n/).filter((l) => l === "/node_modules")).toHaveLength(1);
   });
 
   it("si el enlace se cambio por una carpeta de verdad, no se borra", () => {

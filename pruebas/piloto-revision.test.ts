@@ -48,6 +48,27 @@ describe("revisar", () => {
     ]);
   });
 
+  it("node_modules en la rama es grave: el enlace del piloto (Linux) o su contenido (un `add -f`)", () => {
+    // [medido, CI run 30, 27-09-2026] En Linux el `git add -A` de Claude
+    // commiteaba el enlace: un symlink a una ruta absoluta de la maquina, que
+    // una fusion llevaria a `master`.
+    const enlace = [
+      "diff --git a/node_modules b/node_modules",
+      "new file mode 120000",
+      "index 0000000..1111111",
+      "--- /dev/null",
+      "+++ b/node_modules",
+      "@@ -0,0 +1 @@",
+      "+/home/runner/repo/node_modules",
+      "\\ No newline at end of file",
+    ].join("\n");
+    expect(revisar(enlace).graves).toEqual([expect.stringContaining("node_modules")]);
+    const dentro = diff("node_modules/paquete/index.js", [], ["module.exports = 1;"], "new file mode 100644");
+    expect(revisar(dentro).graves).toEqual([expect.stringContaining("node_modules")]);
+    // Un nombre que solo lo contiene no cuenta.
+    expect(revisar(diff("src/node_modules.ts", [], ["export {};"])).graves).toEqual([]);
+  });
+
   it("una supresion nueva es grave, en cualquier archivo", () => {
     const r = revisar(diff("src/caja.ts", [], ["  // @ts-ignore", "  const x: string = 1;"]));
     expect(r.graves).toEqual([expect.stringContaining("src/caja.ts: 1 supresion")]);

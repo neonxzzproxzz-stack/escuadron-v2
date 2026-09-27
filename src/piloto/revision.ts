@@ -45,6 +45,7 @@ const SOLO = /\b(?:it|test|describe|suite)\.only\b|\b(?:fit|fdescribe)\s*\(/;
 const CONFIG_DE_PRUEBAS = /^(?:vitest\.config\.[cm]?[jt]s|tsconfig[^/]*\.json|package\.json|pruebas\/aislar\.ts|\.github\/workflows\/.+)$/;
 /** Documentos que el piloto no le encarga tocar: si los toca, se mira. */
 const DOCUMENTOS_DEL_USUARIO = /^(?:handoff\.md|CLAUDE\.md|README\.md|notas\/.+)$/;
+const NODE_MODULES = /(?:^|\/)node_modules(?:\/|$)/;
 
 export function esDePruebas(ruta: string): boolean {
   return /^pruebas\/.+\.[cm]?[jt]s$/.test(ruta);
@@ -89,7 +90,17 @@ export function revisar(diff: string): Revision {
   const graves: string[] = [];
   const avisos: string[] = [];
 
+  // [medido, CI run 30, 27-09-2026] Fuera de Windows, el `git add -A` de Claude
+  // commiteaba el enlace de la copia: un symlink a una ruta de esta maquina, que
+  // una fusion llevaria a `master`. `excluirEnlace` (git.ts) lo evita; esto lo
+  // vigila si aun asi entra (un `add -f`). Una linea, aunque sean mil archivos.
+  const deModulos = bloques.filter((b) => NODE_MODULES.test(b.ruta));
+  if (deModulos.length) {
+    graves.push(`node_modules: la rama mete ${deModulos.length} archivo(s) de node_modules en el repo (el enlace de la copia, o lo que hay dentro)`);
+  }
+
   for (const b of bloques) {
+    if (NODE_MODULES.test(b.ruta)) continue;
     const nuevasCon = (patron: RegExp): number =>
       b.anadidas.filter((l) => patron.test(l)).length - b.quitadas.filter((l) => patron.test(l)).length;
 
