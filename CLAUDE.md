@@ -555,7 +555,9 @@ persona leyendo el informe. Sus reglas:
   dijo»), nunca un cero. Si una versión nueva lo cambia: `--sonda`.
 - **El freno de uso** (usuario, 27-09): cada respuesta trae el uso del plan
   (`rate_limit_event`: la ventana de 5 h y la de 7 días, de 0 a 1, y cuándo se
-  reinicia). Si la semana llega al tope (`--tope-semana`, 92 por defecto) se
+  reinicia). Si la semana llega a su tope (`--tope-semana`, 92 por defecto) o
+  la ventana de 5 h al suyo (`--tope-5h`, 80 por defecto: usuario, 27-09, para
+  que le quede Claude mientras corre) se
   corta a Claude en el acto, y lo commiteado se juzga igual: la batería no
   gasta el plan. [medido, 27-09] El plan Pro del usuario iba al 83% de la
   semana; una tarea larga podía dejarle sin Claude hasta el reinicio. El
@@ -563,8 +565,10 @@ persona leyendo el informe. Sus reglas:
   persona gaste a la vez en otra sesión). La sonda costó ~0,21 USD estimados,
   casi todo los ~26.000 tokens del arranque de la sesión. [medido, 27-09, dos
   tareas con Opus 5.5 en `xhigh`, plan Pro] **Una tarea gasta ~1 punto de la
-  semana y ~18 de la ventana de 5 h**: la que aprieta es la de 5 h, y el freno
-  hoy solo mira la semana (handoff §3). **Y una sesión interactiva con Claude
+  semana y ~18 de la ventana de 5 h**: la que aprieta es la de 5 h. Con el tope
+  al 80%, una tarea acaba entera si empieza por debajo del ~62% [SUPUESTO:
+  sale de esos ~18, medidos en `xhigh`; con `max` gastará más]; si no, se
+  corta a medias. **Y una sesión interactiva con Claude
   Code gasta del mismo plan** [medido, 27-09: la semana pasó de 86% a 88%
   entre dos tareas, sin tarea en marcha]. [SUPUESTO] Vigilar al piloto evento a
   evento lo agrava: cada aviso es un turno de la sesión.
