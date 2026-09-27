@@ -25,7 +25,8 @@
     "tipos": "tsc -p tsconfig.pruebas.json && tsc -p src/ventana --noEmit",
     "construir": "tsc && tsc -p src/ventana && node -e \"for (const f of ['index.html', 'estilo.css', 'fondo.webp']) require('node:fs').cpSync('src/ventana/' + f, 'dist/ventana/' + f)\"",
     "todo": "npm run tipos && npm test",
-    "app": "node dist/app.js"
+    "app": "node dist/app.js",
+    "piloto": "node dist/piloto/cli.js"
   },
   "//deps": "Dos, y se cuentan a proposito. El v1 presumia de tener UNA sola, y tenia razon: cada dependencia de produccion es superficie de ataque en un agente que ejecuta codigo en la maquina de otro. `openai@7` es el unico que acepta `zod@4` sin conflicto de peers.",
   "dependencies": {

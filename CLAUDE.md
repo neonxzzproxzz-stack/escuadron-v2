@@ -50,6 +50,13 @@ node dist/cli.js --dir Y                  en una terminal: modo chat (tambien --
 node dist/cli.js --seguir --dir Y         retoma la ultima conversacion de esa carpeta
 node dist/cli.js --hilos --dir Y          las guardadas; --hilo <id> retoma una concreta
 node dist/cli.js /fallo "X"               un comando guardado tuyo (ver abajo)
+node dist/piloto/cli.js <tarea>           el piloto: una tarea aprobada a `claude -p` en una rama aparte, y la juzga.
+                                          GASTA del plan de Claude del usuario: no se corre sin que lo pida
+node dist/piloto/cli.js <tarea> --ensayo  prepara el encargo y la orden en su carpeta, sin lanzar nada
+node dist/piloto/cli.js --lista           las tareas aprobadas (commiteadas en master, en piloto/tareas/)
+node dist/piloto/cli.js --sonda           UNA peticion minima con la misma orden: sesion iniciada, opciones y forma
+                                          del flujo, antes de gastar una hora (gasta un mensaje del plan)
+                                          el informe y los registros: %LOCALAPPDATA%\escuadron\piloto\corridas\<id>\
 ```
 
 Las líneas con `VAR=x comando` son de Git Bash. En PowerShell, que es la
@@ -451,6 +458,58 @@ problema. Desde Git Bash, `npm` normal funciona.
 - **Un error es un paso perdido.** Cada mensaje de error lleva lo necesario para
   que el siguiente intento acierte — si sabes cuál es el texto bueno, dáselo.
 - **La ambigüedad no se resuelve, se rechaza.**
+
+## El piloto (`src/piloto/`)
+
+El comando con el que escuadron le pasa UNA tarea a Claude Code (`claude -p`) y
+la juzga (usuario, 26-09: Opus 5.5 fijo, esfuerzo Extra, en la terminal,
+commits pequeños en su rama). **Nunca fusiona ni sube nada**: lo decide la
+persona leyendo el informe. Sus reglas:
+
+- **Solo corre tareas aprobadas, y aprobar es commitear**: `piloto/tareas/<id>.md`
+  y la plantilla `piloto/encargo.md` se leen del COMMIT de la base, no del
+  disco. Un archivo sin commitear no existe para el piloto. El id, contra lista
+  blanca (como un hilo).
+- **Claude trabaja en una copia aparte** (un worktree con su rama, en la carpeta
+  de datos del piloto), nunca en la carpeta del usuario. `node_modules` va por
+  una unión al del repo, y **se quita la unión ANTES que el worktree**
+  (`quitarCopia`); la copia con cambios sin commit no se quita, y se dice.
+- **La batería va ANTES de lanzar a Claude.** Si ya falla sin tocar nada, es el
+  entorno: se para sin gastar uso del plan (`NO CORRIO`). Un aborto nativo o un
+  rojo por plazo se repiten una vez antes de creerlos, como aquí arriba.
+- **El veredicto lo decide el juez, no Claude**: la batería después, el diff
+  (supresiones, `.only`, pruebas borradas o saltadas, `expect(` quitados), que
+  nada fuera de su rama se movió (la base, otras ramas, el stash, que es común a
+  todo el repo), y **sus pruebas corridas contra el código VIEJO**: si pasan,
+  no prueban el arreglo y no pasa. El informe de Claude se enseña marcado como
+  suyo y solo puede empeorar el veredicto.
+- **El entorno de Claude** (`entornoParaClaude`): sin claves, sin NINGUNA
+  variable `CLAUDE*` ni `ANTHROPIC*` (salvo `CLAUDE_CODE_OAUTH_TOKEN`), y sin
+  push: `GIT_CONFIG_*` le pone un `pushInsteadOf` que casa con toda URL
+  [medido, prueba en rojo con un remoto de verdad]. [medido, 26-09] Lanzado
+  desde una sesión de la app de escritorio, el entorno trae ~25 variables de ESA
+  sesión (`ANTHROPIC_BASE_URL` a su proxy, `CLAUDE_CODE_SESSION_ID`...).
+- **Modelo y esfuerzo van SIEMPRE en la orden**: el `settings.json` del usuario
+  trae `"model": "sonnet"` y `"effortLevel": "low"` [medido, 26-09], y mandarían.
+- **El encargo va el último y detrás de `--`**: `--allowedTools` y
+  `--disallowedTools` toman listas y se lo comerían. Lo que puede hacer sin
+  preguntar está en `PERMITIDAS`/`PROHIBIDAS` (`src/piloto/claude.ts`); con
+  `--permission-prompts none` lo demás se niega y sale en el informe. Tocar esas
+  listas, con su prueba.
+- [medido, 26-09] **`claude` no está en el PATH** de este equipo: solo el de la
+  app, en `%APPDATA%\Claude\claude-code\<versión>\claude.exe` (se elige la
+  versión más alta por números). Y **ese `claude` no tiene sesión iniciada por
+  su cuenta** (`claude auth status`: `loggedIn: false`; dentro de la app va con
+  el acceso de la app). Antes de la primera corrida, el usuario: `claude auth
+  login` (o `claude install` para tenerlo en el PATH).
+- [SUPUESTO hasta la primera corrida de verdad] **La forma del flujo
+  `stream-json`** (`system/init`, `assistant`, `result` con `structured_output`)
+  sale de la documentación, no de una corrida. Se lee con manga ancha: lo que no
+  se reconoce se cuenta, y lo que falta se dice («no lo dijo»), nunca un cero.
+  Tras la primera corrida, cambiar las líneas de `pruebas/piloto-claude.test.ts`
+  por las de verdad.
+- Las pruebas del piloto usan un Claude y una batería de mentira (guiones de
+  `node`) sobre un repo de usar y tirar: ninguna gasta uso ni toca este repo.
 
 ## Estilo
 

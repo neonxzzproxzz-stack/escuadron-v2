@@ -814,8 +814,11 @@ interface Terminado {
   error?: Error;
 }
 
-/** La salida de una tuberia, sin dejar que se coma la memoria: la cabeza, y una cola que rueda. */
-class Tuberia {
+/**
+ * La salida de una tuberia, sin dejar que se coma la memoria: la cabeza, y una cola que rueda.
+ * Exportada para el piloto (`src/piloto/proceso.ts`), que lanza sus programas por su cuenta.
+ */
+export class Tuberia {
   private cabeza = "";
   private cola = "";
   private perdidos = 0;
@@ -846,8 +849,11 @@ class Tuberia {
  * [medido, 12-09-2026] Con el `timeout` de `spawnSync` solo moria el hijo: el
  * nieto --el servidor que arranca `npm start`-- seguia vivo colgando de un
  * padre muerto, con su puerto ocupado.
+ *
+ * Exportada para el piloto: un `claude -p` cortado deja igual sus nietos (la
+ * bateria que lanzo) vivos, y la receta es la misma.
  */
-function matarArbol(hijo: ChildProcess): void {
+export function matarArbol(hijo: ChildProcess): void {
   if (hijo.pid === undefined) return;
   if (process.platform === "win32") {
     // `/T` es el arbol entero. Por ruta absoluta: que ninguna carpeta del PATH
