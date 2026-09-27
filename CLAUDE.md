@@ -306,7 +306,10 @@ problema. Desde Git Bash, `npm` normal funciona.
   sin decir viajan en el hilo** (`estado.puntos`, con el índice de su mensaje;
   `estado.deshecho`), y `Sesion.volverA` guarda el hilo al volver: retomarlo
   trae los botones (`repasar` pinta cada `punto` detrás de su mensaje) y el
-  aviso, aunque la app se cierre antes del mensaje siguiente. Al leerlo, un
+  aviso, aunque la app se cierre antes del mensaje siguiente. [SUPUESTO, por
+  lectura, 27-09; handoff §4] En una conversación larga `podar` quita mensajes
+  del principio y el índice de cada punto se corre: al retomar, el botón puede
+  salir bajo otro mensaje o perderse. Al leerlo, un
   punto que no sea 40 hexadecimales rompe el hilo (acaba en una orden de git), y
   uno que no cuelgue de un mensaje del usuario no se toma. Los rescates no
   viajan: rehacer no sobrevive a cerrar la app.
@@ -537,7 +540,21 @@ persona leyendo el informe. Sus reglas:
   semana; una tarea larga podía dejarle sin Claude hasta el reinicio. El
   informe dice de qué % a qué % fue la corrida (es una cota: incluye lo que la
   persona gaste a la vez en otra sesión). La sonda costó ~0,21 USD estimados,
-  casi todo los ~26.000 tokens del arranque de la sesión.
+  casi todo los ~26.000 tokens del arranque de la sesión. [medido, 27-09, dos
+  tareas con Opus 5.5 en `xhigh`, plan Pro] **Una tarea gasta ~1 punto de la
+  semana y ~18 de la ventana de 5 h**: la que aprieta es la de 5 h, y el freno
+  hoy solo mira la semana (handoff §3). Y una sesión interactiva larga con
+  Claude Code gasta del mismo plan: vigilar al piloto evento a evento, también.
+- **Una tarea cada vez, y la siguiente sale del `master` con la anterior ya
+  fusionada** (usuario, 27-09: «que resuelva uno y cuando se resuelva el 1,
+  que vaya por el otro, así como yo»). Dos tareas desde la misma base que tocan
+  lo mismo chocan al fusionar, y ninguna se prueba con el arreglo de la otra.
+  El encargo de la siguiente se escribe después de fusionar, sobre el código
+  de verdad.
+- **Lanzarlo desde una sesión de Claude Code**: como proceso aparte
+  (`Start-Process -PassThru`, salida a un archivo) y vigilarlo leyendo ese
+  archivo, no como tarea de fondo del Bash, que tiene plazo: cortaría al
+  piloto con la copia a medias y el candado puesto.
 - Las pruebas del piloto usan un Claude y una batería de mentira (guiones de
   `node`) sobre un repo de usar y tirar: ninguna gasta uso ni toca este repo.
 
@@ -658,7 +675,9 @@ su número, o no vale.
 - **En Git Bash, un `node -e "…"` entre comillas dobles EJECUTA lo que vaya
   entre backticks** [medido, 25-09: se comió `` `puntos.test.ts` `` de un
   comentario, sin error]. Un guion con backticks, barras o `${…}` se escribe con
-  la herramienta de archivos y se corre desde ahí.
+  la herramienta de archivos y se corre desde ahí. **Tampoco un heredoc**
+  [medido, 27-09: en el Bash de Claude, un `<<'EOF'` convirtió `\\n` en `\n`
+  dentro de un JSON y de una prueba, y la prueba no compilaba].
 - **En el árbol de trabajo unos archivos salen en CRLF y otros en LF** (el
   `autocrlf` de sistema; en el repositorio todo es LF) [medido, 25-09:
   `bucle.ts`, `servidor.ts`, `cli.ts` en CRLF; `sesion.ts`, `ventana.ts` en LF].
@@ -704,6 +723,12 @@ su número, o no vale.
 - **Una prueba de `correr` que revienta a medias puede dejar procesos `node`
   vivos.** Si algo temporizado se pone rojo sin motivo, míralos antes de tocar
   código: `Get-CimInstance Win32_Process -Filter "Name='node.exe'"`.
+- **Una prueba de «matar el árbol» con un padre `node` no prueba nada en
+  Windows**: Node mete a sus hijos en un «job» que se los lleva cuando el padre
+  muere, así que el nieto muere aunque nadie mate el árbol [medido, 27-09:
+  cambiando `matarArbol` por un `kill()`, la prueba del piloto salía verde]. El
+  nieto de la prueba se lanza con `detached` en Windows (y sin él fuera, donde
+  `matarArbol` mata el grupo): ver `pruebas/piloto-proceso.test.ts`.
 
 ## Medir
 

@@ -1,22 +1,21 @@
 # Handoff — escuadron v2 (TypeScript)
 
-**No hubo compactación de contexto en esta sesión** (del 25-09 a las 22:28 al
-26-09 a las 00:56, hora −05:00 [VERIFICADO: `Get-Date`, `git log --date=iso`
-y el registro de la sesión]). El código se cerró con «arregla los 2 y ya
-cerramos»; después se habló del piloto hasta las 00:56.
+**No hubo compactación de contexto en esta sesión** (del 26-09 hacia las 12:57
+al 27-09 a las 07:49, hora −05:00, con pausas largas [VERIFICADO: `date` y
+`git log --date`]).
 
-**Último commit con código: `cd49c40`** (26-09 00:31: los dos arreglos, y este
-documento en su primera versión). Antes, `4071531` (25-09 23:36, el deshacer
-desde la ventana). Los dos, subidos con el sí del usuario [VERIFICADO:
-`b62b6af..4071531` y `4071531..cd49c40`]. **El 26-09 por la mañana se releyó
-contra la máquina y se corrigió** en un commit aparte (el usuario dijo «si
-corrije»): su push va con el sí del usuario, y si `git status -sb` dice
-«ahead», no se hizo. Sin stash [VERIFICADO]. Ninguna otra sesión tocó
-`master` [VERIFICADO: `git fetch` + `git status -sb` antes de cada commit].
+**Último commit con código: `9b27677`** (27-09 01:18, el arreglo del aviso de
+cambio de modelo, hecho por el piloto y fusionado). Después solo hay texto:
+`fadd8ce` (`CLAUDE.md`), `ae7760c` (este archivo), `9da4f09` (una tarea
+aprobada del piloto) y el commit de este cierre. **`master` va 9 commits por
+delante de `origin`, sin subir** (8 antes de este cierre [VERIFICADO: `git
+status -sb`]): el CI de GitHub no ha corrido nada de esta sesión. Sin stash
+[VERIFICADO: `git stash list` vacío]. Árbol limpio antes de este cierre.
 
 **Rumbo (usuario, 23-09): una app de escritorio para Windows, como la de
-Claude.** Hoy se cerró la fase 6 (6.3, deshacer), y el usuario abrió una idea
-nueva: que escuadron dirija a Claude Code (§3, §7).
+Claude.** Y desde el 26-09, que escuadron dirija a Claude Code (y más
+adelante a Codex y Cursor) para que trabaje por él, al final también de noche.
+Esta sesión construyó eso: **el piloto v0**, y ya hizo dos tareas de verdad.
 
 | Marca | Qué significa |
 |---|---|
@@ -25,10 +24,10 @@ nueva: que escuadron dirija a Claude Code (§3, §7).
 | **[SUPUESTO]** | Se cree por buenas razones; nadie lo comprobó |
 | **[DESCONOCIDO: …]** | No se sabe. La pregunta va tal cual |
 
-**Reglas, comandos, convenciones y trampas permanentes: `CLAUDE.md`.** Aquí no se
-repiten. **Historia:** `git log`; el porqué de cada cambio de código, en su
-mensaje de commit (`git show 4071531`); el handoff anterior,
-`git show b62b6af:handoff.md` (y los de antes, desde ahí).
+**Reglas, comandos y trampas permanentes: `CLAUDE.md`** (el piloto tiene su
+sección, «El piloto»). Aquí no se repiten. **Historia:** `git log`; el porqué
+de cada cambio, en su mensaje de commit; el handoff anterior, `git show
+5625ec8:handoff.md`.
 
 ---
 
@@ -37,272 +36,318 @@ mensaje de commit (`git show 4071531`); el handoff anterior,
 ### 1.1 Qué funciona y qué no
 
 **Funciona:**
-- **La batería:** 538 pasan, 4 saltadas (542), 21 archivos, sin `error TS`, código 0, 288 s [VERIFICADO: `npm run todo` con el código de los arreglos, con la app
-  cerrada]. Con `4071531`: 527 pasan, 3 saltadas (530), 21 archivos, código 0,
-  183 s [VERIFICADO].
-- **El CI, todo en verde** [VERIFICADO, el usuario inició la sesión de GitHub
-  en el panel]: #25 (`a62cbdd`), #26 (`e0e0b58`, que lleva `b9ff10f`: se
-  subieron juntos), #27 (`b62b6af`), #28 (`4071531`: 530/530 en los dos
-  Linux, 527 + 3 saltadas en Windows) y #29 (`cd49c40`: 541 + 1 saltada en
-  los dos Linux, 538 + 4 saltadas en Windows). En Linux corrió y pasa la
-  prueba que Windows se salta («fuera de Windows esos nombres valen»). macOS
-  no corre (solo a mano).
-- **Deshacer desde la ventana (fase 6.3, `4071531`)**: el botón «Volver a
-  antes de este mensaje» bajo cada mensaje con punto, la caja que enseña qué
-  vuelve atrás y pide que sí, «Rehacer» hasta el turno siguiente, y la nota al
-  modelo. Reglas en `CLAUDE.md`. [VERIFICADO:
-  - 16 pruebas en rojo antes del código (+1 de control) y 19 roturas, 19/19 en
-    rojo; una prueba de rehacer no probaba lo que decía hasta moverle la
-    aserción (la rotura M7 salió verde);
-  - el panel contra un proveedor de mentira: deshace y rehace en el disco,
-    teclado (Escape, foco en «Cancelar»), F5 repinta igual, 375 px sin
-    salirse; la caja salía cortada por arriba con la vista abajo del todo,
-    arreglado y medido con `getBoundingClientRect`;
-  - **con el clic del usuario en la ventana de Edge de la app** (una de
-    prueba): `demo.txt` se fue del disco y la otra ventana recibió la nota;
-  - **tres ventanas a la vez** (Edge y dos pestañas del panel): lo deshecho en
-    una sale en las otras; «Rehacer» desde otra funciona y se quita en todas;
-    con un turno en marcha en una, en las otras el botón se apaga y el
-    servidor da 409 aunque se fuerce;
-  - **con GLM 5.3 por NVIDIA** (4 llamadas, ~34 s): recibió la nota, releyó
-    el archivo y dijo que ya no existía.]
-- **Un hilo retomado trae sus botones** (commit de los arreglos): los puntos y
-  lo deshecho sin decir viajan en el hilo, y deshacer guarda el hilo.
-  [VERIFICADO: 9 pruebas en rojo antes del código; 13 roturas, 13/13 en rojo;
-  en el panel: retomado desde la lista lateral, el botón sale, deshace, y el
-  hilo guardado lleva `puntos` y `deshecho`.]
-- **Un nombre que Windows no admite se dice** (commit de los arreglos): con
-  `< > : " | ? *` o de control, «Windows no admite el caracter `"`…», en vez
-  de un ENOENT sobre el temporal. [VERIFICADO: reproducido antes con
-  `ejecutarHerramienta` (6 caracteres dan ENOENT, `a:b.txt` da «queda fuera»);
-  3 pruebas, 2 en rojo antes del código (la tercera solo corre fuera de
-  Windows: la ve el CI); 4 roturas, 4/4 en rojo.]
-- **La app arranca con la carpeta y el modelo de la última vez, con uso de
-  verdad** [VERIFICADO: lanzada sin `ESCUADRON_MODELO` ni `--dir`, la
-  cabecera dijo `escuadron-v2\trabajo · z-ai/glm-5.3`]. Era lo que quedaba sin
-  probar de `a62cbdd`. El usuario la usó dos veces: 29,7 min (23:37:38 →
-  00:07:22) y 11,7 min (00:40:44 → 00:52:27), las dos con `ExitCode=0`,
-  stderr vacío y sin `registro.log` [VERIFICADO: `vigia.txt`].
-- **Lo de antes sigue** [MEDIDO el 25-09, ver `git show b62b6af:handoff.md`
-  §1.1]: el selector Auto / Plan, los cierres de turno, el nombre, la
-  comprobación del modelo de arranque, `registro.log`.
+- **La batería en `9da4f09` (el `master` de hoy):** 635 pasan, 4 saltadas
+  (639), 28 archivos, código 0, 7 min [VERIFICADO: la batería de antes de la
+  tercera corrida del piloto, en su copia, `bateria-antes-1.log` de
+  `20260927-015041-aviso-de-corte`]. Al empezar la sesión, en `5625ec8`: la
+  primera salió con el aborto nativo en `servidor.test.ts` (496 pasan, 4
+  saltadas, 42 sin correr; 280 MB libres), la suite sola 43/43 y la repetida
+  538 + 4 saltadas (542), código 0 [VERIFICADO].
+- **El banco de lectura sigue fallando como debe:** 2 casos mal, código 1
+  [VERIFICADO: `node banco/lectura/comprobar.js`].
+- **El piloto v0** (`src/piloto/`, reglas en `CLAUDE.md`): lee una tarea
+  aprobada (commiteada en `master`, en `piloto/tareas/`), crea una copia aparte
+  con su rama, corre la batería ANTES, lanza `claude -p` (Opus 5.5, `xhigh`),
+  lo juzga él y escribe un informe con el veredicto primero. Se lanza con
+  `npm.cmd run piloto -- <tarea>`; `--ensayo`, `--lista` y `--sonda`. Sus 92
+  pruebas pasan, con Claude y batería de mentira [VERIFICADO: `npx vitest run
+  piloto`, 7 archivos]; **49 roturas a propósito, todas en rojo** [VERIFICADO:
+  guiones de roturas de esta sesión].
+- **La sesión de `claude -p` está iniciada** (plan Pro) [VERIFICADO: `claude
+  auth status` → `loggedIn: true`, `subscriptionType: pro`, tras el `auth
+  login` del usuario el 27-09].
+- **La sonda con Opus 5.5** (27-09 00:26): `success`, informe estructurado bien,
+  ninguna línea rara, ~0,21 USD estimados [VERIFICADO]. Con ella la forma del
+  flujo dejó de ser supuesta.
+- **Tres corridas del piloto** (informes en
+  `%LOCALAPPDATA%\escuadron\piloto\corridas\<id>\informe.md`):
+  1. `20260927-004209-aviso-modelo`: **NO CORRIO**. La batería de antes salió
+     roja (6 fallan) por un fallo del propio piloto, y paró sin lanzar a
+     Claude, que es para lo que está esa batería. Arreglado en `bd53582` (§5).
+  2. `20260927-010304-aviso-modelo`: **REVISAR**, y fusionada. 3 commits, 5
+     pruebas nuevas que fallan contra el código viejo, batería después 635 + 4
+     (639); 66 turnos, 17 min, ~3,74 USD estimados; semana 85% → 86%, 5 h 38%
+     → 56% [VERIFICADO: su informe].
+  3. `20260927-015041-aviso-de-corte`: **REVISAR, SIN FUSIONAR** (§3.1). 2
+     commits, 7 de 161 pruebas fallan contra el código viejo, batería después
+     645 + 4 (649); 77 turnos, 17 min, ~4,22 USD estimados; semana 88% → 89%,
+     5 h 64% → 82% [VERIFICADO: su informe].
+- **El aviso de cambio de modelo ya no miente tras un turno muerto** (`9b27677`,
+  del piloto). [VERIFICADO con GLM 5.3 por NVIDIA, 27-09, 6 peticiones: GLM →
+  un modelo que da 404 → GLM ya no lleva aviso falso y el hilo guarda a GLM; en
+  GLM → `glm-5.3-flash` → GLM, GLM atribuyó bien cada respuesta.]
+- **Lo de antes sigue** [MEDIDO el 25 y 26-09, ver `git show
+  5625ec8:handoff.md` §1.1]: el deshacer desde la ventana, los hilos retomados
+  con sus botones, los nombres que Windows no admite, la app con la carpeta y
+  el modelo de la última vez, el selector Auto / Plan.
 
 **No funciona, o sin comprobar:**
-- **El bug del aviso de cambio de modelo con un turno muerto en medio:
-  ARREGLADO el 27-09 por el piloto** (`30b51a2`, `9b27677`, `fadd8ce`,
-  fusionados en `master`; lo de `retomar` también fallaba y también está
-  arreglado). [VERIFICADO: 5 pruebas en rojo contra el código viejo; prueba
-  corta con GLM 5.3 por NVIDIA: tras un turno muerto no hay aviso falso, y en
-  a → b → a atribuyó bien cada respuesta.] Queda el aviso de corte (§4).
+- **El aviso de corte tras un turno muerto de OTRO modelo**: arreglado en la
+  rama `piloto/aviso-de-corte-20260927-015041`, pero sin fusionar (§3.1, §4).
+- **El índice de los puntos de deshacer tras `podar`** (§4): SUPUESTO por
+  lectura.
+- **El CI con el piloto:** nada de esta sesión ha corrido en Linux. [SUPUESTO:
+  las pruebas del piloto pasan fuera de Windows (enlace simbólico en vez de
+  unión, la de PowerShell se salta); nadie lo ha visto.]
 - **El modo Plan con un modelo de verdad: nunca.**
-- **Rehacer no sobrevive a cerrar la app**: los rescates no van en el hilo. A
-  propósito.
-- [SUPUESTO: Windows quita el punto o el espacio final de un nombre
-  (`a.txt.` escribe `a.txt`) sin decir nada; la caja no lo mira. No se ha
-  probado aquí.]
-- **Del hilo del usuario del 25-09, sin tocar:** «mira los cambios» corrió
-  `git diff` del repo entero (la carpeta `trabajo` está dentro de
-  `escuadron-v2`).
-- **De antes, sin tocar:** Nemotron no termina la landing (se deja), los `?
-  Error` de Nemotron, el 127 del 24-09, el menú de la carpeta con un clic
-  humano, Ctrl+K, «Ver más», y el reloj «Esperando al modelo» con un modelo de
-  verdad.
+- **Rehacer no sobrevive a cerrar la app**: a propósito.
+- **De antes, sin tocar:** [SUPUESTO] el punto o espacio final de un nombre,
+  «mira los cambios» corrió `git diff` del repo entero, Nemotron no termina la
+  landing, los `? Error` de Nemotron, el 127 del 24-09, el menú de la carpeta
+  con un clic humano, Ctrl+K, «Ver más», el reloj «Esperando al modelo» con un
+  modelo de verdad.
 
 ### 1.2 Lo que cambió en esta sesión
 
-| Commit | Archivos | Qué hace |
-|---|---|---|
-| `4071531` | `bucle.ts`, `sesion.ts`, `servidor.ts`, `eventos.ts`, `puntos.ts`, `cli.ts`, `ventana/{ventana.ts,estilo.css,espera.ts}`, 3 de pruebas, `CLAUDE.md` | Deshacer desde cada mensaje: `Conversacion.volverA`/`cambiosAlVolver`, `notaDeDeshacer`, `Sesion.volverA`, `/api/deshacer` y `/api/deshacer-previa`, los eventos `deshecho`/`rehecho`, el botón y la caja. Se quitan los «Copiar orden para deshacer» |
-| `cd49c40` | `caja.ts`, `bucle.ts`, `sesion.ts`, `servidor.ts`, `hilos.ts`, 5 de pruebas, `CLAUDE.md`, `handoff.md` | `caracterQueWindowsNoAdmite` en `resolver`; `estado.puntos` y `estado.deshecho`, `repasar` con puntos, guardar el hilo al deshacer; dos trampas en `CLAUDE.md` |
-| (el siguiente) | `handoff.md`, `CLAUDE.md` | Lo que se daba por cierto y no lo era, releído contra la máquina |
+| Commit | Qué hace (el porqué, en su mensaje) |
+|---|---|
+| `2176fb5` | El piloto v0: `src/piloto/` (11 módulos), `piloto/encargo.md`, la primera tarea, 9 archivos de pruebas, `npm run piloto`; `matarArbol` y `Tuberia` exportadas de `caja.ts` sin cambiarlas |
+| `bd53582` | Lo que salió al usarlo: el push bloqueado sin romper git, `claude` desde fuera de la app (MSIX), el freno de uso, el flujo medido con la sonda |
+| `30b51a2`, `9b27677`, `fadd8ce` | Del piloto: el aviso de cambio de modelo nombra a quien contestó de verdad (`src/bucle.ts`, `pruebas/bucle.test.ts`, `CLAUDE.md`) |
+| `ae7760c` | Este archivo: el bug cerrado |
+| `9da4f09` | Tarea aprobada: `piloto/tareas/aviso-de-corte.md` |
+| (el siguiente) | Este cierre: `handoff.md` y `CLAUDE.md` |
 
-Pruebas: de 513 a 530 con `4071531`, y 11 más con los arreglos (+1 que solo
-corre fuera de Windows).
+`git diff --stat 5625ec8..9da4f09`: 29 archivos, +3.963 −28 [VERIFICADO].
 
-**Fuera del repo:** nada. La skill `agente-herramientas` no se tocó.
+Los módulos del piloto, en una línea cada uno: `proceso.ts` lanza sin shell y
+mata el árbol; `bateria.ts` lee el resumen de vitest; `revision.ts` revisa el
+diff; `claude.ts` busca `claude`, arma la orden y el entorno y lee el flujo;
+`git.ts` hace la copia y la huella de lo que no es de su rama; `tareas.ts` lee
+lo aprobado; `despierto.ts` impide que Windows se suspenda; `informe.ts`
+juzga y escribe; `piloto.ts` lo junta, más la sonda; `opciones.ts` y
+`cli.ts`, la orden.
+
+**Fuera del repo:** la memoria del usuario (`piloto-v0-escuadron.md`) y la
+carpeta de datos del piloto (§6). La skill `agente-herramientas` no se tocó.
 
 ---
 
 ## 2. Decisiones de esta sesión
 
 Del usuario:
-- **La forma del deshacer: «un botón en cada punto de retorno como claude»**, y
-  **solo los archivos**; la conversación sigue. *Descartados:* archivos y
-  conversación, y un menú con las dos cosas.
-- **Arreglar los dos pendientes** (los nombres de Windows y los puntos en el
-  hilo) antes de cerrar.
-- Commit y push de `4071531`.
+- **Construir el piloto hoy**, aunque la sesión empezó con «hoy todavía no se
+  toca código» («va créalo con bases sólidas»).
+- **La forma:** en la terminal («lo que sea mejor para que lo maneje Claude
+  Code»), la tarea del aviso de modelo, commits pequeños en su rama. Opus 5.5 y
+  esfuerzo Extra ya venían decididos del 26-09.
+- **«Recomendado»:** si Claude iba a preguntar, elige la opción que marcaría
+  como recomendada, solo si es reversible y cabe en su rama, y lo apunta; lo
+  importante lo deja para la persona. Va como regla en el encargo, porque con
+  `--permission-prompts none` no existe la herramienta de preguntar.
+  *Descartado por ahora:* contestar sus preguntas desde el piloto con el SDK de
+  TypeScript (posible más adelante).
+- **Codex, después y como revisor del diff**, no en la v0.
+- **El freno de uso** («con freno de uso»): corta a Claude si la semana del plan
+  llega al 92%. *Descartados:* lanzar sin freno, y esperar al reinicio del
+  miércoles.
+- **Una tarea cada vez, y la siguiente desde el `master` con la anterior
+  fusionada** («que resuelva uno y cuando se resuelva el 1, que vaya por el
+  otro, así como yo»). *Descartado:* las dos a la vez desde la misma base.
+- **Fusionar la del aviso de modelo** tras la revisión, hacer la prueba corta
+  con NVIDIA y cerrar el bug aquí.
+- Commit de todo lo del piloto (el push no se pidió).
 
-Míos:
-- A qué punto se vuelve lo decide el motor (`puntosPropios`), no la ventana.
-- Rehacer vale hasta el turno siguiente, y la ventana quita el botón, no lo
-  apaga.
-- Quitar «Copiar orden para deshacer»: el botón nuevo hace lo mismo, y la CLI
-  sigue imprimiendo la orden.
-- Quitar la comprobación de «turno en marcha» de la sesión: repetía la del
-  motor sin que pudieran diferir (no hay `await` entre las dos). Quedan el
-  motor y el 409 del servidor.
-- `a:b.txt` se trata como un nombre con `:`, no como una ruta de la unidad A.
-- Guardar el hilo al deshacer, para que el aviso al modelo no se pierda.
+Míos (reversibles, con su porqué en el código o en el commit):
+- La copia de Claude, un worktree en la carpeta de datos, fuera del repo, con
+  `node_modules` por unión. *Descartado:* el `--worktree` de Claude Code, que
+  la pone dentro del repo.
+- **Aprobar es commitear:** las tareas y el encargo se leen del commit de la
+  base.
+- La batería ANTES de lanzar a Claude, para no gastar el plan si falla el
+  entorno.
+- El juez corre las pruebas nuevas contra el código viejo, en una segunda copia
+  desechable.
+- Sin `--bare`: pide una clave de API y no usa la suscripción. Sin MCP
+  (`--strict-mcp-config`). *Descartado:* `--permission-mode auto` (el
+  clasificador; no se sabe si el plan Pro lo tiene). Se usa `acceptEdits` más
+  listas de permitidos y prohibidos, decididas en código.
+- `Bash(node *)` permitido, porque el listón lo pide (los guiones de roturas).
+  Lo sujetan la copia aparte, el entorno sin claves ni push, y la persona, que
+  lee el diff y la lista de comandos.
+- Cuatro veredictos: PASA, REVISAR, NO PASA y NO CORRIO. El informe de Claude
+  solo puede empeorarlo.
+- Lanzar el piloto desde esta sesión como proceso aparte (`Start-Process`), no
+  como tarea de fondo del Bash, que tiene plazo.
 
-**Siguen en pie** las de `CLAUDE.md` y las de `git show b62b6af:handoff.md` §2.
+**Siguen en pie** las de `CLAUDE.md` y las de `git show 5625ec8:handoff.md` §2.
 
 ---
 
 ## 3. Qué falta, por prioridad
 
-1. **El piloto del orquestador (idea del usuario, 26-09):** que escuadron le
-   pase un encargo a Claude Code (`claude -p`), lea el resultado y lo juzgue
-   con la batería. Una sola tarea sin decisiones: el bug del aviso de cambio de
-   modelo. Los límites propuestos, en §7. [DESCONOCIDO: la forma; preguntarla
-   antes de tocar nada.]
-2. ~~**El bug del aviso de cambio de modelo**~~: hecho por el piloto, 27-09 (§1.1).
-3. **Un banco que hoy falle** (10–15 tareas): con 15/15 el de ahora ya no mide
-   el acierto, y sin eso la automejora no tiene juez.
-4. **Lo que el usuario quiere darle a escuadron: shell real y «ojos».**
-   - La shell reabre una regla cerrada de `CLAUDE.md` («`correr` NUNCA usa
-     shell»): hace falta su decisión explícita. Propuesta: una herramienta
-     aparte que pregunte cada comando, obedezca `escuadron.json` y no herede
-     claves.
-   - Los ojos: [DESCONOCIDO: si GLM 5.3, u otro de NVIDIA, acepta imágenes;
-     se comprueba con una petición mínima].
-5. **Fase 5** (probar con cosas de verdad), **los pulidos de Auto / Plan** y
-   **Electron** (antes, medir la RAM): como estaban.
-- **Sin decidir, de antes:** subir las acciones de Node 20 en `pruebas.yml`
-  (el CI lo sigue avisando), el primer run tras el 19-10-2026 (Ubuntu 26), las
-  ideas de `notas/autocritica-del-agente.md`.
+1. **Decidir la rama `piloto/aviso-de-corte-20260927-015041`.** Mi revisión (en
+   la conversación, no escrita en ningún otro sitio): buena para fusionar,
+   riesgo bajo. El corte guarda ahora de qué modelo era el turno y si tocó
+   algo (`turnoCortado`, opcional en el hilo, validado con zod), los dos textos
+   viejos no cambian y los hilos viejos se leen igual. El usuario no contestó
+   antes de cerrar. Si dice que sí: `git merge --ff-only` desde `master`,
+   `npm run construir`, y la prueba corta con GLM del turno muerto (§5,
+   recetas): tiene que dejar de dudar de su propia respuesta. Claude sugiere
+   además una frase en `CLAUDE.md` («"Lo hecho sigue en el disco" solo se dice
+   con `pudoTocar`…»: añadir el aviso al modelo, `notaTrasUnCorte`).
+2. **La segunda tarea: el índice del deshacer tras `podar`** (§4). Se escribe
+   DESPUÉS de fusionar la 1, sobre el código de entonces; esfuerzo `max`
+   (toca lo que decide qué archivos del usuario vuelven atrás). **Depende del
+   uso:** la semana iba al 89% (reinicia el miércoles 30 a las 04:00) y cada
+   tarea gasta ~18 puntos de la ventana de 5 h [VERIFICADO: los dos informes].
+   Sin preguntarle al usuario, no se lanza antes del miércoles.
+3. **Mejoras del piloto vistas al usarlo:**
+   - `Bash(cd *)` (y quizá `echo`) en `PERMITIDAS`: le negaron 2 órdenes por
+     corrida por encadenar `cd … &&` [VERIFICADO: los dos informes]. No perdió
+     nada, pero gasta turnos.
+   - Un freno también para la ventana de 5 h: es la que aprieta.
+   - Tras ~2 tareas de día que salieron REVISAR sin fallos del juez, el
+     criterio acordado para pasar a la noche era **3 tareas de día** y que
+     revisar cueste ~15 min (memoria del usuario). Falta una, y antes, la
+     orden para programarlo de noche.
+4. **El fallo de la caja con `GIT_CONFIG_*`** (§4): hay un botón de tarea
+   aparte en la app. [DESCONOCIDO: si el usuario la lanzó.]
+5. **Subir los 9 commits** con el sí del usuario, y mirar el CI (§1.1).
+6. **De antes, como estaban:** un banco que hoy falle (10–15 tareas), la shell
+   y los «ojos» (la shell reabre una regla cerrada), la Fase 5, los pulidos de
+   Auto / Plan, Electron (antes, medir la RAM), las acciones de Node 20 en
+   `pruebas.yml`, las ideas de `notas/autocritica-del-agente.md`.
 
 ---
 
 ## 4. Bugs abiertos
 
-- **El aviso de corte tras un turno muerto de OTRO modelo** (lo vio el
-  piloto): le dice al que contesta «Tu turno anterior se cortó… Lo que llegaste
-  a hacer sigue en el disco», y ese turno no era suyo. [VERIFICADO con GLM 5.3,
-  27-09: tras GLM → un modelo que dio 404 → GLM, dudó de si su propio «uno» lo
-  había escrito él.]
-- [SUPUESTO, lo vio el piloto sin prueba] **El índice del deshacer tras
-  `podar`**: en `turnoEnMarcha`, `mensajeDelTurno` se calcula antes de
-  `podar`, que quita mensajes del principio; si poda en ese turno, el punto
-  podría colgar del mensaje equivocado.
-- [SUPUESTO] **El punto o el espacio final de un nombre** (§1.1).
-- **Nemotron no termina la landing**, **los `? Error` de Nemotron** y **el
-  127**: sin tocar.
+- **El aviso de corte tras un turno muerto de OTRO modelo.** Con GLM 5.3 →
+  un modelo que da 404 → GLM 5.3, el mensaje lleva «(Tu turno anterior se
+  corto por un fallo al hablar con el modelo antes de que acabara. Lo que
+  llegaste a hacer sigue en el disco.)», y GLM contestó «No puedo asegurarlo:
+  la respuesta anterior ("uno") pudo escribirla otro modelo, porque me consta
+  que ese turno se cortó por un fallo…» [VERIFICADO, 27-09]. Causa: `corte`
+  guarda cómo acabó, no de quién era ni si tocó algo. **Arreglado en su rama,
+  sin fusionar** (§3.1).
+- [SUPUESTO, por lectura; lo vio el piloto] **El índice de los puntos de
+  deshacer tras `podar`.** En `turnoEnMarcha` (`src/bucle.ts`),
+  `mensajeDelTurno = this.mensajes.length - 2` se calcula ANTES de
+  `podar(this.mensajes)`, que quita mensajes del principio en una
+  conversación larga; y los puntos de turnos anteriores (`puntosPropios`)
+  tampoco se corren. El índice solo lo usan `retomar` (descarta el punto si no
+  cae en un mensaje del usuario) y `repasar` (pinta el botón detrás de su
+  mensaje): al reabrir un hilo largo, el botón puede salir bajo otro mensaje o
+  perderse. En vivo no se nota. Lo frena que la ventana enseña qué cambia
+  antes de deshacer. Nadie lo ha reproducido con una prueba.
+- **`entornoSinClaves` rompe git si el entorno trae `GIT_CONFIG_*`**
+  (`src/caja.ts`): se lleva `GIT_CONFIG_KEY_0` (lleva KEY en el nombre) y deja
+  las otras dos, y todo git falla con «error: missing config key
+  GIT_CONFIG_KEY_0 / fatal: unable to parse command-line config» [VERIFICADO
+  al depurar el piloto, 27-09]. El piloto ya no mete esas variables, pero
+  un usuario que las tenga tiene git roto dentro de `correr`.
+- [SUPUESTO] **Hilos guardados entre el 25 y el 27-09 con un turno muerto tras
+  cambiar de modelo** guardan en `modelo` el que no contestó: al retomarlos,
+  el aviso viejo miente igual (lo dejó dicho el piloto; raro, no probado).
+- [SUPUESTO] **El punto o el espacio final de un nombre**, y **Nemotron, los `?
+  Error` y el 127**: como estaban.
 
 ---
 
 ## 5. Trampas nuevas y recetas
 
-Las permanentes ya están en `CLAUDE.md` (hoy entraron dos: el `node -e` con
-backticks en Git Bash, y los finales de línea mezclados). Aquí, lo de hoy:
+Las permanentes ya están en `CLAUDE.md`. Hoy entraron allí: la app MSIX con el
+`AppData` virtualizado, el `claude` sin sesión propia, `GIT_CONFIG_*` y el
+filtro de claves, el «job» de Windows que falsea las pruebas de matar el
+árbol, el heredoc del Bash de Claude, y cuánto gasta una tarea. De hoy solo:
 
-- **Parar un guion de roturas a mitad deja un archivo roto** [VERIFICADO,
-  hoy: quedó la rotura M11 en `bucle.ts`]. La regla ya estaba («compara con la
-  copia al volver»), y funcionó: `cmp` lo vio y se restauró desde la copia.
-- **Retomar el hilo en el que ya estás no hace nada** (a propósito). Para
-  probar el repintado: «Nueva conversación» y después el hilo en la lista.
-  [VERIFICADO: la primera prueba de hoy no retomó, y un `/api/deshacer` con el
-  punto «viejo» volvió de verdad, porque seguía siendo de la conversación en
-  marcha.]
-- **La app que abre su ventana de Edge le quita el sitio al panel**: el panel
-  deja de pintar, y los clics fallan con «not on screen». Se sigue con el DOM
-  (`.click()`, `requestSubmit()`), que pasa por los mismos manejadores.
-- **Una app lanzada con el vigía no se mata aunque parezca abandonada:** el
-  vigía apuntaría un asesinato y no un cierre. Se le pide al usuario que cierre
-  su ventana. [VERIFICADO: dijo «ya lo cerré» a las 23:42:23, su hilo se
-  escribió a las 23:43:21 y la app se cerró a las 00:07:22: seguía usándola.
-  La otra vez, cerró y la app se apagó sola, 00:52:27.] [SUPUESTO, no visto:
-  que Edge la mantenga viva en segundo plano con la ventana cerrada.]
-- **El proveedor de mentira tiene que leer solo el texto de la persona**: las
-  notas del bucle citan mensajes de antes («crea nuevo.txt») y lo confundían.
-- **Recetas.** Sus guiones están en el scratchpad de esta sesión
-  (`%TEMP%\claude\C--Users-samuel--claude\8168dfc1-…\scratchpad`) y se
+- **Una orden para la terminal del usuario va en PowerShell**, con `&` y
+  `$env:`, y con la ruta de verdad del paquete. [VERIFICADO: la de Git Bash dio
+  «Token 'auth' inesperado en la expresión o la instrucción»; la de
+  `%APPDATA%` dio «El término '…claude.exe' no se reconoce como nombre de un
+  cmdlet».] La buena:
+  `& "$env:LOCALAPPDATA\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude\claude-code\2.1.281\claude.exe" <args>`.
+- **Vigilar al piloto evento a evento gasta el plan del usuario:** cada aviso
+  del vigilante es un turno de esta sesión. [VERIFICADO: la semana pasó de 86%
+  a 88% entre dos tareas, sin tarea en marcha.] Filtra al final, al freno y a
+  los errores.
+- **La batería completa corriendo a la vez que otra cosa pesada** (el clon
+  del ensayo) tardó 745 s en vez de ~250 y dio 4 rojos por plazo [VERIFICADO].
+  Sola, verde.
+- **Recetas de esta sesión** en su scratchpad
+  (`%TEMP%\claude\C--Users-samuel--claude\355e5862-…\scratchpad`), que se
   perderán:
-  - `romper.cjs <roturas.json>`, desde la raíz del repo (el mismo de antes).
-  - `ventana/falso-deshacer.cjs <puerto>`: escribe el archivo que se le pida
-    con «crea X», tarda 10 s con «lento», y repite la nota de deshacer que le
-    llega.
-  - `nvidia-deshacer.mjs`: la prueba corta con GLM 5.3 (dos turnos y un
-    deshacer), sobre `dist/`.
-  - `nombre-raro.mjs`: `escribir_archivo` con nombres que Windows no admite.
-  - `app-vigia/vigia.ps1`: el vigía, **sin `ESCUADRON_MODELO` ni `--dir`**
-    (usa lo recordado). Se lanza con `-EncodedCommand`, como dice el handoff
-    anterior §5.
+  - `romper-piloto.cjs <roturas.json> [id…]`, desde la raíz del repo: cada
+    rotura es `[id, archivo, texto exacto (una vez), por qué, prueba]`; copia,
+    rompe, corre la prueba y restaura. El JSON se escribe con la herramienta de
+    archivos (heredoc, no: ver `CLAUDE.md`).
+  - `nvidia-aviso-modelo.mjs [otro-modelo] [solo-b]`, sobre `dist/`: la prueba
+    corta del aviso con GLM 5.3 (el turno muerto con un modelo inventado que da
+    404, y a → b → a).
+  - `con-entorno-del-piloto.mjs <suites…>`: corre suites con el entorno exacto
+    que el piloto le da a la batería de la copia.
 
 ---
 
 ## 6. Entorno — dónde están las cosas, nunca sus valores
 
-Lo mismo que en `git show b62b6af:handoff.md` §6, y además:
+Lo de `git show 5625ec8:handoff.md` §6 sigue, y además:
 
-- **Hilos con deshacer:** desde hoy llevan `estado.puntos` y
-  `estado.deshecho`. Los de antes no los traen: se retoman sin botones.
-- **Máquina:** entre 336 y 651 MB libres hoy [VERIFICADO].
-- **NVIDIA:** mías, 4 llamadas (la prueba corta) y las dos comprobaciones de
-  arranque de la app (la abrí dos veces). El usuario, ~41 min con GLM 5.3.
-- **GitHub:** el usuario inició la sesión en el panel hoy [VERIFICADO].
+- **`claude`**: el de la app, `claude-code\2.1.281\claude.exe` (hay también la
+  2.1.280). Desde dentro de la app, en `%APPDATA%\Claude\…`; desde fuera, en
+  `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude\…`.
+  `ESCUADRON_CLAUDE` puede apuntar a otro (opcional). Su sesión, en
+  `~\.claude` (el `auth login` del 27-09).
+- **El piloto:** `%LOCALAPPDATA%\escuadron\piloto\` → `corridas\<id>\` (el
+  informe, `claude.jsonl`, las baterías, `corrida.json`,
+  `gitconfig-sin-push`), `sondas\<fecha>\`, y `piloto.lock` mientras corre.
+  Hay dos corridas de ensayo (`20260926-235220`, `20260927-001709`) que se
+  pueden borrar.
+- **Las ramas del piloto:** `piloto/aviso-modelo-20260927-010304`, ya en
+  `master` y borrable; `piloto/aviso-de-corte-20260927-015041`, pendiente.
+- **NVIDIA:** `NVIDIA_API_KEY_MUSE` en `..\escuadron\.env`. Hoy, 6 peticiones
+  de chat (una dio 404 a propósito) y 3 listados de `/models`, que no gastan
+  tokens (la prueba corta).
+- **El plan del usuario:** Pro. La semana iba al 89% a las 02:14 y se reinicia
+  el miércoles 30 a las 04:00; la ventana de 5 h, al 82% (se reinició a las
+  04:10) [VERIFICADO: el informe de la tercera corrida].
+- **Máquina:** entre 231 y 873 MB libres hoy [VERIFICADO].
+- **`settings.json` del usuario:** `"model": "sonnet"`, `"effortLevel": "low"`
+  (por eso el piloto los pone siempre) [VERIFICADO].
 
 ---
 
-## 7. Preguntas abiertas e ideas del usuario
+## 7. Preguntas abiertas
 
-- **El orquestador (idea, 26-09).** Que escuadron le dé los encargos a Claude
-  Code (y más adelante a Codex y Cursor), con límites. Los que se propusieron,
-  sin decidir:
-  1. solo tareas de una lista que el usuario aprueba;
-  2. cada una en su rama o su worktree, sin push; la fusión la aprueba él;
-  3. el mismo listón (prueba en rojo, roturas, `npm run todo`), sin bajarlo;
-  4. tope de gasto por tarea, y nada de `medir.js`;
-  5. nada fuera del repo, ni claves;
-  6. un informe por tarea;
-  7. el usuario pidió que **pueda elegir la opción «Recomendado»** cuando
-     Claude pregunte. Propuesta: solo si la decisión se puede deshacer y es de
-     su rama; en las importantes (push, borrar, gastar, decisiones cerradas,
-     la caja, la shell) frena y pregunta al móvil; y cada elección va apuntada
-     en el informe.
-- **Cómo trabajaría el piloto (propuesta, 26-09, sin decidir):** lee §3 del
-  handoff y separa lo que no necesita decisión del usuario; elige una tarea;
-  crea su rama o worktree; escribe el encargo con las plantillas de
-  `CLAUDE.md` y **elige el esfuerzo por el riesgo** (normal un bug pequeño;
-  Extra o máximo si toca la caja, el servidor o archivos del usuario); lanza
-  `claude -p` con permisos recortados y un tope de sesiones al día (cada una
-  gasta del plan del usuario); lo juzga él mismo (`npm run todo`, y el diff
-  sin pruebas saltadas ni supresiones), sin fiarse del informe; y le informa
-  al usuario, que aprueba la fusión. **El `/code-review ultra` no lo puede
-  lanzar:** lo lanza el usuario y se cobra aparte; el piloto solo puede
-  sugerirlo. [DESCONOCIDO: la opción de `claude -p` para elegir el esfuerzo;
-  mirarla en la documentación antes de construir.]
-- **Automejora (idea, 26-09):** el juez siempre fuera del agente (la batería,
-  el banco con N=5, y el usuario al fusionar). Requisito: el banco que hoy
-  falle (§3.3).
-- **Hermes Agent** (Nous Research): se habló y se dejó por ahora. En Windows
-  pide WSL2, y con 4 GB no cabe. Si algún día, en otra máquina y solo en ramas.
-- [DESCONOCIDO: si un modelo guardado que da 404 debe borrarse solo.]
-- [DESCONOCIDO: si se hace la prueba de Plan con GLM.]
-- [DESCONOCIDO: si quiere alguno de los pulidos de Auto / Plan.]
-- **De antes:** ver `git show b62b6af:handoff.md` §7.
+- [DESCONOCIDO: ¿se fusiona `piloto/aviso-de-corte-20260927-015041`?] (§3.1).
+- [DESCONOCIDO: ¿cuándo va la segunda tarea: después del reinicio del
+  miércoles, o antes aceptando quedarse casi sin margen?]
+- [DESCONOCIDO: ¿se suben los 9 commits?]
+- [DESCONOCIDO: el tope del freno para la ventana de 5 h, si se hace.]
+- [DESCONOCIDO: si las sesiones de `claude -p` salen en la lista de sesiones de
+  la app de escritorio.]
+- [DESCONOCIDO: cómo se programa el piloto de noche (tarea de Windows,
+  `/schedule` o la app) y con qué tope por noche.]
+- **De antes:** si un modelo guardado que da 404 debe borrarse solo, la prueba
+  de Plan con GLM, los pulidos de Auto / Plan, si GLM acepta imágenes (ver `git
+  show 5625ec8:handoff.md` §7).
 
 ---
 
 ## 8. Próximos pasos
 
-1. **Verificar el punto de partida, sin gastar API**, con la app cerrada:
+1. **Verificar el punto de partida, sin gastar API ni plan**, con la app
+   cerrada:
 
    ```
    cd C:\Users\samuel\escuadron-v2
-   git fetch; git status -sb; git log --oneline -3   # al dia con origin; arriba la correccion del handoff, cd49c40 y 4071531
-   npm.cmd run todo                                  # 542 pruebas, 21 archivos: 538 passed | 4 skipped
+   git fetch; git status -sb; git log --oneline -3   # ahead 9; arriba el cierre, 9da4f09 y ae7760c
+   npm.cmd run todo                                  # 639 pruebas, 28 archivos: 635 passed | 4 skipped
+   npm.cmd run construir; node dist/piloto/cli.js --lista   # aviso-de-corte, aviso-modelo
    node banco/lectura/comprobar.js                   # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
 
-   Un `Worker exited unexpectedly … 3221226505`: esa suite sola y la batería otra
-   vez. Un rojo por plazo: esa suite sola y mira los MB libres. Otra cosa: para,
-   el estado ya no es el de este documento.
-2. **Preguntar al usuario por dónde sigue** (§3): el piloto del orquestador
-   (con su forma), el bug del aviso, el banco que falle, o la shell y los ojos.
+   Un `Worker exited unexpectedly … 3221226505`: esa suite sola y la batería
+   otra vez. Un rojo por plazo: esa suite sola y mira los MB libres. Otra cosa:
+   para, el estado ya no es el de este documento.
+2. **Preguntar por la rama del aviso de corte** (§3.1). Si se fusiona: la
+   prueba corta con GLM, y quitar el bug de §4.
+3. **Preguntar cuándo va la segunda tarea** (§3.2), y escribir su encargo
+   sobre el `master` de ese momento.
+4. Las mejoras del piloto (§3.3) antes de la tercera tarea de día.
 
 ---
 
-*26 de septiembre de 2026, pasada la medianoche; releído y corregido esa
-mañana. Último commit con código: **`cd49c40`**; la corrección, en el commit
-siguiente.*
+*27 de septiembre de 2026, 07:49. Último commit con código: **`9b27677`**; el
+último antes de este cierre, `9da4f09`; el cierre, en el commit siguiente.*
