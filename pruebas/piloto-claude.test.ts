@@ -116,8 +116,11 @@ describe("el entorno de claude", () => {
     expect(e).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: "t", CLAUDE_CODE_GIT_BASH_PATH: "C:/bash.exe", CLAUDE_CONFIG_DIR: "C:/cfg" });
   });
 
-  it("ninguna GIT_CONFIG_COUNT/KEY/VALUE pasa: el filtro de claves se llevaria solo la KEY y rompe git", () => {
-    const e = entornoParaClaude({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader", GIT_CONFIG_VALUE_0: "Authorization: x", PATH: "/bin" });
+  it("ninguna GIT_CONFIG_COUNT/KEY/VALUE ni PARAMETERS pasa: a medias rompe git, y el valor puede ser un token", () => {
+    const e = entornoParaClaude({
+      GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader", GIT_CONFIG_VALUE_0: "Authorization: x",
+      GIT_CONFIG_PARAMETERS: "'http.extraHeader'='Authorization: x'", PATH: "/bin",
+    });
     expect(Object.keys(e).filter((k) => k.startsWith("GIT_CONFIG_"))).toEqual([]);
   });
 

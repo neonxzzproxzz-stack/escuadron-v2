@@ -140,21 +140,18 @@ export function compararVersiones(a: string, b: string): number {
  *   la configuracion del repo. Protege de un descuido, no de un agente que
  *   quiera saltarselo (puede cambiar la variable), igual que la caja: el que
  *   decide la fusion es la persona.
- * - **Ninguna `GIT_CONFIG_COUNT`/`_KEY_n`/`_VALUE_n`**, ni las de la persona.
- *   [medido, 27-09-2026, la primera corrida: NO CORRIO] El bloqueo iba antes
- *   ahi, y `entornoSinClaves` se lleva `GIT_CONFIG_KEY_0` (tiene KEY en el
- *   nombre) y deja las otras dos: TODO git fallaba con «missing config key
- *   GIT_CONFIG_KEY_0», dentro de las pruebas que lanzan escuadron. Un `_VALUE_`
- *   puede ademas llevar un secreto (un `http.extraHeader`). O el grupo entero, o
- *   nada.
+ * - **Ninguna `GIT_CONFIG_COUNT`/`_KEY_n`/`_VALUE_n` ni `GIT_CONFIG_PARAMETERS`**,
+ *   ni las de la persona: se las lleva `entornoSinClaves` (`src/caja.ts`), en
+ *   grupo. [medido, 27-09-2026, la primera corrida: NO CORRIO] El bloqueo iba
+ *   antes ahi, y el filtro de claves se llevaba solo `GIT_CONFIG_KEY_0`: TODO
+ *   git fallaba con «missing config key GIT_CONFIG_KEY_0», dentro de las
+ *   pruebas que lanzan escuadron.
  * - `GIT_TERMINAL_PROMPT=0`: un git que pida usuario no se queda esperando a un
  *   teclado que no hay.
  */
 export function entornoParaClaude(entorno: NodeJS.ProcessEnv = process.env, sinPush?: string): NodeJS.ProcessEnv {
   const limpio = Object.fromEntries(
-    Object.entries(entornoSinClaves(entorno)).filter(
-      ([nombre]) => !/^(CLAUDE|ANTHROPIC)/i.test(nombre) && !/^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)$/i.test(nombre),
-    ),
+    Object.entries(entornoSinClaves(entorno)).filter(([nombre]) => !/^(CLAUDE|ANTHROPIC)/i.test(nombre)),
   );
   // Despues del filtro de claves: el token lleva TOKEN en el nombre y se habria ido.
   for (const nombre of DE_LA_PERSONA) {

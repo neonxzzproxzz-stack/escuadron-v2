@@ -390,6 +390,9 @@ describe("correr no deja cabos sueltos", () => {
       GIT_CONFIG_VALUE_0: "Authorization: Bearer tok-que-no-sale",
       GIT_CONFIG_KEY_1: "core.abbrev",
       GIT_CONFIG_VALUE_1: "9",
+      // [medido, 27-09-2026] `git -c http.extraHeader="Authorization: Bearer x"`
+      // se lo deja a sus hijos (un hook, un alias `!`) asi, con el token en claro.
+      GIT_CONFIG_PARAMETERS: "'http.extraHeader'='Authorization: Bearer tok-que-no-sale'",
       GIT_CONFIG_GLOBAL: "/ruta/a/su/gitconfig",
       PATH: "/usr/bin",
     });

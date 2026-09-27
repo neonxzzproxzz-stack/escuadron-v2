@@ -527,8 +527,9 @@ persona leyendo el informe. Sus reglas:
   variables de ESA sesión (`ANTHROPIC_BASE_URL` a su proxy,
   `CLAUDE_CODE_SESSION_ID`...).
 - **`GIT_CONFIG_COUNT`/`_KEY_n`/`_VALUE_n` van en grupo, y se quitan en
-  grupo**: `entornoSinClaves` (`src/caja.ts`) y `entornoParaClaude` se llevan
-  los tres. [medido, 27-09] Antes el filtro de claves se llevaba solo
+  grupo**, con `GIT_CONFIG_PARAMETERS` (lo que deja un `git -c` a sus hijos,
+  con el valor en claro [medido, 27-09]): se las lleva `entornoSinClaves`
+  (`src/caja.ts`), y por ella `entornoParaClaude`. [medido, 27-09] Antes el filtro de claves se llevaba solo
   `GIT_CONFIG_KEY_0` (lleva KEY en el nombre), y TODO git fallaba con «missing
   config key GIT_CONFIG_KEY_0»: así salió roja la batería de la primera corrida
   del piloto (6 pruebas, todas las que lanzan git). No se deja el grupo entero:
