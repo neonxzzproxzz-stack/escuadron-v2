@@ -484,11 +484,21 @@ persona leyendo el informe. Sus reglas:
   no prueban el arreglo y no pasa. El informe de Claude se enseña marcado como
   suyo y solo puede empeorar el veredicto.
 - **El entorno de Claude** (`entornoParaClaude`): sin claves, sin NINGUNA
-  variable `CLAUDE*` ni `ANTHROPIC*` (salvo `CLAUDE_CODE_OAUTH_TOKEN`), y sin
-  push: `GIT_CONFIG_*` le pone un `pushInsteadOf` que casa con toda URL
-  [medido, prueba en rojo con un remoto de verdad]. [medido, 26-09] Lanzado
-  desde una sesión de la app de escritorio, el entorno trae ~25 variables de ESA
-  sesión (`ANTHROPIC_BASE_URL` a su proxy, `CLAUDE_CODE_SESSION_ID`...).
+  variable `CLAUDE*` ni `ANTHROPIC*` (salvo las de la persona: el token de
+  `setup-token`, Git Bash y la carpeta de configuración), y sin push: un
+  `GIT_CONFIG_GLOBAL` propio de la corrida (`configSinPush`) que incluye la
+  configuración de git de la persona y le suma un `pushInsteadOf` que casa con
+  toda URL [medido, prueba en rojo con un remoto de verdad]. [medido, 26-09]
+  Lanzado desde una sesión de la app de escritorio, el entorno trae ~25
+  variables de ESA sesión (`ANTHROPIC_BASE_URL` a su proxy,
+  `CLAUDE_CODE_SESSION_ID`...).
+- **Nada de `GIT_CONFIG_COUNT`/`_KEY_n`/`_VALUE_n` en un entorno que pase por
+  `entornoSinClaves`**: se lleva `GIT_CONFIG_KEY_0` (lleva KEY en el nombre) y
+  deja las otras dos, y TODO git falla con «missing config key
+  GIT_CONFIG_KEY_0». [medido, 27-09] Así salió roja la batería de la primera
+  corrida del piloto (6 pruebas, todas las que lanzan git), y el piloto paró sin
+  lanzar a Claude, que es para lo que está esa batería. `entornoParaClaude`
+  quita el grupo entero.
 - **Modelo y esfuerzo van SIEMPRE en la orden**: el `settings.json` del usuario
   trae `"model": "sonnet"` y `"effortLevel": "low"` [medido, 26-09], y mandarían.
 - **El encargo va el último y detrás de `--`**: `--allowedTools` y
@@ -497,17 +507,32 @@ persona leyendo el informe. Sus reglas:
   `--permission-prompts none` lo demás se niega y sale en el informe. Tocar esas
   listas, con su prueba.
 - [medido, 26-09] **`claude` no está en el PATH** de este equipo: solo el de la
-  app, en `%APPDATA%\Claude\claude-code\<versión>\claude.exe` (se elige la
-  versión más alta por números). Y **ese `claude` no tiene sesión iniciada por
-  su cuenta** (`claude auth status`: `loggedIn: false`; dentro de la app va con
-  el acceso de la app). Antes de la primera corrida, el usuario: `claude auth
-  login` (o `claude install` para tenerlo en el PATH).
-- [SUPUESTO hasta la primera corrida de verdad] **La forma del flujo
-  `stream-json`** (`system/init`, `assistant`, `result` con `structured_output`)
-  sale de la documentación, no de una corrida. Se lee con manga ancha: lo que no
-  se reconoce se cuenta, y lo que falta se dice («no lo dijo»), nunca un cero.
-  Tras la primera corrida, cambiar las líneas de `pruebas/piloto-claude.test.ts`
-  por las de verdad.
+  app (se elige la versión más alta por números). **Y la app es un paquete de
+  Windows (MSIX) con el `AppData` virtualizado** [medido, 27-09]: desde una
+  sesión que lanza la app se ve en `%APPDATA%\Claude\claude-code\<versión>\`,
+  pero desde la terminal del usuario esa ruta NO existe; la de verdad es
+  `%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\claude-code\`.
+  `carpetasDeLaApp` mira las dos. **Una orden para la terminal del usuario va
+  con la ruta de verdad y en sintaxis de PowerShell** (`& "ruta" args`). Y
+  **ese `claude` no tiene sesión iniciada por su cuenta** (`claude auth
+  status`: `loggedIn: false`; dentro de la app va con el acceso de la app):
+  antes de la primera corrida, el usuario hace `auth login` (o `claude install`
+  para tenerlo en el PATH). La sesión queda en `~\.claude`, que no se virtualiza.
+- **La forma del flujo `stream-json`** [medido, 27-09, la sonda con Opus 5.5]:
+  `system/init` (modelo, modo de permisos, `mcp_servers: []`), el informe como
+  una llamada a la herramienta `StructuredOutput` (no cuenta como algo que
+  hizo), `rate_limit_event` y el `result` con `structured_output`. Se lee con
+  manga ancha: lo que no se reconoce se cuenta, y lo que falta se dice («no lo
+  dijo»), nunca un cero. Si una versión nueva lo cambia: `--sonda`.
+- **El freno de uso** (usuario, 27-09): cada respuesta trae el uso del plan
+  (`rate_limit_event`: la ventana de 5 h y la de 7 días, de 0 a 1, y cuándo se
+  reinicia). Si la semana llega al tope (`--tope-semana`, 92 por defecto) se
+  corta a Claude en el acto, y lo commiteado se juzga igual: la batería no
+  gasta el plan. [medido, 27-09] El plan Pro del usuario iba al 83% de la
+  semana; una tarea larga podía dejarle sin Claude hasta el reinicio. El
+  informe dice de qué % a qué % fue la corrida (es una cota: incluye lo que la
+  persona gaste a la vez en otra sesión). La sonda costó ~0,21 USD estimados,
+  casi todo los ~26.000 tokens del arranque de la sesión.
 - Las pruebas del piloto usan un Claude y una batería de mentira (guiones de
   `node`) sobre un repo de usar y tirar: ninguna gasta uso ni toca este repo.
 

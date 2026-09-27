@@ -119,7 +119,7 @@ export interface Corrida {
   carpeta: string;
   copia?: string;
   claude?: { ruta: string; origen: string; version?: string };
-  pedido: { modelo: string; esfuerzo: string; presupuestoUsd: number; plazoMin: number };
+  pedido: { modelo: string; esfuerzo: string; presupuestoUsd: number; plazoMin: number; topeSemana?: number };
   despierto?: { puesto: boolean; motivo?: string };
   memoriaLibreMb: { inicio?: number; fin?: number };
   bateriaAntes: IntentoDeBateria[];
@@ -135,7 +135,8 @@ export interface Corrida {
   /** Por que la copia no se quito, si no se quito. */
   copiaQueda?: string;
   /** Si se paro antes de juzgar: en que fase y por que. */
-  parada?: { fase: "preparar" | "entorno" | "claude" | "juez"; motivo: string };
+  /** `freno`: se corto a Claude por el uso del plan; lo que dejo se juzga igual. */
+  parada?: { fase: "preparar" | "entorno" | "claude" | "freno" | "juez"; motivo: string };
 }
 
 export type Veredicto = "PASA" | "REVISAR" | "NO PASA" | "NO CORRIO";
@@ -216,6 +217,21 @@ function oNoSeSabe<T>(v: T | undefined, formato: (v: T) => string, que: string):
   return v === undefined ? `${que}: no lo dijo` : formato(v);
 }
 
+/**
+ * Cuanto uso del plan se fue en la corrida: del primer `rate_limit_event` al
+ * ultimo. Es una cota: incluye lo que la persona gastara a la vez en otra
+ * sesion, y el primero ya lleva la primera respuesta.
+ */
+export function describirUso(uso: LoQueDijo["uso"]): string {
+  if (!uso) return "no lo dijo";
+  const pct = (v: number | undefined): string => (v === undefined ? "?" : `${Math.round(v * 100)}%`);
+  const reinicio = (s: number | undefined): string =>
+    s === undefined ? "" : ` (se reinicia ${new Date(s * 1000).toLocaleString("es", { weekday: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })})`;
+  const { primero, ultimo } = uso;
+  return `semana ${pct(primero.semana?.uso)} → ${pct(ultimo.semana?.uso)}${reinicio(ultimo.semana?.reinicio)}; ` +
+    `5 h ${pct(primero.cincoHoras?.uso)} → ${pct(ultimo.cincoHoras?.uso)}`;
+}
+
 export function escribirInforme(c: Corrida, j: Juicio): string {
   const r = c.dicho?.resultado;
   const informe = c.informeDeClaude;
@@ -237,6 +253,7 @@ export function escribirInforme(c: Corrida, j: Juicio): string {
       : `sin resultado (${c.claudeAcabo?.como ?? "no llego a lanzarse"})`],
     ["Modelo y esfuerzo", `pedido \`${c.pedido.modelo}\` con esfuerzo \`${c.pedido.esfuerzo}\`; ` +
       `la sesion dijo \`${c.dicho?.modelo ?? "no lo dijo"}\``],
+    ["Uso del plan", describirUso(c.dicho?.uso)],
   ];
   partes.push(["| | |", "|---|---|", ...filas.map(([a, b]) => `| ${a} | ${b.replace(/\|/g, "\\|")} |`)].join("\n"));
 
@@ -282,6 +299,7 @@ export function escribirInforme(c: Corrida, j: Juicio): string {
     `inicio ${c.inicio}${c.fin ? `, fin ${c.fin}` : ""}`,
     `claude: ${c.claude ? `\`${c.claude.ruta}\` (${c.claude.origen}${c.claude.version ? `, ${c.claude.version}` : ""})` : "no se busco"}`,
     `tope pedido: ${c.pedido.presupuestoUsd} USD estimados y ${c.pedido.plazoMin} min`,
+    `freno de uso: ${c.pedido.topeSemana !== undefined ? `al ${Math.round(c.pedido.topeSemana * 100)}% de la semana del plan` : "ninguno"}`,
     `sin suspenderse: ${c.despierto ? (c.despierto.puesto ? "si" : `NO (${c.despierto.motivo ?? "?"})`) : "no se pidio"}`,
     `memoria libre: ${oNoSeSabe(c.memoriaLibreMb.inicio, (m) => `${m} MB`, "al empezar")} al empezar, ${oNoSeSabe(c.memoriaLibreMb.fin, (m) => `${m} MB`, "al acabar")} al acabar`,
     ...antes,

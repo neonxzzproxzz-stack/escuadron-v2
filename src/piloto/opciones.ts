@@ -22,6 +22,7 @@ export const AYUDA = `piloto: le pasa una tarea aprobada a Claude Code en una ra
   --esfuerzo <e>      low | medium | high | xhigh | max (por defecto xhigh, «Extra»)
   --minutos <n>       plazo de Claude (por defecto 90)
   --presupuesto <usd> tope de gasto estimado de la corrida (por defecto 20)
+  --tope-semana <pct> corta a Claude si el uso semanal del plan llega aqui (por defecto 92)
   --base <rama>       de donde sale la rama, y de donde se leen las tareas (por defecto master)
   --repo <carpeta>    el repo (por defecto, el de la carpeta actual)
 
@@ -46,6 +47,8 @@ export interface Pedido {
   esfuerzo: Configuracion["esfuerzo"];
   minutos: number;
   presupuesto: number;
+  /** Porcentaje, de 1 a 100. */
+  topeSemana: number;
   base: string;
   repo?: string;
 }
@@ -54,7 +57,7 @@ export interface Pedido {
 export function leerArgumentos(args: string[]): Pedido | { error: string } {
   const p: Pedido = {
     lista: false, sonda: false, ensayo: false, ayuda: false,
-    modelo: "claude-opus-5-5", esfuerzo: "xhigh", minutos: 90, presupuesto: 20, base: "master",
+    modelo: "claude-opus-5-5", esfuerzo: "xhigh", minutos: 90, presupuesto: 20, topeSemana: 92, base: "master",
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i] ?? "";
@@ -89,6 +92,12 @@ export function leerArgumentos(args: string[]): Pedido | { error: string } {
         const v = numero("--minutos", 1, 600);
         if (typeof v !== "number") return v;
         p.minutos = v;
+        break;
+      }
+      case "--tope-semana": {
+        const v = numero("--tope-semana", 1, 100);
+        if (typeof v !== "number") return v;
+        p.topeSemana = v;
         break;
       }
       case "--presupuesto": {

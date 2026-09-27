@@ -34,7 +34,7 @@ import { freemem } from "node:os";
 import path from "node:path";
 
 import { enUnaLinea, leerResumen, merecenRepetirse, veredicto } from "./bateria.js";
-import { argumentosDeClaude, buscarClaude, entornoParaClaude, LectorDeFlujo, PERMITIDAS, PROHIBIDAS, type Configuracion, type LoQueDijo } from "./claude.js";
+import { argumentosDeClaude, buscarClaude, configSinPush, entornoParaClaude, LectorDeFlujo, PERMITIDAS, PROHIBIDAS, type Configuracion, type LoQueDijo } from "./claude.js";
 import { mantenerDespierto, type Despierto } from "./despierto.js";
 import { commitDe, crearCopia, diferenciasDeHuella, git, huella, quitarCopia, type Copia } from "./git.js";
 import { ESQUEMA_DEL_INFORME, escribirInforme, juzgar, leerInformeDeClaude, type Corrida, type IntentoDeBateria, type Juicio, type Rojo } from "./informe.js";
@@ -57,6 +57,8 @@ export interface OpcionesDelPiloto {
   esfuerzo: Configuracion["esfuerzo"];
   presupuestoUsd: number;
   plazoMin: number;
+  /** De 0 a 1: si el uso semanal del plan llega aqui, se corta a Claude. Sin esto, no hay freno. */
+  topeSemana?: number;
   /** Prepara todo y ensena la orden, sin crear la copia ni lanzar nada. */
   ensayo?: boolean;
   senal?: AbortSignal;
@@ -84,6 +86,7 @@ export interface Salida {
 export class ErrorDelPiloto extends Error {}
 
 const PLAZO_BATERIA_MS = 20 * 60_000;
+const ARCHIVO_SIN_PUSH = "gitconfig-sin-push";
 
 function sello(fecha: Date): string {
   const d = (n: number): string => String(n).padStart(2, "0");
@@ -172,7 +175,10 @@ export async function correrPiloto(o: OpcionesDelPiloto): Promise<Salida> {
     base: { nombre: o.base, commit: baseCommit },
     inicio: inicio.toISOString(), carpeta,
     claude: { ruta: claude.programa, origen: "origen" in claude ? String(claude.origen) : "inyectado" },
-    pedido: { modelo: o.modelo, esfuerzo: o.esfuerzo, presupuestoUsd: o.presupuestoUsd, plazoMin: o.plazoMin },
+    pedido: {
+      modelo: o.modelo, esfuerzo: o.esfuerzo, presupuestoUsd: o.presupuestoUsd, plazoMin: o.plazoMin,
+      ...(o.topeSemana !== undefined ? { topeSemana: o.topeSemana } : {}),
+    },
     memoriaLibreMb: { inicio: mbLibres() },
     bateriaAntes: [], bateriaDespues: [], commits: [], fueraDeLaRama: [],
   };
@@ -200,7 +206,10 @@ export async function correrPiloto(o: OpcionesDelPiloto): Promise<Salida> {
     const antes = await huella(o.repo, o.base, rama);
     guardar();
 
-    const entornoDeLaCopia = entornoParaClaude(entorno);
+    // La configuracion de git de la corrida, con el push bloqueado (ver `configSinPush`).
+    const sinPush = path.join(carpeta, ARCHIVO_SIN_PUSH);
+    writeFileSync(sinPush, configSinPush(entorno));
+    const entornoDeLaCopia = entornoParaClaude(entorno, sinPush);
     const correrBateria = async (fase: "antes" | "despues"): Promise<IntentoDeBateria[]> => {
       const intentos: IntentoDeBateria[] = [];
       for (let i = 1; i <= 2; i++) {
@@ -244,9 +253,16 @@ export async function correrPiloto(o: OpcionesDelPiloto): Promise<Salida> {
     const lector = new LectorDeFlujo();
     const flujo = createWriteStream(path.join(carpeta, "claude.jsonl"));
     const errores = createWriteStream(path.join(carpeta, "claude-stderr.txt"));
+    // El freno de uso (usuario, 27-09-2026): la semana del plan iba al 83% y una
+    // tarea larga podia dejarle sin Claude hasta el reinicio. El uso llega en
+    // cada respuesta (`rate_limit_event`), asi que se mira en vivo, no se
+    // adivina antes. Lo commiteado hasta el corte se juzga igual.
+    const freno = new AbortController();
+    let frenado: string | undefined;
+    const senal = o.senal ? AbortSignal.any([o.senal, freno.signal]) : freno.signal;
     const hecho = await lanzar({
       programa: claude.programa, argumentos, carpeta: laCopia.carpeta, entorno: entornoDeLaCopia,
-      plazoMs: o.plazoMin * 60_000, ...(o.senal ? { senal: o.senal } : {}),
+      plazoMs: o.plazoMin * 60_000, senal,
       alLinea: (linea, canal) => {
         if (canal === "stderr") {
           errores.write(linea + "\n");
@@ -255,14 +271,22 @@ export async function correrPiloto(o: OpcionesDelPiloto): Promise<Salida> {
         flujo.write(linea + "\n");
         const corto = lector.leer(linea);
         if (corto) for (const l of corto.split("\n")) aviso(`  claude · ${l.slice(0, 160)}`);
+        const semana = lector.dicho.uso?.ultimo.semana?.uso;
+        if (!frenado && o.topeSemana !== undefined && semana !== undefined && semana >= o.topeSemana) {
+          frenado = `la semana del plan llego al ${Math.round(semana * 100)}% (el freno esta en el ${Math.round(o.topeSemana * 100)}%)`;
+          aviso(`FRENO: ${frenado}. Corto a Claude; lo commiteado se juzga igual.`);
+          freno.abort();
+        }
       },
     });
     await Promise.all([cerrarFlujo(flujo), cerrarFlujo(errores)]);
-    c.claudeAcabo = { como: comoAcabo(hecho), ms: hecho.ms };
+    // Con el freno, `lanzar` lo ve como un corte de la senal: no fue la persona.
+    c.claudeAcabo = { como: frenado ? "cortado por el freno de uso" : comoAcabo(hecho), ms: hecho.ms };
     c.dicho = lector.dicho;
     c.informeDeClaude = leerInformeDeClaude(lector.dicho);
     guardar();
-    if (hecho.interrumpido) c.parada = { fase: "claude", motivo: "cortado por el usuario" };
+    if (frenado) c.parada = { fase: "freno", motivo: frenado };
+    else if (hecho.interrumpido) c.parada = { fase: "claude", motivo: "cortado por el usuario" };
     else if (hecho.errorAlLanzar) c.parada = { fase: "claude", motivo: `claude no arranco: ${hecho.errorAlLanzar}` };
 
     // 7. El juez. Aunque Claude acabara mal: lo que dejo en la rama se juzga igual.
@@ -277,7 +301,8 @@ export async function correrPiloto(o: OpcionesDelPiloto): Promise<Salida> {
     // pasa cuando Claude ni arranco (sin sesion iniciada, sin uso) [SUPUESTO].
     const nadaQueJuzgar = c.commits.length === 0 && c.revision.archivos.length === 0;
     if (nadaQueJuzgar) aviso("juez: la rama no tiene ningun cambio; no corro la bateria");
-    if (!o.senal?.aborted && !c.parada && !nadaQueJuzgar) {
+    // Tras el freno si se juzga: la bateria es local y no gasta el plan.
+    if (!o.senal?.aborted && (!c.parada || c.parada.fase === "freno") && !nadaQueJuzgar) {
       c.bateriaDespues = await correrBateria("despues");
       guardar();
       c.rojo = await contraElViejo(c, o, baseCommit, rama, aviso);
@@ -392,7 +417,7 @@ async function contraElViejo(c: Corrida, o: OpcionesDelPiloto, base: string, ram
     await git(viejo.carpeta, ["checkout", rama, "--", ...tocadas]);
     const orden = (o.pruebasSueltas ?? pruebasSueltasPorDefecto)(viejo.carpeta, deVerdad);
     const hecho = await lanzar({
-      ...orden, carpeta: viejo.carpeta, entorno: entornoParaClaude(o.entorno ?? process.env),
+      ...orden, carpeta: viejo.carpeta, entorno: entornoParaClaude(o.entorno ?? process.env, path.join(c.carpeta, ARCHIVO_SIN_PUSH)),
       plazoMs: o.plazoBateriaMs ?? PLAZO_BATERIA_MS, ...(o.senal ? { senal: o.senal } : {}),
     });
     const registro = path.join(c.carpeta, "contra-el-viejo.log");

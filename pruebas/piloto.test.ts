@@ -55,7 +55,15 @@ else {
   decir({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", name: "Bash", input: { command: "git commit -m arreglo" } }] } });
   if (modo !== "sucio") { git("add", "-A"); git("commit", "-qm", "suma: suma, y su prueba"); }
   if (modo === "stash") { writeFileSync("README.md", "tocado\\n"); git("stash", "push", "-q"); }
-  final();
+  // Con la forma de verdad [medido, 27-09-2026, sonda].
+  const uso = (semana) => decir({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", rateLimitType: "seven_day",
+    utilization: semana, unifiedWindows: { five_hour: { utilization: 0.26, resetsAt: 1790500200 }, seven_day: { utilization: semana, resetsAt: 1790758800 } } } });
+  uso(0.83);
+  if (modo === "gasta") { uso(0.95); setInterval(() => {}, 1000); }
+  else {
+    decir({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", name: "StructuredOutput", input: informe }] } });
+    final();
+  }
 }
 `;
 
@@ -142,6 +150,9 @@ describe("correrPiloto", () => {
     expect(readFileSync(salida.informe!, "utf8").startsWith("# PASA · suma resta")).toBe(true);
     expect(readFileSync(path.join(c.carpeta, "claude.jsonl"), "utf8")).toContain('"subtype":"init"');
     expect(c.dicho?.modelo).toBe("claude-opus-5-5");
+    // El informe no es algo que hiciera; y el uso del plan queda dicho.
+    expect(c.dicho?.herramientas).toEqual(["Bash: git commit -m arreglo"]);
+    expect(readFileSync(salida.informe!, "utf8")).toContain("| Uso del plan | semana 83% → 83%");
     // El candado se solto.
     expect(existsSync(path.join(datos, "piloto.lock"))).toBe(false);
   }, 120_000);
@@ -181,6 +192,20 @@ describe("correrPiloto", () => {
     expect(salida.corrida.bateriaDespues).toEqual([]);
     expect(salida.juicio?.veredicto).toBe("NO PASA");
     expect(salida.juicio?.motivos.join("\n")).toMatch(/no llego a dar su resultado \(cortado por el plazo/);
+  }, 120_000);
+
+  it("el freno de uso corta a Claude en cuanto la semana pasa del tope, y lo commiteado se juzga igual", async () => {
+    const salida = await correrPiloto(opciones("gasta", { topeSemana: 0.92 }));
+    const c = salida.corrida;
+    expect(c.parada).toEqual({ fase: "freno", motivo: "la semana del plan llego al 95% (el freno esta en el 92%)" });
+    expect(c.claudeAcabo?.como).toBe("cortado por el freno de uso");
+    // No espero al plazo (1 min): corto en cuanto lo vio.
+    expect(c.claudeAcabo?.ms).toBeLessThan(30_000);
+    expect(c.bateriaDespues.at(-1)?.veredicto).toBe("verde");
+    expect(c.rojo?.estado).toBe("rojo");
+    expect(salida.juicio?.veredicto).toBe("NO PASA");
+    expect(salida.juicio?.motivos.join("\n")).toMatch(/fase «freno»: la semana del plan llego al 95%/);
+    expect(readFileSync(salida.informe!, "utf8")).toContain("semana 83% → 95%");
   }, 120_000);
 
   it("el ensayo deja el encargo y la orden, y no crea copia ni lanza nada", async () => {

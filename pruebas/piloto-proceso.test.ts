@@ -132,6 +132,9 @@ describe("los argumentos", () => {
     expect(leerArgumentos([])).toEqual({ error: expect.stringContaining("falta la tarea") });
     expect(leerArgumentos(["--lista"])).toMatchObject({ lista: true });
     expect(leerArgumentos(["--sonda"])).toMatchObject({ sonda: true });
+    expect(leerArgumentos(["x"])).toMatchObject({ topeSemana: 92 });
+    expect(leerArgumentos(["x", "--tope-semana", "85"])).toMatchObject({ topeSemana: 85 });
+    expect(leerArgumentos(["x", "--tope-semana", "120"])).toEqual({ error: expect.stringContaining("--tope-semana") });
     expect(leerArgumentos(["x", "--sonda"])).toEqual({ error: "la sonda no lleva tarea" });
   });
 });

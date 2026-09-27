@@ -6,14 +6,18 @@
  * usan aqui existen: `--output-format stream-json`, `--model`, `--effort`
  * (low|medium|high|xhigh|max), `--permission-mode`, `--permission-prompts none`,
  * `--allowedTools`, `--disallowedTools`, `--max-budget-usd`, `--json-schema`,
- * `--strict-mcp-config`, `--no-chrome` y `--resume`. La FORMA del flujo
- * (`system/init`, `assistant`, `result`...) sale de la documentacion de Claude
- * Code, no de una corrida: [SUPUESTO hasta la primera corrida de verdad] por eso
- * se lee con manga ancha (lo que no se reconoce se cuenta, no rompe) y lo que
- * falta se dice, no se pone a cero.
+ * `--strict-mcp-config`, `--no-chrome` y `--resume`. [medido, 27-09-2026, la
+ * primera sonda con Opus 5.5 y la 2.1.281] El flujo trae, en este orden:
+ * `system/commands_changed`, `system/init` (con `model`, `permissionMode` y
+ * `mcp_servers: []`), el informe como una llamada a la herramienta
+ * `StructuredOutput`, un `rate_limit_event` con el uso del plan, su
+ * `tool_result`, y el `result` con `structured_output`. Aun asi se lee con
+ * manga ancha (lo que no se reconoce se cuenta, no rompe) y lo que falta se
+ * dice, no se pone a cero: la forma puede cambiar con una version.
  */
 
 import { existsSync, readdirSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 
 import { z } from "zod";
@@ -31,8 +35,9 @@ export interface ClaudeEncontrado {
 
 /**
  * [medido, 26-09-2026] En este equipo `claude` NO esta en el PATH: solo existe
- * el que trae la app de escritorio, en `%APPDATA%\Claude\claude-code\<version>\
- * claude.exe`, y habia dos versiones (2.1.280 y 2.1.281). La carpeta cambia con
+ * el que trae la app de escritorio (`carpetasDeLaApp`: donde depende de si se
+ * mira desde dentro de la app o desde fuera), y habia dos versiones (2.1.280 y
+ * 2.1.281). La carpeta cambia con
  * cada actualizacion, asi que no se escribe fija: se elige la version MAS ALTA,
  * comparando por numeros (2.1.99 < 2.1.281, que como texto saldria al reves).
  * Orden: lo que el usuario ponga en `ESCUADRON_CLAUDE` (tiene que existir: si
@@ -48,10 +53,8 @@ export function buscarClaude(entorno: NodeJS.ProcessEnv = process.env): ClaudeEn
   const enPath = resolverEjecutable("claude");
   if (enPath && !/\.(cmd|bat)$/i.test(enPath)) return { ruta: enPath, origen: "PATH" };
 
-  const appData = entorno["APPDATA"];
   const probados = [enPath ? `${enPath} (es un .cmd: no se lanza sin shell)` : "el PATH"];
-  if (appData) {
-    const carpeta = path.join(appData, "Claude", "claude-code");
+  for (const carpeta of carpetasDeLaApp(entorno)) {
     probados.push(carpeta);
     const version = versionMasAlta(carpeta);
     if (version) return { ruta: path.join(carpeta, version, "claude.exe"), origen: "app de escritorio" };
@@ -60,6 +63,31 @@ export function buscarClaude(entorno: NodeJS.ProcessEnv = process.env): ClaudeEn
     error: `No encuentro claude. Mire en: ${probados.join("; ")}. Instalalo con \`claude install\` desde ` +
       "la app, o pon su ruta en ESCUADRON_CLAUDE.",
   };
+}
+
+/**
+ * Donde deja la app de escritorio sus `claude.exe`, visto desde dentro y desde fuera.
+ *
+ * [medido, 27-09-2026] La app esta instalada como paquete de Windows (MSIX,
+ * `Claude_pzs8sxrjxfjjc`), y un paquete tiene su `AppData\Roaming`
+ * VIRTUALIZADO: los procesos que lanza la app (una sesion de Claude Code) ven
+ * `%APPDATA%\Claude\claude-code\...`, pero una terminal normal no ve nada ahi
+ * («no se reconoce como nombre de un cmdlet»); la carpeta de verdad es
+ * `%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\claude-code`.
+ * Se miran las dos, primero la de dentro. El id del paquete no se escribe fijo.
+ */
+export function carpetasDeLaApp(entorno: NodeJS.ProcessEnv): string[] {
+  const carpetas: string[] = [];
+  const appData = entorno["APPDATA"];
+  if (appData) carpetas.push(path.join(appData, "Claude", "claude-code"));
+  const local = entorno["LOCALAPPDATA"];
+  const paquetes = local ? path.join(local, "Packages") : null;
+  if (paquetes && existsSync(paquetes)) {
+    for (const nombre of readdirSync(paquetes).filter((n) => /^Claude_[a-z0-9]+$/i.test(n)).sort()) {
+      carpetas.push(path.join(paquetes, nombre, "LocalCache", "Roaming", "Claude", "claude-code"));
+    }
+  }
+  return carpetas;
 }
 
 function esArchivo(ruta: string): boolean {
@@ -107,38 +135,58 @@ export function compararVersiones(a: string, b: string): number {
  *   de `claude setup-token`, que se pone justo para esto; y donde esta Git Bash
  *   y la carpeta de configuracion, que sin ellas en Windows podria no arrancar
  *   o leer otra.
- * - **Sin push, en git**: `pushInsteadOf` con prefijo vacio casa con TODA url, y
- *   la reescribe a una que no existe. Va por `GIT_CONFIG_*`, que heredan todos
- *   los `git` que lance, sin tocar la configuracion del repo. Protege de un
- *   descuido, no de un agente que quiera saltarselo (puede borrar la variable),
- *   igual que la caja: el que decide la fusion es la persona.
+ * - **Sin push, en git**, si se le pasa `sinPush` (el archivo de `configSinPush`):
+ *   va en `GIT_CONFIG_GLOBAL`, que heredan todos los `git` que lance, sin tocar
+ *   la configuracion del repo. Protege de un descuido, no de un agente que
+ *   quiera saltarselo (puede cambiar la variable), igual que la caja: el que
+ *   decide la fusion es la persona.
+ * - **Ninguna `GIT_CONFIG_COUNT`/`_KEY_n`/`_VALUE_n`**, ni las de la persona.
+ *   [medido, 27-09-2026, la primera corrida: NO CORRIO] El bloqueo iba antes
+ *   ahi, y `entornoSinClaves` se lleva `GIT_CONFIG_KEY_0` (tiene KEY en el
+ *   nombre) y deja las otras dos: TODO git fallaba con «missing config key
+ *   GIT_CONFIG_KEY_0», dentro de las pruebas que lanzan escuadron. Un `_VALUE_`
+ *   puede ademas llevar un secreto (un `http.extraHeader`). O el grupo entero, o
+ *   nada.
  * - `GIT_TERMINAL_PROMPT=0`: un git que pida usuario no se queda esperando a un
  *   teclado que no hay.
  */
-export function entornoParaClaude(entorno: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function entornoParaClaude(entorno: NodeJS.ProcessEnv = process.env, sinPush?: string): NodeJS.ProcessEnv {
   const limpio = Object.fromEntries(
-    Object.entries(entornoSinClaves(entorno)).filter(([nombre]) => !/^(CLAUDE|ANTHROPIC)/i.test(nombre)),
+    Object.entries(entornoSinClaves(entorno)).filter(
+      ([nombre]) => !/^(CLAUDE|ANTHROPIC)/i.test(nombre) && !/^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)$/i.test(nombre),
+    ),
   );
   // Despues del filtro de claves: el token lleva TOKEN en el nombre y se habria ido.
   for (const nombre of DE_LA_PERSONA) {
     const valor = entorno[nombre];
     if (valor) limpio[nombre] = valor;
   }
-  return { ...limpio, ...sinPush(limpio), GIT_TERMINAL_PROMPT: "0" };
+  return { ...limpio, ...(sinPush ? { GIT_CONFIG_GLOBAL: sinPush } : {}), GIT_TERMINAL_PROMPT: "0" };
 }
 
 /** Las `CLAUDE*` que son configuracion de la persona, no de la sesion que lanza el piloto. */
 const DE_LA_PERSONA = ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CONFIG_DIR"];
 
-/** Las variables que bloquean `git push` (ver `entornoParaClaude`), detras de las `GIT_CONFIG_*` que ya hubiera. */
-export function sinPush(entorno: NodeJS.ProcessEnv): Record<string, string> {
-  const hay = Number(entorno["GIT_CONFIG_COUNT"] ?? 0);
-  const n = Number.isInteger(hay) && hay >= 0 ? hay : 0;
-  return {
-    GIT_CONFIG_COUNT: String(n + 1),
-    [`GIT_CONFIG_KEY_${n}`]: "url.sin-push-desde-el-piloto://.pushInsteadOf",
-    [`GIT_CONFIG_VALUE_${n}`]: "",
-  };
+/**
+ * La configuracion global de git para la corrida: la de la persona, incluida
+ * tal cual (su nombre y correo para los commits), y encima el bloqueo del push.
+ *
+ * `pushInsteadOf` con prefijo vacio casa con TODA url y la reescribe a una que
+ * no existe. Con `GIT_CONFIG_GLOBAL` puesto, git ya no lee `~/.gitconfig` ni
+ * `~/.config/git/config`: por eso se incluyen aqui. Si ya habia un
+ * `GIT_CONFIG_GLOBAL` (un piloto dentro de otro: sus pruebas), se incluye ese,
+ * y el bloqueo se suma.
+ */
+export function configSinPush(entorno: NodeJS.ProcessEnv = process.env): string {
+  const casa = entorno["HOME"] || entorno["USERPROFILE"] || homedir();
+  const incluidas = entorno["GIT_CONFIG_GLOBAL"]
+    ? [entorno["GIT_CONFIG_GLOBAL"]]
+    : [path.join(casa, ".gitconfig"), path.join(entorno["XDG_CONFIG_HOME"] || path.join(casa, ".config"), "git", "config")]
+      .filter(esArchivo);
+  // Barras normales: en un valor entre comillas, `\` es un escape para git.
+  const incluir = incluidas.map((r) => `[include]\n\tpath = "${r.replace(/\\/g, "/").replace(/"/g, '\\"')}"\n`).join("");
+  return `# Hecho por el piloto de escuadron para una corrida: sin push.\n${incluir}` +
+    `[url "sin-push-desde-el-piloto://"]\n\tpushInsteadOf = ""\n`;
 }
 
 // ── con que orden ───────────────────────────────────────────────────────────
@@ -236,6 +284,16 @@ export interface LoQueDijo {
   lineasRaras: number;
   /** Reintentos del API que anuncio (`system/api_retry`), con su categoria. */
   reintentos: string[];
+  /** El uso del plan, el primero y el ultimo que dijo (`rate_limit_event`). */
+  uso?: { primero: UsoDelPlan; ultimo: UsoDelPlan };
+}
+
+/** Cuanto lleva gastado el plan, de 0 a 1, y cuando se reinicia cada ventana (segundos Unix). */
+export interface UsoDelPlan {
+  semana?: { uso: number; reinicio?: number };
+  cincoHoras?: { uso: number; reinicio?: number };
+  /** `allowed`, `allowed_warning`... tal cual lo dice. */
+  estado?: string;
 }
 
 export interface Resultado {
@@ -265,6 +323,26 @@ const Reintento = z.object({
   error: z.string().optional(),
   error_status: z.number().nullable().optional(),
 });
+
+const Ventana = z.object({ utilization: z.number(), resetsAt: z.number().optional() });
+
+/**
+ * [medido, 27-09-2026, sonda] `{"type":"rate_limit_event","rate_limit_info":
+ * {"status":"allowed_warning","rateLimitType":"seven_day","utilization":0.83,
+ * "unifiedWindows":{"five_hour":{"utilization":0.26,"resetsAt":...},
+ * "seven_day":{...}}}}`. Es lo que la documentacion solo daba a la barra de
+ * estado, y lo que hace falta para no dejar a la persona sin Claude.
+ */
+const EventoDeUso = z.object({
+  type: z.literal("rate_limit_event"),
+  rate_limit_info: z.object({
+    status: z.string().optional(),
+    unifiedWindows: z.object({ five_hour: Ventana.optional(), seven_day: Ventana.optional() }).optional(),
+  }),
+});
+
+/** El informe final llega como una llamada a esta herramienta: no es algo que hiciera. */
+const HERRAMIENTA_DEL_INFORME = "StructuredOutput";
 
 const Bloque = z.object({
   type: z.string(),
@@ -333,6 +411,25 @@ export class LectorDeFlujo {
       if (init.data.permissionMode) this.dicho.modoDePermisos = init.data.permissionMode;
       return `sesion ${init.data.session_id ?? "?"} con ${init.data.model ?? "modelo sin decir"}`;
     }
+    const uso = EventoDeUso.safeParse(mensaje);
+    if (uso.success) {
+      const info = uso.data.rate_limit_info;
+      const ventana = (v: z.infer<typeof Ventana> | undefined): { uso: number; reinicio?: number } | undefined =>
+        v ? { uso: v.utilization, ...(v.resetsAt !== undefined ? { reinicio: v.resetsAt } : {}) } : undefined;
+      const semana = ventana(info.unifiedWindows?.seven_day);
+      const cincoHoras = ventana(info.unifiedWindows?.five_hour);
+      const ahora: UsoDelPlan = {
+        ...(semana ? { semana } : {}),
+        ...(cincoHoras ? { cincoHoras } : {}),
+        ...(info.status ? { estado: info.status } : {}),
+      };
+      const antes = this.dicho.uso?.ultimo;
+      this.dicho.uso = { primero: this.dicho.uso?.primero ?? ahora, ultimo: ahora };
+      // Solo se ensena si cambio un punto entero: llega con cada respuesta.
+      const pct = (u: UsoDelPlan | undefined): string =>
+        `semana ${Math.round((u?.semana?.uso ?? 0) * 100)}%, 5 h ${Math.round((u?.cincoHoras?.uso ?? 0) * 100)}%`;
+      return antes && pct(antes) === pct(ahora) ? null : `uso del plan: ${pct(ahora)}`;
+    }
     const reintento = Reintento.safeParse(mensaje);
     if (reintento.success) {
       const r = reintento.data;
@@ -347,7 +444,7 @@ export class LectorDeFlujo {
       const marca = asistente.data.parent_tool_use_id ? "(subagente) " : "";
       const vistas: string[] = [];
       for (const b of asistente.data.message.content) {
-        if (b.type === "tool_use" && b.name) {
+        if (b.type === "tool_use" && b.name && b.name !== HERRAMIENTA_DEL_INFORME) {
           const d = marca + describirHerramienta(b.name, b.input);
           this.dicho.herramientas.push(d);
           vistas.push(d);

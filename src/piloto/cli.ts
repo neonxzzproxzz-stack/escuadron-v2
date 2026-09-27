@@ -16,7 +16,7 @@
 
 import { commitDe, raizDelRepo } from "./git.js";
 import { AYUDA, carpetaDelPiloto, leerArgumentos } from "./opciones.js";
-import { leerInformeDeClaude } from "./informe.js";
+import { describirUso, leerInformeDeClaude } from "./informe.js";
 import { ErrorDelPiloto, correrPiloto, sondear } from "./piloto.js";
 import { listarTareas } from "./tareas.js";
 
@@ -45,6 +45,7 @@ async function principal(): Promise<number> {
       `resultado: ${r ? `${r.subtipo}${r.esError ? " (ERROR)" : ""}; gasto estimado: ${r.costeUsd ?? "no lo dijo"} USD` : "NINGUNO"}`,
       `informe estructurado: ${"error" in informe ? informe.error : "bien"}`,
       `lineas que el lector no entendio: ${s.dicho.lineasRaras}`,
+      `uso del plan: ${describirUso(s.dicho.uso)}`,
     ];
     if (r?.esError && r.texto) lineas.push(`lo que dijo: ${r.texto.slice(0, 600)}`);
     if (s.stderr) lineas.push(`stderr: ${s.stderr}`);
@@ -84,6 +85,7 @@ async function principal(): Promise<number> {
     modelo: pedido.modelo,
     esfuerzo: pedido.esfuerzo,
     presupuestoUsd: pedido.presupuesto,
+    topeSemana: pedido.topeSemana / 100,
     plazoMin: pedido.minutos,
     ensayo: pedido.ensayo,
     senal: corte.signal,

@@ -13,9 +13,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { entornoSinClaves } from "../src/caja.js";
 import {
-  argumentosDeClaude, buscarClaude, compararVersiones, entornoParaClaude, LectorDeFlujo, PERMITIDAS, PROHIBIDAS,
-  sinPush, versionMasAlta,
+  argumentosDeClaude, buscarClaude, compararVersiones, configSinPush, entornoParaClaude, LectorDeFlujo, PERMITIDAS,
+  PROHIBIDAS, versionMasAlta,
 } from "../src/piloto/claude.js";
 import { repoDePrueba, type RepoDePrueba } from "./piloto-ayuda.js";
 
@@ -77,6 +78,22 @@ describe("donde esta claude", () => {
       process.env["PATH"] = antes;
     }
   });
+
+  it("desde una terminal normal, lo encuentra en la carpeta de verdad del paquete de la app", () => {
+    // [medido, 27-09-2026] Fuera de la app, %APPDATA%\Claude no existe: el paquete lo virtualiza.
+    const local = temporal();
+    const carpeta = path.join(local, "Packages", "Claude_pzs8sxrjxfjjc", "LocalCache", "Roaming", "Claude", "claude-code", "2.1.281");
+    mkdirSync(carpeta, { recursive: true });
+    writeFileSync(path.join(carpeta, "claude.exe"), "");
+    mkdirSync(path.join(local, "Packages", "OtraApp_abc"), { recursive: true });
+    const antes = process.env["PATH"];
+    process.env["PATH"] = temporal();
+    try {
+      expect(buscarClaude({ APPDATA: temporal(), LOCALAPPDATA: local })).toEqual({ ruta: path.join(carpeta, "claude.exe"), origen: "app de escritorio" });
+    } finally {
+      process.env["PATH"] = antes;
+    }
+  });
 });
 
 describe("el entorno de claude", () => {
@@ -99,35 +116,76 @@ describe("el entorno de claude", () => {
     expect(e).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: "t", CLAUDE_CODE_GIT_BASH_PATH: "C:/bash.exe", CLAUDE_CONFIG_DIR: "C:/cfg" });
   });
 
-  it("el bloqueo del push va detras de las GIT_CONFIG que ya hubiera", () => {
-    expect(sinPush({})).toEqual({
-      GIT_CONFIG_COUNT: "1",
-      GIT_CONFIG_KEY_0: "url.sin-push-desde-el-piloto://.pushInsteadOf",
-      GIT_CONFIG_VALUE_0: "",
-    });
-    expect(sinPush({ GIT_CONFIG_COUNT: "2" })).toMatchObject({ GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_2: expect.any(String) });
+  it("ninguna GIT_CONFIG_COUNT/KEY/VALUE pasa: el filtro de claves se llevaria solo la KEY y rompe git", () => {
+    const e = entornoParaClaude({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader", GIT_CONFIG_VALUE_0: "Authorization: x", PATH: "/bin" });
+    expect(Object.keys(e).filter((k) => k.startsWith("GIT_CONFIG_"))).toEqual([]);
+  });
+
+  it("la configuracion sin push incluye la de la persona, o la de un piloto de fuera si la hay", () => {
+    const casa = temporal();
+    writeFileSync(path.join(casa, ".gitconfig"), "[user]\n\tname = x\n");
+    const propia = configSinPush({ HOME: casa });
+    expect(propia).toContain(`path = "${path.join(casa, ".gitconfig").replace(/\\/g, "/")}"`);
+    expect(propia).toContain('pushInsteadOf = ""');
+    const anidada = configSinPush({ HOME: casa, GIT_CONFIG_GLOBAL: "C:\\fuera\\gitconfig-sin-push" });
+    expect(anidada).toContain('path = "C:/fuera/gitconfig-sin-push"');
+    expect(anidada).not.toContain(".gitconfig\"");
   });
 
   describe("con un remoto de verdad", () => {
     let repo: RepoDePrueba;
     afterEach(() => repo.borrar());
 
-    it("con ese entorno, `git push` falla; sin el, el mismo push funciona", () => {
+    /**
+     * El entorno de partida, sin la configuracion global de nadie: si esta
+     * prueba corre dentro de un piloto (la bateria de su copia), el
+     * `process.env` ya trae SU bloqueo, y el control saldria bloqueado tambien.
+     */
+    function deBase(): NodeJS.ProcessEnv {
+      const vacia = path.join(temporal(), "gitconfig-vacia");
+      writeFileSync(vacia, "");
+      return { ...process.env, GIT_CONFIG_GLOBAL: vacia };
+    }
+    function conBloqueo(entorno: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+      const archivo = path.join(temporal(), "gitconfig-sin-push");
+      writeFileSync(archivo, configSinPush(entorno));
+      return entornoParaClaude(entorno, archivo);
+    }
+    const git = (entorno: NodeJS.ProcessEnv, ...args: string[]): boolean => {
+      try {
+        execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd: repo.raiz, env: entorno, stdio: "ignore" });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    it("con la configuracion del piloto, `git push` falla; sin ella, el mismo push funciona", () => {
       repo = repoDePrueba();
       const remoto = path.join(path.dirname(repo.raiz), "remoto.git");
       execFileSync("git", ["init", "-q", "--bare", remoto]);
       repo.git("remote", "add", "origin", remoto);
-      const empujar = (entorno: NodeJS.ProcessEnv): boolean => {
-        try {
-          execFileSync("git", ["push", "-q", "origin", "master"], { cwd: repo.raiz, env: entorno, stdio: "ignore" });
-          return true;
-        } catch {
-          return false;
-        }
-      };
-      expect(empujar(entornoParaClaude(process.env))).toBe(false);
-      // El control: el remoto funciona, lo que lo para es el entorno.
-      expect(empujar(process.env)).toBe(true);
+      const base = deBase();
+      expect(git(conBloqueo(base), "push", "-q", "origin", "master")).toBe(false);
+      // El control: el remoto funciona, lo que lo para es la configuracion.
+      expect(git(base, "push", "-q", "origin", "master")).toBe(true);
+    });
+
+    it("y lo demas de git sigue funcionando: con el filtro de claves encima y con un piloto dentro de otro", () => {
+      // [medido, 27-09-2026] Con el bloqueo en GIT_CONFIG_*, esto fallaba:
+      // «missing config key GIT_CONFIG_KEY_0», y la bateria de la copia salio roja.
+      repo = repoDePrueba();
+      const remoto = path.join(path.dirname(repo.raiz), "remoto.git");
+      execFileSync("git", ["init", "-q", "--bare", remoto]);
+      repo.git("remote", "add", "origin", remoto);
+      const fuera = conBloqueo(deBase());
+      const dentro = conBloqueo(fuera);
+      for (const entorno of [fuera, entornoSinClaves(fuera), dentro, entornoSinClaves(dentro)]) {
+        repo.escribir(`x-${Math.random()}.txt`, "x\n");
+        expect(git(entorno, "add", "-A")).toBe(true);
+        expect(git(entorno, "commit", "-qm", "x")).toBe(true);
+        expect(git(entorno, "push", "-q", "origin", "master")).toBe(false);
+      }
     });
   });
 });
@@ -198,6 +256,29 @@ describe("el flujo", () => {
       tokens: { entrada: 10, salida: 20 }, negados: ["Bash: git push"], estructurado: { terminado: true },
     });
     expect(vistas[1]).toBe("Bash: npm run todo");
+  });
+
+  it("el uso del plan, con la forma de verdad: guarda el primero y el ultimo, y solo avisa si cambia", () => {
+    // [medido, 27-09-2026, la sonda] Tal cual llego, menos uuid y session_id.
+    const evento = (semana: number): string => JSON.stringify({ type: "rate_limit_event", rate_limit_info: {
+      status: "allowed_warning", resetsAt: 1790758800, rateLimitType: "seven_day", utilization: semana, isUsingOverage: false,
+      surpassedThreshold: 0.75, unifiedWindows: { five_hour: { utilization: 0.26, resetsAt: 1790500200 }, seven_day: { utilization: semana, resetsAt: 1790758800 } },
+    } });
+    const lector = new LectorDeFlujo();
+    expect(lector.leer(evento(0.83))).toBe("uso del plan: semana 83%, 5 h 26%");
+    expect(lector.leer(evento(0.831))).toBeNull();
+    expect(lector.leer(evento(0.9))).toBe("uso del plan: semana 90%, 5 h 26%");
+    expect(lector.dicho.uso).toEqual({
+      primero: { semana: { uso: 0.83, reinicio: 1790758800 }, cincoHoras: { uso: 0.26, reinicio: 1790500200 }, estado: "allowed_warning" },
+      ultimo: { semana: { uso: 0.9, reinicio: 1790758800 }, cincoHoras: { uso: 0.26, reinicio: 1790500200 }, estado: "allowed_warning" },
+    });
+    expect(lector.dicho.lineasRaras).toBe(0);
+  });
+
+  it("el informe llega como la herramienta StructuredOutput: no cuenta como algo que hizo", () => {
+    const lector = new LectorDeFlujo();
+    lector.leer(JSON.stringify({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", name: "StructuredOutput", input: { terminado: true } }] } }));
+    expect(lector.dicho.herramientas).toEqual([]);
   });
 
   it("lo que no dijo no aparece como cero", () => {
