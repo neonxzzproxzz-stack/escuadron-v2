@@ -494,12 +494,20 @@ persona leyendo el informe. Sus reglas:
   (`quitarCopia`); la copia con cambios sin commit no se quita, y se dice.
   **Git no tiene que ver ese enlace**: el piloto añade `/node_modules`, sin
   barra, a `.git/info/exclude` del repo (común a los worktrees, no se versiona;
-  `excluirEnlace`). [medido, CI run 30, 27-09] Fuera de Windows el enlace es un
+  `excluirDeLasCopias`). [medido, CI run 30, 27-09] Fuera de Windows el enlace es un
   symlink, que para git es un archivo, y el `node_modules/` del `.gitignore`
   (con barra) no lo ignora: el `git add -A` de Claude lo commiteaba y la copia
   no se podía quitar. En Windows la unión cuenta como carpeta y no se ve: eso
   solo lo prueba el CI de Linux. Si aun así entra en la rama, el juez lo da por
   grave (`revisar`).
+- **La copia trae `.borrador/`**, excluido igual, para que Claude guarde ahí la
+  salida de sus comandos; se va con la copia. [medido, 27-09, las dos tareas]
+  Las órdenes negadas no eran por `cd` ni `echo` (Claude Code los da por solo
+  lectura), sino por escribir fuera de la copia (`> /tmp/…`, `> ../…`), por
+  leer con `<` tras un `cd` o con una variable, y por `git config` (prohibido
+  también para leer). El encargo se lo dice; con `--permission-prompts none`
+  no hay otra forma de que lo sepa. Antes de tocar `PERMITIDAS`/`PROHIBIDAS`
+  por una negativa, mira en `permission_denials` del flujo qué parte la causó.
 - **La batería va ANTES de lanzar a Claude.** Si ya falla sin tocar nada, es el
   entorno: se para sin gastar uso del plan (`NO CORRIO`). Un aborto nativo o un
   rojo por plazo se repiten una vez antes de creerlos, como aquí arriba.
