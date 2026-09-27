@@ -42,11 +42,10 @@ de cada cambio, en su mensaje de commit; el handoff anterior, `git show
   primera salió con el aborto nativo en `modelo.test.ts` (615 pasan, 27 de 28
   archivos, 590 MB libres); esa suite sola, 53/53, y la repetida, 635 + 4
   (639), código 0 [VERIFICADO].
-- **El CI de GitHub con el piloto dentro:** corrida 34 (`102f709`), Linux con
-  Node 22.13 y 24: 656 pasan + 2 saltadas; Windows con 24: 654 + 4
-  [VERIFICADO: el resumen de cada trabajo]. La corrida 30 salió roja en Linux
-  (§5); arreglado en `9c3d90e`, corridas 31 a 34 verdes. `554c2a9` aún no ha
-  pasado por el CI.
+- **El CI de GitHub con el piloto dentro:** corrida 37 (`e378b78`, con
+  `554c2a9`), Linux con Node 22.13 y 24: 657 pasan + 2 saltadas; Windows con
+  24: 655 + 4 [VERIFICADO: el resumen de cada trabajo]. La corrida 30 salió
+  roja en Linux (§5); arreglado en `9c3d90e`, corridas 31 a 37 verdes.
 - **El banco de lectura sigue fallando como debe:** 2 casos mal, código 1
   [VERIFICADO al empezar: `node banco/lectura/comprobar.js`].
 - **El aviso tras un turno cortado dice de quién era y si tocó algo, y ya no
