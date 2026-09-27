@@ -25,7 +25,8 @@ estado, lo que ya se probó, lo que falló y el porqué largo de casi todo está
 
 ```
 npm run todo          tipos + todas las comprobaciones. Antes de dar nada por bueno
-npm test              solo las comprobaciones (~95-300 s en esta maquina segun la RAM libre, ninguna gasta API)
+npm test              solo las comprobaciones (~95-350 s en esta maquina segun la RAM libre, ninguna gasta API;
+                                          sola, el 26/27-09: 229, 259, 264 y 348 s)
 npm test -- caja      una suite suelta
 npm run construir     tsc -> dist/, la ventana (su tsconfig) -> dist/ventana/, y copia su HTML, CSS y fondo.webp
 node dist/app.js --dir Y                  la app: servidor en 127.0.0.1 + ventana de Edge en modo app
@@ -434,6 +435,12 @@ problema. Desde Git Bash, `npm` normal funciona.
   misma regla, con su prueba en `bucle.test.ts` vista en rojo.
 - **"Lo hecho sigue en el disco" solo se dice con `pudoTocar`**, en `cancelado`
   y en `salirPorCtrlC` (esta lo lee con `pudoTocarAlCortar()`, como el gasto).
+  **Menos en un sitio, y es un bug:** el aviso al modelo en el turno siguiente
+  (`TRAS_UN_CORTE`, `src/bucle.ts`) lo dice SIEMPRE en `master`, haya tocado
+  algo o no, y aunque el turno cortado fuera de otro modelo [VERIFICADO
+  leyendo el código, 27-09; con GLM 5.3 lo segundo]. Lo arregla la rama
+  `piloto/aviso-de-corte-20260927-015041` (`notaTrasUnCorte`), sin fusionar
+  (handoff §3.1); al fusionarla, esta excepción sobra.
   Se enciende justo ANTES de ejecutar una herramienta que no es `soloLee`. No lo
   saques de `tocados` —no ve lo que escribe `correr`— ni del punto —sin git no
   hay punto—. Y **`tocados` es del turno**, no de la sesión: la caja vive todo
@@ -524,8 +531,11 @@ persona leyendo el informe. Sus reglas:
   con la ruta de verdad y en sintaxis de PowerShell** (`& "ruta" args`). Y
   **ese `claude` no tiene sesión iniciada por su cuenta** (`claude auth
   status`: `loggedIn: false`; dentro de la app va con el acceso de la app):
-  antes de la primera corrida, el usuario hace `auth login` (o `claude install`
-  para tenerlo en el PATH). La sesión queda en `~\.claude`, que no se virtualiza.
+  antes de la primera corrida, el usuario hace `auth login`. (`claude install`,
+  según su ayuda, «Install Claude Code native build» [SUPUESTO: que lo deje en
+  el PATH; no se ha probado].) La sesión queda en `~\.claude`, que no se
+  virtualiza [VERIFICADO, 27-09: el usuario inició sesión desde su terminal y
+  la sesión de dentro de la app la ve].
 - **La forma del flujo `stream-json`** [medido, 27-09, la sonda con Opus 5.5]:
   `system/init` (modelo, modo de permisos, `mcp_servers: []`), el informe como
   una llamada a la herramienta `StructuredOutput` (no cuenta como algo que
@@ -543,8 +553,10 @@ persona leyendo el informe. Sus reglas:
   casi todo los ~26.000 tokens del arranque de la sesión. [medido, 27-09, dos
   tareas con Opus 5.5 en `xhigh`, plan Pro] **Una tarea gasta ~1 punto de la
   semana y ~18 de la ventana de 5 h**: la que aprieta es la de 5 h, y el freno
-  hoy solo mira la semana (handoff §3). Y una sesión interactiva larga con
-  Claude Code gasta del mismo plan: vigilar al piloto evento a evento, también.
+  hoy solo mira la semana (handoff §3). **Y una sesión interactiva con Claude
+  Code gasta del mismo plan** [medido, 27-09: la semana pasó de 86% a 88%
+  entre dos tareas, sin tarea en marcha]. [SUPUESTO] Vigilar al piloto evento a
+  evento lo agrava: cada aviso es un turno de la sesión.
 - **Una tarea cada vez, y la siguiente sale del `master` con la anterior ya
   fusionada** (usuario, 27-09: «que resuelva uno y cuando se resuelva el 1,
   que vaya por el otro, así como yo»). Dos tareas desde la misma base que tocan
@@ -553,8 +565,11 @@ persona leyendo el informe. Sus reglas:
   de verdad.
 - **Lanzarlo desde una sesión de Claude Code**: como proceso aparte
   (`Start-Process -PassThru`, salida a un archivo) y vigilarlo leyendo ese
-  archivo, no como tarea de fondo del Bash, que tiene plazo: cortaría al
-  piloto con la copia a medias y el candado puesto.
+  archivo. [SUPUESTO] Una tarea de fondo del Bash podría cortarlo: su
+  `timeout` llega a 10 min, y no se ha probado si también vale en segundo
+  plano. Si el piloto muere a mitad, su candado no estorba (el de un proceso
+  muerto se ignora, con prueba en `pruebas/piloto.test.ts`), pero la copia se
+  queda en su carpeta de datos, con su rama.
 - Las pruebas del piloto usan un Claude y una batería de mentira (guiones de
   `node`) sobre un repo de usar y tirar: ninguna gasta uso ni toca este repo.
 

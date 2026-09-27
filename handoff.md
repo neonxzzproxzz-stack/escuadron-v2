@@ -7,10 +7,11 @@ al 27-09 a las 07:49, hora −05:00, con pausas largas [VERIFICADO: `date` y
 **Último commit con código: `9b27677`** (27-09 01:18, el arreglo del aviso de
 cambio de modelo, hecho por el piloto y fusionado). Después solo hay texto:
 `fadd8ce` (`CLAUDE.md`), `ae7760c` (este archivo), `9da4f09` (una tarea
-aprobada del piloto) y el commit de este cierre. **`master` va 9 commits por
-delante de `origin`, sin subir** (8 antes de este cierre [VERIFICADO: `git
-status -sb`]): el CI de GitHub no ha corrido nada de esta sesión. Sin stash
-[VERIFICADO: `git stash list` vacío]. Árbol limpio antes de este cierre.
+aprobada del piloto), el cierre (`b9942ef`) y su corrección (el commit
+siguiente). **`master` va 10 commits por delante de `origin`, sin subir** (9
+antes de la corrección [VERIFICADO: `git status -sb`]): el CI de GitHub no ha
+corrido nada de esta sesión. Sin stash [VERIFICADO: `git stash list` vacío].
+Árbol limpio antes de la corrección.
 
 **Rumbo (usuario, 23-09): una app de escritorio para Windows, como la de
 Claude.** Y desde el 26-09, que escuadron dirija a Claude Code (y más
@@ -49,7 +50,9 @@ de cada cambio, en su mensaje de commit; el handoff anterior, `git show
   aprobada (commiteada en `master`, en `piloto/tareas/`), crea una copia aparte
   con su rama, corre la batería ANTES, lanza `claude -p` (Opus 5.5, `xhigh`),
   lo juzga él y escribe un informe con el veredicto primero. Se lanza con
-  `npm.cmd run piloto -- <tarea>`; `--ensayo`, `--lista` y `--sonda`. Sus 92
+  `node dist/piloto/cli.js <tarea>` (así se corrió siempre; [SUPUESTO] `npm.cmd
+  run piloto -- <tarea>` vale igual, no se probó); `--ensayo`, `--lista` y
+  `--sonda`. Sus 92
   pruebas pasan, con Claude y batería de mentira [VERIFICADO: `npx vitest run
   piloto`, 7 archivos]; **49 roturas a propósito, todas en rojo** [VERIFICADO:
   guiones de roturas de esta sesión].
@@ -150,8 +153,10 @@ Del usuario:
 
 Míos (reversibles, con su porqué en el código o en el commit):
 - La copia de Claude, un worktree en la carpeta de datos, fuera del repo, con
-  `node_modules` por unión. *Descartado:* el `--worktree` de Claude Code, que
-  la pone dentro del repo.
+  `node_modules` por unión. *Descartado:* el `--worktree` de Claude Code: el
+  piloto necesita controlar la copia (la unión, quitarla sin llevarse
+  `node_modules`, la segunda copia del juez). [SUPUESTO: dónde la pone
+  `--worktree`; no se miró.]
 - **Aprobar es commitear:** las tareas y el encargo se leen del commit de la
   base.
 - La batería ANTES de lanzar a Claude, para no gastar el plan si falla el
@@ -168,7 +173,8 @@ Míos (reversibles, con su porqué en el código o en el commit):
 - Cuatro veredictos: PASA, REVISAR, NO PASA y NO CORRIO. El informe de Claude
   solo puede empeorarlo.
 - Lanzar el piloto desde esta sesión como proceso aparte (`Start-Process`), no
-  como tarea de fondo del Bash, que tiene plazo.
+  como tarea de fondo del Bash. [SUPUESTO: que esa tarea de fondo tenga plazo;
+  no se probó. Ver `CLAUDE.md`.]
 
 **Siguen en pie** las de `CLAUDE.md` y las de `git show 5625ec8:handoff.md` §2.
 
@@ -193,9 +199,12 @@ Míos (reversibles, con su porqué en el código o en el commit):
    tarea gasta ~18 puntos de la ventana de 5 h [VERIFICADO: los dos informes].
    Sin preguntarle al usuario, no se lanza antes del miércoles.
 3. **Mejoras del piloto vistas al usarlo:**
-   - `Bash(cd *)` (y quizá `echo`) en `PERMITIDAS`: le negaron 2 órdenes por
-     corrida por encadenar `cd … &&` [VERIFICADO: los dos informes]. No perdió
-     nada, pero gasta turnos.
+   - Las órdenes compuestas: le negaron 2 por corrida [VERIFICADO: los dos
+     informes], todas del tipo `cd "<copia>" && …` con `for`, `$(…)`, `echo`,
+     `grep` o una salida a `../` o `/tmp`. No perdió nada, pero gasta turnos.
+     [SUPUESTO sobre la causa: añadir `Bash(cd *)` a `PERMITIDAS` quizá no
+     baste.] Antes de tocar las listas, mirar en la documentación de Claude
+     Code cómo se juzgan los permisos de una orden compuesta.
    - Un freno también para la ventana de 5 h: es la que aprieta.
    - Tras ~2 tareas de día que salieron REVISAR sin fallos del juez, el
      criterio acordado para pasar a la noche era **3 tareas de día** y que
@@ -203,7 +212,7 @@ Míos (reversibles, con su porqué en el código o en el commit):
      orden para programarlo de noche.
 4. **El fallo de la caja con `GIT_CONFIG_*`** (§4): hay un botón de tarea
    aparte en la app. [DESCONOCIDO: si el usuario la lanzó.]
-5. **Subir los 9 commits** con el sí del usuario, y mirar el CI (§1.1).
+5. **Subir los 10 commits** con el sí del usuario, y mirar el CI (§1.1).
 6. **De antes, como estaban:** un banco que hoy falle (10–15 tareas), la shell
    y los «ojos» (la shell reabre una regla cerrada), la Fase 5, los pulidos de
    Auto / Plan, Electron (antes, medir la RAM), las acciones de Node 20 en
@@ -219,8 +228,10 @@ Míos (reversibles, con su porqué en el código o en el commit):
   llegaste a hacer sigue en el disco.)», y GLM contestó «No puedo asegurarlo:
   la respuesta anterior ("uno") pudo escribirla otro modelo, porque me consta
   que ese turno se cortó por un fallo…» [VERIFICADO, 27-09]. Causa: `corte`
-  guarda cómo acabó, no de quién era ni si tocó algo. **Arreglado en su rama,
-  sin fusionar** (§3.1).
+  guarda cómo acabó, no de quién era ni si tocó algo; por eso dice «sigue en
+  el disco» también cuando el turno no tocó nada, aunque fuera del mismo
+  modelo [VERIFICADO leyendo `TRAS_UN_CORTE`], contra la regla de `pudoTocar`
+  de `CLAUDE.md`. **Arreglado en su rama, sin fusionar** (§3.1).
 - [SUPUESTO, por lectura; lo vio el piloto] **El índice de los puntos de
   deshacer tras `podar`.** En `turnoEnMarcha` (`src/bucle.ts`),
   `mensajeDelTurno = this.mensajes.length - 2` se calcula ANTES de
@@ -258,13 +269,18 @@ filtro de claves, el «job» de Windows que falsea las pruebas de matar el
   `%APPDATA%` dio «El término '…claude.exe' no se reconoce como nombre de un
   cmdlet».] La buena:
   `& "$env:LOCALAPPDATA\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude\claude-code\2.1.281\claude.exe" <args>`.
-- **Vigilar al piloto evento a evento gasta el plan del usuario:** cada aviso
-  del vigilante es un turno de esta sesión. [VERIFICADO: la semana pasó de 86%
-  a 88% entre dos tareas, sin tarea en marcha.] Filtra al final, al freno y a
-  los errores.
-- **La batería completa corriendo a la vez que otra cosa pesada** (el clon
-  del ensayo) tardó 745 s en vez de ~250 y dio 4 rojos por plazo [VERIFICADO].
-  Sola, verde.
+- **Esta sesión gasta del mismo plan que el piloto**: la semana pasó de 86% a
+  88% entre dos tareas, sin tarea en marcha [VERIFICADO: los dos informes].
+  [SUPUESTO] Vigilar al piloto evento a evento lo agrava (cada aviso es un
+  turno): filtra al final, al freno y a los errores.
+- **Una batería de 745 s (en vez de ~250) con 4 rojos por plazo**, con 300 MB
+  libres [VERIFICADO]. Tres eran las pruebas de git del piloto, con el plazo
+  por defecto de vitest (5 s; 10 s el `beforeEach`), que se subieron a 30 s
+  antes del primer commit (`2176fb5` [VERIFICADO: `git log -S`]); la cuarta,
+  `cli.test.ts` (la CLI sin acabar en 25 s). Coincidió con el clon del ensayo,
+  pero eso no lo explica: el clon duró segundos. Con los plazos subidos, las
+  tres baterías siguientes salieron verdes (624, 628 y 630 pasan, más 4
+  saltadas).
 - **Recetas de esta sesión** en su scratchpad
   (`%TEMP%\claude\C--Users-samuel--claude\355e5862-…\scratchpad`), que se
   perderán:
@@ -313,7 +329,7 @@ Lo de `git show 5625ec8:handoff.md` §6 sigue, y además:
 - [DESCONOCIDO: ¿se fusiona `piloto/aviso-de-corte-20260927-015041`?] (§3.1).
 - [DESCONOCIDO: ¿cuándo va la segunda tarea: después del reinicio del
   miércoles, o antes aceptando quedarse casi sin margen?]
-- [DESCONOCIDO: ¿se suben los 9 commits?]
+- [DESCONOCIDO: ¿se suben los 10 commits?]
 - [DESCONOCIDO: el tope del freno para la ventana de 5 h, si se hace.]
 - [DESCONOCIDO: si las sesiones de `claude -p` salen en la lista de sesiones de
   la app de escritorio.]
@@ -332,7 +348,7 @@ Lo de `git show 5625ec8:handoff.md` §6 sigue, y además:
 
    ```
    cd C:\Users\samuel\escuadron-v2
-   git fetch; git status -sb; git log --oneline -3   # ahead 9; arriba el cierre, 9da4f09 y ae7760c
+   git fetch; git status -sb; git log --oneline -3   # ahead 10; arriba la corrección, el cierre (b9942ef) y 9da4f09
    npm.cmd run todo                                  # 639 pruebas, 28 archivos: 635 passed | 4 skipped
    npm.cmd run construir; node dist/piloto/cli.js --lista   # aviso-de-corte, aviso-modelo
    node banco/lectura/comprobar.js                   # TIENE que fallar: 2 caso(s) mal, codigo 1
@@ -349,5 +365,6 @@ Lo de `git show 5625ec8:handoff.md` §6 sigue, y además:
 
 ---
 
-*27 de septiembre de 2026, 07:49. Último commit con código: **`9b27677`**; el
-último antes de este cierre, `9da4f09`; el cierre, en el commit siguiente.*
+*27 de septiembre de 2026, 07:49; releído y corregido contra la máquina después
+del cierre. Último commit con código: **`9b27677`**; el cierre, `b9942ef`; la
+corrección, en el commit siguiente.*
