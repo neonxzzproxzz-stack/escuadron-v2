@@ -492,6 +492,14 @@ persona leyendo el informe. Sus reglas:
   de datos del piloto), nunca en la carpeta del usuario. `node_modules` va por
   una unión al del repo, y **se quita la unión ANTES que el worktree**
   (`quitarCopia`); la copia con cambios sin commit no se quita, y se dice.
+  **Git no tiene que ver ese enlace**: el piloto añade `/node_modules`, sin
+  barra, a `.git/info/exclude` del repo (común a los worktrees, no se versiona;
+  `excluirEnlace`). [medido, CI run 30, 27-09] Fuera de Windows el enlace es un
+  symlink, que para git es un archivo, y el `node_modules/` del `.gitignore`
+  (con barra) no lo ignora: el `git add -A` de Claude lo commiteaba y la copia
+  no se podía quitar. En Windows la unión cuenta como carpeta y no se ve: eso
+  solo lo prueba el CI de Linux. Si aun así entra en la rama, el juez lo da por
+  grave (`revisar`).
 - **La batería va ANTES de lanzar a Claude.** Si ya falla sin tocar nada, es el
   entorno: se para sin gastar uso del plan (`NO CORRIO`). Un aborto nativo o un
   rojo por plazo se repiten una vez antes de creerlos, como aquí arriba.
