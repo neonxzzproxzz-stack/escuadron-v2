@@ -294,9 +294,11 @@ export function escribirInforme(c: Corrida, j: Juicio): string {
     partes.push(`## Lo que pidio hacer (${herramientas.length})\n\n<details><summary>Ver todo</summary>\n\n${lista(herramientas.map((h) => `\`${h.replace(/`/g, "'")}\``))}\n\n</details>`);
   }
 
+  // `--no-ff` y no `--ff-only`: [medido, 27-09-2026] en cuanto la base tiene algo
+  // encima de donde salio la rama (un cierre, otra tarea), `--ff-only` se niega.
   const seguir = [
     `ver el diff: \`git diff ${c.base.commit.slice(0, 8)}..${c.rama}\``,
-    `fusionar, si lo apruebas: \`git merge --ff-only ${c.rama}\` desde \`${c.base.nombre}\``,
+    `fusionar, si lo apruebas: \`git merge --no-ff ${c.rama}\` desde \`${c.base.nombre}\``,
     `descartarla: \`git branch -D ${c.rama}\``,
   ];
   if (c.dicho?.sesion) seguir.push(`retomar la sesion de Claude: \`claude --resume ${c.dicho.sesion}\``);

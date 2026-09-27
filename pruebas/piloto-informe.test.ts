@@ -135,6 +135,15 @@ describe("escribirInforme", () => {
     expect(texto).toContain("claude --resume s-1");
   });
 
+  it("la orden de fusionar funciona aunque la base haya avanzado: --no-ff, no --ff-only", () => {
+    // [medido, 27-09-2026] La rama del aviso de corte salia de 9da4f09, y en
+    // `master` ya estaban encima los commits del cierre: `--ff-only` no cabia.
+    const c = buena();
+    const texto = escribirInforme(c, juzgar(c));
+    expect(texto).toContain(`\`git merge --no-ff ${c.rama}\``);
+    expect(texto).not.toContain("--ff-only");
+  });
+
   it("lo que no se sabe se dice, no se pone a cero", () => {
     const c = buena();
     c.dicho!.resultado = { subtipo: "success", esError: false, negados: [] };
