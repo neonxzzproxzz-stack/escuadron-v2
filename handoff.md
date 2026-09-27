@@ -193,7 +193,10 @@ pruebas del piloto en Linux, git roto en la caja con `GIT_CONFIG_*`, y el
 - **El cierre repite entera la respuesta del agente** (visto por el usuario
   en la ventana, 27-09 18:50, con GLM 5.3: el texto sale una vez como prosa y
   otra debajo de «Hecho», antes de la línea de tokens). No es que el modelo lo
-  mandara dos veces. Causa [VERIFICADO leyendo el código]: cuando el turno
+  mandara dos veces, ni que se guardara dos veces [VERIFICADO: en su hilo,
+  79 mensajes, la respuesta sale 1 vez; y al reabrir un hilo, `repasar`
+  (`sesion.ts`) solo emite `textoFin`, no `fin`, así que tras refrescar se ve
+  una vez]. Causa [VERIFICADO leyendo el código]: cuando el turno
   cierra con texto DESPUÉS de trabajar (`src/bucle.ts`, la rama sin
   `llamadas`, el cierre del 25-09), se emite `textoFin` con el texto y luego
   `fin` con `resumen` = ese mismo texto; la ventana pinta los dos
