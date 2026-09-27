@@ -526,13 +526,13 @@ persona leyendo el informe. Sus reglas:
   Lanzado desde una sesión de la app de escritorio, el entorno trae ~25
   variables de ESA sesión (`ANTHROPIC_BASE_URL` a su proxy,
   `CLAUDE_CODE_SESSION_ID`...).
-- **Nada de `GIT_CONFIG_COUNT`/`_KEY_n`/`_VALUE_n` en un entorno que pase por
-  `entornoSinClaves`**: se lleva `GIT_CONFIG_KEY_0` (lleva KEY en el nombre) y
-  deja las otras dos, y TODO git falla con «missing config key
-  GIT_CONFIG_KEY_0». [medido, 27-09] Así salió roja la batería de la primera
-  corrida del piloto (6 pruebas, todas las que lanzan git), y el piloto paró sin
-  lanzar a Claude, que es para lo que está esa batería. `entornoParaClaude`
-  quita el grupo entero.
+- **`GIT_CONFIG_COUNT`/`_KEY_n`/`_VALUE_n` van en grupo, y se quitan en
+  grupo**: `entornoSinClaves` (`src/caja.ts`) y `entornoParaClaude` se llevan
+  los tres. [medido, 27-09] Antes el filtro de claves se llevaba solo
+  `GIT_CONFIG_KEY_0` (lleva KEY en el nombre), y TODO git fallaba con «missing
+  config key GIT_CONFIG_KEY_0»: así salió roja la batería de la primera corrida
+  del piloto (6 pruebas, todas las que lanzan git). No se deja el grupo entero:
+  un `http.extraHeader` lleva el token en el VALUE, que el nombre no delata.
 - **Modelo y esfuerzo van SIEMPRE en la orden**: el `settings.json` del usuario
   trae `"model": "sonnet"` y `"effortLevel": "low"` [medido, 26-09], y mandarían.
 - **El encargo va el último y detrás de `--`**: `--allowedTools` y
