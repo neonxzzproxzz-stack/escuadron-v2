@@ -86,6 +86,7 @@ async function principal(): Promise<number> {
     esfuerzo: pedido.esfuerzo,
     presupuestoUsd: pedido.presupuesto,
     topeSemana: pedido.topeSemana / 100,
+    topeCincoHoras: pedido.topeCincoHoras / 100,
     plazoMin: pedido.minutos,
     ensayo: pedido.ensayo,
     senal: corte.signal,

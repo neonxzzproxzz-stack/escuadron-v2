@@ -119,7 +119,7 @@ export interface Corrida {
   carpeta: string;
   copia?: string;
   claude?: { ruta: string; origen: string; version?: string };
-  pedido: { modelo: string; esfuerzo: string; presupuestoUsd: number; plazoMin: number; topeSemana?: number };
+  pedido: { modelo: string; esfuerzo: string; presupuestoUsd: number; plazoMin: number; topeSemana?: number; topeCincoHoras?: number };
   despierto?: { puesto: boolean; motivo?: string };
   memoriaLibreMb: { inicio?: number; fin?: number };
   bateriaAntes: IntentoDeBateria[];
@@ -232,6 +232,15 @@ export function describirUso(uso: LoQueDijo["uso"]): string {
     `5 h ${pct(primero.cincoHoras?.uso)} → ${pct(ultimo.cincoHoras?.uso)}`;
 }
 
+/** A cuanto se corta a Claude, en cada ventana del plan que se mire. */
+function describirFreno(pedido: Corrida["pedido"]): string {
+  const topes = [
+    ...(pedido.topeSemana !== undefined ? [`al ${Math.round(pedido.topeSemana * 100)}% de la semana`] : []),
+    ...(pedido.topeCincoHoras !== undefined ? [`al ${Math.round(pedido.topeCincoHoras * 100)}% de la ventana de 5 h`] : []),
+  ];
+  return topes.length ? `${topes.join(" y ")} del plan` : "ninguno";
+}
+
 export function escribirInforme(c: Corrida, j: Juicio): string {
   const r = c.dicho?.resultado;
   const informe = c.informeDeClaude;
@@ -299,7 +308,7 @@ export function escribirInforme(c: Corrida, j: Juicio): string {
     `inicio ${c.inicio}${c.fin ? `, fin ${c.fin}` : ""}`,
     `claude: ${c.claude ? `\`${c.claude.ruta}\` (${c.claude.origen}${c.claude.version ? `, ${c.claude.version}` : ""})` : "no se busco"}`,
     `tope pedido: ${c.pedido.presupuestoUsd} USD estimados y ${c.pedido.plazoMin} min`,
-    `freno de uso: ${c.pedido.topeSemana !== undefined ? `al ${Math.round(c.pedido.topeSemana * 100)}% de la semana del plan` : "ninguno"}`,
+    `freno de uso: ${describirFreno(c.pedido)}`,
     `sin suspenderse: ${c.despierto ? (c.despierto.puesto ? "si" : `NO (${c.despierto.motivo ?? "?"})`) : "no se pidio"}`,
     `memoria libre: ${oNoSeSabe(c.memoriaLibreMb.inicio, (m) => `${m} MB`, "al empezar")} al empezar, ${oNoSeSabe(c.memoriaLibreMb.fin, (m) => `${m} MB`, "al acabar")} al acabar`,
     ...antes,

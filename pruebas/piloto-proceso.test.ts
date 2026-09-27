@@ -135,6 +135,10 @@ describe("los argumentos", () => {
     expect(leerArgumentos(["x"])).toMatchObject({ topeSemana: 92 });
     expect(leerArgumentos(["x", "--tope-semana", "85"])).toMatchObject({ topeSemana: 85 });
     expect(leerArgumentos(["x", "--tope-semana", "120"])).toEqual({ error: expect.stringContaining("--tope-semana") });
+    // La ventana de 5 h, al 80% por defecto (usuario, 27-09-2026).
+    expect(leerArgumentos(["x"])).toMatchObject({ topeCincoHoras: 80 });
+    expect(leerArgumentos(["x", "--tope-5h", "95"])).toMatchObject({ topeCincoHoras: 95 });
+    expect(leerArgumentos(["x", "--tope-5h", "0"])).toEqual({ error: expect.stringContaining("--tope-5h") });
     expect(leerArgumentos(["x", "--sonda"])).toEqual({ error: "la sonda no lleva tarea" });
   });
 });

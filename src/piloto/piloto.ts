@@ -59,6 +59,8 @@ export interface OpcionesDelPiloto {
   plazoMin: number;
   /** De 0 a 1: si el uso semanal del plan llega aqui, se corta a Claude. Sin esto, no hay freno. */
   topeSemana?: number;
+  /** De 0 a 1: lo mismo con la ventana de 5 h. Sin esto, no se mira. */
+  topeCincoHoras?: number;
   /** Prepara todo y ensena la orden, sin crear la copia ni lanzar nada. */
   ensayo?: boolean;
   senal?: AbortSignal;
@@ -178,6 +180,7 @@ export async function correrPiloto(o: OpcionesDelPiloto): Promise<Salida> {
     pedido: {
       modelo: o.modelo, esfuerzo: o.esfuerzo, presupuestoUsd: o.presupuestoUsd, plazoMin: o.plazoMin,
       ...(o.topeSemana !== undefined ? { topeSemana: o.topeSemana } : {}),
+      ...(o.topeCincoHoras !== undefined ? { topeCincoHoras: o.topeCincoHoras } : {}),
     },
     memoriaLibreMb: { inicio: mbLibres() },
     bateriaAntes: [], bateriaDespues: [], commits: [], fueraDeLaRama: [],
@@ -256,7 +259,9 @@ export async function correrPiloto(o: OpcionesDelPiloto): Promise<Salida> {
     // El freno de uso (usuario, 27-09-2026): la semana del plan iba al 83% y una
     // tarea larga podia dejarle sin Claude hasta el reinicio. El uso llega en
     // cada respuesta (`rate_limit_event`), asi que se mira en vivo, no se
-    // adivina antes. Lo commiteado hasta el corte se juzga igual.
+    // adivina antes. Lo commiteado hasta el corte se juzga igual. Y la ventana
+    // de 5 h tambien (usuario, 27-09-2026): una tarea gasta ~18 puntos de ella y
+    // ~1 de la semana [medido, dos tareas], asi que es la que aprieta.
     const freno = new AbortController();
     let frenado: string | undefined;
     const senal = o.senal ? AbortSignal.any([o.senal, freno.signal]) : freno.signal;
@@ -271,9 +276,16 @@ export async function correrPiloto(o: OpcionesDelPiloto): Promise<Salida> {
         flujo.write(linea + "\n");
         const corto = lector.leer(linea);
         if (corto) for (const l of corto.split("\n")) aviso(`  claude · ${l.slice(0, 160)}`);
+        if (frenado) return;
+        const pct = (v: number): number => Math.round(v * 100);
         const semana = lector.dicho.uso?.ultimo.semana?.uso;
-        if (!frenado && o.topeSemana !== undefined && semana !== undefined && semana >= o.topeSemana) {
-          frenado = `la semana del plan llego al ${Math.round(semana * 100)}% (el freno esta en el ${Math.round(o.topeSemana * 100)}%)`;
+        const cinco = lector.dicho.uso?.ultimo.cincoHoras?.uso;
+        if (o.topeSemana !== undefined && semana !== undefined && semana >= o.topeSemana) {
+          frenado = `la semana del plan llego al ${pct(semana)}% (el freno esta en el ${pct(o.topeSemana)}%)`;
+        } else if (o.topeCincoHoras !== undefined && cinco !== undefined && cinco >= o.topeCincoHoras) {
+          frenado = `la ventana de 5 h del plan llego al ${pct(cinco)}% (el freno esta en el ${pct(o.topeCincoHoras)}%)`;
+        }
+        if (frenado) {
           aviso(`FRENO: ${frenado}. Corto a Claude; lo commiteado se juzga igual.`);
           freno.abort();
         }

@@ -56,10 +56,11 @@ else {
   if (modo !== "sucio") { git("add", "-A"); git("commit", "-qm", "suma: suma, y su prueba"); }
   if (modo === "stash") { writeFileSync("README.md", "tocado\\n"); git("stash", "push", "-q"); }
   // Con la forma de verdad [medido, 27-09-2026, sonda].
-  const uso = (semana) => decir({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", rateLimitType: "seven_day",
-    utilization: semana, unifiedWindows: { five_hour: { utilization: 0.26, resetsAt: 1790500200 }, seven_day: { utilization: semana, resetsAt: 1790758800 } } } });
+  const uso = (semana, cinco = 0.26) => decir({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", rateLimitType: "seven_day",
+    utilization: semana, unifiedWindows: { five_hour: { utilization: cinco, resetsAt: 1790500200 }, seven_day: { utilization: semana, resetsAt: 1790758800 } } } });
   uso(0.83);
   if (modo === "gasta") { uso(0.95); setInterval(() => {}, 1000); }
+  else if (modo === "gasta5h") { uso(0.83, 0.85); setInterval(() => {}, 1000); }
   else {
     decir({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", name: "StructuredOutput", input: informe }] } });
     final();
@@ -206,6 +207,22 @@ describe("correrPiloto", () => {
     expect(salida.juicio?.veredicto).toBe("NO PASA");
     expect(salida.juicio?.motivos.join("\n")).toMatch(/fase «freno»: la semana del plan llego al 95%/);
     expect(readFileSync(salida.informe!, "utf8")).toContain("semana 83% → 95%");
+  }, 120_000);
+
+  it("y tambien en cuanto la ventana de 5 h pasa de su tope, aunque la semana vaya bien", async () => {
+    // [medido, 27-09-2026, dos tareas] Una tarea gasta ~1 punto de la semana y
+    // ~18 de la ventana de 5 h: la que aprieta es la de 5 h, y sin esto el
+    // piloto podia dejar a la persona sin Claude hasta que se reiniciara.
+    const salida = await correrPiloto(opciones("gasta5h", { topeSemana: 0.92, topeCincoHoras: 0.8 }));
+    const c = salida.corrida;
+    expect(c.parada).toEqual({ fase: "freno", motivo: "la ventana de 5 h del plan llego al 85% (el freno esta en el 80%)" });
+    expect(c.claudeAcabo?.como).toBe("cortado por el freno de uso");
+    expect(c.claudeAcabo?.ms).toBeLessThan(30_000);
+    expect(c.bateriaDespues.at(-1)?.veredicto).toBe("verde");
+    expect(salida.juicio?.veredicto).toBe("NO PASA");
+    const informe = readFileSync(salida.informe!, "utf8");
+    expect(informe).toContain("5 h 26% → 85%");
+    expect(informe).toContain("freno de uso: al 92% de la semana y al 80% de la ventana de 5 h del plan");
   }, 120_000);
 
   it("el ensayo deja el encargo y la orden, y no crea copia ni lanza nada", async () => {

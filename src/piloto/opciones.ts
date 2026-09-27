@@ -23,6 +23,7 @@ export const AYUDA = `piloto: le pasa una tarea aprobada a Claude Code en una ra
   --minutos <n>       plazo de Claude (por defecto 90)
   --presupuesto <usd> tope de gasto estimado de la corrida (por defecto 20)
   --tope-semana <pct> corta a Claude si el uso semanal del plan llega aqui (por defecto 92)
+  --tope-5h <pct>     lo mismo con la ventana de 5 h, la que aprieta (por defecto 80)
   --base <rama>       de donde sale la rama, y de donde se leen las tareas (por defecto master)
   --repo <carpeta>    el repo (por defecto, el de la carpeta actual)
 
@@ -49,6 +50,12 @@ export interface Pedido {
   presupuesto: number;
   /** Porcentaje, de 1 a 100. */
   topeSemana: number;
+  /**
+   * Porcentaje, de 1 a 100. Al 80 por defecto (usuario, 27-09-2026): una tarea
+   * gasta ~18 puntos de esta ventana [medido, 27-09, dos tareas], y lo que
+   * queda es lo que la persona tiene para usar Claude hasta que se reinicie.
+   */
+  topeCincoHoras: number;
   base: string;
   repo?: string;
 }
@@ -57,7 +64,8 @@ export interface Pedido {
 export function leerArgumentos(args: string[]): Pedido | { error: string } {
   const p: Pedido = {
     lista: false, sonda: false, ensayo: false, ayuda: false,
-    modelo: "claude-opus-5-5", esfuerzo: "xhigh", minutos: 90, presupuesto: 20, topeSemana: 92, base: "master",
+    modelo: "claude-opus-5-5", esfuerzo: "xhigh", minutos: 90, presupuesto: 20, topeSemana: 92, topeCincoHoras: 80,
+    base: "master",
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i] ?? "";
@@ -98,6 +106,12 @@ export function leerArgumentos(args: string[]): Pedido | { error: string } {
         const v = numero("--tope-semana", 1, 100);
         if (typeof v !== "number") return v;
         p.topeSemana = v;
+        break;
+      }
+      case "--tope-5h": {
+        const v = numero("--tope-5h", 1, 100);
+        if (typeof v !== "number") return v;
+        p.topeCincoHoras = v;
         break;
       }
       case "--presupuesto": {
