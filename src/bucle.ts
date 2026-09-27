@@ -354,6 +354,21 @@ export interface OpcionesDeTurno {
  * Lo que se le antepone al mensaje siguiente cuando el turno anterior no acabo.
  * Sin esto el modelo ve su trabajo a medias y lo da por hecho, o repite desde
  * el principio lo que ya estaba en el disco.
+ *
+ * Cual de ellos va lo decide `notaTrasUnCorte`: como acabo, si el turno era del
+ * modelo que contesta ahora y si llego a tocar algo (`pudoTocar`). [visto con
+ * GLM 5.3 por NVIDIA, 27-09-2026] Con solo los dos primeros, a -> b (muerto sin
+ * contestar, un 404) -> a le decia a a que SU turno anterior se corto y que lo
+ * que llego a hacer seguia en el disco. Ni era suyo ni hizo nada, y GLM dudo de
+ * su propia respuesta de antes: "pudo escribirla otro modelo".
+ *
+ * El de otro no lo nombra: si no llego a contestar, nada suyo queda en el
+ * historial y el aviso de cambio de modelo tampoco lo nombra
+ * (`retirarAvisoSinContestar`); si contesto, ese aviso ya lo dice.
+ *
+ * Textos fijos, y todos aqui: al repintar un hilo, `repasar` (`sesion.ts`) los
+ * reconoce por esta lista. Los dos primeros no cambian: los llevan los hilos
+ * ya guardados.
  */
 export const TRAS_UN_CORTE = {
   usuario:
@@ -362,7 +377,53 @@ export const TRAS_UN_CORTE = {
   error:
     "(Tu turno anterior se corto por un fallo al hablar con el modelo antes de que " +
     "acabara. Lo que llegaste a hacer sigue en el disco.)",
+  usuarioSinTocar:
+    "(El usuario interrumpio tu turno anterior antes de que acabara. No llegaste a tocar " +
+    "nada en el disco.)",
+  errorSinTocar:
+    "(Tu turno anterior se corto por un fallo al hablar con el modelo antes de que " +
+    "acabara. No llegaste a tocar nada en el disco.)",
+  usuarioDeOtro:
+    "(El turno anterior no era tuyo: lo llevaba otro modelo, y el usuario lo interrumpio " +
+    "antes de que acabara. Lo que llego a hacer sigue en el disco, pero no lo cerro ni lo " +
+    "verifico: no lo des por hecho.)",
+  usuarioDeOtroSinTocar:
+    "(El turno anterior no era tuyo: lo llevaba otro modelo, y el usuario lo interrumpio " +
+    "antes de que acabara. No llego a tocar nada en el disco.)",
+  errorDeOtro:
+    "(El turno anterior no era tuyo: lo llevaba otro modelo, y se corto por un fallo al " +
+    "hablar con ese modelo antes de que acabara. Lo que llego a hacer sigue en el disco.)",
+  errorDeOtroSinTocar:
+    "(El turno anterior no era tuyo: lo llevaba otro modelo, y se corto por un fallo al " +
+    "hablar con ese modelo antes de que acabara. No llego a tocar nada en el disco.)",
 } as const;
+
+/** Como acabo un turno que no acabo bien: lo corto la persona, o fallo al hablar con el modelo. */
+export type ComoSeCorto = "usuario" | "error";
+
+/** De quien era un turno cortado y si llego a ejecutar algo que no solo lee (`pudoTocar`). */
+export interface TurnoCortado {
+  modelo: string;
+  pudoTocar: boolean;
+}
+
+/** Lo que el turno siguiente sabe de uno cortado. `turno` es null en un hilo guardado antes del 27-09. */
+interface Corte {
+  como: ComoSeCorto;
+  turno: TurnoCortado | null;
+}
+
+/**
+ * El aviso del turno cortado para el modelo que contesta `ahora`. Sin `turno`
+ * no se sabe de quien era ni si toco algo, y se dice lo de siempre: es lo que
+ * se les decia a esos hilos, y lo que dicen los que ya estan en disco.
+ */
+function notaTrasUnCorte(corte: Corte, ahora: string): string {
+  if (!corte.turno) return TRAS_UN_CORTE[corte.como];
+  const deOtro = corte.turno.modelo !== ahora ? "DeOtro" : "";
+  const sinTocar = corte.turno.pudoTocar ? "" : "SinTocar";
+  return TRAS_UN_CORTE[`${corte.como}${deOtro}${sinTocar}` as const];
+}
 
 /**
  * Lo que se le antepone al primer mensaje tras cambiar de modelo a mitad de
@@ -470,7 +531,14 @@ const enUnaLinea = (texto: string): string => texto.replace(/\s+/g, " ").trim().
 export interface EstadoDeConversacion {
   mensajes: Mensaje[];
   /** Como acabo el ultimo turno si no acabo bien: el siguiente se lo dice al modelo. */
-  corte: keyof typeof TRAS_UN_CORTE | null;
+  corte: ComoSeCorto | null;
+  /**
+   * De quien era ese turno cortado y si llego a tocar algo: sin esto, retomar
+   * con el modelo de antes le diria que el turno muerto de otro era suyo. Solo
+   * va con `corte`. Los hilos de antes del 27-09 no lo traen, y se les sigue
+   * avisando como entonces.
+   */
+  turnoCortado?: TurnoCortado;
   /**
    * Quien escribio la ultima respuesta del asistente, que no siempre es el que
    * estaba puesto: si el ultimo turno murio sin contestar, es el de antes.
@@ -512,8 +580,8 @@ export class Conversacion {
    * forma de decir lo gastado ni lo que quedo en el disco al cortar.
    */
   private enCurso: { contador: Contador; pidiendo: boolean; pudoTocar: boolean } | null = null;
-  /** Como acabo el turno anterior, si no acabo bien. Lo lee el siguiente. */
-  private corte: keyof typeof TRAS_UN_CORTE | null = null;
+  /** Como acabo el turno anterior, si no acabo bien, y de quien era. Lo lee el siguiente. */
+  private corte: Corte | null = null;
   /**
    * Quien escribio la ultima respuesta del asistente: si el turno siguiente va
    * con otro, el aviso lo nombra a el. No es el modelo que estaba puesto al
@@ -672,7 +740,8 @@ export class Conversacion {
     if (!this.empezada || this.enCurso) return null;
     return structuredClone({
       mensajes: this.mensajes.slice(1),
-      corte: this.corte,
+      corte: this.corte?.como ?? null,
+      ...(this.corte?.turno ? { turnoCortado: this.corte.turno } : {}),
       ...(this.ultimoQueContesto !== null ? { modelo: this.ultimoQueContesto } : {}),
       ...(this.ultimoModo !== null ? { soloPlan: this.ultimoModo } : {}),
       ...(this.puntosPropios.size
@@ -693,7 +762,10 @@ export class Conversacion {
     const roto = historialRoto(estado.mensajes);
     if (roto) throw new Error(`el hilo no se puede retomar: ${roto}`);
     this.mensajes.push(...structuredClone(estado.mensajes));
-    this.corte = estado.corte;
+    // Sin `turnoCortado` (un hilo de antes del 27-09), el aviso de siempre.
+    this.corte = estado.corte
+      ? { como: estado.corte, turno: estado.turnoCortado ? { ...estado.turnoCortado } : null }
+      : null;
     // Si es otro que el de ahora, el turno siguiente se lo dice.
     this.ultimoQueContesto = estado.modelo ?? null;
     if (estado.soloPlan !== undefined) this.ultimoModo = estado.soloPlan;
@@ -835,7 +907,8 @@ export class Conversacion {
       ? `${notaDeDeshacer(this.deshecho.antesDe, this.deshecho.rutas, this.deshecho.hayMas)}\n\n`
       : "";
     // El de modelo va el PRIMERO: `retirarAvisoSinContestar` lo busca al principio de la nota.
-    const nota = cambio + cambioDeModo + deshecho + (this.corte ? `${TRAS_UN_CORTE[this.corte]}\n\n` : "");
+    const nota =
+      cambio + cambioDeModo + deshecho + (this.corte ? `${notaTrasUnCorte(this.corte, this.modelo)}\n\n` : "");
     this.corte = null;
     this.ultimoModo = enModoPlan;
     this.deshecho = null;
@@ -959,7 +1032,7 @@ export class Conversacion {
      * valido: toda llamada de la tanda ya con su `tool`.
      */
     const cancelar = (pidiendo: boolean): null => {
-      this.corte = "usuario";
+      this.corte = { como: "usuario", turno: { modelo: this.modelo, pudoTocar: enCurso.pudoTocar } };
       alEvento({
         tipo: "cancelado",
         tocados: this.caja.listaTocados(),
@@ -1014,7 +1087,7 @@ export class Conversacion {
       } catch (error) {
         // Cortar no es fallar: nada se rompio, la persona pidio parar.
         if (cortado()) return cancelar(true);
-        this.corte = "error";
+        this.corte = { como: "error", turno: { modelo: this.modelo, pudoTocar: enCurso.pudoTocar } };
         // Lo escrito SIGUE en el disco aunque el API se caiga, asi que el punto
         // viaja tambien aqui: es cuando mas falta hace el boton de deshacer.
         alEvento({

@@ -358,6 +358,34 @@ describe("repintar un hilo guardado", () => {
     const escrito = eventos.flatMap((e) => (e.tipo === "usuario" ? [e.texto] : []));
     expect(escrito).toEqual(["hola", "eres nemotron?", "y ahora", "sigue"]);
   });
+
+  it("el aviso de un turno cortado tampoco, sea de quien sea el turno y haya tocado o no", async () => {
+    // El aviso lo escribe el bucle, no esta prueba: si un dia se arma con otro
+    // texto, `repasar` tiene que seguir reconociendolo.
+    const escribe = contesta("", [llamada("escribir_archivo", { ruta: "x.txt", contenido: "x\n" })]);
+    const a = new ModeloDeMentira(contesta("uno"), contesta("dos"), contesta("tres"), contesta("cuatro"));
+    const falla = (...antes: ReturnType<typeof contesta>[]): Pedir => new ModeloDeMentira(...antes).pedir;
+    const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
+    const turno = (texto: string, senal?: AbortSignal) =>
+      conversacion.turno(texto, { maxPasos: 8, ...(senal ? { senal } : {}) });
+    const cortado = new AbortController();
+    cortado.abort();
+
+    await turno("t1");
+    conversacion.cambiarModelo("modelo-b", falla()); // de otro, sin tocar
+    await turno("t2");
+    conversacion.cambiarModelo("modelo-a", a.pedir);
+    await turno("t3");
+    await turno("t4", cortado.signal); // suyo, sin tocar
+    await turno("t5");
+    conversacion.cambiarModelo("modelo-b", falla(escribe)); // de otro, tocando
+    await turno("t6");
+    conversacion.cambiarModelo("modelo-a", a.pedir);
+    await turno("t7");
+
+    const escrito = repasar(conversacion.estado()!.mensajes).flatMap((e) => (e.tipo === "usuario" ? [e.texto] : []));
+    expect(escrito).toEqual(["t1", "t2", "t3", "t4", "t5", "t6", "t7"]);
+  });
 });
 
 describe("el modo (Auto / Plan) se cambia entre turnos", () => {
