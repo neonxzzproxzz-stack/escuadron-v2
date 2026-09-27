@@ -650,7 +650,7 @@ su número, o no vale.
   `0xFFFFFFFF` (un proceso matado desde fuera) salen los dos **127**;
   `0xC0000005` sale 139, `0xC000013A` 130 y `0xC0000017` 138. Un 127 de Git
   Bash no distingue un aborto de un asesinato; la app contra NVIDIA murió así el
-  24-09 (handoff §4). Para saber algo, lánzala desde PowerShell con
+  24-09 (`git show 4deea94:handoff.md` §4). Para saber algo, lánzala desde PowerShell con
   `Start-Process -PassThru -RedirectStandardError`, toca `$p.Handle` justo
   después (sin eso PowerShell 5.1 puede dejar `ExitCode` vacío: fallo conocido
   de .NET, aquí no se ha llegado a ver), `--report-on-fatalerror`, y lee
