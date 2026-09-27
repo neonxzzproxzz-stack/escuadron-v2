@@ -238,13 +238,12 @@ de 5 h, `GIT_CONFIG_*` en grupo). De hoy solo:
 
 Lo de `git show 596a4fe:handoff.md` §6 sigue, y además:
 
-- **Las ramas del piloto, las dos ya en `master`** y borrables:
-  `piloto/aviso-modelo-20260927-010304` y
-  `piloto/aviso-de-corte-20260927-015041` [VERIFICADO: `merge-base
-  --is-ancestor`].
-- **Corridas de ensayo** en `%LOCALAPPDATA%\escuadron\piloto\corridas\`,
-  borrables: `20260926-235220`, `20260927-001709`, y las dos de hoy,
-  `20260927-165928-aviso-de-corte` y `20260927-172731-aviso-de-corte`.
+- **Las ramas del piloto, borradas** (usuario, 27-09) con `git branch -d`: las
+  dos estaban ya en `master` [VERIFICADO: `merge-base --is-ancestor`]. Solo
+  queda `master`.
+- **Las cuatro corridas de ensayo, a la papelera de Windows** (usuario, 27-09):
+  solo tenían el encargo, la orden y la ficha. En `corridas\` quedan las tres
+  de verdad (`004209`, `010304`, `015041`).
 - **NVIDIA:** hoy, 2 corridas de la receta (3 peticiones de chat cada una,
   una da 404 a propósito, y un listado de `/models`).
 - **El CI:** corridas 30 (roja, Linux) y 31 a 34 (verdes).
@@ -255,8 +254,6 @@ Lo de `git show 596a4fe:handoff.md` §6 sigue, y además:
 ## 7. Preguntas abiertas
 
 - [DESCONOCIDO: ¿qué día va la segunda tarea, ya pasado el miércoles 30?]
-- [DESCONOCIDO: ¿se borran las dos ramas del piloto ya fusionadas y las
-  corridas de ensayo?]
 - [DESCONOCIDO: cómo se programa el piloto de noche (tarea de Windows,
   `/schedule` o la app) y con qué tope por noche.]
 - [DESCONOCIDO: si las sesiones de `claude -p` salen en la lista de sesiones de
