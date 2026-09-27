@@ -13,7 +13,7 @@
  * la razon de `quitarCopia`: **el enlace se quita ANTES que el worktree**, o el
  * borrado puede entrar por el y llevarse el `node_modules` de verdad.
  *
- * **Y git no tiene que ver el enlace** (`excluirEnlace`). [medido, CI run 30,
+ * **Y git no tiene que ver el enlace** (`excluirDeLasCopias`). [medido, CI run 30,
  * 27-09-2026] Fuera de Windows es un symlink, y para git un symlink es un
  * archivo: el `node_modules/` del `.gitignore` (con barra) solo ignora
  * carpetas. El `git add -A` de Claude lo commiteaba en su rama, y al quitar el
@@ -126,11 +126,13 @@ export interface Copia {
 export async function crearCopia(repo: string, base: string, carpeta: string, rama: string | null): Promise<Copia> {
   const args = rama ? ["worktree", "add", "-b", rama, carpeta, base] : ["worktree", "add", "--detach", carpeta, base];
   await git(repo, args);
+  // Antes de crear el enlace y el borrador: git no los ve en ningun momento.
+  await excluirDeLasCopias(repo);
   const copia: Copia = { carpeta, rama, enlace: null };
+  mkdirSync(path.join(carpeta, BORRADOR));
   const modulos = path.join(repo, "node_modules");
   try {
     if (lstatSync(modulos).isDirectory()) {
-      await excluirEnlace(repo);
       const enlace = path.join(carpeta, "node_modules");
       // `junction` en Windows no pide permisos de administrador; fuera, es un symlink normal.
       symlinkSync(modulos, enlace, "junction");
@@ -142,16 +144,26 @@ export async function crearCopia(repo: string, base: string, carpeta: string, ra
   return copia;
 }
 
-const EXCLUSION = "/node_modules";
+/**
+ * Donde Claude guarda la salida de sus comandos, dentro de la copia (el
+ * encargo se lo dice). [medido, 27-09-2026, las dos tareas de verdad] 2 de las
+ * 4 ordenes negadas la escribian fuera (`> /tmp/rojo.txt`, `> ../x.log`):
+ * Claude Code lo trata como editar un archivo de fuera de su carpeta, y sin
+ * nadie que conteste se niega. Git no lo ve y se va con la copia.
+ */
+export const BORRADOR = ".borrador";
+
+/** `/node_modules` sin barra: casa con un archivo, un symlink o una carpeta. */
+const EXCLUSIONES = ["/node_modules", `/${BORRADOR}/`];
 
 /**
- * Que git no vea el enlace en ninguna copia: `/node_modules`, sin barra (casa
- * con un archivo, un symlink o una carpeta), en `info/exclude` del repo. Ese
- * archivo es comun a todos los worktrees y no se versiona: no cambia la rama de
- * nadie, y en la carpeta de la persona no cambia nada, porque su `node_modules`
- * ya lo ignora el `.gitignore`. Una sola vez, al final de lo que hubiera.
+ * Que git no vea el enlace ni el borrador en ninguna copia: una linea cada uno
+ * en `info/exclude` del repo. Ese archivo es comun a todos los worktrees y no
+ * se versiona: no cambia la rama de nadie, y en la carpeta de la persona no
+ * cambia nada (su `node_modules` ya lo ignora el `.gitignore`, y alli no hay
+ * borrador). Solo las que falten, al final de lo que hubiera.
  */
-async function excluirEnlace(repo: string): Promise<void> {
+async function excluirDeLasCopias(repo: string): Promise<void> {
   const comun = path.resolve(repo, (await git(repo, ["rev-parse", "--git-common-dir"])).trim());
   const archivo = path.join(comun, "info", "exclude");
   let actual = "";
@@ -160,10 +172,12 @@ async function excluirEnlace(repo: string): Promise<void> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  if (actual.split(/\r?\n/).includes(EXCLUSION)) return;
+  const lineas = actual.split(/\r?\n/);
+  const faltan = EXCLUSIONES.filter((e) => !lineas.includes(e));
+  if (!faltan.length) return;
   mkdirSync(path.dirname(archivo), { recursive: true });
   const salto = actual && !actual.endsWith("\n") ? "\n" : "";
-  appendFileSync(archivo, `${salto}# el enlace de las copias del piloto de escuadron\n${EXCLUSION}\n`);
+  appendFileSync(archivo, `${salto}# las copias del piloto de escuadron\n${faltan.join("\n")}\n`);
 }
 
 /**
@@ -193,7 +207,7 @@ export function quitarEnlace(enlace: string): void {
  */
 export async function quitarCopia(repo: string, copia: Copia, desechable = false): Promise<string | null> {
   if (!desechable) {
-    // El enlace no sale: lo excluye `excluirEnlace`.
+    // El enlace y el borrador no salen: los excluye `excluirDeLasCopias`.
     const sucio = (await git(copia.carpeta, ["status", "--porcelain", "--untracked-files=all"]))
       .split(/\r?\n/)
       .filter(Boolean);

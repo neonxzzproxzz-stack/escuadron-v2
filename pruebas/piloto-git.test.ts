@@ -97,6 +97,22 @@ describe("la copia aparte", () => {
     const texto = readFileSync(exclude, "utf8");
     expect(texto.startsWith("# de la persona\n*.log\n")).toBe(true);
     expect(texto.split(/\r?\n/).filter((l) => l === "/node_modules")).toHaveLength(1);
+    expect(texto.split(/\r?\n/).filter((l) => l === "/.borrador/")).toHaveLength(1);
+  });
+
+  it("la copia trae un borrador donde Claude guarda salidas: git no lo ve y se va con la copia", async () => {
+    // [medido, 27-09-2026, las dos tareas de verdad] 2 de las 4 ordenes negadas
+    // escribian su salida fuera de la copia (`> /tmp/rojo.txt`, `> ../x.log`):
+    // Claude Code lo trata como editar un archivo de fuera, y sin nadie que
+    // conteste se niega. Dentro de la copia se deja, pero ensuciaba la rama.
+    const destino = path.join(path.dirname(repo.raiz), "copia");
+    const copia = await crearCopia(repo.raiz, "master", destino, "piloto/borrador");
+    expect(existsSync(path.join(destino, ".borrador"))).toBe(true);
+    writeFileSync(path.join(destino, ".borrador", "rojo.log"), "FAIL\n");
+
+    expect(await git(destino, ["status", "--porcelain", "--untracked-files=all"])).toBe("");
+    expect(await quitarCopia(repo.raiz, copia)).toBeNull();
+    expect(existsSync(destino)).toBe(false);
   });
 
   it("si el enlace se cambio por una carpeta de verdad, no se borra", () => {

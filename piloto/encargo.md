@@ -27,6 +27,12 @@ que sale de `{{base}}`. Todo tu trabajo va en esta rama y en esta carpeta.
   `Worker exited unexpectedly … 3221226505` o un rojo por plazo son de la
   máquina, no del código: haz lo que dice `CLAUDE.md` (esa suite sola y la
   batería otra vez) antes de tocar nada por eso.
+- Ya estás en la copia (es tu carpeta de trabajo): las órdenes no necesitan
+  `cd`, y con un `cd` delante se niega leer con `<`. Guarda la salida de un
+  comando en `.borrador/` (`npx vitest run … > .borrador/rojo.log 2>&1`): git
+  no la ve y se va con la copia. Escribir fuera de la copia (`/tmp`, `../`) se
+  niega, y un `<` con una variable (`< $f`) también: para bucles así, un guion
+  de `node`. `git config` está negado, también para leer.
 - No subas nada ni cambies de rama: `git push` no va a funcionar desde aquí, y
   cambiar de rama, reescribir la historia o tocar el remoto está bloqueado.
 - No gastes API: nada de `node medir.js`, ni la «prueba corta con el modelo de

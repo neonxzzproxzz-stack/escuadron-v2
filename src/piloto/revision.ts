@@ -92,7 +92,7 @@ export function revisar(diff: string): Revision {
 
   // [medido, CI run 30, 27-09-2026] Fuera de Windows, el `git add -A` de Claude
   // commiteaba el enlace de la copia: un symlink a una ruta de esta maquina, que
-  // una fusion llevaria a `master`. `excluirEnlace` (git.ts) lo evita; esto lo
+  // una fusion llevaria a `master`. `excluirDeLasCopias` (git.ts) lo evita; esto lo
   // vigila si aun asi entra (un `add -f`). Una linea, aunque sean mil archivos.
   const deModulos = bloques.filter((b) => NODE_MODULES.test(b.ruta));
   if (deModulos.length) {
