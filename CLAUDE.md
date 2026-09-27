@@ -356,9 +356,14 @@ problema. Desde Git Bash, `npm` normal funciona.
   modelo a mitad de conversación se le dice al nuevo** en el mensaje siguiente
   (`notaDeCambioDeModelo`), y también al retomar un hilo con otro modelo: hereda
   el historial y, sin aviso, toma como suyas las respuestas del otro [medido por
-  el usuario, 25-09: GLM le corrigió que «no hay cambio de modelo»]. **Bug
-  abierto (handoff §4):** si el modelo de en medio no llegó a contestar (su
-  turno murió), la nota le atribuye respuestas que no escribió.
+  el usuario, 25-09: GLM le corrigió que «no hay cambio de modelo»]. **La nota
+  nombra a quien escribió DE VERDAD la última respuesta** (`ultimoQueContesto`,
+  que se pone al guardar cada respuesta del asistente y es lo que guarda el
+  hilo en `modelo`), no al que estaba puesto; y el aviso de un turno que acaba
+  sin respuesta se retira del mensaje (`retirarAvisoSinContestar`) [visto en
+  un hilo del usuario, 25-09: GLM 5.3 → flash, muerto sin contestar → GLM 5.3,
+  y la nota le atribuía a flash respuestas que no escribió]. Tampoco dice que
+  TODO lo anterior sea del otro: solo desde el aviso anterior.
 - **Editar por texto exacto, jamás por número de línea.** Si aparece dos veces,
   no se toca nada. Todo o nada, escritura atómica, y se respetan CRLF y BOM.
 - **Los tramos leídos, no un booleano.** Pisar un archivo entero exige haberlo
