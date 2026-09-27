@@ -88,9 +88,12 @@ mensaje de commit (`git show 4071531`); el handoff anterior,
   comprobación del modelo de arranque, `registro.log`.
 
 **No funciona, o sin comprobar:**
-- **El bug del aviso de cambio de modelo con un turno muerto en medio**: sin
-  tocar (ver `git show b62b6af:handoff.md` §1.1; lo de `retomar` sigue
-  [SUPUESTO]).
+- **El bug del aviso de cambio de modelo con un turno muerto en medio:
+  ARREGLADO el 27-09 por el piloto** (`30b51a2`, `9b27677`, `fadd8ce`,
+  fusionados en `master`; lo de `retomar` también fallaba y también está
+  arreglado). [VERIFICADO: 5 pruebas en rojo contra el código viejo; prueba
+  corta con GLM 5.3 por NVIDIA: tras un turno muerto no hay aviso falso, y en
+  a → b → a atribuyó bien cada respuesta.] Queda el aviso de corte (§4).
 - **El modo Plan con un modelo de verdad: nunca.**
 - **Rehacer no sobrevive a cerrar la app**: los rescates no van en el hilo. A
   propósito.
@@ -153,8 +156,7 @@ Míos:
    con la batería. Una sola tarea sin decisiones: el bug del aviso de cambio de
    modelo. Los límites propuestos, en §7. [DESCONOCIDO: la forma; preguntarla
    antes de tocar nada.]
-2. **El bug del aviso de cambio de modelo** (si no lo hace el piloto), con
-   prueba en rojo primero.
+2. ~~**El bug del aviso de cambio de modelo**~~: hecho por el piloto, 27-09 (§1.1).
 3. **Un banco que hoy falle** (10–15 tareas): con 15/15 el de ahora ya no mide
    el acierto, y sin eso la automejora no tiene juez.
 4. **Lo que el usuario quiere darle a escuadron: shell real y «ojos».**
@@ -174,7 +176,15 @@ Míos:
 
 ## 4. Bugs abiertos
 
-- **El aviso de cambio de modelo con un turno muerto en medio.**
+- **El aviso de corte tras un turno muerto de OTRO modelo** (lo vio el
+  piloto): le dice al que contesta «Tu turno anterior se cortó… Lo que llegaste
+  a hacer sigue en el disco», y ese turno no era suyo. [VERIFICADO con GLM 5.3,
+  27-09: tras GLM → un modelo que dio 404 → GLM, dudó de si su propio «uno» lo
+  había escrito él.]
+- [SUPUESTO, lo vio el piloto sin prueba] **El índice del deshacer tras
+  `podar`**: en `turnoEnMarcha`, `mensajeDelTurno` se calcula antes de
+  `podar`, que quita mensajes del principio; si poda en ese turno, el punto
+  podría colgar del mensaje equivocado.
 - [SUPUESTO] **El punto o el espacio final de un nombre** (§1.1).
 - **Nemotron no termina la landing**, **los `? Error` de Nemotron** y **el
   127**: sin tocar.
