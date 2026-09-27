@@ -21,6 +21,7 @@ import {
   INICIO_DEL_MODO,
   loEscribioElBucle,
   normalizarPlan,
+  notaDeCambioDeModelo,
   planesGratis,
   umbralDeAviso,
   verificaAlgo,
@@ -1625,6 +1626,108 @@ describe("cambiar de modelo entre turnos (el selector de la ventana)", () => {
     misma.retomar(estado);
     await misma.turno("sigues?", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
     expect(ultimoDelUsuario(a2, 0)).toBe("sigues?");
+  });
+
+  // [visto en un hilo de verdad del usuario, 25-09-2026] GLM 5.3 -> glm-5.3-flash
+  // (su turno se corto sin que el modelo contestara) -> otra vez GLM 5.3. El
+  // mensaje siguiente llevo los dos avisos, y el segundo decia que las
+  // respuestas anteriores las habia escrito glm-5.3-flash, que no escribio
+  // ninguna. Un modelo de mentira sin guion es uno cuyo turno muere: su primera
+  // peticion lanza, como un fallo del proveedor.
+  const turnoCon = (conversacion: Conversacion, texto: string): Promise<string | null> =>
+    conversacion.turno(texto, { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+  const vio = (m: ModeloDeMentira, vuelta: number): string => JSON.stringify(m.vistos[vuelta]);
+
+  it("si el de en medio no llego a contestar, al volver al de antes ningun aviso lo nombra", async () => {
+    const a = new ModeloDeMentira(contesta("Soy a."), contesta("Sigo siendo a."));
+    const b = new ModeloDeMentira();
+    const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
+    await turnoCon(conversacion, "hola");
+    conversacion.cambiarModelo("modelo-b", b.pedir);
+    expect(await turnoCon(conversacion, "y ahora?")).toBeNull();
+    conversacion.cambiarModelo("modelo-a", a.pedir);
+    await turnoCon(conversacion, "sigues?");
+
+    expect(b.llamadas).toBe(1);
+    // Todo lo que dijo el asistente lo escribio a: nada le cuenta que contesta
+    // b, ni que b escribio algo. Lo que pregunto la persona sigue entero.
+    expect(vio(a, 1)).not.toContain("modelo-b");
+    expect(ultimoDelUsuario(a, 1)).toContain("y ahora?");
+    expect(ultimoDelUsuario(a, 1)).toContain("sigues?");
+    invariantes(conversacion);
+  });
+
+  it("si el de en medio no llego a contestar, el aviso al tercero nombra al que contesto de verdad", async () => {
+    const a = new ModeloDeMentira(contesta("Soy a."));
+    const c = new ModeloDeMentira(contesta("Soy c."));
+    const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
+    await turnoCon(conversacion, "hola");
+    conversacion.cambiarModelo("modelo-b", new ModeloDeMentira().pedir);
+    await turnoCon(conversacion, "y ahora?");
+    conversacion.cambiarModelo("modelo-c", c.pedir);
+    await turnoCon(conversacion, "sigues?");
+
+    expect(ultimoDelUsuario(c, 0)).toContain(notaDeCambioDeModelo("modelo-a", "modelo-c"));
+    expect(vio(c, 0)).not.toContain("modelo-b");
+    invariantes(conversacion);
+  });
+
+  it("si el primero no llego a contestar, el siguiente no recibe aviso: no hay respuestas de nadie", async () => {
+    const b = new ModeloDeMentira(contesta("Soy b."));
+    const conversacion = new Conversacion(banco.caja, new ModeloDeMentira().pedir, "modelo-a");
+    expect(await turnoCon(conversacion, "hola")).toBeNull();
+    conversacion.cambiarModelo("modelo-b", b.pedir);
+    await turnoCon(conversacion, "sigues?");
+
+    expect(vio(b, 0)).not.toContain("modelo-a");
+    invariantes(conversacion);
+  });
+
+  it("un hilo cuyo ultimo turno murio con otro modelo guarda al que contesto de verdad", async () => {
+    const a = new ModeloDeMentira(contesta("Soy a."));
+    const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
+    await turnoCon(conversacion, "hola");
+    conversacion.cambiarModelo("modelo-b", new ModeloDeMentira().pedir);
+    await turnoCon(conversacion, "y ahora?");
+    const estado = conversacion.estado()!;
+    expect(estado.modelo).toBe("modelo-a");
+
+    // Retomado con el que contesto: nada que avisar, y nada de b.
+    const a2 = new ModeloDeMentira(contesta("Sigo."));
+    const misma = new Conversacion(banco.caja, a2.pedir, "modelo-a");
+    misma.retomar(estado);
+    await turnoCon(misma, "sigues?");
+    expect(vio(a2, 0)).not.toContain("modelo-b");
+
+    // Con otro, el aviso nombra a a.
+    const c = new ModeloDeMentira(contesta("Soy c."));
+    const otra = new Conversacion(banco.caja, c.pedir, "modelo-c");
+    otra.retomar(estado);
+    await turnoCon(otra, "sigues?");
+    expect(ultimoDelUsuario(c, 0)).toContain(notaDeCambioDeModelo("modelo-a", "modelo-c"));
+    expect(vio(c, 0)).not.toContain("modelo-b");
+    invariantes(otra);
+  });
+
+  it("ir y volver con los dos contestando: el aviso no le quita al primero lo que escribio antes", async () => {
+    const a = new ModeloDeMentira(contesta("Soy a."), contesta("Vuelvo a ser a."));
+    const b = new ModeloDeMentira(contesta("Soy b."));
+    const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
+    await turnoCon(conversacion, "hola");
+    conversacion.cambiarModelo("modelo-b", b.pedir);
+    await turnoCon(conversacion, "y ahora?");
+    conversacion.cambiarModelo("modelo-a", a.pedir);
+    await turnoCon(conversacion, "y ahora?");
+
+    // "Soy a." es de a. El aviso nombra a b como el que contestaba hasta aqui,
+    // pero solo desde el aviso anterior, que sigue en el historial y marca
+    // donde empezo b: decir que TODO lo anterior es de b le quitaria a a lo suyo.
+    const aviso = ultimoDelUsuario(a, 1).split("\n\n")[0]!;
+    expect(aviso).toBe(notaDeCambioDeModelo("modelo-b", "modelo-a"));
+    expect(aviso).toContain("desde el aviso de cambio de modelo anterior");
+    const deAaB = notaDeCambioDeModelo("modelo-a", "modelo-b");
+    expect(a.vistos[1]!.some((m) => m.role === "user" && m.content.startsWith(deAaB))).toBe(true);
+    invariantes(conversacion);
   });
 });
 
