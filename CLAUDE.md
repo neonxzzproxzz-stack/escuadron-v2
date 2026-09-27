@@ -434,13 +434,16 @@ problema. Desde Git Bash, `npm` normal funciona.
   `tool`. Algo nuevo que espere (un hilo, una red, una persona) entra en la
   misma regla, con su prueba en `bucle.test.ts` vista en rojo.
 - **"Lo hecho sigue en el disco" solo se dice con `pudoTocar`**, en `cancelado`
-  y en `salirPorCtrlC` (esta lo lee con `pudoTocarAlCortar()`, como el gasto).
-  **Menos en un sitio, y es un bug:** el aviso al modelo en el turno siguiente
-  (`TRAS_UN_CORTE`, `src/bucle.ts`) lo dice SIEMPRE en `master`, haya tocado
-  algo o no, y aunque el turno cortado fuera de otro modelo [VERIFICADO
-  leyendo el código, 27-09; con GLM 5.3 lo segundo]. Lo arregla la rama
-  `piloto/aviso-de-corte-20260927-015041` (`notaTrasUnCorte`), sin fusionar
-  (handoff §3.1); al fusionarla, esta excepción sobra.
+  y en `salirPorCtrlC` (esta lo lee con `pudoTocarAlCortar()`, como el gasto),
+  y en el aviso al modelo en el turno siguiente (`notaTrasUnCorte`,
+  `src/bucle.ts`), que dice además si el turno cortado era suyo o de otro. **Si
+  era de otro que no llegó a contestar, el aviso no habla de «el turno
+  anterior»**: ese otro no dejó nada en el historial, el turno anterior que ve
+  el modelo es el suyo, y se lo atribuía [medido con GLM 5.3, 27-09: con «El
+  turno anterior no era tuyo», dijo que su propio «uno» lo escribió otro
+  modelo]. Señala lo que sí ve: el principio del mismo mensaje. Los textos de
+  `TRAS_UN_CORTE` no se cambian: los llevan hilos guardados y `repasar` los
+  reconoce por esa lista; uno nuevo se añade.
   Se enciende justo ANTES de ejecutar una herramienta que no es `soloLee`. No lo
   saques de `tocados` —no ve lo que escribe `correr`— ni del punto —sin git no
   hay punto—. Y **`tocados` es del turno**, no de la sesión: la caja vive todo
