@@ -366,6 +366,16 @@ export interface OpcionesDeTurno {
  * historial y el aviso de cambio de modelo tampoco lo nombra
  * (`retirarAvisoSinContestar`); si contesto, ese aviso ya lo dice.
  *
+ * Y si el otro no dejo nada en el historial, el aviso no habla de "el turno
+ * anterior" sino de lo que el modelo SI ve: lo que recibio el otro, que es el
+ * principio del mismo mensaje (`...SinContestar`). [visto con GLM 5.3 por
+ * NVIDIA, 27-09-2026, con `usuarioDeOtro`/`errorDeOtro` ya fusionados] El
+ * turno anterior que ve el modelo es el ultimo con respuesta, el suyo, y a
+ * "¿escribiste tu las respuestas anteriores?" GLM contesto que su "uno" lo
+ * habia escrito otro modelo. Cuando el otro si contesto (en ese turno o en uno
+ * de antes), el aviso de cambio va delante y lo nombra: ahi "el turno anterior
+ * no era tuyo" es verdad se lea como se lea.
+ *
  * Textos fijos, y todos aqui: al repintar un hilo, `repasar` (`sesion.ts`) los
  * reconoce por esta lista. Los dos primeros no cambian: los llevan los hilos
  * ya guardados.
@@ -396,6 +406,14 @@ export const TRAS_UN_CORTE = {
   errorDeOtroSinTocar:
     "(El turno anterior no era tuyo: lo llevaba otro modelo, y se corto por un fallo al " +
     "hablar con ese modelo antes de que acabara. No llego a tocar nada en el disco.)",
+  usuarioDeOtroSinContestar:
+    "(El principio de este mensaje, hasta el primer aviso entre parentesis, se lo mando el " +
+    "usuario a otro modelo, y lo interrumpio antes de que contestara: ese modelo no llego a " +
+    "responder ni a tocar nada en el disco.)",
+  errorDeOtroSinContestar:
+    "(El principio de este mensaje, hasta el primer aviso entre parentesis, se lo mando el " +
+    "usuario a otro modelo, que se corto por un fallo antes de contestar: no llego a responder " +
+    "ni a tocar nada en el disco.)",
 } as const;
 
 /** Como acabo un turno que no acabo bien: lo corto la persona, o fallo al hablar con el modelo. */
@@ -417,11 +435,21 @@ interface Corte {
  * El aviso del turno cortado para el modelo que contesta `ahora`. Sin `turno`
  * no se sabe de quien era ni si toco algo, y se dice lo de siempre: es lo que
  * se les decia a esos hilos, y lo que dicen los que ya estan en disco.
+ *
+ * `ultimoQueContesto` distinto del modelo del turno cortado quiere decir que
+ * ese turno no dejo respuesta: se apunta al guardar la primera, antes de
+ * ejecutar nada. `juntado`, que su mensaje es el principio de este. Con las
+ * dos, el aviso puede senalarlo; sin tocar, porque sin respuesta no se
+ * ejecuto nada, pero se mira igual antes de decirlo.
  */
-function notaTrasUnCorte(corte: Corte, ahora: string): string {
+function notaTrasUnCorte(corte: Corte, ahora: string, ultimoQueContesto: string | null, juntado: boolean): string {
   if (!corte.turno) return TRAS_UN_CORTE[corte.como];
-  const deOtro = corte.turno.modelo !== ahora ? "DeOtro" : "";
-  const sinTocar = corte.turno.pudoTocar ? "" : "SinTocar";
+  const { modelo, pudoTocar } = corte.turno;
+  if (modelo !== ahora && ultimoQueContesto !== modelo && juntado && !pudoTocar) {
+    return TRAS_UN_CORTE[`${corte.como}DeOtroSinContestar`];
+  }
+  const deOtro = modelo !== ahora ? "DeOtro" : "";
+  const sinTocar = pudoTocar ? "" : "SinTocar";
   return TRAS_UN_CORTE[`${corte.como}${deOtro}${sinTocar}` as const];
 }
 
@@ -906,17 +934,22 @@ export class Conversacion {
     const deshecho = this.deshecho
       ? `${notaDeDeshacer(this.deshecho.antesDe, this.deshecho.rutas, this.deshecho.hayMas)}\n\n`
       : "";
+    const ultimo = this.mensajes.at(-1);
+    // El turno anterior murio sin que el modelo contestara: su mensaje se
+    // quedo el ultimo, y este se junta con el (abajo).
+    const juntado = !primero && ultimo?.role === "user";
+    const corte = this.corte
+      ? `${notaTrasUnCorte(this.corte, this.modelo, this.ultimoQueContesto, juntado)}\n\n`
+      : "";
     // El de modelo va el PRIMERO: `retirarAvisoSinContestar` lo busca al principio de la nota.
-    const nota =
-      cambio + cambioDeModo + deshecho + (this.corte ? `${notaTrasUnCorte(this.corte, this.modelo)}\n\n` : "");
+    const nota = cambio + cambioDeModo + deshecho + corte;
     this.corte = null;
     this.ultimoModo = enModoPlan;
     this.deshecho = null;
     this.rescates.clear();
-    const ultimo = this.mensajes.at(-1);
     if (primero) {
       this.mensajes.push({ role: "user", content: `Carpeta de trabajo: ${this.caja.raiz}\n\nMensaje del usuario: ${texto}` });
-    } else if (ultimo?.role === "user") {
+    } else if (juntado) {
       // El turno anterior murio antes de que el modelo contestara (un corte, un
       // fallo del proveedor): su mensaje se quedo el ultimo. Otro detras serian
       // dos de usuario seguidos [SUPUESTO: hay plantillas de chat que exigen
