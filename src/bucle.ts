@@ -374,6 +374,19 @@ export const TRAS_UN_CORTE = {
  * al decir que era de NVIDIA, y le corrigio al usuario: "soy el mismo modelo
  * durante toda la conversacion. No hay cambio de modelo a mitad del chat".
  *
+ * `antes` es quien escribio DE VERDAD la ultima respuesta (`ultimoQueContesto`),
+ * no el que estaba puesto. [visto en un hilo del usuario, 25-09-2026] GLM 5.3
+ * -> glm-5.3-flash, cuyo turno murio sin contestar -> GLM 5.3: el aviso le dijo
+ * a GLM 5.3 que las respuestas anteriores eran de flash, que no escribio
+ * ninguna. Por lo mismo, el aviso de un turno que muere sin contestar se retira
+ * del historial (`retirarAvisoSinContestar`): ningun modelo contesto detras de
+ * el, y dejarlo le diria al siguiente que contesta otro.
+ *
+ * Y no dice que TODO lo anterior sea del otro: en a -> b -> a, lo primero es de
+ * a. Cada aviso marca desde donde contesta cada uno, y los de antes siguen en
+ * el historial (`podar` se lleva turnos enteros por el principio: lo que queda
+ * detras de un aviso sigue siendo de quien nombra).
+ *
  * Una sola linea y siempre con el mismo principio (`INICIO_DEL_CAMBIO`): al
  * repintar un hilo se reconoce y se quita (`repasar`, en `sesion.ts`).
  */
@@ -381,7 +394,8 @@ export const INICIO_DEL_CAMBIO = "(Cambio de modelo: ";
 export function notaDeCambioDeModelo(antes: string, ahora: string): string {
   return (
     `${INICIO_DEL_CAMBIO}hasta aqui contestaba \`${antes}\`; desde este mensaje contestas tu, ` +
-    `\`${ahora}\`. Las respuestas anteriores del asistente las escribio ese otro modelo, no tu.)`
+    `\`${ahora}\`. Las respuestas del asistente desde el aviso de cambio de modelo anterior, o ` +
+    `desde el principio si no hay otro, las escribio ese otro modelo, no tu.)`
   );
 }
 
@@ -458,8 +472,11 @@ export interface EstadoDeConversacion {
   /** Como acabo el ultimo turno si no acabo bien: el siguiente se lo dice al modelo. */
   corte: keyof typeof TRAS_UN_CORTE | null;
   /**
-   * El modelo que contesto el ultimo turno. Retomar con otro se le dice al nuevo
-   * (`notaDeCambioDeModelo`). Los hilos de antes del 25-09 no lo traen.
+   * Quien escribio la ultima respuesta del asistente, que no siempre es el que
+   * estaba puesto: si el ultimo turno murio sin contestar, es el de antes.
+   * Retomar con otro se le dice al nuevo (`notaDeCambioDeModelo`). No va si
+   * nadie ha contestado aun; los hilos de antes del 25-09 tampoco lo traen, y
+   * los de antes del 27-09 guardaban el que estaba puesto.
    */
   modelo?: string;
   /**
@@ -497,8 +514,18 @@ export class Conversacion {
   private enCurso: { contador: Contador; pidiendo: boolean; pudoTocar: boolean } | null = null;
   /** Como acabo el turno anterior, si no acabo bien. Lo lee el siguiente. */
   private corte: keyof typeof TRAS_UN_CORTE | null = null;
-  /** Quien contesto lo anterior, si ahora contesta otro. Lo lee el turno siguiente. */
-  private cambioDesde: string | null = null;
+  /**
+   * Quien escribio la ultima respuesta del asistente: si el turno siguiente va
+   * con otro, el aviso lo nombra a el. No es el modelo que estaba puesto al
+   * cambiar: un turno puede morir sin que su modelo conteste. null = nadie aun.
+   */
+  private ultimoQueContesto: string | null = null;
+  /**
+   * El aviso de cambio de modelo de este turno mientras su modelo no conteste:
+   * en que mensaje y en que posicion quedo, para retirarlo si el turno muere
+   * antes (`retirarAvisoSinContestar`).
+   */
+  private avisoSinContestar: { mensaje: { content: string }; desde: number; texto: string } | null = null;
   /** Si el turno anterior fue en modo plan: si el siguiente va en el otro, se le dice. null = ninguno aun. */
   private ultimoModo: boolean | null = null;
   /**
@@ -550,10 +577,10 @@ export class Conversacion {
    */
   cambiarModelo(modelo: string, pedir: Pedir): void {
     if (this.enCurso) throw new Error("hay un turno en marcha: el modelo se cambia entre turnos");
-    // El PRIMERO de una racha de cambios entre dos turnos: a -> b -> c es "de a a
-    // c", y a -> b -> a no es nada. Antes del primer turno no se dice nada porque
-    // el primer mensaje no lleva avisos.
-    if (modelo !== this.modeloActual) this.cambioDesde ??= this.modeloActual;
+    // Que se avisa no se decide aqui sino al empezar el turno, contra quien
+    // escribio de verdad la ultima respuesta (`ultimoQueContesto`): a -> b -> c
+    // es "de a a c", a -> b -> a no es nada, y un b cuyo turno murio sin
+    // contestar tampoco cuenta. Antes de que nadie conteste no hay nada que avisar.
     this.modeloActual = modelo;
     this.pedir = pedir;
   }
@@ -646,7 +673,7 @@ export class Conversacion {
     return structuredClone({
       mensajes: this.mensajes.slice(1),
       corte: this.corte,
-      modelo: this.modeloActual,
+      ...(this.ultimoQueContesto !== null ? { modelo: this.ultimoQueContesto } : {}),
       ...(this.ultimoModo !== null ? { soloPlan: this.ultimoModo } : {}),
       ...(this.puntosPropios.size
         ? { puntos: [...this.puntosPropios].map(([punto, de]) => ({ punto, ...de })) }
@@ -667,7 +694,8 @@ export class Conversacion {
     if (roto) throw new Error(`el hilo no se puede retomar: ${roto}`);
     this.mensajes.push(...structuredClone(estado.mensajes));
     this.corte = estado.corte;
-    if (estado.modelo && estado.modelo !== this.modeloActual) this.cambioDesde = estado.modelo;
+    // Si es otro que el de ahora, el turno siguiente se lo dice.
+    this.ultimoQueContesto = estado.modelo ?? null;
     if (estado.soloPlan !== undefined) this.ultimoModo = estado.soloPlan;
     // Los puntos vuelven con el hilo, pero solo los que cuelgan de un mensaje
     // del usuario: lo de disco no se da por bueno. Que existan en el almacen lo
@@ -743,7 +771,32 @@ export class Conversacion {
       // [auditoria, 14-09-2026] Sin esto, un Ctrl+C entre dos turnos ensenaria
       // el gasto del anterior como si fuera el de ahora.
       this.enCurso = null;
+      this.retirarAvisoSinContestar();
     }
+  }
+
+  /**
+   * Quita el aviso de cambio de modelo de un turno que acabo sin que su modelo
+   * contestara (un corte, un fallo del proveedor). Se queda el mensaje de la
+   * persona; se va solo el texto que puso el bucle, en la posicion en que lo
+   * puso. Si el turno siguiente va con otro modelo, el aviso se rehace contra
+   * quien contesto de verdad (`ultimoQueContesto`); y si va con el de antes, no
+   * hay nada que avisar.
+   *
+   * [visto en un hilo del usuario, 25-09-2026] Sin esto, el mensaje del turno
+   * muerto se quedaba el ultimo con su aviso dentro, el siguiente se juntaba
+   * con el, y GLM 5.3 leia "desde este mensaje contestas tu, glm-5.3-flash".
+   */
+  private retirarAvisoSinContestar(): void {
+    const aviso = this.avisoSinContestar;
+    this.avisoSinContestar = null;
+    if (!aviso) return;
+    const { mensaje, desde, texto } = aviso;
+    // Nada toca el contenido de un mensaje del usuario a mitad de turno (`podar`
+    // quita turnos enteros y `encogerResultadosViejos` solo recorta `tool`), asi
+    // que sigue donde se puso. Si no, no se toca: podria ser texto de la persona.
+    if (!mensaje.content.startsWith(texto, desde)) return;
+    mensaje.content = mensaje.content.slice(0, desde) + mensaje.content.slice(desde + texto.length);
   }
 
   private async turnoEnMarcha(texto: string, opciones: OpcionesDeTurno): Promise<string | null> {
@@ -773,17 +826,17 @@ export class Conversacion {
     // saludo llega convertido en encargo y el modelo se inventa uno para poder
     // cumplirlo. [medido en el v1: costo un `saludo.py` en disco.]
     const cambio =
-      this.cambioDesde !== null && this.cambioDesde !== this.modelo
-        ? `${notaDeCambioDeModelo(this.cambioDesde, this.modelo)}\n\n`
+      this.ultimoQueContesto !== null && this.ultimoQueContesto !== this.modelo
+        ? `${notaDeCambioDeModelo(this.ultimoQueContesto, this.modelo)}\n\n`
         : "";
     const cambioDeModo =
       this.ultimoModo !== null && this.ultimoModo !== enModoPlan ? `${notaDeCambioDeModo(enModoPlan)}\n\n` : "";
     const deshecho = this.deshecho
       ? `${notaDeDeshacer(this.deshecho.antesDe, this.deshecho.rutas, this.deshecho.hayMas)}\n\n`
       : "";
+    // El de modelo va el PRIMERO: `retirarAvisoSinContestar` lo busca al principio de la nota.
     const nota = cambio + cambioDeModo + deshecho + (this.corte ? `${TRAS_UN_CORTE[this.corte]}\n\n` : "");
     this.corte = null;
-    this.cambioDesde = null;
     this.ultimoModo = enModoPlan;
     this.deshecho = null;
     this.rescates.clear();
@@ -796,9 +849,12 @@ export class Conversacion {
       // dos de usuario seguidos [SUPUESTO: hay plantillas de chat que exigen
       // alternar usuario y assistant y los rechazan; no se ha comprobado con el
       // proveedor de aqui]. Se junta en ese mismo, sin borrar lo que dijo.
+      if (cambio) this.avisoSinContestar = { mensaje: ultimo, desde: ultimo.content.length + 2, texto: cambio };
       ultimo.content += `\n\n${nota}Mensaje nuevo del usuario: ${texto}`;
     } else {
-      this.mensajes.push({ role: "user", content: `${nota}${texto}` });
+      const mensaje = { role: "user" as const, content: `${nota}${texto}` };
+      this.mensajes.push(mensaje);
+      if (cambio) this.avisoSinContestar = { mensaje, desde: 0, texto: cambio };
     }
     // El mensaje del usuario de este turno, contado como en `estado` (sin el
     // sistema): de el colgara el punto. Siempre el ultimo: nuevo o juntado.
@@ -996,6 +1052,10 @@ export class Conversacion {
         content: respuesta.texto || null,
         ...(llamadas.length ? { tool_calls: llamadas } : {}),
       });
+      // Desde aqui este modelo ha contestado: su aviso ya dice la verdad, y el
+      // siguiente cambio lo nombrara a el.
+      this.ultimoQueContesto = this.modelo;
+      this.avisoSinContestar = null;
 
       if (respuesta.texto.trim()) {
         alEvento({ tipo: "textoFin", paso, texto: respuesta.texto.trim() });
