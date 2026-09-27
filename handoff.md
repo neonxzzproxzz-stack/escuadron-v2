@@ -299,7 +299,7 @@ verdad, la carpeta de datos del piloto, NVIDIA en `..\escuadron\.env` como
 
    ```
    cd C:\Users\samuel\escuadron-v2
-   git fetch; git status -sb; git log --oneline -3   # arriba el apunte del cierre repetido, e378b78 y 554c2a9
+   git fetch; git status -sb; git log --oneline -5   # solo commits de handoff encima de 554c2a9 (el ultimo con codigo)
    npm.cmd run todo                                  # 659 pruebas, 28 archivos: 655 passed | 4 skipped
    npm.cmd run construir; node dist/piloto/cli.js --lista   # aviso-de-corte, aviso-modelo
    node banco/lectura/comprobar.js                   # TIENE que fallar: 2 caso(s) mal, codigo 1
