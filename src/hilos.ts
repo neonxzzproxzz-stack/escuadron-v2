@@ -106,6 +106,8 @@ const MENSAJE = z.discriminatedUnion("role", [
 ]);
 /** Un texto que acaba dentro de un aviso al modelo: una linea y corta. */
 const UNA_LINEA = /^[^\r\n]{0,500}$/;
+/** El nombre de un modelo: una linea, corta y no vacia. */
+const NOMBRE_DE_MODELO = /^[^\r\n]{1,200}$/;
 
 const HILO = z.object({
   version: z.literal(1),
@@ -117,9 +119,13 @@ const HILO = z.object({
   estado: z.object({
     mensajes: z.array(MENSAJE).min(1),
     corte: z.enum(["usuario", "error"]).nullable(),
+    // De quien era el turno cortado y si toco algo. Sin esto en el esquema, zod
+    // lo quitaria al leer y retomar volveria a decirle al modelo que el turno
+    // muerto de otro era suyo. Los hilos de antes del 27-09 no lo traen.
+    turnoCortado: z.object({ modelo: z.string().regex(NOMBRE_DE_MODELO), pudoTocar: z.boolean() }).optional(),
     // Acaba dentro de un aviso al modelo (`notaDeCambioDeModelo`): una sola
     // linea y corta, o un hilo editado a mano le colaria parrafos enteros.
-    modelo: z.string().regex(/^[^\r\n]{1,200}$/).optional(),
+    modelo: z.string().regex(NOMBRE_DE_MODELO).optional(),
     // Sin esto zod lo quitaria al leer, y retomar en el otro modo no se diria.
     soloPlan: z.boolean().optional(),
     // Los puntos de la conversacion: retomarla trae los botones de deshacer. El
