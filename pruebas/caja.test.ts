@@ -11,7 +11,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { CajaDePrueba } from "./banco.js";
-import { Caja, PERMITIDOS, banderasDeCaja, caracterQueWindowsNoAdmite } from "../src/caja.js";
+import { Caja, PERMITIDOS, banderasDeCaja, caracterQueWindowsNoAdmite, entornoSinClaves } from "../src/caja.js";
 import { comoLanzar, partirComando, resolverEjecutable } from "../src/comando.js";
 import { banderaQueApaga } from "../src/jaula.js";
 import { verificaAlgo } from "../src/bucle.js";
@@ -375,6 +375,45 @@ describe("correr no deja cabos sueltos", () => {
         if (valor === undefined) delete process.env[nombre];
         else process.env[nombre] = valor;
       }
+    }
+  });
+
+  it("la configuracion de git por entorno se va entera: a medias rompe git, y un valor puede ser un token", () => {
+    // [medido, 27-09-2026, al depurar el piloto] El filtro se llevaba
+    // `GIT_CONFIG_KEY_0` (lleva KEY en el nombre) y dejaba `GIT_CONFIG_COUNT` y
+    // `GIT_CONFIG_VALUE_0`: todo git fallaba con "missing config key
+    // GIT_CONFIG_KEY_0". Dejarla entera tampoco: un `http.extraHeader` lleva el
+    // token en el VALUE, que no casa con el filtro.
+    const limpio = entornoSinClaves({
+      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_0: "http.extraHeader",
+      GIT_CONFIG_VALUE_0: "Authorization: Bearer tok-que-no-sale",
+      GIT_CONFIG_KEY_1: "core.abbrev",
+      GIT_CONFIG_VALUE_1: "9",
+      GIT_CONFIG_GLOBAL: "/ruta/a/su/gitconfig",
+      PATH: "/usr/bin",
+    });
+    expect(limpio).toEqual({ GIT_CONFIG_GLOBAL: "/ruta/a/su/gitconfig", PATH: "/usr/bin" });
+  });
+
+  it("y git sigue funcionando dentro de correr con ese grupo en el entorno", async () => {
+    const nombres = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] as const;
+    const antes = nombres.map((n) => process.env[n]);
+    process.env["GIT_CONFIG_COUNT"] = "1";
+    process.env["GIT_CONFIG_KEY_0"] = "escuadron.prueba";
+    process.env["GIT_CONFIG_VALUE_0"] = "valor-que-no-sale";
+    try {
+      const salida = await caja().correr("git config --get escuadron.prueba");
+      expect(salida).not.toMatch(/missing config key|unable to parse/);
+      expect(salida).not.toContain("valor-que-no-sale");
+      // git arranco y no encontro la clave: sale con 1, no con el 128 de antes.
+      expect(salida).toContain("codigo de salida: 1");
+    } finally {
+      nombres.forEach((n, i) => {
+        const valor = antes[i];
+        if (valor === undefined) delete process.env[n];
+        else process.env[n] = valor;
+      });
     }
   });
 

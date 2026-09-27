@@ -69,10 +69,19 @@ const TOPE_GUARDADO = 1024 * 1024;
  * dos sentidos.
  */
 const VARIABLES_CON_CLAVES = /KEY|TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE/i;
+/**
+ * La configuracion de git por entorno va en grupo, y se va entera. [medido,
+ * 27-09-2026] El filtro de arriba se llevaba `GIT_CONFIG_KEY_0` (lleva KEY) y
+ * dejaba `GIT_CONFIG_COUNT` y `GIT_CONFIG_VALUE_0`: todo git fallaba con
+ * "missing config key GIT_CONFIG_KEY_0". Y entera no se puede dejar: un
+ * `http.extraHeader` lleva el token en el VALUE, que el nombre no delata.
+ * `GIT_CONFIG_GLOBAL` y compania son rutas a archivos: se quedan.
+ */
+const CONFIG_DE_GIT = /^GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+)$/i;
 
 export function entornoSinClaves(entorno: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   return Object.fromEntries(
-    Object.entries(entorno).filter(([nombre]) => !VARIABLES_CON_CLAVES.test(nombre)),
+    Object.entries(entorno).filter(([nombre]) => !VARIABLES_CON_CLAVES.test(nombre) && !CONFIG_DE_GIT.test(nombre)),
   );
 }
 
