@@ -44,6 +44,16 @@ function invariantes(conversacion: { mensajes: unknown }): void {
   expect(eventosRotos(banco.eventos)).toBe("");
 }
 
+/**
+ * Cuantas veces ve la persona ese texto, contado como lo pintan las dos caras:
+ * cada `textoFin`, y el resumen de un `fin` salvo que diga que ya se enseno.
+ */
+function vecesEnPantalla(eventos: Evento[], texto: string): number {
+  const dichos = deTipo(eventos, "textoFin").filter((e) => e.texto === texto).length;
+  const cierres = deTipo(eventos, "fin").filter((e) => e.resumen.trim() === texto && !e.resumenYaEnsenado).length;
+  return dichos + cierres;
+}
+
 describe("un saludo no es un encargo", () => {
   /**
    * El fallo que costo un `saludo.py` en disco en el v1: el agente solo sabia
@@ -653,6 +663,61 @@ describe("se le devuelve al trabajo, pero solo si ya estaba trabajando", () => {
     expect(fin?.tocados.join(" ")).toContain("index.html");
     expect(banco.tipos()).not.toContain("charla");
     expect(conversacion.mensajes.some((m) => m.role === "user" && m.content === EMPUJE)).toBe(false);
+    invariantes(conversacion);
+  });
+
+  it("ese «Listo» sale una sola vez: el `fin` dice que su resumen ya se enseno", async () => {
+    // [visto por el usuario en la ventana, 27-09-2026, GLM 5.3 por NVIDIA] El
+    // cierre con texto emitia `textoFin` y luego `fin` con ese mismo texto de
+    // resumen, y la cara pintaba los dos: como prosa y otra vez bajo «Hecho» (en
+    // la terminal, detras del ✓). El `fin` sigue llevando el resumen, que es lo
+    // que devuelve el turno, pero marcado.
+    const listo = "Listo. Cree `index.html` con un saludo.";
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "index.html", contenido: "<h1>hola</h1>\n" })]),
+      contesta(listo),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("algo en html", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(salida).toBe(listo);
+    const fin = deTipo(banco.eventos, "fin")[0];
+    expect(fin?.resumen).toBe(listo);
+    expect(vecesEnPantalla(banco.eventos, listo)).toBe(1);
+    invariantes(conversacion);
+  });
+
+  it("con `terminar`, su resumen es otro texto y se sigue ensenando, junto al texto de la respuesta", async () => {
+    const dicho = "Ya esta escrita.";
+    const resumen = "Nota escrita en nota.txt.";
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "nota.txt", contenido: "hola\n" })]),
+      contesta(dicho, [llamada("terminar", { resumen })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("escribe una nota", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(salida).toBe(resumen);
+    expect(vecesEnPantalla(banco.eventos, resumen)).toBe(1);
+    expect(vecesEnPantalla(banco.eventos, dicho)).toBe(1);
+    invariantes(conversacion);
+  });
+
+  it("un texto y `terminar` con ese mismo resumen, en la misma respuesta, salen una vez", async () => {
+    // [por lectura, 27-09-2026] `textoFin` se emite antes de mirar las llamadas:
+    // si el resumen repite el texto, es el mismo caso que el cierre con texto.
+    // El texto con un salto detras, como llega a veces: `textoFin` lo recorta.
+    const dicho = "Nota escrita en nota.txt.";
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "nota.txt", contenido: "hola\n" })]),
+      contesta(`${dicho}\n`, [llamada("terminar", { resumen: dicho })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("escribe una nota", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(salida).toBe(dicho);
+    expect(deTipo(banco.eventos, "fin")[0]?.resumen).toBe(dicho);
+    expect(vecesEnPantalla(banco.eventos, dicho)).toBe(1);
     invariantes(conversacion);
   });
 

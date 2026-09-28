@@ -176,32 +176,42 @@ function enStream(res: ServerResponse, trozos: unknown[]): void {
 const USO = { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 };
 let ids = 0;
 
+type Tanda = Array<[nombre: string, args: unknown]>;
+
+const trozoDeLlamadas = (llamadas: Tanda) => ({
+  choices: [
+    {
+      delta: {
+        tool_calls: llamadas.map(([nombre, args], index) => ({
+          index,
+          id: `call_${++ids}`,
+          type: "function",
+          function: { name: nombre, arguments: JSON.stringify(args) },
+        })),
+      },
+    },
+  ],
+});
+
 /** Una respuesta con una tanda de herramientas. */
 const pideHerramientas =
-  (...llamadas: Array<[nombre: string, args: unknown]>) =>
+  (...llamadas: Tanda) =>
   (res: ServerResponse): void =>
-    enStream(res, [
-      {
-        choices: [
-          {
-            delta: {
-              tool_calls: llamadas.map(([nombre, args], index) => ({
-                index,
-                id: `call_${++ids}`,
-                type: "function",
-                function: { name: nombre, arguments: JSON.stringify(args) },
-              })),
-            },
-          },
-        ],
-      },
-      { choices: [], usage: USO },
-    ]);
+    enStream(res, [trozoDeLlamadas(llamadas), { choices: [], usage: USO }]);
 
 const contestaTexto =
   (texto: string) =>
   (res: ServerResponse): void =>
     enStream(res, [{ choices: [{ delta: { content: texto } }] }, { choices: [], usage: USO }]);
+
+/** Texto y una tanda de herramientas en la MISMA respuesta. */
+const contestaYPide =
+  (texto: string, ...llamadas: Tanda) =>
+  (res: ServerResponse): void =>
+    enStream(res, [{ choices: [{ delta: { content: texto } }] }, trozoDeLlamadas(llamadas), { choices: [], usage: USO }]);
+
+/** Cuantas veces sale `texto` en `salida`. */
+const veces = (salida: string, texto: string): number => salida.split(texto).length - 1;
 
 const mensajesDe = (vista: Vista | undefined) =>
   (vista?.cuerpo["messages"] ?? []) as Array<{ role: string; content: unknown }>;
@@ -400,6 +410,51 @@ describe("un turno contra el proveedor de mentira", () => {
     expect(r.codigo, r.salida + r.errores).toBe(0);
     expect(r.salida).toContain("Hola, dime que necesitas.");
     expect(r.salida).toContain("30 tokens");
+  });
+
+  it("un turno que escribe y cierra con texto lo ensena una vez, y el cierre sigue diciendo lo demas", async () => {
+    // [visto por el usuario en la ventana, 27-09-2026; aqui salia igual, por
+    // lectura] Salia el texto y luego `✓ <el mismo texto>`. El ✓ se queda, sin
+    // el texto: lo tocado, el deshacer, el gasto y los pasos no se habian dicho.
+    const listo = "Listo: la nota esta en nota.txt.";
+    guion = [pideHerramientas(["escribir_archivo", { ruta: "nota.txt", contenido: "hola\n" }]), contestaTexto(listo)];
+    const r = await lanzar(["escribe la nota", "--dir", trabajo], CON_CLAVE);
+
+    expect(r.codigo, r.salida + r.errores).toBe(0);
+    expect(veces(r.salida, listo), r.salida).toBe(1);
+    const cierre = r.salida.indexOf("✓", r.salida.indexOf(listo));
+    expect(cierre, r.salida).toBeGreaterThan(-1);
+    const tras = r.salida.slice(cierre);
+    expect(tras).toContain("tocados: nota.txt");
+    expect(tras).toMatch(/para deshacer: .+ --deshacer [0-9a-f]{7,40} --dir /);
+    expect(tras).toContain("60 tokens");
+    expect(tras).toContain("2 pasos");
+  });
+
+  it("con `terminar`, el ✓ sigue diciendo su resumen, y el texto de la respuesta sale aparte", async () => {
+    guion = [
+      pideHerramientas(["escribir_archivo", { ruta: "nota.txt", contenido: "hola\n" }]),
+      contestaYPide("Ya esta.", ["terminar", { resumen: "nota escrita en nota.txt" }]),
+    ];
+    const r = await lanzar(["escribe la nota", "--dir", trabajo], CON_CLAVE);
+
+    expect(r.codigo, r.salida + r.errores).toBe(0);
+    expect(r.salida).toContain("✓ nota escrita en nota.txt");
+    expect(veces(r.salida, "nota escrita en nota.txt"), r.salida).toBe(1);
+    expect(veces(r.salida, "Ya esta."), r.salida).toBe(1);
+  });
+
+  it("un texto y `terminar` con ese mismo resumen, en la misma respuesta, salen una vez", async () => {
+    const dicho = "Nota escrita en nota.txt.";
+    guion = [
+      pideHerramientas(["escribir_archivo", { ruta: "nota.txt", contenido: "hola\n" }]),
+      contestaYPide(dicho, ["terminar", { resumen: dicho }]),
+    ];
+    const r = await lanzar(["escribe la nota", "--dir", trabajo], CON_CLAVE);
+
+    expect(r.codigo, r.salida + r.errores).toBe(0);
+    expect(veces(r.salida, dicho), r.salida).toBe(1);
+    expect(r.salida).toContain("tocados: nota.txt");
   });
 
   it("un error del proveedor sale con 1 y lo pinta, sin reintentar un 401", async () => {
