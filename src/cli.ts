@@ -171,7 +171,9 @@ export function pintarEnTerminal(evento: Evento): void {
       if (evento.uso) console.log(gris(`    ${evento.uso.texto}\n`));
       break;
     case "fin":
-      console.log(verde(`\n  ✓ ${evento.resumen}`));
+      // Un resumen que ya salio en trozos no se repite detras del ✓; lo que
+      // sigue (lo tocado, el deshacer, el gasto) si es nuevo.
+      console.log(verde(evento.resumenYaEnsenado ? "\n  ✓" : `\n  ✓ ${evento.resumen}`));
       if (evento.tocados.length) console.log(gris(`    tocados: ${evento.tocados.join(", ")}`));
       pintarDeshacer(evento.punto, evento.cambios?.texto);
       if (evento.uso) console.log(gris(`    ${evento.uso.texto}`));

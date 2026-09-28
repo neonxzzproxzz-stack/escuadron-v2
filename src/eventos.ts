@@ -56,8 +56,18 @@ export type Evento =
    * no es un agente distraido, es la respuesta a un saludo o a una pregunta.
    */
   | { tipo: "charla"; paso: number; texto: string; uso?: UsoDelTurno }
-  /** Lleva el punto de retorno si lo hubo: sin el, no hay a donde volver. */
-  | { tipo: "fin"; resumen: string; tocados: string[]; pasosUsados: number;
+  /**
+   * Lleva el punto de retorno si lo hubo: sin el, no hay a donde volver.
+   *
+   * `resumenYaEnsenado` dice que el resumen es un texto que ya salio en este
+   * turno como `textoFin`: el cierre con texto tras trabajar, o un `terminar`
+   * que repite el texto de su misma respuesta. La cara no lo vuelve a pintar,
+   * pero el `resumen` va igual: es lo que devuelve el turno. [visto por el
+   * usuario, 27-09-2026] Sin la marca, la ventana ensenaba el texto dos veces,
+   * como prosa y bajo «Hecho». Obligatorio, para que un `fin` nuevo tenga que
+   * decidirlo.
+   */
+  | { tipo: "fin"; resumen: string; resumenYaEnsenado: boolean; tocados: string[]; pasosUsados: number;
       punto?: string; cambios?: ResumenDeCambios; uso?: UsoDelTurno }
   /**
    * Tambien lleva el punto. Un turno que se agota o un API que se cae dejan lo
