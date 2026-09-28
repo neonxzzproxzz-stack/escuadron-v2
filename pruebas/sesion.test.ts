@@ -388,6 +388,68 @@ describe("repintar un hilo guardado", () => {
   });
 });
 
+describe("repintar un hilo guardado: el cierre sale las mismas veces que en vivo", () => {
+  // [medido, 28-09-2026, en la ventana con un proveedor de mentira] Un texto y
+  // un `terminar` con ese mismo resumen salian una vez en vivo (`a578e1a`) y
+  // dos al reabrir el hilo: `repasar` pintaba el texto y el resumen sin
+  // compararlos. Cada caso corre el turno de verdad y repinta lo que se guardo,
+  // para que las dos caras no puedan seguir reglas distintas.
+
+  /** Lo que el modelo dijo y la ventana ensena en vivo: su prosa y, si no la repite, el resumen de «Hecho». */
+  const enVivo = (): string[] =>
+    eventos.flatMap((e) =>
+      e.tipo === "textoFin" ? [e.texto] : e.tipo === "fin" && !e.resumenYaEnsenado ? [e.resumen.trim()] : [],
+    );
+  /** Lo mismo al reabrir: sin «Hecho» (el historial no guarda lo que costo), todo sale como prosa. */
+  const alReabrir = (): string[] =>
+    repasar(guardados.at(-1)!.estado.mensajes).flatMap((e) => (e.tipo === "textoFin" ? [e.texto] : []));
+  const cierra = async (...guion: ReturnType<typeof contesta>[]): Promise<void> => {
+    await sesion(new ModeloDeMentira(...guion).pedir).turno("crea x.md");
+  };
+  const escribe = () => contesta("", [llamada("escribir_archivo", { ruta: "x.md", contenido: "# x\n" })]);
+
+  it.each([
+    ["tal cual", "CIERRE-TRES: creado x.md", "CIERRE-TRES: creado x.md"],
+    ["con espacios de mas alrededor", "\n  CIERRE-TRES: creado x.md  \n", "  CIERRE-TRES: creado x.md\n"],
+  ])("texto y `terminar` con ese mismo resumen (%s): una sola vez", async (_, texto, resumen) => {
+    await cierra(contesta(texto, [llamada("terminar", { resumen })]));
+    expect(alReabrir()).toEqual(["CIERRE-TRES: creado x.md"]);
+    expect(enVivo()).toEqual(alReabrir());
+  });
+
+  // Guardian: ya pasaba con el codigo viejo. Un resumen que EMPIEZA por el
+  // texto no es el mismo: una comparacion floja se lo comeria.
+  it("texto y `terminar` con un resumen distinto: salen los dos", async () => {
+    await cierra(contesta("CIERRE-TRES: creado x.md", [llamada("terminar", { resumen: "CIERRE-TRES: creado x.md y visto." })]));
+    expect(alReabrir()).toEqual(["CIERRE-TRES: creado x.md", "CIERRE-TRES: creado x.md y visto."]);
+    expect(enVivo()).toEqual(alReabrir());
+  });
+
+  // Guardianes: ya pasaban con el codigo viejo.
+  it("`terminar` sin texto: su resumen sale", async () => {
+    await cierra(contesta("", [llamada("terminar", { resumen: "CIERRE-TRES: creado x.md" })]));
+    expect(alReabrir()).toEqual(["CIERRE-TRES: creado x.md"]);
+    expect(enVivo()).toEqual(alReabrir());
+  });
+
+  it("el cierre con texto, sin `terminar`, tras trabajar: una vez", async () => {
+    await cierra(escribe(), contesta("CIERRE-TRES: creado x.md"));
+    expect(alReabrir()).toEqual(["CIERRE-TRES: creado x.md"]);
+    expect(enVivo()).toEqual(alReabrir());
+  });
+
+  // Guardian, y a proposito sin contar cuantas veces: [por lectura, 28-09] hoy
+  // sale DOS veces en vivo y al reabrir (el texto va en otra respuesta que la de
+  // `terminar`). Si un dia se arregla, que sea en las dos caras a la vez.
+  it("texto con herramientas y `terminar` con ese texto en la respuesta siguiente: igual en vivo y al reabrir", async () => {
+    await cierra(
+      contesta("CIERRE-TRES: creado x.md", [llamada("escribir_archivo", { ruta: "x.md", contenido: "# x\n" })]),
+      contesta("", [llamada("terminar", { resumen: "CIERRE-TRES: creado x.md" })]),
+    );
+    expect(enVivo()).toEqual(alReabrir());
+  });
+});
+
 describe("el modo (Auto / Plan) se cambia entre turnos", () => {
   // [usuario, 25-09-2026] El selector «Auto / Plan» de la ventana. La sesion es
   // quien lleva el turno: el modo es suyo, como la cola y el corte.
