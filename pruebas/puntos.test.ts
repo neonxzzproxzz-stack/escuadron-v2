@@ -38,11 +38,14 @@ vi.setConfig({ testTimeout: 30_000 });
 
 import { Banco, ModeloDeMentira, contesta, deTipo, llamada } from "./banco.js";
 import { Conversacion } from "../src/bucle.js";
-import type { Pedir } from "../src/bucle.js";
+import type { EstadoDeConversacion, Pedir } from "../src/bucle.js";
 import { eventosRotos } from "../src/eventos.js";
-import { historialRoto } from "../src/historial.js";
+import { guardarHilo, leerHilo } from "../src/hilos.js";
+import type { Hilo } from "../src/hilos.js";
+import { LIMITE_HISTORIAL, historialRoto } from "../src/historial.js";
 import { Puntos, describirCambios } from "../src/puntos.js";
 import type { Cambios, RedDeSeguridad } from "../src/puntos.js";
+import { repasar } from "../src/sesion.js";
 
 let base: string;
 let trabajo: string;
@@ -806,5 +809,135 @@ describe("deshacer desde la conversacion, entre turnos", () => {
     const c = new Conversacion(banco.caja, new ModeloDeMentira(escribe("nuevo.md"), termina()).pedir, "(de mentira)");
     await turnoDe(c, "crea nuevo.md");
     expect(c.volverA("0".repeat(40))).toEqual({ motivo: expect.stringContaining("no tiene puntos de retorno") });
+  });
+
+  /**
+   * Cuando el historial pasa de `LIMITE_HISTORIAL`, `podar` se lleva al empezar
+   * un turno los mas viejos enteros, y todo lo que queda retrocede. Cada punto
+   * guarda la POSICION del mensaje del que cuelga, y esa posicion no se movia
+   * [prueba en rojo, 28-09-2026; antes, SUPUESTO por lectura]: en vivo no se
+   * nota --la ventana pinta el boton con el evento `punto`--, pero al reabrir el
+   * hilo cada boton salia bajo otro mensaje, o se perdia. Y el de un turno ya
+   * podado acababa bajo el de uno que sigue: volver a el deshace MAS de lo que
+   * dice el mensaje de encima.
+   *
+   * Con el limite de verdad: el primer turno grande, el segundo corto y el
+   * tercero lo bastante grande para que al empezar se pase y se pode SOLO el
+   * primero. Con los tres grandes se irian el primero y el segundo, y no
+   * quedaria un turno del medio que ver moverse.
+   */
+  describe("cuando podar se lleva los turnos viejos", () => {
+    const uno = `uno: crea a.md ${"x".repeat(Math.round(LIMITE_HISTORIAL * 0.62))}`;
+    const dos = "dos: crea b.md";
+    const tres = `tres: crea c.md ${"z".repeat(Math.round(LIMITE_HISTORIAL * 0.42))}`;
+
+    /** Los tres turnos, cada uno con su punto, y el hilo antes y despues de podar. */
+    async function tresTurnos() {
+      const c = conGit(new ModeloDeMentira(
+        escribe("a.md"), termina(), escribe("b.md"), termina(), escribe("c.md"), termina(),
+      ));
+      await turnoDe(c, uno);
+      await turnoDe(c, dos);
+      const antes = c.estado()!;
+      await turnoDe(c, tres);
+      const despues = c.estado()!;
+      const [p1, p2, p3] = puntos();
+
+      // Lo que se podo es lo que se cree, porque `tamano` cuenta tambien el
+      // sistema: nada antes del tercero, y con el, el primero entero y nada mas.
+      expect(antes.mensajes[0]).toMatchObject({ role: "user", content: expect.stringContaining("Mensaje del usuario: uno: crea a.md") });
+      expect(despues.mensajes[0]).toEqual({ role: "user", content: dos });
+      expect(despues.mensajes.some((m) => m.role === "user" && m.content.includes("uno: crea a.md"))).toBe(false);
+      expect(despues.mensajes.some((m) => m.role === "user" && m.content === tres)).toBe(true);
+      expect(historialRoto(despues.mensajes)).toBe("");
+      expect(puntos()).toHaveLength(3);
+      return { c, antes, despues, p1: p1!, p2: p2!, p3: p3! };
+    }
+
+    // Por posiciones y no por mensajes: un rojo dice "10 en vez de 5", no
+    // cien mil zetas.
+    /** De que posicion cuelga un punto en un hilo guardado; undefined si no se guardo. */
+    const colgadoDe = (estado: EstadoDeConversacion, punto: string) =>
+      estado.puntos?.find((p) => p.punto === punto)?.mensaje;
+    /** Donde esta en un hilo guardado el mensaje del usuario que acaba en ese texto; -1 si no esta. */
+    const posicionDe = (estado: EstadoDeConversacion, texto: string) =>
+      estado.mensajes.findIndex((m) => m.role === "user" && m.content.endsWith(texto));
+
+    it("el punto del turno que provoca la poda cuelga del mensaje de ESE turno", async () => {
+      const { despues, p3 } = await tresTurnos();
+      expect(colgadoDe(despues, p3)).toBe(posicionDe(despues, tres));
+    });
+
+    it("el de un turno que sigue en el historial cuelga del mismo mensaje que antes de podar", async () => {
+      const { antes, despues, p2 } = await tresTurnos();
+      expect(colgadoDe(antes, p2)).toBe(posicionDe(antes, dos));
+      expect(colgadoDe(despues, p2)).toBe(posicionDe(despues, dos));
+    });
+
+    it("los de un turno podado no se guardan, ninguno sale negativo, y el hilo se lee de vuelta", async () => {
+      // La trampa del arreglo obvio: mover las posiciones deja la del turno
+      // podado en negativo, y `leerHilo` exige `nonnegative` y rechaza el hilo
+      // ENTERO. La conversacion se perderia por culpa de un boton.
+      const { despues, p1, p2, p3 } = await tresTurnos();
+
+      expect(despues.puntos?.map((p) => p.punto).sort()).toEqual([p2, p3].sort());
+      expect(despues.puntos?.map((p) => p.punto)).not.toContain(p1);
+      for (const { mensaje } of despues.puntos ?? []) expect(mensaje).toBeGreaterThanOrEqual(0);
+
+      const hilos = path.join(base, "hilos");
+      const hilo: Hilo = {
+        version: 1,
+        id: "20260928-170128-0d0a",
+        carpeta: banco.carpeta,
+        creado: "2026-09-28T17:01:28.000Z",
+        actualizado: "2026-09-28T17:05:00.000Z",
+        titulo: "uno: crea a.md",
+        estado: despues,
+      };
+      guardarHilo(hilo, hilos);
+      const leido = leerHilo(hilo.id, hilos);
+      expect(leido).not.toHaveProperty("motivo");
+      expect(leido).toEqual({ hilo });
+    });
+
+    it("al reabrirlo, cada boton sale bajo SU mensaje, y volver es volver a antes de el", async () => {
+      const { despues, p1, p2, p3 } = await tresTurnos();
+      const deQuien = new Map([[p1, uno], [p2, dos], [p3, tres]]);
+
+      // Lo que pinta la ventana al reabrir el hilo: cada punto detras del
+      // mensaje de su turno, y ninguno detras del de otro.
+      let ultimo = "";
+      const pintados: string[] = [];
+      for (const evento of repasar(despues.mensajes, despues.puntos)) {
+        if (evento.tipo === "usuario") ultimo = evento.texto;
+        if (evento.tipo !== "punto") continue;
+        pintados.push(evento.punto);
+        expect(ultimo.slice(0, 20), `el boton de ${evento.punto}`).toBe(deQuien.get(evento.punto)!.slice(0, 20));
+      }
+      expect(pintados.sort()).toEqual([p2, p3].sort());
+
+      // Y otra conversacion que lo retoma vuelve con cada uno a antes de SU
+      // mensaje: lo que ensena al volver es el principio del de encima.
+      const otra = conGit(new ModeloDeMentira());
+      otra.retomar(despues);
+      for (const { punto, mensaje } of despues.puntos ?? []) {
+        const suyo = despues.mensajes[mensaje];
+        expect(suyo?.role, punto).toBe("user");
+        const vuelta = otra.volverA(punto);
+        if (!("tipo" in vuelta) || vuelta.tipo !== "deshecho") throw new Error(`no volvio a ${punto}: ${JSON.stringify(vuelta)}`);
+        expect(String(suyo?.content).startsWith(vuelta.antesDe), `${punto}: "${vuelta.antesDe}"`).toBe(true);
+        expect(vuelta.antesDe.slice(0, 20)).toBe(deQuien.get(punto)!.slice(0, 20));
+      }
+    });
+
+    it("en vivo, el de un turno ya podado sigue valiendo: la ventana aun ensena su boton", async () => {
+      // Un guardian, no un rojo: con la posicion mal, `volverA` ya funcionaba,
+      // porque no la mira. Lo que no puede hacer el arreglo es quitarlo.
+      const { c, p1 } = await tresTurnos();
+
+      expect(c.cambiosAlVolver(p1)).toMatchObject({ cambios: { archivos: 3 } });
+      expect(c.volverA(p1)).toMatchObject({ tipo: "deshecho", antesDe: expect.stringMatching(/^uno: crea a\.md x/) });
+      expect(existe("a.md") || existe("b.md") || existe("c.md")).toBe(false);
+    });
   });
 });
