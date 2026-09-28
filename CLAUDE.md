@@ -307,10 +307,14 @@ problema. Desde Git Bash, `npm` normal funciona.
   sin decir viajan en el hilo** (`estado.puntos`, con el índice de su mensaje;
   `estado.deshecho`), y `Sesion.volverA` guarda el hilo al volver: retomarlo
   trae los botones (`repasar` pinta cada `punto` detrás de su mensaje) y el
-  aviso, aunque la app se cierre antes del mensaje siguiente. [SUPUESTO, por
-  lectura, 27-09; handoff §4] En una conversación larga `podar` quita mensajes
-  del principio y el índice de cada punto se corre: al retomar, el botón puede
-  salir bajo otro mensaje o perderse. Al leerlo, un
+  aviso, aunque la app se cierre antes del mensaje siguiente. **Quitar
+  mensajes del historial mueve los puntos:** `podar` dice cuántos quitó y la
+  conversación se lo resta al índice de cada uno [medido, prueba en rojo,
+  28-09: sin eso, al retomar un hilo podado cada botón salía bajo otro mensaje
+  o se perdía, y el de un turno ya podado, bajo el de uno que sigue]. El de un
+  turno podado vale en vivo (la ventana aún enseña su botón), pero `estado()`
+  no lo guarda: con el índice negativo, `leerHilo` rechazaría el hilo ENTERO.
+  Los hilos guardados antes del arreglo no se reparan. Al leerlo, un
   punto que no sea 40 hexadecimales rompe el hilo (acaba en una orden de git), y
   uno que no cuelgue de un mensaje del usuario no se toma. Los rescates no
   viajan: rehacer no sobrevive a cerrar la app.

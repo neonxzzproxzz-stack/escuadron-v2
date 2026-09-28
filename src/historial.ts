@@ -91,8 +91,15 @@ export function historialRoto(mensajes: Mensaje[]): string {
  *
  * Solo vale ENTRE turnos. Dentro de uno, el unico turno que queda es el que se
  * esta dando y cortarlo se llevaria el encargo: para eso esta la de abajo.
+ *
+ * Devuelve cuantos mensajes quito, todos del principio (detras del sistema):
+ * lo que queda retrocede eso. Quien guarde la posicion de un mensaje la tiene
+ * que mover con el (los puntos de deshacer, `bucle.ts`): sin eso, al retomar
+ * el hilo el boton de un turno salia bajo el mensaje de otro [medido, prueba
+ * en rojo, 28-09-2026].
  */
-export function podar(mensajes: Mensaje[], limite = LIMITE_HISTORIAL): void {
+export function podar(mensajes: Mensaje[], limite = LIMITE_HISTORIAL): number {
+  let quitados = 0;
   while (tamano(mensajes) > limite) {
     let corte = -1;
     for (let i = 2; i < mensajes.length; i++) {
@@ -101,9 +108,11 @@ export function podar(mensajes: Mensaje[], limite = LIMITE_HISTORIAL): void {
         break;
       }
     }
-    if (corte === -1) return; // solo queda un turno: no se toca
+    if (corte === -1) break; // solo queda un turno: no se toca
     mensajes.splice(1, corte - 1);
+    quitados += corte - 1;
   }
+  return quitados;
 }
 
 /**

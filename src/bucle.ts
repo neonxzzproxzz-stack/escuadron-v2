@@ -584,6 +584,10 @@ export interface EstadoDeConversacion {
    * Los puntos de la conversacion, con el mensaje del usuario del que son
    * (su indice en `mensajes`): retomarla trae los botones de deshacer, y
    * `repasar` pinta cada uno detras de su mensaje. Desde el 25-09 a medianoche.
+   * Solo los de mensajes que siguen en el historial: los de un turno que
+   * `podar` se llevo no van. Un hilo guardado antes del 28-09 que llego a
+   * podarse puede traerlos colgados de otro mensaje (el indice no se movia), y
+   * no hay forma fiable de saber cual: no se reparan.
    */
   puntos?: Array<{ punto: string; mensaje: number; antesDe: string }>;
   /** Lo deshecho que el modelo aun no sabe: se guarda al deshacer, y el turno siguiente se lo dice. */
@@ -630,6 +634,12 @@ export class Conversacion {
    * vuelve a cualquiera; detras hay un `reset --hard` sobre la carpeta de
    * alguien, y una ventana no puede pedir uno que nadie le ha ensenado. Van
    * con el hilo (`estado`), y retomarlo los trae.
+   *
+   * `mensaje` es una posicion en el historial (contada como en `estado`), y se
+   * mueve cuando `podar` se lleva turnos del principio. Negativa: `podar` ya se
+   * llevo ese mensaje. Ese punto sigue valiendo en vivo --la ventana aun ensena
+   * su boton, pintado con el evento `punto`--, pero no se guarda: no cuelga de
+   * nada que el hilo traiga.
    */
   private readonly puntosPropios = new Map<string, { mensaje: number; antesDe: string }>();
   /**
@@ -766,15 +776,19 @@ export class Conversacion {
    */
   estado(): EstadoDeConversacion | null {
     if (!this.empezada || this.enCurso) return null;
+    // Sin los de un turno que `podar` ya se llevo: su posicion es negativa, y en
+    // disco `leerHilo` rechazaria el hilo ENTERO por un boton que no tiene
+    // debajo de que mensaje salir.
+    const puntos = [...this.puntosPropios]
+      .filter(([, de]) => de.mensaje >= 0)
+      .map(([punto, de]) => ({ punto, ...de }));
     return structuredClone({
       mensajes: this.mensajes.slice(1),
       corte: this.corte?.como ?? null,
       ...(this.corte?.turno ? { turnoCortado: this.corte.turno } : {}),
       ...(this.ultimoQueContesto !== null ? { modelo: this.ultimoQueContesto } : {}),
       ...(this.ultimoModo !== null ? { soloPlan: this.ultimoModo } : {}),
-      ...(this.puntosPropios.size
-        ? { puntos: [...this.puntosPropios].map(([punto, de]) => ({ punto, ...de })) }
-        : {}),
+      ...(puntos.length ? { puntos } : {}),
       ...(this.deshecho ? { deshecho: this.deshecho } : {}),
     });
   }
@@ -962,10 +976,16 @@ export class Conversacion {
       this.mensajes.push(mensaje);
       if (cambio) this.avisoSinContestar = { mensaje, desde: 0, texto: cambio };
     }
+    // `podar` se lleva turnos enteros del principio, y lo que queda retrocede
+    // lo que quito: los puntos se mueven con sus mensajes. [medido, prueba en
+    // rojo, 28-09-2026] Sin esto, al retomar el hilo cada boton salia bajo otro
+    // mensaje o se perdia, y el de un turno ya podado, bajo el de uno que sigue.
+    const quitados = podar(this.mensajes);
+    for (const de of this.puntosPropios.values()) de.mensaje -= quitados;
     // El mensaje del usuario de este turno, contado como en `estado` (sin el
-    // sistema): de el colgara el punto. Siempre el ultimo: nuevo o juntado.
+    // sistema): de el colgara el punto. Siempre el ultimo, nuevo o juntado, y
+    // `podar` no se lo lleva nunca; contado DESPUES de podar, que lo mueve.
     const mensajeDelTurno = this.mensajes.length - 2;
-    podar(this.mensajes);
 
     alEvento({
       tipo: "inicio",

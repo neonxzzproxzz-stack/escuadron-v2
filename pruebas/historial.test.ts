@@ -99,6 +99,26 @@ describe("podar", () => {
     podar(mensajes, 100);
     expect(mensajes).toHaveLength(2);
   });
+
+  it("dice cuantos mensajes quito, sumando cada vuelta: todo lo que queda retrocede eso", () => {
+    // Quien guarda la posicion de un mensaje la tiene que mover con el: los
+    // puntos de deshacer (`bucle.ts`) se quedaban donde estaban, y al retomar
+    // el hilo el boton de un turno salia bajo el mensaje de otro.
+    const tres = usuario("tres");
+    const mensajes: Mensaje[] = [
+      sistema,
+      usuario("uno " + "x".repeat(5_000)), pide("a"), responde("a"),
+      usuario("dos " + "y".repeat(5_000)), pide("b"), responde("b"),
+      tres, pide("c"), responde("c"),
+    ];
+    expect(podar(mensajes, 2_000)).toBe(6);
+    expect(mensajes.indexOf(tres)).toBe(7 - 6);
+  });
+
+  it("y cero si no quita nada", () => {
+    expect(podar([sistema, usuario("hola"), pide("a"), responde("a")])).toBe(0);
+    expect(podar([sistema, usuario("z".repeat(9_000))], 100)).toBe(0);
+  });
 });
 
 describe("encogerResultadosViejos", () => {
