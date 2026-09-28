@@ -263,6 +263,18 @@ export function loEscribioElBucle(contenido: string): boolean {
   );
 }
 
+/**
+ * Si el resumen de `terminar` repite el texto de su MISMA respuesta, que ya
+ * salio como `textoFin`. Es la regla de `resumenYaEnsenado` en vivo y la de
+ * `repasar` (`sesion.ts`) al reabrir un hilo: una sola funcion, porque con dos
+ * reglas [medido, 28-09-2026, en la ventana] el cierre salia una vez en vivo y
+ * dos al reabrir.
+ */
+export function resumenRepiteElTexto(resumen: string, texto: string | null): boolean {
+  const dicho = (texto ?? "").trim();
+  return dicho !== "" && resumen.trim() === dicho;
+}
+
 export function codigoDeSalida(resultado: string): number | null {
   const encontrado = /codigo de salida: (-?\d+)/.exec(resultado);
   return encontrado ? Number(encontrado[1]) : null;
@@ -1481,7 +1493,7 @@ export class Conversacion {
           // El texto de esta respuesta ya salio como `textoFin`, antes de mirar
           // las llamadas: si el resumen lo repite, es el mismo caso que el
           // cierre con texto.
-          resumenYaEnsenado: respuesta.texto.trim() !== "" && cerro.trim() === respuesta.texto.trim(),
+          resumenYaEnsenado: resumenRepiteElTexto(cerro, respuesta.texto),
           tocados: this.caja.listaTocados(),
           pasosUsados: paso,
           ...gasto(),
