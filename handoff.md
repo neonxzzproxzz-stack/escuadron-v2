@@ -12,6 +12,28 @@ CI (corrida 37, con `554c2a9` dentro) en verde en los tres trabajos
 [VERIFICADO]. El apunte del cierre repetido (§4) va en el último commit. Sin
 stash [VERIFICADO: `git stash list` vacío].
 
+**Añadido el 28-09 (00:13–00:45), sesión corta sin código ni API:**
+- **Verificación al retomar** [VERIFICADO]: el repo coincide con este
+  documento, salvo que también están subidos los 4 commits de handoff de
+  después de `e378b78` (`origin/master` = `cc8613e`). `npm run todo`, dos
+  veces, con 347–554 MB libres: las dos, el aborto nativo en `modelo.test.ts`
+  (645 + 4 en 363 s; luego 639 + 4, y 2 rojos por tiempo en `caja.test.ts`, en
+  690 s). Solas: `modelo` 53/53 y `caja` 92 + 2, código 0. `construir` 0,
+  `--lista` con las dos tareas, y el banco de lectura con 2 casos mal y código
+  1. Es la máquina: 2 de 2 baterías con aborto, cuando el 27-09 fue 1 de 2.
+- **Decisiones del usuario** (para que las sesiones le quiten menos tiempo):
+  1. **Al retomar, sin batería si el código no cambió** desde la última
+     corrida verde del CI (§8, paso 1). La batería entera, antes de cada commit
+     con código; y el piloto la corre él antes de lanzar.
+  2. **El cierre repetido (§4) pasa a ser la tarea 2 del piloto**
+     (`piloto/tareas/cierre-repetido.md`, `xhigh`: no toca la caja, el
+     servidor ni archivos del usuario), y **el índice tras `podar` la 3**
+     (`max`). Las dos después del reinicio del miércoles 30, y el mismo día
+     si la ventana de 5 h da para las dos. Con ellas, las 3 tareas de día que
+     pide la noche. *Descartado:* meter los dos bugs en una sola tarea (los
+     dos tocan `bucle.ts`, un veredicto se llevaría los dos, y va contra «una
+     tarea cada vez»).
+
 **Rumbo (usuario, 23-09): una app de escritorio para Windows, como la de
 Claude.** Y desde el 26-09, que escuadron dirija a Claude Code (y más adelante
 a Codex y Cursor) para que trabaje por él, al final también de noche (el piloto
@@ -166,12 +188,16 @@ Míos (reversibles, con su porqué en el código o en el commit):
 
 1. **Subir `554c2a9` y este commit**, con el sí del usuario, y mirar el CI.
    (Hecho a las 18:40: corrida 37 verde en los tres trabajos [VERIFICADO].)
-2. **El cierre que repite la respuesta del agente** (§4): pequeño, no gasta
-   plan ni API. Va antes de la segunda tarea.
-3. **La segunda tarea del piloto: el índice del deshacer tras `podar`** (§4).
-   Después del reinicio del miércoles 30 a las 04:00. Su encargo se escribe
-   sobre el `master` de ese día y se commitea en `piloto/tareas/`; esfuerzo
-   `max` (toca qué archivos del usuario vuelven atrás). [DESCONOCIDO: el uso
+2. **Tarea 2 del piloto: el cierre que repite la respuesta del agente** (§4),
+   con el encargo `piloto/tareas/cierre-repetido.md`, escrito el 28-09 sobre
+   `cc8613e`. Se aprueba al commitearlo. Después del reinicio del miércoles 30
+   a las 04:00, en `xhigh`. Tras fusionarla, mirar la ventana contra un
+   proveedor de mentira (las pruebas no la cubren).
+3. **Tarea 3 del piloto: el índice del deshacer tras `podar`** (§4). Su
+   encargo se escribe sobre el `master` con la tarea 2 ya fusionada y se
+   commitea en `piloto/tareas/`; esfuerzo `max` (toca qué archivos del usuario
+   vuelven atrás). [SUPUESTO: las dos caben en una ventana de 5 h si empieza
+   casi vacía: ~18 puntos cada una en `xhigh`, más con `max`, y el tope en 80.] [DESCONOCIDO: el uso
    del plan ahora; hoy no se midió. El 27-09 a las 02:14 la semana iba al 89%,
    y esta sesión también gastó.] Al revisarla, contar las negativas.
 4. **La noche:** el criterio acordado son 3 tareas de día bien juzgadas (van
@@ -298,27 +324,30 @@ verdad, la carpeta de datos del piloto, NVIDIA en `..\escuadron\.env` como
 ## 8. Próximos pasos
 
 1. **Verificar el punto de partida, sin gastar API ni plan**, con la app
-   cerrada:
+   cerrada. **Sin batería si el código no cambió** desde la última corrida
+   verde del CI (usuario, 28-09): hoy es la 37, con `554c2a9`.
 
    ```
    cd C:\Users\samuel\escuadron-v2
-   git fetch; git status -sb; git log --oneline -5   # solo commits de handoff encima de 554c2a9 (el ultimo con codigo)
-   npm.cmd run todo                                  # 659 pruebas, 28 archivos: 655 passed | 4 skipped
-   npm.cmd run construir; node dist/piloto/cli.js --lista   # aviso-de-corte, aviso-modelo
+   git fetch; git status -sb; git log --oneline -5
+   git diff --stat 554c2a9..HEAD -- src pruebas package.json package-lock.json   # vacio = sin batería
+   npm.cmd run construir; node dist/piloto/cli.js --lista   # aviso-de-corte, aviso-modelo (y cierre-repetido si ya se aprobo)
    node banco/lectura/comprobar.js                   # TIENE que fallar: 2 caso(s) mal, codigo 1
    ```
 
+   Si el `diff` no sale vacío: `npm.cmd run todo` (659 pruebas, 28 archivos:
+   655 passed | 4 skipped), y cierra Edge antes, que en este equipo va justo.
    Un `Worker exited unexpectedly … 3221226505`: esa suite sola y la batería
-   otra vez (hoy pasó una vez, en `modelo.test.ts`). Un rojo por plazo: esa
-   suite sola y mira los MB libres. Otra cosa: para, el estado ya no es el de
-   este documento.
-2. **Arreglar el cierre que repite la respuesta** (§4, con el arreglo
-   propuesto allí), y ver la ventana con un proveedor de mentira.
-3. **Pasado el miércoles 30 a las 04:00:** preguntar el día de la segunda
-   tarea, escribir su encargo sobre el `master` de entonces, commitearlo en
-   `piloto/tareas/` y lanzarla con `--esfuerzo max` (como proceso aparte:
-   `CLAUDE.md`, El piloto). Al revisarla, contar las negativas.
-4. La tercera tarea de día, y con ella la orden para la noche.
+   otra vez. Un rojo por plazo: esa suite sola y mira los MB libres. Otra
+   cosa: para, el estado ya no es el de este documento.
+2. **Pasado el miércoles 30 a las 04:00**, con el día que diga el usuario:
+   lanzar la **tarea 2**
+   (`cierre-repetido`, `xhigh`, como proceso aparte: `CLAUDE.md`, El piloto).
+   Al revisarla, contar las negativas. El usuario fusiona, y se mira la ventana
+   contra un proveedor de mentira.
+3. **La tarea 3** (`podar`, `max`): su encargo, sobre el `master` con la 2
+   fusionada; el mismo día si la ventana de 5 h da.
+4. Con esas 3, la orden para la noche.
 
 ---
 
