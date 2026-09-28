@@ -880,10 +880,7 @@ describe("deshacer desde la conversacion, entre turnos", () => {
       // ENTERO. La conversacion se perderia por culpa de un boton.
       const { despues, p1, p2, p3 } = await tresTurnos();
 
-      expect(despues.puntos?.map((p) => p.punto).sort()).toEqual([p2, p3].sort());
-      expect(despues.puntos?.map((p) => p.punto)).not.toContain(p1);
-      for (const { mensaje } of despues.puntos ?? []) expect(mensaje).toBeGreaterThanOrEqual(0);
-
+      // Lo mas grave primero: con ese arreglo, el rojo dice que el hilo no se lee.
       const hilos = path.join(base, "hilos");
       const hilo: Hilo = {
         version: 1,
@@ -898,6 +895,10 @@ describe("deshacer desde la conversacion, entre turnos", () => {
       const leido = leerHilo(hilo.id, hilos);
       expect(leido).not.toHaveProperty("motivo");
       expect(leido).toEqual({ hilo });
+
+      expect(despues.puntos?.map((p) => p.punto).sort()).toEqual([p2, p3].sort());
+      expect(despues.puntos?.map((p) => p.punto)).not.toContain(p1);
+      for (const { mensaje } of despues.puntos ?? []) expect(mensaje).toBeGreaterThanOrEqual(0);
     });
 
     it("al reabrirlo, cada boton sale bajo SU mensaje, y volver es volver a antes de el", async () => {
