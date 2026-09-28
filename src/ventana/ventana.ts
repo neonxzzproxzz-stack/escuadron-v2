@@ -854,10 +854,14 @@ function pintar(evento: EventoDeVentana): void {
       break;
     case "fin": {
       const cierre = el("div", "cierre cierre-hecho");
-      const cabeza = el("div", "cierre-titulo", "Hecho");
-      const resumen = el("div", "prosa");
-      pintarMarcado(resumen, evento.resumen);
-      cierre.append(cabeza, resumen, lineaDeCierre({ ...evento, pasos: evento.pasosUsados }));
+      cierre.append(el("div", "cierre-titulo", "Hecho"));
+      // Un resumen que ya esta arriba como prosa no se repite bajo «Hecho».
+      if (!evento.resumenYaEnsenado) {
+        const resumen = el("div", "prosa");
+        pintarMarcado(resumen, evento.resumen);
+        cierre.append(resumen);
+      }
+      cierre.append(lineaDeCierre({ ...evento, pasos: evento.pasosUsados }));
       anadir(cierre);
       break;
     }

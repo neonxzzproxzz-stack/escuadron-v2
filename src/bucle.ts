@@ -1216,6 +1216,8 @@ export class Conversacion {
             alEvento({
               tipo: "fin",
               resumen,
+              // Acaba de salir como `textoFin`: pintarlo otra vez bajo «Hecho» lo repetia.
+              resumenYaEnsenado: true,
               tocados: this.caja.listaTocados(),
               pasosUsados: paso,
               ...gasto(),
@@ -1456,6 +1458,10 @@ export class Conversacion {
         alEvento({
           tipo: "fin",
           resumen: cerro,
+          // El texto de esta respuesta ya salio como `textoFin`, antes de mirar
+          // las llamadas: si el resumen lo repite, es el mismo caso que el
+          // cierre con texto.
+          resumenYaEnsenado: respuesta.texto.trim() !== "" && cerro.trim() === respuesta.texto.trim(),
           tocados: this.caja.listaTocados(),
           pasosUsados: paso,
           ...gasto(),
