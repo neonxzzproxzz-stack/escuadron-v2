@@ -815,11 +815,11 @@ describe("deshacer desde la conversacion, entre turnos", () => {
    * Cuando el historial pasa de `LIMITE_HISTORIAL`, `podar` se lleva al empezar
    * un turno los mas viejos enteros, y todo lo que queda retrocede. Cada punto
    * guarda la POSICION del mensaje del que cuelga, y esa posicion no se movia
-   * [prueba en rojo, 28-09-2026; antes, SUPUESTO por lectura]: en vivo no se
-   * nota --la ventana pinta el boton con el evento `punto`--, pero al reabrir el
-   * hilo cada boton salia bajo otro mensaje, o se perdia. Y el de un turno ya
-   * podado acababa bajo el de uno que sigue: volver a el deshace MAS de lo que
-   * dice el mensaje de encima.
+   * [medido, prueba en rojo, 28-09-2026; hasta entonces, SUPUESTO por lectura]:
+   * en vivo no se nota --la ventana pinta el boton con el evento `punto`--,
+   * pero al reabrir el hilo cada boton salia bajo otro mensaje, o se perdia. Y
+   * el de un turno ya podado acababa bajo el de uno que sigue: volver a el
+   * deshace MAS de lo que dice el mensaje de encima.
    *
    * Con el limite de verdad: el primer turno grande, el segundo corto y el
    * tercero lo bastante grande para que al empezar se pase y se pode SOLO el
