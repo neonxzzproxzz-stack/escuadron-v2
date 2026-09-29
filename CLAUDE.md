@@ -69,7 +69,11 @@ corre, quién fusiona), en «El piloto».
 
 **Lo que corre sale de `dist/`; `npm test` lee el fuente.** Editar `src/` sin
 construir es ver la ventana vieja (se sirve desde `dist/ventana/`) o medir el
-código viejo: no falla, miente.
+código viejo: no falla, miente. Y una app ya abierta sigue con el servidor con
+el que arrancó: tras construir, F5 trae la ventana nueva, pero una ruta nueva
+del servidor no está hasta cerrarla y abrirla (antes, mira que no tenga un
+turno en marcha: el saludo de `/api/eventos` trae `ocupada`) [SUPUESTO, 29-09:
+no se vio fallar, se reinició antes; es como Node carga `dist/servidor.js`].
 `medir.js` compara fechas y se niega (`No mido con el codigo viejo`), también
 tras cambiar de rama o un `git checkout` de `src/`, que reescriben las fechas
 aunque el contenido sea el mismo [medido, 22-09]: construye otra vez.
@@ -82,7 +86,8 @@ del trabajo>/logs`, con la sesión de GitHub que el usuario inicia en el panel
 del navegador. En la lista de Actions, si pasó va en los `aria-label`, no en el texto.
 
 **Las pruebas no cubren la ventana** (solo `marcado.ts` y `espera.ts`, puros):
-se mira abriéndola (`--sin-ventana` y el panel del navegador) contra un
+se mira abriéndola (`--sin-ventana` y el panel del navegador; si el panel no se
+deja abrir, Edge sin ventana manejado por el protocolo de DevTools) contra un
 proveedor de mentira que conteste `/models` y `/chat/completions` en streaming,
 nunca contra uno de pago. **Deja siempre una ventana conectada**: la app se
 apaga 15 s después de cerrarse la última, y cuentan como cerrarla una captura
@@ -154,7 +159,11 @@ lo estrecho, en el panel.
   solo exporta (`estado`) y retoma (`retomar`). **Lo leído de disco se valida
   entero antes de volver al modelo**: el id, la forma con zod y sin rol `system`
   (instrucciones por la puerta de atrás), e `historialRoto`. Un hilo es de su
-  carpeta: en otra se rechaza.
+  carpeta: en otra se rechaza. **La sesión lo escribe ENTERO desde su memoria**:
+  lo que se le cambie desde fuera (el nombre, desde el menú de la ventana) tiene
+  que llegar también a ella (`Sesion.renombrar`), o su guardado siguiente lo
+  pisa; y eliminar el abierto obliga a cerrarlo (`/api/eliminar`) [medido,
+  prueba en rojo, 29-09].
 - **El servidor de la ventana (`src/servidor.ts`) es una puerta al agente**:
   cualquier página puede pedirle a 127.0.0.1, y un dominio que resuelva ahí
   puede hacerse pasar por nosotros. Por eso escucha solo en 127.0.0.1; toda la
