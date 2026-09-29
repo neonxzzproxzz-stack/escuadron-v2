@@ -517,9 +517,14 @@ persona leyendo el informe. Sus reglas:
   rojo por plazo se repiten una vez antes de creerlos, como aquí arriba.
 - **El veredicto lo decide el juez, no Claude**: la batería después, el diff
   (supresiones, `.only`, pruebas borradas o saltadas, `expect(` quitados), que
-  nada fuera de su rama se movió (la base, otras ramas, el stash, que es común a
-  todo el repo), y **sus pruebas corridas contra el código VIEJO**: si pasan,
-  no prueban el arreglo y no pasa. El informe de Claude se enseña marcado como
+  nada fuera de su rama se movió (la base, otras ramas y las remotas, el stash,
+  que es común a todo el repo: `huella`, en `git.ts`), y **sus pruebas corridas
+  contra el código VIEJO**: si pasan todas, no prueban el arreglo y no pasa
+  (una guardiana que ya pasaba vale si otra sale en rojo [medido, 28-09]).
+  **Mientras corre, no subas ni hagas `fetch`** [medido, 28-09]: un push a
+  mitad movió `origin/master`, y una tarea bien hecha salió «NO PASA: cambio
+  otra rama o un remoto, fuera de la del piloto». Se sube antes de lanzar o
+  después del informe. El informe de Claude se enseña marcado como
   suyo y solo puede empeorar el veredicto.
 - **El entorno de Claude** (`entornoParaClaude`): sin claves, sin NINGUNA
   variable `CLAUDE*` ni `ANTHROPIC*` (salvo las de la persona: el token de
@@ -576,12 +581,12 @@ persona leyendo el informe. Sus reglas:
   semana; una tarea larga podía dejarle sin Claude hasta el reinicio. El
   informe dice de qué % a qué % fue la corrida (es una cota: incluye lo que la
   persona gaste a la vez en otra sesión). La sonda costó ~0,21 USD estimados,
-  casi todo los ~26.000 tokens del arranque de la sesión. [medido, 27-09, dos
-  tareas con Opus 5.5 en `xhigh`, plan Pro] **Una tarea gasta ~1 punto de la
-  semana y ~18 de la ventana de 5 h**: la que aprieta es la de 5 h. Con el tope
-  al 80%, una tarea acaba entera si empieza por debajo del ~62% [SUPUESTO:
-  sale de esos ~18, medidos en `xhigh`; con `max` gastará más]; si no, se
-  corta a medias. **Y una sesión interactiva con Claude
+  casi todo los ~26.000 tokens del arranque de la sesión. [medido, 27 y 28-09, cinco
+  tareas con Opus 5.5, plan Pro; son cotas: incluyen la sesión que vigila]
+  **Una tarea gasta 1–2 puntos de la semana y, de la ventana de 5 h, 7–18 en
+  `xhigh` y 28 en `max`** (`podar`, 33 min de Claude): la que aprieta es la de
+  5 h. Con el tope al 80%, una en `xhigh` acaba entera si empieza por debajo
+  del ~62%, y una en `max`, del ~50%; si no, se corta a medias. **Y una sesión interactiva con Claude
   Code gasta del mismo plan** [medido, 27-09: la semana pasó de 86% a 88%
   entre dos tareas, sin tarea en marcha]. [SUPUESTO] Vigilar al piloto evento a
   evento lo agrava: cada aviso es un turno de la sesión.
@@ -591,11 +596,19 @@ persona leyendo el informe. Sus reglas:
   lo mismo chocan al fusionar, y ninguna se prueba con el arreglo de la otra.
   El encargo de la siguiente se escribe después de fusionar, sobre el código
   de verdad.
-- **Lanzarlo desde una sesión de Claude Code**: como proceso aparte
-  (`Start-Process -PassThru`, salida a un archivo) y vigilarlo leyendo ese
-  archivo. [SUPUESTO] Una tarea de fondo del Bash podría cortarlo: su
-  `timeout` llega a 10 min, y no se ha probado si también vale en segundo
-  plano. Si el piloto muere a mitad, su candado no estorba (el de un proceso
+- **La fusión la hace la persona, en su PowerShell** (usuario, 27-09): el modo
+  automático de permisos le bloquea `git merge` a Claude («Permission for this
+  action was denied by the Claude Code auto mode classifier. Reason: [Modify
+  Shared Resources]»), y un permiso general quitaría ese freno para siempre.
+  Claude le pasa las órdenes, una por bloque (`cd C:\Users\samuel\escuadron-v2`,
+  `git merge --no-ff <rama> -m "…"`, `git branch -d <rama>`) y comprueba
+  después con `git log`. Cada push, con su sí.
+- **Lanzarlo desde una sesión de Claude Code**: antes, `--ensayo` (deja la
+  orden y el encargo en su carpeta sin lanzar nada: mira el `--effort` de
+  `orden.json` y que el encargo no traiga `{{`). Después, como tarea de fondo
+  del Bash (`run_in_background`) con la salida a un archivo: la sesión recibe
+  un aviso al acabar y no hay que vigilarlo [medido, 28-09: dos corridas de 48
+  y 23 min, enteras]. `Start-Process -PassThru` también vale. Si el piloto muere a mitad, su candado no estorba (el de un proceso
   muerto se ignora, con prueba en `pruebas/piloto.test.ts`), pero la copia se
   queda en su carpeta de datos, con su rama.
 - Las pruebas del piloto usan un Claude y una batería de mentira (guiones de
