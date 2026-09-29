@@ -1,0 +1,154 @@
+# El porqué largo de CLAUDE.md
+
+`CLAUDE.md` se lee entero en cada sesión y en cada tarea del piloto, así que
+solo lleva cada regla con su porqué en una línea. Aquí queda lo que salió de él
+el 28-09-2026: cómo se descubrió cada regla, los incidentes y los números de
+cada `[medido]`. Mismos títulos que en `CLAUDE.md`. Esto no se lee en cada
+sesión: se consulta cuando una regla no se entiende o se va a cambiar.
+
+Casi todo es el texto que tenía `CLAUDE.md`, tal cual. Cuando el mismo relato
+está en un commit, va citado: `git show <hash>` lo trae entero.
+
+## Cabecera
+
+- **La ventana, en HTML y CSS como la de Claude**: su `app.asar` lleva 6
+  `.html`, 13 `.css` y 284 `.js` [medido, 23-09] (`8bbdf39`). Lo de probarla
+  con un servidor local y Edge en modo app quedó hecho el 23-09.
+
+## Comandos
+
+- **`npm test`**: ~95-350 s en esta máquina según la RAM libre; sola, el
+  26/27-09: 229, 259, 264 y 348 s.
+- **El banco de referencia por NVIDIA** «no cobra; tardó 23 min la única vez»
+  (los 23 min siguen en la tabla de «Encargos»).
+- **Corrección del 28-09 a esa línea.** Decía: «Solo va allí si NO hay
+  `OPENAI_API_KEY` en el entorno: entonces usa `NVIDIA_API_KEY_MUSE` de
+  `..\escuadron\.env`». En `medir.js`, la URL es `OPENAI_BASE_URL ??
+  https://integrate.api.nvidia.com/v1` y la clave, `OPENAI_API_KEY` si está y si
+  no la de `..\escuadron\.env` (`clave()` y `main`): lo que decide si va a
+  NVIDIA es `OPENAI_BASE_URL`, no la clave.
+- **Git Bash o PowerShell**: el bloqueo de `npm` en PowerShell se midió el
+  17-09-2026 en la terminal del usuario.
+
+## Reglas del código
+
+### La caja y lo que llega de fuera
+
+- **`resolver` y los nombres que Windows no admite** [medido, 25-09]: con `"`
+  salía un ENOENT sobre el temporal `….escribiendo`, y con `a:b.txt`, «queda
+  fuera» (`cd49c40`).
+- **Los nombres de un comando guardado no se limpian** [medido, prueba en rojo]:
+  sin la lista blanca, `/../secreto` devolvía un archivo de fuera de la carpeta,
+  porque `path.join` se come el `..` (`405da7f`).
+
+### El motor
+
+- **`notaDeDeshacer`** [medido con GLM 5.3, 25-09]: releyó el archivo y dijo que
+  ya no existía (`4071531`).
+- **`notaDeCambioDeModelo`** [medido por el usuario, 25-09]: sin aviso, GLM le
+  corrigió que «no hay cambio de modelo» (`06d2969`).
+- **`ultimoQueContesto` y `retirarAvisoSinContestar`** [visto en un hilo del
+  usuario, 25-09]: GLM 5.3 → flash, muerto sin contestar → GLM 5.3, y la nota le
+  atribuía a flash respuestas que no escribió (`9b27677`).
+- **El silencio de NVIDIA** [medido, 24-09, proxy]: no manda los argumentos de
+  una herramienta según se escriben; los guarda y los manda enteros al final
+  (116,9 s callado y 15.984 caracteres de golpe). `SILENCIO_MAX` estaba en 180 s
+  y cortaba a Nemotron, que tardó 197,7 s en 8.192 tokens (`4a46e84`).
+- **`CORTADAS_SEGUIDAS_MAX`** [medido, 25-09 en `CLAUDE.md`; el commit lo fecha
+  el 24-09]: Nemotron se cortó 19 veces seguidas con el CSS de una landing, 26
+  min de los 35 que duró la corrida hasta agotar los 24 pasos; en los 10 pasos
+  cuyo razonamiento se vio, decía que lo haría por partes (`3b9fcc2`, que explica
+  también por qué 4 y no 2).
+- **El razonamiento no parte la respuesta** [medido por el usuario, 17-09]:
+  pintado en el acto, un "." partía "Hola." en `H` / `(piensa) .` / `ola.`
+  (`d5e7a91`).
+- **La nota de un corte de otro modelo** [medido con GLM 5.3, 27-09]: con «El
+  turno anterior no era tuyo», dijo que su propio «uno» lo escribió otro modelo
+  (`57ceccd`).
+- **`plan` no cuenta como trabajo** [medido por el usuario, 25-09]: 4 empujones,
+  la misma pregunta (`b9bbea3`).
+- **El cierre con texto tras trabajar** [medido, 25-09]: tras escribir
+  `index.html`, «Listo…» sin `terminar` costaba una petición solo para llamarlo
+  (`ed8146e`, hilo `20260925-045557-18a8`).
+
+### La ventana y la app
+
+- **El selector de modelo**: comprobar uno tarda 0,2–0,9 s; la lista de NVIDIA
+  tenía 66 que pasan el filtro, y por eso no se comprueban de golpe; el 404
+  «Not found for account» se midió el 24 y 25-09 (`85b23ee`). OpenRouter lista
+  438 de pago entre los 454 que pasan el filtro [medido, 25-09, su `/models`].
+- **Estado del 25-09**: desde ese día, NVIDIA tiene `z-ai/glm-5.3` guardado en
+  `recuerdo.json`. Es un dato de la máquina, no una regla: puede haber cambiado.
+- **Los puntos se mueven al podar** [medido, prueba en rojo, 28-09]: sin eso, al
+  retomar un hilo podado cada botón salía bajo otro mensaje o se perdía, y el de
+  un turno ya podado, bajo el de uno que sigue (`248b090`).
+- **`registro.log`** [medido, 25-09]: sin él, el texto de un turno muerto solo
+  vivía en la memoria del servidor y se perdía al cerrar (hilo
+  `20260925-051538-7ad0`; `611e798` y la cabecera de `src/registro.ts`). Y
+  [medido, prueba en rojo, 25-09] si `registrar` lanzaba, la sesión no atendía
+  el mensaje siguiente y quedaba un rechazo sin atender.
+- **Nada que no funcione en la ventana**: el usuario, el 24-09, «no agregues eso
+  de momento».
+
+## El piloto
+
+- **La sesión de `claude` en `~\.claude`** [VERIFICADO, 27-09]: el usuario
+  inició sesión desde su terminal y la sesión de dentro de la app la ve.
+- **`GIT_CONFIG_*` en grupo** [medido, 27-09]: antes el filtro de claves se
+  llevaba solo `GIT_CONFIG_KEY_0` (lleva KEY en el nombre), y TODO git fallaba
+  con «missing config key GIT_CONFIG_KEY_0»: así salió roja la batería de la
+  primera corrida del piloto (6 pruebas, todas las que lanzan git).
+- **El freno de uso**: la sonda costó ~0,21 USD estimados, casi todo los
+  ~26.000 tokens del arranque de la sesión. La tarea de 28 puntos en `max` fue
+  `podar`, 33 min de Claude.
+- **Lanzarlo como tarea de fondo del Bash** [medido, 28-09]: dos corridas de 48
+  y 23 min, enteras.
+
+## Cosas que dan falsos negativos
+
+- **El resumen de GitHub** [medido, 22-09, releyendo el CI #5]: la nota de que
+  "no cuenta las saltadas" venía de mirar solo la primera línea.
+- **Los rojos por plazo** [medido, 23-09]: con la app y una demo abiertas
+  salieron 3 rojos —la CLI sin arrancar en 25 s, `tareas` pasado de 5 s y
+  `expected 3147 to be less than 2000` en `lectura.test.ts`— y las tres suites
+  pasaron solas.
+- **El aborto nativo `3221226505`**: [medido, 22-09] salió en `modelo.test.ts` 2
+  de 6 veces con 535 y 501 MB libres (hubo una verde con 409), y la suite sola
+  pasa. [medido, 24-09] 1 de 6 baterías: sola, 37/37 (entonces la suite tenía
+  40); repetida, 16/16. Por la noche, 0 de 3. [medido, 25-09] 0 de 6 baterías;
+  por la tarde, 2 en `servidor.test.ts`: uno corriendo `selector` y `servidor`
+  juntos (sola, 28/28), y otro al agente de la fase 4 con `servidor` sola y unos
+  723 MB libres, según su informe (repetida, 30/30). Las baterías de después,
+  sin ninguno. Por la noche, 1 de 7 baterías, otra vez en `servidor.test.ts`,
+  con 512 MB libres (sola, 30/30; repetida, verde); las 3 de la sesión de las
+  22:28, sin ninguno, con 336 a 651 MB libres.
+- **Las pruebas leen el fuente en vivo** [medido, 23-09]: una edición a medias
+  de `bucle.ts` (la llamada ya cambiada, la función aún sin escribir) tumbó dos
+  pruebas de la CLI con `ReferenceError: pistaDe is not defined`.
+- **Los 127**: [medido, 22-09] `medir.js`, que sale con `exitCode`, murió con 127
+  y sin decir nada. La app contra NVIDIA murió así el 24-09 (`git show
+  4deea94:handoff.md` §4). [medido, 24-09] Lanzada con `Start-Process -PassThru`
+  y `$p.Handle`, dio `ExitCode=0` al cerrarse bien. Una tarea de fondo del Bash
+  parada con `Stop-Process` salió "failed with exit code 127" 4 veces el 24-09:
+  es el `0xFFFFFFFF` de `TerminateProcess` pasado por Git Bash.
+- **Git Bash y `//`** [medido, 24-09]: `node guion.cjs archivo "// ── Marca"` le
+  llegó al guion como `/ ── Marca`, que casó a mitad de línea y dejó dos
+  comentarios de `ventana.ts` con `///` y `/`.
+- **Git Bash y los backticks** [medido, 25-09]: un `node -e "…"` se comió
+  `` `puntos.test.ts` `` de un comentario, sin error. El heredoc [medido, 27-09]
+  fue en el Bash de Claude.
+- **CRLF** [medido, 25-09]: `bucle.ts`, `servidor.ts` y `cli.ts` salían en CRLF;
+  `sesion.ts` y `ventana.ts`, en LF. Un `cat >>` que mezcla finales lo arregla
+  git al hacer commit, pero el archivo queda raro. Romper buscando `\n` no rompió
+  nada en `src/bucle.ts` [medido, 24-09].
+- **Matar el árbol** [medido, 27-09]: cambiando `matarArbol` por un `kill()`, la
+  prueba del piloto salía verde.
+
+## Medir
+
+- **Un proveedor saturado** [medido, 22-09]: Token Harbor tardaba 65-105 s en
+  contestar "hola", y una corrida de `lectura` duró 842 s.
+- **El proxy**: así se midió el 24-09 que NVIDIA guarda los argumentos (`4a46e84`).
+- **El registro de una sesión anterior**: así se supo el 24-09 que nadie paró
+  la app a las 19:19:50.
+- **«Cierra»**: el cierre con texto tras trabajar cuenta desde el 25-09.
