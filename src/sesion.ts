@@ -13,6 +13,7 @@
 
 import {
   INICIO_DEL_CAMBIO, INICIO_DEL_DESHACER, INICIO_DEL_MODO, TRAS_UN_CORTE, loEscribioElBucle, normalizarPlan, pistaDe,
+  resumenRepiteElTexto,
 } from "./bucle.js";
 import type { Conversacion, EstadoDeConversacion, OpcionesDeTurno, Permiso, Vuelta } from "./bucle.js";
 import { carpetaDeComandos, expandir, leerComando, noExiste, nombreInvocado } from "./comandos.js";
@@ -339,7 +340,11 @@ export function repasar(mensajes: Mensaje[], puntos: EstadoDeConversacion["punto
           if (pasos) eventos.push({ tipo: "plan", paso: 0, pasos });
         } else if (nombre === "terminar") {
           const resumen = String(args["resumen"] ?? "").trim();
-          if (resumen) eventos.push({ tipo: "textoFin", paso: 0, texto: resumen });
+          // Si repite el texto de esta misma respuesta, ya salio arriba: en vivo
+          // tampoco se repite (`resumenYaEnsenado`), y con la misma funcion.
+          if (resumen && !resumenRepiteElTexto(resumen, mensaje.content)) {
+            eventos.push({ tipo: "textoFin", paso: 0, texto: resumen });
+          }
         } else {
           pendientes.set(llamada.id, { nombre, pista: pistaDe(args) });
         }
