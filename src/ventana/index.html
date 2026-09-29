@@ -32,8 +32,14 @@
 
       <main class="principal">
         <header class="barra">
-          <button class="boton-lateral" id="abrir-lateral" type="button" aria-label="Ver conversaciones" aria-controls="lateral" aria-expanded="false">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" /></svg>
+          <!-- El de Claude (usuario, 28-09): pliega el lateral en ancho y abre el
+               cajon en estrecho. El panel del icono se llena si el lateral se ve. -->
+          <button class="boton-lateral" id="abrir-lateral" type="button" aria-label="Ocultar conversaciones" title="Ocultar conversaciones" aria-controls="lateral" aria-expanded="true">
+            <svg class="icono-lateral" viewBox="0 0 16 16" aria-hidden="true">
+              <rect class="icono-lateral-panel" x="3" y="4" width="2.1" height="8" rx="0.7" />
+              <rect x="1.75" y="2.5" width="12.5" height="11" rx="2.5" />
+              <path d="M6.25 2.5v11" />
+            </svg>
           </button>
           <h1 class="barra-titulo">
             <span id="barra-carpeta">escuadron</span>
@@ -57,7 +63,8 @@
         <form class="redactor" id="redactor" autocomplete="off">
           <div class="en-cola" id="en-cola" hidden></div>
 
-          <!-- Donde trabaja, como en Claude: arriba de la caja y a la vista. -->
+          <!-- Donde trabaja, como en Claude: arriba de la caja, antes del primer
+               mensaje. Conversando se esconde (estilo.css, usuario 28-09). -->
           <div class="contexto">
             <span class="chip" title="El agente corre en esta máquina: lee, escribe y ejecuta aquí.">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h7A1.5 1.5 0 0 1 13 4.5V10H3Z" /><path d="M1.5 12.5h13" /></svg>
@@ -127,6 +134,20 @@
           </div>
         </form>
       </main>
+
+      <!-- El menu de los tres puntos de cada conversacion. Fuera del lateral: su
+           desenfoque hace de marco a lo `fixed`, y el menu saldria cortado. -->
+      <div class="menu menu-hilo" id="menu-hilo" role="menu" aria-label="Opciones de la conversación" hidden></div>
+
+      <!-- Eliminar pregunta en el centro, como Claude (usuario, 29-09): es para siempre. -->
+      <dialog class="dialogo" id="dialogo-eliminar" aria-labelledby="dialogo-eliminar-titulo" aria-describedby="dialogo-eliminar-texto">
+        <h2 class="dialogo-titulo" id="dialogo-eliminar-titulo">¿Eliminar conversación?</h2>
+        <p class="dialogo-texto" id="dialogo-eliminar-texto"></p>
+        <div class="dialogo-botones">
+          <button class="boton-sobrio" id="dialogo-eliminar-no" type="button">Cancelar</button>
+          <button class="boton-peligro" id="dialogo-eliminar-si" type="button">Eliminar</button>
+        </div>
+      </dialog>
     </div>
   </body>
 </html>

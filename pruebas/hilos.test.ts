@@ -14,7 +14,17 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Mensaje } from "../src/historial.js";
-import { carpetasRecientes, guardarHilo, hilosDe, idNuevo, leerHilo, mismaCarpeta } from "../src/hilos.js";
+import {
+  carpetasRecientes,
+  eliminarHilo,
+  guardarHilo,
+  hilosDe,
+  idNuevo,
+  leerHilo,
+  mismaCarpeta,
+  renombrarHilo,
+  tituloPuesto,
+} from "../src/hilos.js";
 import type { Hilo } from "../src/hilos.js";
 
 let base: string;
@@ -267,5 +277,51 @@ describe("las carpetas recientes (el menu de la carpeta en la ventana)", () => {
     writeFileSync(path.join(carpeta, "20260101-000000-dead.json"), "{ esto no es un hilo");
 
     expect(carpetasRecientes(carpeta)).toEqual([TIENDA]);
+  });
+});
+
+describe("cambiar el nombre y eliminar (el menu de cada conversacion en la ventana)", () => {
+  it("el nombre, en una linea y sin espacios de sobra; vacio, largo o con caracteres de control no vale", () => {
+    expect(tituloPuesto("  Carrito \n\t roto  ")).toBe("Carrito roto");
+    expect(tituloPuesto("x".repeat(100))).toBe("x".repeat(100));
+    for (const malo of ["", "  \n ", "x".repeat(101), "a\u0000b", "a\u0007b", "a\u202eb", "a\u2066b"]) {
+      expect(tituloPuesto(malo), JSON.stringify(malo)).toBe(null);
+    }
+  });
+
+  it("renombrar cambia solo el nombre: ni la conversacion ni la fecha (no sube en la lista)", () => {
+    const antes = hilo();
+    guardarHilo(antes, carpeta);
+
+    const hecho = renombrarHilo(antes.id, "Carrito roto", carpeta);
+
+    expect(hecho).toEqual({ hilo: { ...antes, titulo: "Carrito roto" } });
+    expect(leerHilo(antes.id, carpeta)).toEqual({ hilo: { ...antes, titulo: "Carrito roto" } });
+  });
+
+  it("renombrar uno que no existe, o con un id raro, lo dice y no escribe nada", () => {
+    expect(renombrarHilo(hilo().id, "x", carpeta)).toEqual({ motivo: expect.stringMatching(/no hay ningun hilo/) });
+    expect(renombrarHilo("../secreto", "x", carpeta)).toEqual({ motivo: expect.stringMatching(/no es un id de hilo/) });
+    expect(existsSync(carpeta)).toBe(false);
+  });
+
+  it("eliminar lo borra del disco y de la lista", () => {
+    const uno = hilo({ id: "20260920-100000-0001" });
+    const otro = hilo({ id: "20260921-100000-0002" });
+    guardarHilo(uno, carpeta);
+    guardarHilo(otro, carpeta);
+
+    expect(eliminarHilo(uno.id, carpeta)).toBe(null);
+
+    expect(hilosDe(TRABAJO, carpeta).map((h) => h.id)).toEqual([otro.id]);
+    expect(readdirSync(carpeta)).toEqual([`${otro.id}.json`]);
+  });
+
+  it("eliminar con un id raro no sale de la carpeta, y el de fuera existe de verdad", () => {
+    // Como al leer: si el id no se validara, `../secreto` borraria este archivo.
+    writeFileSync(path.join(base, "secreto.json"), "{}", "utf8");
+    expect(eliminarHilo("../secreto", carpeta)).toMatch(/no es un id de hilo/);
+    expect(existsSync(path.join(base, "secreto.json"))).toBe(true);
+    expect(eliminarHilo(hilo().id, carpeta)).toMatch(/no hay ningun hilo/);
   });
 });

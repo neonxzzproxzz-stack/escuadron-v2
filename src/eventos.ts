@@ -174,6 +174,12 @@ export interface Saludo {
   /** Si al conectarse ya hay un turno en marcha. */
   ocupada: boolean;
   /**
+   * La conversacion guardada que esta abierta, con su nombre (que puede ser uno
+   * puesto a mano), o null si es nueva y aun no se guardo: la ventana la marca
+   * en la lista y pone su nombre arriba, tambien tras recargar.
+   */
+  hilo: { id: string; titulo: string } | null;
+  /**
    * Como se llama a la CLI en esta maquina, para las ordenes que se copian
    * (deshacer). Lo sabe quien arranca el servidor; ver `LLAMADA` en `cli.ts`.
    */

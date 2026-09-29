@@ -35,7 +35,18 @@ import path from "node:path";
 
 import type { Pedir } from "./bucle.js";
 import type { EventoDeSesion, EventoDeVentana, Saludo } from "./eventos.js";
-import { carpetaDeHilos, carpetasRecientes, hilosDe, leerHilo, mismaCarpeta } from "./hilos.js";
+import {
+  carpetaDeHilos,
+  carpetasRecientes,
+  eliminarHilo,
+  hilosDe,
+  leerHilo,
+  mismaCarpeta,
+  renombrarHilo,
+  tituloPuesto,
+  TOPE_TITULO,
+} from "./hilos.js";
+import type { Hilo } from "./hilos.js";
 import { repasar } from "./sesion.js";
 import type { Sesion } from "./sesion.js";
 
@@ -190,6 +201,7 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
     modelo,
     soloPlan,
     ocupada: sesion.ocupada,
+    hilo: sesion.hiloAbierto,
     llamada: opciones.llamada ?? "escuadron",
   });
 
@@ -397,6 +409,39 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
         });
         return json(res, 200, { sesion: numero });
       }
+      // El menu de los tres puntos de cada conversacion (usuario, 28-09-2026).
+      // Solo las de esta carpeta, las que la ventana lista.
+      case "/api/renombrar": {
+        const id = datos["id"];
+        const pedido = datos["titulo"];
+        if (typeof id !== "string") return json(res, 400, { motivo: "falta `id`" });
+        if (typeof pedido !== "string") return json(res, 400, { motivo: "falta `titulo`, y tiene que ser texto" });
+        const titulo = tituloPuesto(pedido);
+        if (titulo === null) {
+          return json(res, 400, { motivo: `el nombre no puede ir vacio, pasar de ${TOPE_TITULO} caracteres ni llevar caracteres de control` });
+        }
+        const deAqui = hiloDeEstaCarpeta(id);
+        if ("motivo" in deAqui) return json(res, 400, deAqui);
+        const hecho = renombrarHilo(id, titulo, hilos);
+        if ("motivo" in hecho) return json(res, 400, hecho);
+        // Si es la abierta, su sesion lo guarda entero al acabar cada turno.
+        sesion.renombrar(id, titulo);
+        return json(res, 200, { titulo });
+      }
+      case "/api/eliminar": {
+        const id = datos["id"];
+        if (typeof id !== "string") return json(res, 400, { motivo: "falta `id`" });
+        const deAqui = hiloDeEstaCarpeta(id);
+        if ("motivo" in deAqui) return json(res, 400, deAqui);
+        // La abierta se cierra: su sesion la volveria a escribir al acabar el
+        // turno siguiente. Y con uno en marcha, ni eso.
+        const abierta = sesion.hiloAbierto?.id === id;
+        if (abierta && sesion.ocupada) return json(res, 409, { motivo: ELIMINAR_EN_MARCHA });
+        const fallo = eliminarHilo(id, hilos);
+        if (fallo) return json(res, 400, { motivo: fallo });
+        if (abierta) empezar();
+        return json(res, 200, {});
+      }
       case "/api/modelo": {
         const pedido = datos["modelo"];
         if (typeof pedido !== "string") return json(res, 400, { motivo: "falta `modelo`, y tiene que ser texto" });
@@ -477,6 +522,16 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
     }
   }
 
+  /** El hilo, si se puede leer y es de la carpeta de ahora; si no, por que. */
+  function hiloDeEstaCarpeta(id: string): { hilo: Hilo } | { motivo: string } {
+    const leido = leerHilo(id, hilos);
+    if ("motivo" in leido) return leido;
+    if (!mismaCarpeta(leido.hilo.carpeta, carpeta)) {
+      return { motivo: `ese hilo es de ${leido.hilo.carpeta}, no de ${carpeta}` };
+    }
+    return leido;
+  }
+
   /** Otra carpeta es otra conversacion: un hilo es de su carpeta (ver `hilos.ts`). */
   function cambiarDeCarpeta(nueva: string): void {
     carpeta = path.resolve(nueva);
@@ -535,6 +590,7 @@ const EN_MARCHA = "Hay un turno en marcha: el modelo se cambia entre turnos.";
 const MODO_EN_MARCHA = "Hay un turno en marcha: el modo se cambia entre turnos.";
 const CARPETA_EN_MARCHA = "Hay un turno en marcha: detenlo antes de cambiar de carpeta.";
 const DESHACER_EN_MARCHA = "Hay un turno en marcha: se deshace entre turnos.";
+const ELIMINAR_EN_MARCHA = "Hay un turno en marcha en esta conversacion: detenlo antes de eliminarla.";
 const noPuedeUsar = (modelo: string): string =>
   `tu cuenta no puede usar ${modelo}: el proveedor contesta 404 (no lo tiene para esta cuenta).`;
 const avisoDeVetado = (modelo: string): string =>

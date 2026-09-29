@@ -40,6 +40,11 @@ const enviar = $<HTMLButtonElement>("enviar");
 const enCola = $<HTMLDivElement>("en-cola");
 const nueva = $<HTMLButtonElement>("nueva");
 const listaHilos = $<HTMLElement>("hilos");
+const menuHilo = $<HTMLDivElement>("menu-hilo");
+const dialogoEliminar = $<HTMLDialogElement>("dialogo-eliminar");
+const textoEliminar = $<HTMLParagraphElement>("dialogo-eliminar-texto");
+const noEliminar = $<HTMLButtonElement>("dialogo-eliminar-no");
+const siEliminar = $<HTMLButtonElement>("dialogo-eliminar-si");
 const abrirLateral = $<HTMLButtonElement>("abrir-lateral");
 const donde = $<HTMLButtonElement>("donde");
 const menuCarpetas = $<HTMLDivElement>("menu-carpetas");
@@ -257,6 +262,7 @@ function ponerOcupada(si: boolean): void {
     cerrarMenu();
     cerrarMenuModos();
     cerrarMenuCarpetas();
+    cerrarMenuHilo();
     columna.querySelector(".pregunta-volver")?.remove();
   }
   if (saludo) {
@@ -324,6 +330,9 @@ const ICONOS = {
   flecha: ["M5 12h14", "m13 6 6 6-6 6"],
   carpeta: ["M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5Z"],
   abajo: ["m6 9 6 6 6-6"],
+  puntos: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
+  lapiz: ["M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16Z", "m13.5 6.5 4 4"],
+  papelera: ["M4 7h16", "M9.5 7V4.5h5V7", "M6 7l1 13h10l1-13", "M10 11v5.5M14 11v5.5"],
 };
 
 /** Los tres encargos de ejemplo del inicio, los de la maqueta del usuario. */
@@ -697,7 +706,11 @@ function pintar(evento: EventoDeVentana): void {
       ultimoMensaje = null;
       rehaceres.clear();
       pintarCola();
-      titulo.textContent = "Conversación nueva";
+      // La retomada lleva su nombre, que puede ser uno puesto a mano: el de su
+      // primer mensaje, que repinta el repaso, no manda.
+      titulo.textContent = evento.hilo?.titulo || "Conversación nueva";
+      hiloActual = evento.hilo?.id ?? null;
+      cerrarMenuHilo();
       ponerModo(evento.soloPlan);
       dondeCarpeta.textContent = nombreDe(evento.carpeta);
       barraCarpeta.textContent = nombreDe(evento.carpeta);
@@ -715,7 +728,7 @@ function pintar(evento: EventoDeVentana): void {
         enviados.splice(i, 1);
         pintarCola();
       }
-      if (!hayMensajes) titulo.textContent = evento.texto.split("\n")[0] ?? "";
+      if (!hayMensajes && !saludo?.hilo) titulo.textContent = evento.texto.split("\n")[0] ?? "";
       cerrarTurno();
       ultimoMensaje = anadir(el("div", "usuario", evento.texto));
       // Un mensaje nuevo es mirar hacia abajo otra vez.
@@ -1046,6 +1059,13 @@ function diaDe(fecha: Date, ahora = new Date()): string {
 
 function pintarHilos(hilos: HiloListado[]): void {
   ultimosHilos = hilos;
+  // Con el menu abierto o un nombre a medio escribir, repintar se los llevaria
+  // (acaba un turno y se pide la lista): se repinta cuando acaben.
+  if (menuDe || renombrando) {
+    repintarAlAcabar = true;
+    return;
+  }
+  repintarAlAcabar = false;
   if (!hilos.length) {
     listaHilos.replaceChildren(el("p", "hilos-vacio", "Aún no hay ninguna. Se guardan solas al acabar cada respuesta."));
     return;
@@ -1061,8 +1081,9 @@ function pintarHilos(hilos: HiloListado[]): void {
       nodos.push(el("p", "hilos-dia", dia), lista);
     }
     const li = el("li");
-    const boton = el("button");
+    const boton = el("button", "hilo-abrir");
     boton.type = "button";
+    boton.dataset["hilo"] = h.id;
     boton.append(icono(...ICONOS.terminal), el("span", "hilo-titulo", h.titulo || "(sin título)"));
     boton.title = `${h.titulo}\n${FECHA.format(fecha)}`;
     if (h.id === hiloActual) boton.setAttribute("aria-current", "true");
@@ -1076,7 +1097,22 @@ function pintarHilos(hilos: HiloListado[]): void {
         (error: Error) => nota(error.message),
       );
     });
-    li.append(boton);
+    const mas = el("button", "hilo-mas");
+    mas.type = "button";
+    mas.title = "Más opciones";
+    mas.setAttribute("aria-label", `Más opciones de «${h.titulo || "(sin título)"}»`);
+    mas.setAttribute("aria-haspopup", "menu");
+    mas.setAttribute("aria-expanded", "false");
+    mas.append(icono(...ICONOS.puntos));
+    mas.addEventListener("click", () => (menuDe?.boton === mas ? cerrarMenuHilo() : abrirMenuHilo(h, mas)));
+    // El boton derecho abre el mismo menu, donde esta el puntero; la tecla de
+    // menu (sin puntero: llega en 0,0), junto a los tres puntos.
+    li.addEventListener("contextmenu", (e) => {
+      if (renombrando) return;
+      e.preventDefault();
+      abrirMenuHilo(h, mas, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : undefined);
+    });
+    li.append(boton, mas);
     lista.append(li);
   }
   if (hilos.length > VISIBLES) {
@@ -1090,8 +1126,266 @@ function pintarHilos(hilos: HiloListado[]): void {
     });
     nodos.push(mas);
   }
+  // Repintar se lleva el boton con el foco (al acabar un turno se pide la
+  // lista): con el teclado, el foco se quedaba en la nada. Vuelve a su fila.
+  const enfocado = document.activeElement;
+  const idEnfocado = enfocado?.closest("#hilos li")?.querySelector<HTMLButtonElement>(".hilo-abrir")?.dataset["hilo"];
+  const enLosPuntos = enfocado?.classList.contains("hilo-mas") ?? false;
   listaHilos.replaceChildren(...nodos);
+  if (idEnfocado) {
+    const abrir = listaHilos.querySelector<HTMLButtonElement>(`.hilo-abrir[data-hilo="${idEnfocado}"]`);
+    (enLosPuntos ? (abrir?.nextElementSibling as HTMLButtonElement | null) : abrir)?.focus();
+  }
 }
+
+// ── El menu de cada conversacion (los tres puntos) ─────────────
+
+/**
+ * Como el de Claude, con lo que aqui funciona y cuesta menos (usuario,
+ * 28-09-2026): cambiar el nombre y eliminar. Uno solo para toda la lista; se
+ * abre con los tres puntos de la fila o con el boton derecho.
+ */
+let menuDe: { hilo: HiloListado; boton: HTMLButtonElement; punto?: { x: number; y: number } } | null = null;
+/** El id de la que se esta renombrando: mientras, la lista no se repinta (se perderia lo escrito). */
+let renombrando: string | null = null;
+/** Llego una lista nueva mientras habia menu o nombre a medias: se pinta al acabar. */
+let repintarAlAcabar = false;
+
+function abrirMenuHilo(hilo: HiloListado, boton: HTMLButtonElement, punto?: { x: number; y: number }): void {
+  // Sin repintar: se llevaria el boton de esta fila, y el menu saldria colgado de la nada.
+  cerrarMenuHilo(false, false);
+  menuDe = punto ? { hilo, boton, punto } : { hilo, boton };
+  boton.setAttribute("aria-expanded", "true");
+  pintarOpcionesDeHilo();
+  menuHilo.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+}
+
+function pintarOpcionesDeHilo(): void {
+  if (!menuDe) return;
+  const { hilo } = menuDe;
+  const renombrar = opcionDeHilo(ICONOS.lapiz, "Cambiar nombre", () => {
+    // Antes de cerrar: cerrar repinta la lista si esperaba, y la fila seria otra.
+    renombrando = hilo.id;
+    cerrarMenuHilo();
+    empezarARenombrar(hilo);
+  });
+  const eliminar = opcionDeHilo(ICONOS.papelera, "Eliminar", () => confirmarEliminar(hilo));
+  eliminar.classList.add("peligro");
+  // La abierta, con un turno en marcha, no se elimina: el servidor diria 409.
+  if (hilo.id === hiloActual && ocupada) {
+    eliminar.disabled = true;
+    eliminar.title = "Detén el turno antes de eliminarla";
+  }
+  menuHilo.replaceChildren(renombrar, eliminar);
+  menuHilo.hidden = false;
+  colocarMenuHilo();
+}
+
+function opcionDeHilo(trazos: string[], texto: string, accion: () => void): HTMLButtonElement {
+  const boton = el("button", "menu-hilo-opcion");
+  boton.type = "button";
+  boton.setAttribute("role", "menuitem");
+  boton.append(icono(...trazos), el("span", undefined, texto));
+  boton.addEventListener("click", accion);
+  return boton;
+}
+
+/**
+ * Junto a los tres puntos, con el borde derecho alineado y debajo (encima si
+ * no cabe), o donde se hizo clic derecho. Siempre dentro de la ventana.
+ */
+function colocarMenuHilo(): void {
+  if (!menuDe) return;
+  const margen = 8;
+  const ancho = menuHilo.offsetWidth;
+  const alto = menuHilo.offsetHeight;
+  let x: number;
+  let y: number;
+  if (menuDe.punto) {
+    ({ x, y } = menuDe.punto);
+  } else {
+    const caja = menuDe.boton.getBoundingClientRect();
+    x = caja.right - ancho;
+    y = caja.bottom + 4;
+    if (y + alto > innerHeight - margen) y = caja.top - alto - 4;
+  }
+  menuHilo.style.left = `${Math.max(margen, Math.min(x, innerWidth - ancho - margen))}px`;
+  menuHilo.style.top = `${Math.max(margen, Math.min(y, innerHeight - alto - margen))}px`;
+}
+
+function cerrarMenuHilo(devolverFoco = false, repintar = true): void {
+  if (!menuDe) return;
+  const { boton } = menuDe;
+  menuDe = null;
+  menuHilo.hidden = true;
+  menuHilo.replaceChildren();
+  boton.setAttribute("aria-expanded", "false");
+  if (devolverFoco && boton.isConnected) boton.focus();
+  if (repintar && repintarAlAcabar && !renombrando) pintarHilos(ultimosHilos);
+}
+
+/** La que se pregunta si eliminar, mientras el cuadro esta abierto. */
+let porEliminar: HiloListado | null = null;
+
+/**
+ * Eliminar pregunta en un cuadro en el centro, como Claude (usuario,
+ * 29-09-2026): es para siempre, y pegado al menu se veia apretado. El foco, en
+ * «Cancelar», como en la pregunta de borrar: un Enter distraido no se lleva una
+ * conversacion. El `<dialog>` del navegador oscurece el fondo, no deja salir
+ * el foco y se cierra con Escape.
+ */
+function confirmarEliminar(hilo: HiloListado): void {
+  cerrarMenuHilo();
+  porEliminar = hilo;
+  textoEliminar.textContent = `«${hilo.titulo || "(sin título)"}» se eliminará para siempre. No se puede deshacer.`;
+  noEliminar.disabled = false;
+  siEliminar.disabled = false;
+  dialogoEliminar.showModal();
+  noEliminar.focus();
+}
+
+noEliminar.addEventListener("click", () => dialogoEliminar.close());
+
+siEliminar.addEventListener("click", () => {
+  const hilo = porEliminar;
+  if (!hilo) return;
+  noEliminar.disabled = true;
+  siEliminar.disabled = true;
+  // Si era la abierta, el servidor empieza otra y la ventana lo ve por el saludo.
+  llamar("/api/eliminar", { id: hilo.id }).then(
+    () => {
+      porEliminar = null; // ya no hay fila a la que devolver el foco
+      dialogoEliminar.close();
+      // Fuera de la lista ya, sin esperar a pedirla otra vez.
+      ultimosHilos = ultimosHilos.filter((h) => h.id !== hilo.id);
+      pintarHilos(ultimosHilos);
+      cargarHilos();
+    },
+    (error: Error) => {
+      dialogoEliminar.close();
+      nota(`No se eliminó: ${error.message}`);
+    },
+  );
+});
+
+// Sin eliminar (Cancelar, Escape o clic fuera), el foco vuelve a los tres puntos de su fila.
+dialogoEliminar.addEventListener("close", () => {
+  const hilo = porEliminar;
+  porEliminar = null;
+  if (hilo) listaHilos.querySelector<HTMLButtonElement>(`.hilo-abrir[data-hilo="${hilo.id}"] + .hilo-mas`)?.focus();
+});
+
+// Un clic en lo oscuro de fuera cancela, como en Claude. Dentro del cuadro el
+// objetivo tambien es el `<dialog>` (su relleno): se mira si cae fuera de su caja.
+dialogoEliminar.addEventListener("click", (e) => {
+  if (e.target !== dialogoEliminar) return;
+  const caja = dialogoEliminar.getBoundingClientRect();
+  if (e.clientX < caja.left || e.clientX > caja.right || e.clientY < caja.top || e.clientY > caja.bottom) {
+    dialogoEliminar.close();
+  }
+});
+
+// Las teclas de la ventana no son para aqui: su Escape detendria el turno en
+// marcha y Ctrl+K abriria otra conversacion debajo. Lo del navegador sigue
+// (Escape cierra, Tab da la vuelta dentro, Enter pulsa el boton con el foco).
+dialogoEliminar.addEventListener("keydown", (e) => e.stopPropagation());
+
+/**
+ * El nombre se cambia en la misma fila: Enter guarda, Escape deja el de antes,
+ * y salir del campo guarda (como en el Explorador). Vacio o igual, no se pide nada.
+ */
+function empezarARenombrar(hilo: HiloListado): void {
+  const abrir = listaHilos.querySelector<HTMLButtonElement>(`.hilo-abrir[data-hilo="${hilo.id}"]`);
+  const fila = abrir?.closest("li");
+  if (!abrir || !fila) {
+    renombrando = null;
+    return;
+  }
+  const campo = el("input", "hilo-nombre");
+  campo.type = "text";
+  campo.value = hilo.titulo;
+  campo.maxLength = 100;
+  campo.spellcheck = false;
+  campo.setAttribute("aria-label", "Nuevo nombre de la conversación");
+  abrir.hidden = true;
+  fila.classList.add("renombrando");
+  abrir.after(campo);
+  campo.focus();
+  campo.select();
+
+  let hecho = false;
+  const acabar = (guardar: boolean, conTeclado: boolean): void => {
+    if (hecho) return;
+    hecho = true;
+    const nuevo = campo.value.replace(/\s+/g, " ").trim();
+    const volver = (): void => {
+      renombrando = null;
+      pintarHilos(ultimosHilos);
+      // Con el teclado, el foco vuelve a su fila; con un clic fuera, se queda donde se hizo.
+      if (conTeclado) listaHilos.querySelector<HTMLButtonElement>(`.hilo-abrir[data-hilo="${hilo.id}"]`)?.focus();
+    };
+    if (!guardar || !nuevo || nuevo === hilo.titulo) return volver();
+    campo.disabled = true;
+    llamar("/api/renombrar", { id: hilo.id, titulo: nuevo }).then(
+      (respuesta) => {
+        const { titulo: puesto } = respuesta as { titulo: string };
+        hilo.titulo = puesto;
+        if (hilo.id === hiloActual) titulo.textContent = puesto;
+        volver();
+        cargarHilos();
+      },
+      (error: Error) => {
+        volver();
+        nota(`No se cambió el nombre: ${error.message}`);
+      },
+    );
+  };
+  campo.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      acabar(true, true);
+    } else if (e.key === "Escape") {
+      // Que no llegue al Escape de la ventana, que detiene el turno en marcha.
+      e.preventDefault();
+      e.stopPropagation();
+      acabar(false, true);
+    }
+  });
+  campo.addEventListener("blur", () => acabar(true, false));
+}
+
+menuHilo.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" || e.key === "Tab") {
+    // Que no llegue al Escape de la ventana, que detiene el turno en marcha.
+    e.preventDefault();
+    e.stopPropagation();
+    cerrarMenuHilo(true);
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const botones = [...menuHilo.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+    const i = botones.indexOf(document.activeElement as HTMLButtonElement);
+    botones[(i + (e.key === "ArrowDown" ? 1 : -1) + botones.length) % botones.length]?.focus();
+  }
+});
+
+/**
+ * Si un clic fue dentro de algo, por el camino que llevaba al hacerlo y no por
+ * `closest`: «Eliminar» se cambia por la pregunta en su propio clic, y al subir
+ * hasta aqui ya no esta en el menu (ni en ningun sitio).
+ */
+function clicDentro(e: Event, selector: string): boolean {
+  return e.composedPath().some((nodo) => nodo instanceof Element && nodo.matches(selector));
+}
+
+document.addEventListener("click", (e) => {
+  if (menuDe && !clicDentro(e, "#menu-hilo, .hilo-mas")) cerrarMenuHilo();
+});
+document.addEventListener("contextmenu", (e) => {
+  if (menuDe && !(e.target as HTMLElement).closest("#menu-hilo, #hilos li")) cerrarMenuHilo();
+});
+// Colocado a mano: si la lista se mueve debajo o cambia la ventana, se quedaria suelto.
+listaHilos.addEventListener("scroll", () => cerrarMenuHilo());
+addEventListener("resize", () => cerrarMenuHilo());
 
 // ── El selector de modelo ──────────────────────────────────────
 
@@ -1316,8 +1610,9 @@ document.addEventListener("click", (e) => {
 // ── El menu de la carpeta ──────────────────────────────────────
 
 /**
- * Como en Claude: la carpeta de arriba de la caja se cambia ahi mismo. Las
- * recientes salen de los hilos guardados; "Elegir otra" abre el selector del
+ * Como en Claude: la carpeta de arriba de la caja se cambia ahi mismo, antes
+ * del primer mensaje (conversando, el chip no se ve). Las recientes salen de
+ * los hilos guardados; "Elegir otra" abre el selector del
  * sistema, que lo abre el servidor (la ventana no ve rutas del disco). Cambiar
  * de carpeta empieza una conversacion nueva: llega un saludo y se repinta.
  */
@@ -1483,20 +1778,47 @@ nueva.addEventListener("click", () => {
   );
 });
 
+/**
+ * El boton del lateral hace dos cosas segun el ancho: en la ventana ancha
+ * pliega y despliega el lateral, como en Claude (`data-plegado`), y en la
+ * estrecha abre y cierra el cajon por encima (`data-lateral`). Son dos estados
+ * aparte para que plegarlo en ancho no lo deje escondido al estrechar, ni el
+ * cajon abierto al ensanchar. El mismo corte que el `@media` de estilo.css.
+ */
+const estrecha = matchMedia("(max-width: 820px)");
+
+function lateralAlaVista(): boolean {
+  return estrecha.matches ? app.dataset["lateral"] === "abierto" : app.dataset["plegado"] !== "si";
+}
+
+function pintarBotonLateral(): void {
+  const aLaVista = lateralAlaVista();
+  const rotulo = aLaVista ? "Ocultar conversaciones" : "Ver conversaciones";
+  abrirLateral.setAttribute("aria-expanded", String(aLaVista));
+  abrirLateral.setAttribute("aria-label", rotulo);
+  abrirLateral.title = rotulo;
+}
+
+/** Cierra el cajon de la ventana estrecha. El lateral plegado de la ancha no lo toca. */
 function cerrarLateral(): void {
   app.dataset["lateral"] = "";
-  abrirLateral.setAttribute("aria-expanded", "false");
+  pintarBotonLateral();
 }
 
 abrirLateral.addEventListener("click", () => {
-  const abierto = app.dataset["lateral"] === "abierto";
-  app.dataset["lateral"] = abierto ? "" : "abierto";
-  abrirLateral.setAttribute("aria-expanded", String(!abierto));
+  if (estrecha.matches) app.dataset["lateral"] = app.dataset["lateral"] === "abierto" ? "" : "abierto";
+  else app.dataset["plegado"] = app.dataset["plegado"] === "si" ? "" : "si";
+  pintarBotonLateral();
 });
+
+estrecha.addEventListener("change", pintarBotonLateral);
+pintarBotonLateral();
 
 app.addEventListener("click", (e) => {
   // En pantalla estrecha, tocar fuera del lateral lo cierra.
-  if (app.dataset["lateral"] === "abierto" && !(e.target as HTMLElement).closest(".lateral, .boton-lateral")) {
+  // El menu de una conversacion y su pregunta de eliminar cuentan como del
+  // lateral: viven fuera de el (ver index.html).
+  if (app.dataset["lateral"] === "abierto" && !clicDentro(e, ".lateral, .boton-lateral, #menu-hilo, #dialogo-eliminar")) {
     cerrarLateral();
   }
 });

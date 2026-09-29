@@ -22,7 +22,7 @@
  * puntos de retorno.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -202,6 +202,47 @@ export function leerHilo(id: string, carpeta = carpetaDeHilos()): { hilo: Hilo }
   const roto = estadoRoto(hilo.estado);
   if (roto) return { motivo: `el hilo '${id}' no se puede retomar: ${roto}` };
   return { hilo };
+}
+
+/** Lo mas largo que puede ser un nombre puesto a mano: la lista lo corta con puntos suspensivos mucho antes. */
+export const TOPE_TITULO = 100;
+
+/**
+ * El nombre que la persona le pone a una conversacion (el menu de la ventana),
+ * en una linea y sin espacios de sobra, o null si no vale: vacio, mas largo
+ * que `TOPE_TITULO`, o con un caracter de control o de direccion del texto
+ * (con uno de estos, la lista ensenaria el nombre al reves de como es).
+ */
+export function tituloPuesto(texto: string): string | null {
+  const limpio = texto.replace(/\s+/g, " ").trim();
+  if (!limpio || limpio.length > TOPE_TITULO) return null;
+  if (/[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(limpio)) return null;
+  return limpio;
+}
+
+/**
+ * Le pone otro nombre a un hilo guardado. Lo demas se queda como estaba: la
+ * conversacion y la fecha, para que renombrar no la suba en la lista.
+ */
+export function renombrarHilo(id: string, titulo: string, carpeta = carpetaDeHilos()): { hilo: Hilo } | { motivo: string } {
+  const leido = leerHilo(id, carpeta);
+  if ("motivo" in leido) return leido;
+  const hilo = { ...leido.hilo, titulo };
+  guardarHilo(hilo, carpeta);
+  return { hilo };
+}
+
+/**
+ * Borra un hilo guardado, para siempre (la ventana pide que si antes). Por que
+ * no se pudo, o null si se borro. El id, como al leer: lista blanca y sin
+ * limpiar, que aqui un `../` borraria fuera de la carpeta.
+ */
+export function eliminarHilo(id: string, carpeta = carpetaDeHilos()): string | null {
+  if (!ID_VALIDO.test(id)) return `'${id}' no es un id de hilo`;
+  const ruta = path.join(carpeta, `${id}.json`);
+  if (!existsSync(ruta)) return `no hay ningun hilo '${id}' en ${carpeta}`;
+  rmSync(ruta);
+  return null;
 }
 
 /**

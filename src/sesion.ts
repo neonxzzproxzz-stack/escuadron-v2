@@ -58,6 +58,8 @@ export class Sesion {
    */
   private hilo: Pick<Hilo, "id" | "creado" | "titulo" | "carpeta"> | null = null;
   private guardado = false;
+  /** El hilo se retomo de disco: ya esta alli aunque esta sesion aun no lo haya guardado. */
+  private retomado = false;
   private avisadoSinGuardar = false;
   /** El modo de los turnos que vengan: el de `base` al nacer, y el que se elija despues. */
   private modoPlan: boolean;
@@ -123,10 +125,29 @@ export class Sesion {
     return this.hilo && this.guardado ? { id: this.hilo.id, carpeta: this.hilo.carpeta } : null;
   }
 
+  /**
+   * El hilo de esta sesion si ya esta en disco, retomado o guardado tras un
+   * turno: el que la ventana marca en la lista, y el que no se puede eliminar
+   * sin cerrar antes la conversacion (la sesion lo volveria a escribir).
+   */
+  get hiloAbierto(): { id: string; titulo: string } | null {
+    return this.hilo && (this.guardado || this.retomado) ? { id: this.hilo.id, titulo: this.hilo.titulo } : null;
+  }
+
   /** Sigue una conversacion guardada. Solo antes del primer turno (lo exige `Conversacion`). */
   retomar(hilo: Hilo): void {
     this.conversacion.retomar(hilo.estado);
     this.hilo = { id: hilo.id, creado: hilo.creado, titulo: hilo.titulo, carpeta: hilo.carpeta };
+    this.retomado = true;
+  }
+
+  /**
+   * El nombre nuevo del hilo, si es el de esta sesion. Solo en memoria: el
+   * archivo ya lo cambio quien llama (`renombrarHilo`). Sin esto, el guardado
+   * del turno siguiente escribia el nombre viejo encima.
+   */
+  renombrar(id: string, titulo: string): void {
+    if (this.hilo?.id === id) this.hilo = { ...this.hilo, titulo };
   }
 
   /**

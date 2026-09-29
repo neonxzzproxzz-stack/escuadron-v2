@@ -129,7 +129,14 @@ const api = (ruta: string, cuerpo: unknown = {}): Promise<Contestado> =>
 interface Escucha {
   eventos: Array<
     | EventoDeSesion
-    | { tipo: "hola"; sesion: number; carpeta: string; modelo: string; soloPlan: boolean }
+    | {
+        tipo: "hola";
+        sesion: number;
+        carpeta: string;
+        modelo: string;
+        soloPlan: boolean;
+        hilo?: { id: string; titulo: string } | null;
+      }
     | { tipo: "modelo"; modelo: string }
     | { tipo: "modo"; soloPlan: boolean }
   >;
@@ -473,6 +480,190 @@ describe("los hilos desde la ventana", () => {
     expect(raro.cuerpo).toContain("no es un id");
     expect(otra.estado).toBe(400);
     expect(otra.cuerpo).toContain("otra");
+  });
+});
+
+// El menu de los tres puntos de cada conversacion (usuario, 28-09-2026): solo
+// cambiar el nombre y eliminar, lo menos costoso.
+describe("cambiar el nombre y eliminar una conversacion desde la ventana", () => {
+  type Listado = Array<{ id: string; titulo: string }>;
+  const listar = async (): Promise<Listado> =>
+    JSON.parse((await http("GET", "/api/hilos", { cabeceras: conToken() })).cuerpo) as Listado;
+
+  /** Una conversacion nueva con un turno acabado: queda guardada y es la de ahora. */
+  async function unaConversacion(texto: string): Promise<string> {
+    await api("/api/nueva");
+    const escucha = await escuchar();
+    await api("/api/mensaje", { texto });
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+    return (await listar()).find((h) => h.titulo === texto)!.id;
+  }
+
+  /** Otro turno en la conversacion de ahora, y a esperar su `listo` (el anterior ya esta en lo repetido). */
+  async function otroTurno(texto: string): Promise<void> {
+    const escucha = await escuchar();
+    const antes = escucha.eventos.filter((e) => e.tipo === "listo").length;
+    await api("/api/mensaje", { texto });
+    await escucha.hasta(() => escucha.eventos.filter((e) => e.tipo === "listo").length > antes);
+    escucha.cerrar();
+  }
+
+  it("cambiar el nombre: la lista lo dice, y el turno siguiente de esa conversacion no lo pisa", async () => {
+    modelo = new ModeloDeMentira(contesta("uno"), contesta("dos"));
+    await arrancar();
+    const id = await unaConversacion("arregla el carrito");
+
+    const r = await api("/api/renombrar", { id, titulo: "  Carrito \n  roto " });
+    expect(r.estado).toBe(200);
+    expect(JSON.parse(r.cuerpo)).toEqual({ titulo: "Carrito roto" });
+    expect((await listar()).find((h) => h.id === id)?.titulo).toBe("Carrito roto");
+
+    // La sesion guarda el hilo entero al acabar cada turno: sin saber el nombre
+    // nuevo, volvia a escribir el de antes encima.
+    await otroTurno("y ahora que?");
+    expect((await listar()).find((h) => h.id === id)?.titulo).toBe("Carrito roto");
+  });
+
+  it("un nombre vacio, largo o con caracteres de control no vale; ni un id raro ni uno de otra carpeta", async () => {
+    modelo = new ModeloDeMentira(contesta("uno"));
+    await arrancar();
+    const id = await unaConversacion("arregla el carrito");
+    guardarHilo(
+      {
+        version: 1,
+        id: "20260923-101010-abcd",
+        carpeta: path.join(base, "otra"),
+        creado: new Date().toISOString(),
+        actualizado: new Date().toISOString(),
+        titulo: "de otra",
+        estado: { mensajes: [{ role: "user", content: "hola" }, { role: "assistant", content: "hola" }], corte: null },
+      },
+      hilos,
+    );
+
+    for (const titulo of ["", "   \n ", "x".repeat(101), "carrito\u0000", "carrito \u202e roto", 7]) {
+      const r = await api("/api/renombrar", { id, titulo });
+      expect(r.estado, JSON.stringify(titulo)).toBe(400);
+    }
+    expect((await api("/api/renombrar", { id: "../../fuera", titulo: "x" })).estado).toBe(400);
+    const otra = await api("/api/renombrar", { id: "20260923-101010-abcd", titulo: "mia" });
+    expect(otra.estado).toBe(400);
+    expect(otra.cuerpo).toContain("otra");
+
+    expect((await listar()).find((h) => h.id === id)?.titulo).toBe("arregla el carrito");
+    expect(JSON.parse(readFileSync(path.join(hilos, "20260923-101010-abcd.json"), "utf8")).titulo).toBe("de otra");
+  });
+
+  it("eliminar una que no es la de ahora: sale de la lista y del disco, y la de ahora sigue", async () => {
+    modelo = new ModeloDeMentira(contesta("uno"), contesta("dos"));
+    await arrancar();
+    const vieja = await unaConversacion("la vieja");
+    const actual = await unaConversacion("la de ahora");
+    const antes = servidor.sesion();
+
+    const r = await api("/api/eliminar", { id: vieja });
+
+    expect(r.estado).toBe(200);
+    expect((await listar()).map((h) => h.id)).toEqual([actual]);
+    expect(existsSync(path.join(hilos, `${vieja}.json`))).toBe(false);
+    expect(servidor.sesion()).toBe(antes);
+  });
+
+  it("eliminar la de ahora empieza otra, y su turno siguiente no la resucita", async () => {
+    modelo = new ModeloDeMentira(contesta("uno"), contesta("otra cosa"));
+    await arrancar();
+    const id = await unaConversacion("la de ahora");
+    const escucha = await escuchar();
+    await escucha.hasta((e) => e.tipo === "hola");
+    const sesion = (escucha.eventos[0] as { sesion: number }).sesion;
+
+    expect((await api("/api/eliminar", { id })).estado).toBe(200);
+    await escucha.hasta((e) => e.tipo === "hola" && e.sesion === sesion + 1);
+    escucha.cerrar();
+    await otroTurno("otra cosa");
+
+    expect((await listar()).map((h) => h.titulo)).toEqual(["otra cosa"]);
+    expect(existsSync(path.join(hilos, `${id}.json`))).toBe(false);
+  });
+
+  it("eliminar la retomada, antes de escribirle nada, tambien empieza otra", async () => {
+    modelo = new ModeloDeMentira(contesta("uno"), contesta("nueva"));
+    await arrancar();
+    const id = await unaConversacion("la retomada");
+    await api("/api/nueva");
+    expect((await api("/api/retomar", { id })).estado).toBe(200);
+
+    expect((await api("/api/eliminar", { id })).estado).toBe(200);
+    await otroTurno("nueva");
+
+    expect((await listar()).map((h) => h.titulo)).toEqual(["nueva"]);
+    expect(existsSync(path.join(hilos, `${id}.json`))).toBe(false);
+  });
+
+  it("con un turno en marcha, la de ahora no se elimina (409) y sigue en el disco", async () => {
+    let colgar = false;
+    let soltar: () => void = () => {};
+    pedir = (mensajes, contexto) =>
+      colgar ? new Promise((listo) => (soltar = () => listo(contesta("ya")))) : modelo.pedir(mensajes, contexto);
+    modelo = new ModeloDeMentira(contesta("uno"));
+    await arrancar();
+    const id = await unaConversacion("la de ahora");
+    colgar = true;
+    const escucha = await escuchar();
+    await api("/api/mensaje", { texto: "sigue" });
+    await escucha.hasta((e) => e.tipo === "inicio");
+
+    const r = await api("/api/eliminar", { id });
+    soltar();
+    escucha.cerrar();
+
+    expect(r.estado).toBe(409);
+    expect(r.cuerpo).toContain("detenlo");
+    expect(existsSync(path.join(hilos, `${id}.json`))).toBe(true);
+  });
+
+  it("un id raro o de otra carpeta no se elimina, y no se toca nada", async () => {
+    await arrancar();
+    writeFileSync(path.join(base, "fuera.json"), "{}");
+    guardarHilo(
+      {
+        version: 1,
+        id: "20260923-101010-abcd",
+        carpeta: path.join(base, "otra"),
+        creado: new Date().toISOString(),
+        actualizado: new Date().toISOString(),
+        titulo: "de otra",
+        estado: { mensajes: [{ role: "user", content: "hola" }, { role: "assistant", content: "hola" }], corte: null },
+      },
+      hilos,
+    );
+
+    expect((await api("/api/eliminar", { id: "../fuera" })).estado).toBe(400);
+    expect((await api("/api/eliminar", { id: "20260923-101010-abcd" })).estado).toBe(400);
+    expect((await api("/api/eliminar", {})).estado).toBe(400);
+    expect(existsSync(path.join(base, "fuera.json"))).toBe(true);
+    expect(existsSync(path.join(hilos, "20260923-101010-abcd.json"))).toBe(true);
+  });
+
+  it("el saludo dice que conversacion esta abierta y con que nombre: ninguna en una nueva", async () => {
+    modelo = new ModeloDeMentira(contesta("uno"));
+    await arrancar();
+    const id = await unaConversacion("arregla el carrito");
+    await api("/api/renombrar", { id, titulo: "Carrito" });
+    await api("/api/nueva");
+    await api("/api/retomar", { id });
+
+    const retomada = await escuchar();
+    await retomada.hasta((e) => e.tipo === "hola");
+    retomada.cerrar();
+    await api("/api/nueva");
+    const nueva = await escuchar();
+    await nueva.hasta((e) => e.tipo === "hola");
+    nueva.cerrar();
+
+    expect(retomada.eventos[0]).toMatchObject({ tipo: "hola", hilo: { id, titulo: "Carrito" } });
+    expect(nueva.eventos[0]).toMatchObject({ tipo: "hola", hilo: null });
   });
 });
 
