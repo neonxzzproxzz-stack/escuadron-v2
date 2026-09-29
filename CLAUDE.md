@@ -19,8 +19,9 @@ en modo app; la final, Electron. Todo en TypeScript, y la ventana en HTML y CSS
 sin depender de Edge, para que pase a Electron sin cambios. Tiene que caber en
 el equipo del usuario: 4 GB de RAM. **El aspecto es el de su maqueta (24-09)**:
 la ilustración de fondo, paneles de vidrio y el redactor como el de Claude
-(dónde trabaja en chips arriba, ↵ dentro de la caja sin tecla rellena, el modelo
-abajo). No se cambia sin preguntarle.
+(dónde trabaja en chips arriba, solo antes del primer mensaje [usuario, 28-09],
+↵ dentro de la caja sin tecla rellena, el modelo abajo). No se cambia sin
+preguntarle.
 
 ## Comandos
 
@@ -638,7 +639,12 @@ su número, o no vale.
   backticks, y un heredoc (`<<'EOF'`) convirtió `\\n` en `\n` [medido, 24 a
   27-09]: un guion con backticks, barras o `${…}`, con la herramienta de
   archivos; y un JSON con tildes por `curl -d` llega roto (`qu�`; usa
-  `--data-binary @archivo`).
+  `--data-binary @archivo`). La herramienta de edicion tambien: un `\u202e`
+  escrito en el codigo llego como el caracter invisible de direccion, y los de
+  U+200E a U+2069 igual [medido, 29-09, `cat -A`]. En el fuente, un caracter
+  asi hace que el codigo se lea distinto de lo que hace: tras escribir uno de
+  esos escapes, mira los bytes y, si hace falta, arreglalo con un guion que
+  saque los caracteres de sus numeros.
 - **CRLF: en el árbol de trabajo unos archivos salen en CRLF y otros en LF**
   (el `autocrlf` de sistema; en el repo todo es LF) [medido, 25-09]. Un guion
   que busca texto de varias líneas pasa a LF, edita y devuelve lo que había;
