@@ -36,18 +36,21 @@ node dist/app.js --dir Y --sin-ventana    solo el servidor; imprime la direccion
 node dist/app.js --dir Y --navegador <ruta>   otro Chromium (Chrome, Brave) en vez de Edge
                                           errores y avisos: %LOCALAPPDATA%\escuadron\registro.log (la app imprime
                                           la ruta al arrancar; un aborto nativo, como el 127, no deja nada ahi)
-node medir.js 5       el banco real: 3 tareas x 5 corridas. SÍ gasta API, y EXIGE construir antes
+node medir.js 5       el banco real: 4 tareas x 5 corridas. SÍ gasta API, y EXIGE construir antes
 node --env-file=.env medir.js 5           lo mismo, con la clave del .env (medir.js no lo lee solo)
 ESCUADRON_MODELO=nvidia/nemotron-3-ultra-550b-a55b node medir.js 5
                                           el de referencia, por NVIDIA (no cobra): va alli si NO hay OPENAI_BASE_URL
                                           en el entorno, y sin OPENAI_API_KEY usa NVIDIA_API_KEY_MUSE de ..\escuadron\.env
-node medir.js 5 edicion                   una tarea suelta (lectura, edicion, turnos)
+node medir.js 5 edicion                   una tarea suelta (lectura, edicion, turnos, firma)
 ESCUADRON_SIN_INDICE=1 node medir.js 5    el mismo banco sin el indice (el A/B)
+ESCUADRON_TRAZAS=<carpeta> node medir.js 5    ademas, un JSON por corrida con sus eventos (lo que la tabla no dice)
 node banco/generar-tarifas.mjs            rehace el archivo grande de la tarea edicion
+node banco/generar-firma.mjs              rehace la partida y la solucion de la tarea firma
 node afinar.js lectura --control edicion  el agente afina su oficio y lo adopta si mejora lo medido (N=5). SÍ gasta API y EXIGE construir
 node afinar.js lectura --n 1              un ensayo del ciclo: no adopta nada
 node afinar.js --ver                      el oficio de ese modelo y lo intentado; --olvidar vuelve al de fábrica
-ESCUADRON_SIN_OFICIO=1 node medir.js 5    el mismo banco sin oficio (el A/B); con ESCUADRON_SIN_VISION=1, sin ver_codigo
+ESCUADRON_SIN_OFICIO=1 node medir.js 5    el mismo banco sin oficio (el A/B); con ESCUADRON_SIN_VISION=1, sin ver_codigo;
+                                          con ESCUADRON_SIN_AVISO=1, con ver_codigo y sin los errores tras editar
 node dist/cli.js --dir Y                  en una terminal: modo chat (tambien --chat); --seguir retoma la ultima de ahi
 node dist/cli.js --hilos --dir Y          las conversaciones guardadas; --hilo <id> retoma una concreta
 node dist/cli.js "X" --plan --dir Y       modo plan: solo lee, no toca nada (en la ventana, el selector Auto / Plan)
@@ -175,7 +178,10 @@ lo estrecho, en el panel.
   uno de esos archivos, el resultado trae los errores que antes no tenía**
   (`conErroresNuevos`, como el servidor de lenguaje de Claude Code): solo los nuevos
   y solo de ese archivo, y cortar después de editar no dice ERROR (el cambio ya está
-  hecho). `ESCUADRON_SIN_VISION=1` apaga la herramienta, su línea y esto.
+  hecho). `ESCUADRON_SIN_VISION=1` apaga la herramienta, su línea y esto;
+  `ESCUADRON_SIN_AVISO=1`, solo esto. **No lo quites sin medir**: en `firma`, 10/10
+  aciertan con él y 5/10 sin él, y sin él nadie pidió `errores` [medido, 31-10, N=10;
+  no ahorra pasos, y entre archivos no se ha medido].
   - **TS y JS**: el compilador en un hilo con tope de memoria que se cierra al
     acabar cada turno o a los 60 s sin uso (los errores tras editar lo abren en casi
     todo turno) [medido, 30-10: 427 MB con `node_modules` y `lib.dom`, 172 MB sin
@@ -666,7 +672,8 @@ su número, o no vale.
     nativo** (`0xC0000409`) de vitest, no una aserción: lo que no llegó a correr
     ni cuenta como fallado, y el `Tests` del resumen engaña (mira `Test Files` y
     `Errors`). La causa no se sabe: córrela sola, repite la batería y no toques
-    código por esto [medido, del 22 al 25-09].
+    código por esto [medido, del 22 al 25-09]. No es de vitest: también le pasó a
+    `medir.js`, sin salida ni traza, en 1 de 22 corridas [medido, 31-10].
   - **Una prueba de `correr` que revienta a medias puede dejar procesos `node`
     vivos**: si algo temporizado se pone rojo sin motivo, míralos antes de tocar
     código (`Get-CimInstance Win32_Process -Filter "Name='node.exe'"`).
@@ -722,7 +729,10 @@ su número, o no vale.
   grupo (ver `pruebas/piloto-proceso.test.ts`).
 - **El banco no mide si el equipo se suspende**: una corrida de 3 tareas × 5
   duró 57 horas y 10 de las 15 murieron con `Connection error.` [medido, 14-09].
-  Antes de medir, deja el equipo despierto.
+  Antes de medir, deja el equipo despierto y la tapa abierta: con la suspensión por
+  inactividad en 0, cerrarla o pulsar el botón cortó otra (evento 42 de
+  Kernel-Power, «Button or Lid») [medido, 31-10]. Mira ese evento antes de culpar
+  al proveedor.
 - **Un error del proveedor no es un fallo del agente**: una fila `NO NO 14` con
   un motivo detrás (`403`, `401`) no llegó a hablar con el modelo.
 
@@ -739,7 +749,8 @@ su número, o no vale.
   míralo. Antes de medir, una petición mínima: un proveedor saturado mide la
   cola, no el agente [medido, 22-09, Token Harbor].
 - **Con 15/15 el banco ya no mide el acierto**, solo pasos y tokens: una tarea
-  nueva solo sirve si hoy falla.
+  nueva solo sirve si hoy falla. `firma` falla solo sin el aviso (10/10 con él): para
+  medir otra cosa por el acierto, no sirve [medido, 31-10].
 - **Qué manda el proveedor y cuándo lo dice un proxy, no los eventos** (no ven
   lo que no llega ni lo que `modelo.ts` acumula sin emitir): uno en 127.0.0.1
   que reenvíe a la URL de verdad y apunte hora y tipo de CADA trozo SSE

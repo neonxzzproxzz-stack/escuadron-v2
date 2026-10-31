@@ -207,3 +207,25 @@ está en un commit, va citado: `git show <hash>` lo trae entero.
 - **El registro de una sesión anterior**: así se supo el 24-09 que nadie paró
   la app a las 19:19:50.
 - **«Cierra»**: el cierre con texto tras trabajar cuenta desde el 25-09.
+- **Los errores tras editar** [medido, 31-10, `nemotron-3-ultra` por NVIDIA, `firma`,
+  N=10 válidas por brazo, intercaladas A B B A; `probabilidadDeSuerte`, una cola].
+  Lo decidido de antemano era el acierto:
+
+  | | Con aviso | Sin aviso | p |
+  |---|---|---|---|
+  | Aciertan | 10/10 | 5/10 | 0,016 |
+  | Aciertan y cierran | 9/10 | 4/10 | 0,029 |
+  | Pasos, mediana | 34,5 | 32 | 0,77 (no mejora) |
+  | Tokens, mediana | 855.588 | 932.499 | 0,16 (sin demostrar) |
+  | Caracteres leídos, mediana | 33.539 | 55.852 | no se calculó |
+  | Pidió `ver_codigo` con `errores` | 7/10 | 0/10 | no se calculó |
+  | Comprobó los tipos con algo que funcionó | 8/10 | 0/10 | no se calculó |
+
+  Se perdieron dos corridas, ninguna por el agente: una con aviso por la tapa o el
+  botón del equipo y una sin aviso por un aborto nativo. Si la primera contara como
+  fallo del aviso, 10/11 frente a 5/10, p = 0,056. Las 5 que fallaron sin aviso dejaron
+  usos que el compilador veía. 8 de esas 10 corridas probaron `npx tsc`, que
+  fallaba porque el proyecto no tiene TypeScript. No separa cuánto vale el aviso y
+  cuánto que su `...y N mas` enseñe `errores`. Es una tarea y un modelo, y el mejor
+  caso del aviso (todo en un archivo). La tarea se achicó y su tope subió a 40 pasos
+  porque en el primer ensayo las dos ramas agotaban los 24: medía el presupuesto.
