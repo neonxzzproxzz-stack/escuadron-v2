@@ -225,7 +225,15 @@ está en un commit, va citado: `git show <hash>` lo trae entero.
   botón del equipo y una sin aviso por un aborto nativo. Si la primera contara como
   fallo del aviso, 10/11 frente a 5/10, p = 0,056. Las 5 que fallaron sin aviso dejaron
   usos que el compilador veía. 8 de esas 10 corridas probaron `npx tsc`, que
-  fallaba porque el proyecto no tiene TypeScript. No separa cuánto vale el aviso y
-  cuánto que su `...y N mas` enseñe `errores`. Es una tarea y un modelo, y el mejor
+  fallaba porque el proyecto no tiene TypeScript. Es una tarea y un modelo, y el mejor
   caso del aviso (todo en un archivo). La tarea se achicó y su tope subió a 40 pasos
   porque en el primer ensayo las dos ramas agotaban los 24: medía el presupuesto.
+- **La línea del error de `tsc`** [medido, 31-10, el mismo banco, sin aviso, N=10 sin
+  perder ninguna, una hora después y sin intercalar]: 6/10 aciertan frente a 5/10 sin
+  ella (p = 0,50), y frente a 10/10 con el aviso (p = 0,043). Mediana de 38 pasos y
+  891.140 tokens. Las 4 corridas que la vieron pidieron `errores` en el paso siguiente:
+  2 arreglaron los 6 errores que les quedaban y acertaron, 1 la vio en la llamada 35 con
+  10 errores y agotó los 40 pasos, y 1 ya estaba bien. Las otras 6 no probaron `tsc`
+  (antes, 8 de 10 lo probaron: varía mucho), y 3 de ellas fallaron cerrando tras pasar
+  un `comprobar.ts` que no ve lo que falta. Lo que se da sin pedirlo llega a todas las
+  corridas; lo que va en un error, solo a las que cometen ese error.

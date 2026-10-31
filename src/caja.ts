@@ -864,7 +864,9 @@ export class Caja {
  * Lo que se le dice al que busca el compilador y no lo hay. [medido, 31-10, `firma`,
  * N=10, sin los errores tras editar] 8 de 10 corridas probaron `npx tsc`, que bajaba
  * un paquete que no es el compilador, y siguieron sin mirar los tipos teniendo
- * `ver_codigo` delante: ninguna lo pidio.
+ * `ver_codigo` delante: ninguna lo pidio. Con esta linea [medido, 31-10, N=10], las 4
+ * que la vieron lo pidieron en el paso siguiente, pero solo 4 la vieron: 6/10 aciertan
+ * frente a 5/10 (p = 0,50). No sustituye a los errores tras editar (10/10).
  */
 function pistaDelCompilador(): string {
   if (visionApagada()) return "";

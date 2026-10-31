@@ -182,7 +182,9 @@ lo estrecho, en el panel.
   `ESCUADRON_SIN_AVISO=1`, solo esto. **No lo quites sin medir**: en `firma`, 10/10
   aciertan con él y 5/10 sin él, y sin él nadie pidió `errores` [medido, 31-10, N=10;
   no ahorra pasos, y entre archivos no se ha medido]. `tsc` sin instalar y `npx tsc`
-  sin compilador en el proyecto mandan a `errores` (`pistaDelCompilador`, `caja.ts`).
+  sin compilador en el proyecto mandan a `errores` (`pistaDelCompilador`, `caja.ts`),
+  y eso no lo sustituye: sin aviso y con esa línea, 6/10, porque solo 4 de 10 la ven
+  [medido, 31-10, N=10].
   - **TS y JS**: el compilador en un hilo con tope de memoria que se cierra al
     acabar cada turno o a los 60 s sin uso (los errores tras editar lo abren en casi
     todo turno) [medido, 30-10: 427 MB con `node_modules` y `lib.dom`, 172 MB sin
