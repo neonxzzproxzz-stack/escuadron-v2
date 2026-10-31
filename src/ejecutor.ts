@@ -1,0 +1,868 @@
+/**
+ * Ejecutar una linea de shell ya leida (`src/shell.ts`), sin un sh debajo.
+ *
+ * Cada programa se lanza por `spawn`, sin shell, y antes pasa por el
+ * `Anfitrion` (la `Caja`): la lista blanca, la caja de node, la jaula de python
+ * y las rutas de las redirecciones. Aqui solo vive la mecanica, la de un shell:
+ * tuberias, `&&` y `||`, el `cd` que se queda, las variables, las
+ * redirecciones, el plazo y lo que va en segundo plano.
+ *
+ * Lo que se aparta de sh, a proposito:
+ *   - **En una tuberia manda el que falla, no el ultimo** (como `pipefail`): con
+ *     el codigo de `tail`, `npm test | tail -5` salia con 0 y el freno de
+ *     `terminar` lo daba por comprobado. Salvo el que se quedo sin lector
+ *     (`yes | head -1`), que no ha fallado: le cerraron la tuberia.
+ *   - **Las variables no pasan de una llamada a otra**, y `X=1` vale como
+ *     `export X=1`: lo que se queda entre llamadas es solo el `cd`, como en el
+ *     Bash de Claude Code.
+ *   - **`jobs` ensena tambien lo que imprimio** el trabajo desde la ultima vez:
+ *     sin terminal, no hay otra forma de verlo.
+ */
+
+import { spawn, spawnSync, type ChildProcess, type StdioOptions } from "node:child_process";
+import { closeSync, existsSync, statSync, writeSync } from "node:fs";
+import { constants } from "node:os";
+import path from "node:path";
+import type { Readable, Writable } from "node:stream";
+
+import { recortarPorElMedio } from "./comando.js";
+import {
+  ErrorDeShell, analizar, expandir, expandirEntera, programasDe,
+  type Cadena, type Comando, type Tuberia as Encadenados, type Valor,
+} from "./shell.js";
+
+/** Lo que le llega al modelo de la salida de una linea. */
+export const TOPE_SALIDA_COMANDO = 6_000;
+/** El `plazo` mas largo que se puede pedir, en segundos. */
+export const PLAZO_MAXIMO = 600;
+/**
+ * Lo que puede ir a la vez en segundo plano. En 4 GB, cinco servidores de
+ * desarrollo ya son demasiados; un modelo en bucle arrancando el mismo no
+ * deberia poder llenar la maquina.
+ */
+const EN_FONDO_MAX = 5;
+
+/**
+ * Lo que se GUARDA de cada salida mientras el programa corre: medio mega de
+ * cabeza y medio de cola que rueda. Al modelo le llegan 6.000 caracteres; lo
+ * demas solo existe para no reventar la memoria. Un bucle infinito con un
+ * `console.log` dentro escribe cientos de megas en los 120 s de espera, y lo
+ * que tumbaria es el agente, no el programa.
+ */
+const TOPE_GUARDADO = 1024 * 1024;
+
+/** Lo que hace el propio shell, sin lanzar nada. Lo demas, de la lista blanca. */
+export const INTERNOS = new Set(["cd", "pwd", "echo", "export", "unset", "true", "false", "sleep", "jobs", "kill"]);
+
+/** Lo que el anfitrion no deja hacer: corta la linea entera, con este mensaje. */
+export class Rechazo extends Error {}
+
+/** Un programa de la lista, listo para `spawn`. */
+export interface Preparado {
+  programa: string;
+  args: string[];
+  entorno: NodeJS.ProcessEnv;
+  /** Lo que se anade al resultado, mirado con su codigo y la salida de la linea. */
+  nota?: (codigo: number | null, salida: string) => string;
+}
+
+/** Lo que el ejecutor le pregunta a la caja. Las rutas y los permisos son de ella. */
+export interface Anfitrion {
+  readonly raiz: string;
+  /** null si ese programa, como va escrito, se puede correr; si no, por que no. */
+  noPermitido(programa: string): string | null;
+  /** Lanza `Rechazo` con lo que no se puede. */
+  preparar(argv: string[], dir: string, entorno: NodeJS.ProcessEnv): Preparado;
+  /** La carpeta de un `cd`, o null si no existe. Lanza `Rechazo` si sale de la caja. */
+  carpeta(ruta: string, desde: string): string | null;
+  /** El descriptor de una redireccion, o null para `/dev/null`. Lanza `Rechazo`. */
+  abrir(ruta: string, desde: string, modo: "<" | ">" | ">>"): number | null;
+  /** El entorno de partida de cada linea, sin claves. */
+  entorno(): NodeJS.ProcessEnv;
+}
+
+export interface OpcionesDeLinea {
+  /** Donde empieza esta linea (el `carpeta` de la herramienta); sin el, donde dejo el ultimo `cd`. */
+  desde?: string;
+  /** Milisegundos antes de cortar lo que corre delante. */
+  plazo: number;
+  senal?: AbortSignal | undefined;
+}
+
+// ── la salida, sin comerse la memoria ─────────────────────────────────────────
+
+/**
+ * La salida de una tuberia, sin dejar que se coma la memoria: la cabeza, y una cola que rueda.
+ * Exportada para el piloto (`src/piloto/proceso.ts`), que lanza sus programas por su cuenta.
+ */
+export class Tuberia {
+  private cabeza = "";
+  private cola = "";
+  private perdidos = 0;
+
+  anadir(trozo: string): void {
+    const hueco = TOPE_GUARDADO / 2 - this.cabeza.length;
+    const resto = hueco > 0 ? trozo.slice(hueco) : trozo;
+    if (hueco > 0) this.cabeza += trozo.slice(0, hueco);
+    if (!resto) return;
+    this.cola += resto;
+    const sobra = this.cola.length - TOPE_GUARDADO / 2;
+    if (sobra > 0) {
+      this.cola = this.cola.slice(sobra);
+      this.perdidos += sobra;
+    }
+  }
+
+  get texto(): string {
+    return this.perdidos
+      ? `${this.cabeza}\n... (${this.perdidos} caracteres que ni se guardaron) ...\n${this.cola}`
+      : this.cabeza + this.cola;
+  }
+}
+
+interface Sumidero {
+  anadir(texto: string): void;
+}
+
+// ── lanzar un programa sin dejar cabos sueltos ────────────────────────────────
+
+/**
+ * Mata el programa Y todo lo que arranco.
+ *
+ * [medido, 12-09-2026] Con el `timeout` de `spawnSync` solo moria el hijo: el
+ * nieto --el servidor que arranca `npm start`-- seguia vivo colgando de un
+ * padre muerto, con su puerto ocupado.
+ *
+ * Exportada para el piloto: un `claude -p` cortado deja igual sus nietos (la
+ * bateria que lanzo) vivos, y la receta es la misma.
+ */
+export function matarArbol(hijo: ChildProcess): void {
+  if (hijo.pid === undefined) return;
+  if (process.platform === "win32") {
+    // `/T` es el arbol entero. Por ruta absoluta: que ninguna carpeta del PATH
+    // decida que programa se encarga de matar procesos.
+    const taskkill = path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "taskkill.exe");
+    spawnSync(taskkill, ["/pid", String(hijo.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+    return;
+  }
+  try {
+    // Con `detached` tiene su propio grupo de procesos: el signo menos mata el grupo entero.
+    process.kill(-hijo.pid, "SIGKILL");
+  } catch {
+    hijo.kill("SIGKILL");
+  }
+}
+
+/**
+ * Lo que `correr` tiene arrancado ahora mismo, delante o en segundo plano. Si
+ * el agente se cierra a mitad --un Ctrl+C, un `process.exit`-- se lleva por
+ * delante sus arboles: en POSIX cada uno vive en su propio grupo (`detached`)
+ * y el Ctrl+C de la terminal no le llega.
+ */
+const vivos = new Set<ChildProcess>();
+process.on("exit", () => {
+  for (const hijo of vivos) matarArbol(hijo);
+});
+
+interface Final {
+  codigo: number | null;
+  senal: string | null;
+  error?: Error;
+}
+
+interface Proceso {
+  hijo: ChildProcess;
+  fin: Promise<Final>;
+  /** Si ya salio: matar un PID que ya no es suyo podria tocar a otro. */
+  salio: boolean;
+  matar(): void;
+}
+
+function arrancar(preparado: Preparado, cwd: string, stdio: StdioOptions): Proceso | Final {
+  let hijo: ChildProcess;
+  try {
+    hijo = spawn(preparado.programa, preparado.args, {
+      cwd,
+      shell: false,
+      windowsHide: true,
+      stdio,
+      env: preparado.entorno,
+      detached: process.platform !== "win32",
+    });
+  } catch (error) {
+    return { codigo: null, senal: null, error: error as Error };
+  }
+  vivos.add(hijo);
+  let listo!: (final: Final) => void;
+  const fin = new Promise<Final>((resolver) => (listo = resolver));
+  let acabado = false;
+  let gracia: NodeJS.Timeout | undefined;
+  const proceso: Proceso = {
+    hijo,
+    fin,
+    salio: false,
+    matar: () => {
+      if (proceso.salio || acabado) return;
+      matarArbol(hijo);
+      soltar({ codigo: null, senal: "SIGKILL" }, 5_000);
+    },
+  };
+  const acabar = (final: Final): void => {
+    if (acabado) return;
+    acabado = true;
+    proceso.salio = true;
+    clearTimeout(gracia);
+    vivos.delete(hijo);
+    listo(final);
+  };
+  /** Si algo que dejo detras sigue sujetando las tuberias, no se espera por el. */
+  const soltar = (final: Final, ms: number): void => {
+    gracia ??= setTimeout(() => {
+      hijo.stdin?.destroy();
+      hijo.stdout?.destroy();
+      hijo.stderr?.destroy();
+      acabar(final);
+    }, ms);
+  };
+  hijo.on("error", (error) => acabar({ codigo: null, senal: null, error }));
+  // `close` y no `exit`: `exit` llega antes de vaciar las tuberias, y se
+  // perderia el final de la salida -- justo donde esta el error.
+  hijo.on("close", (codigo, senal) => acabar({ codigo, senal }));
+  // Pero si el programa ya salio y algo que dejo detras sigue con la tuberia
+  // abierta, se le dan dos segundos para vaciarla y se cierra.
+  hijo.on("exit", (codigo, senal) => {
+    proceso.salio = true;
+    soltar({ codigo, senal }, 2_000);
+  });
+  return proceso;
+}
+
+/**
+ * La entrada de un programa de una tuberia: le escriben uno o dos (`2>&1 |`) y
+ * se cierra cuando acaban todos.
+ */
+class Entrada {
+  private readonly fuentes = new Set<Readable>();
+  private sellada = false;
+  private cerrada = false;
+
+  constructor(private readonly destino: Writable) {
+    // Si el programa acaba sin leerlo todo, escribirle da EPIPE: no es un fallo de nadie.
+    destino.on("error", () => {});
+  }
+
+  fuente(lectura: Readable): void {
+    this.fuentes.add(lectura);
+    lectura.pipe(this.destino, { end: false });
+    lectura.once("close", () => {
+      this.fuentes.delete(lectura);
+      this.quizaCerrar();
+    });
+  }
+
+  texto(texto: string): void {
+    if (texto && !this.cerrada) this.destino.write(texto);
+  }
+
+  /** Ya no llega nadie mas. */
+  sellar(): void {
+    this.sellada = true;
+    this.quizaCerrar();
+  }
+
+  /**
+   * El que lee se fue: a los que le escriben se les cierra la tuberia, como en
+   * sh, y mueren con SIGPIPE (o EPIPE) en vez de quedarse esperando.
+   */
+  cortar(): void {
+    for (const fuente of this.fuentes) {
+      fuente.unpipe(this.destino);
+      fuente.destroy();
+    }
+  }
+
+  private quizaCerrar(): void {
+    if (!this.sellada || this.fuentes.size || this.cerrada) return;
+    this.cerrada = true;
+    this.destino.end();
+  }
+}
+
+// ── el estado de una linea ────────────────────────────────────────────────────
+
+interface Contexto {
+  dir: string;
+  base: NodeJS.ProcessEnv;
+  /** Las variables de la linea; null es un `unset`. */
+  vars: Map<string, string | null>;
+  /** `$?`. */
+  ultimo: number;
+  /** Lo que se ensena como codigo: el numero, o la senal que lo termino, y quien. */
+  mostrado: string;
+  salida: Sumidero;
+  errores: Sumidero;
+  procesos: Set<Proceso>;
+  /** El plazo, el Ctrl+C o un `kill %N`: no se arranca nada mas. */
+  corte: AbortSignal;
+  notas: Array<{ nota: NonNullable<Preparado["nota"]>; codigo: number | null }>;
+  /** Si un `cd` de verdad (no el de una tuberia ni el de un trabajo) cambio la carpeta. */
+  movioDir: boolean;
+}
+
+type Destino = { tipo: "salida" } | { tipo: "errores" } | { tipo: "archivo"; fd: number } | { tipo: "nada" };
+
+interface Etapa {
+  comando: Comando;
+  argv: string[];
+  asignaciones: Array<[string, string]>;
+  /** El nombre del interno, o null si es un programa. Un comando sin palabras es el interno "". */
+  interno: string | null;
+  preparado: Preparado | null;
+  entrada: "tuberia" | "nada" | number;
+  uno: Destino;
+  dos: Destino;
+  proceso?: Proceso;
+  final?: Final;
+  codigoInterno?: number;
+  lectorSeFue: boolean;
+}
+
+interface Trabajo {
+  numero: number;
+  texto: string;
+  /** Lo que imprimio desde la ultima vez que se miro con `jobs`. */
+  nuevo: Tuberia;
+  control: AbortController;
+  procesos: Set<Proceso>;
+  codigo: number | null;
+  acabado: boolean;
+  parado: boolean;
+  avisado: boolean;
+}
+
+const relativa = (raiz: string, ruta: string): string => path.relative(raiz, ruta).split(path.sep).join("/");
+
+function codigoDe(final: Final): number {
+  if (final.codigo !== null) return final.codigo;
+  const numero = final.senal ? (constants.signals as Record<string, number>)[final.senal] : undefined;
+  return numero ? 128 + numero : 1;
+}
+
+function buscarEnEntorno(entorno: NodeJS.ProcessEnv, nombre: string): string | undefined {
+  if (nombre in entorno) return entorno[nombre];
+  if (process.platform !== "win32") return undefined;
+  // En Windows el entorno no distingue mayusculas: `$Path` y `$PATH` son lo mismo.
+  const clave = Object.keys(entorno).find((k) => k.toUpperCase() === nombre.toUpperCase());
+  return clave === undefined ? undefined : entorno[clave];
+}
+
+// ── el ejecutor ───────────────────────────────────────────────────────────────
+
+export class Ejecutor {
+  /** Donde dejo el ultimo `cd`. Es lo unico que pasa de una llamada a otra, con los trabajos. */
+  dir: string;
+  private readonly trabajos = new Map<number, Trabajo>();
+  private siguiente = 1;
+
+  constructor(private readonly anfitrion: Anfitrion) {
+    this.dir = anfitrion.raiz;
+  }
+
+  /** Otra conversacion: sin los trabajos ni el `cd` de la anterior, que no sabe que existen. */
+  reiniciar(): void {
+    for (const trabajo of this.trabajos.values()) trabajo.control.abort();
+    this.trabajos.clear();
+    this.siguiente = 1;
+    this.dir = this.anfitrion.raiz;
+  }
+
+  async correr(texto: string, opciones: OpcionesDeLinea): Promise<string> {
+    const { raiz } = this.anfitrion;
+    let linea;
+    try {
+      linea = analizar(texto);
+    } catch (error) {
+      if (error instanceof ErrorDeShell) return `ERROR: ${error.message}`;
+      throw error;
+    }
+    if (!linea.length) return "ERROR: comando vacio";
+    // Toda la linea, antes de correr nada: `node a.js && rm -rf .` no corre a medias.
+    for (const programa of programasDe(linea)) {
+      if (INTERNOS.has(programa)) continue;
+      const porque = this.anfitrion.noPermitido(programa);
+      if (porque) return `ERROR: ${porque}`;
+    }
+
+    let aviso = "";
+    if (!opciones.desde && !esCarpeta(this.dir)) {
+      aviso = `(La carpeta donde te dejo el ultimo cd, ${relativa(raiz, this.dir)}/, ya no existe: vuelves a la ` +
+        "carpeta de trabajo.)\n";
+      this.dir = raiz;
+    }
+
+    const control = new AbortController();
+    let cortado = false;
+    let interrumpido = false;
+    const ctx: Contexto = {
+      dir: opciones.desde ?? this.dir,
+      base: this.anfitrion.entorno(),
+      vars: new Map(),
+      ultimo: 0,
+      mostrado: "0",
+      salida: new Tuberia(),
+      errores: new Tuberia(),
+      procesos: new Set(),
+      corte: control.signal,
+      notas: [],
+      movioDir: false,
+    };
+    control.signal.addEventListener("abort", () => {
+      for (const proceso of ctx.procesos) proceso.matar();
+    });
+    const reloj = setTimeout(() => {
+      cortado = true;
+      control.abort();
+    }, opciones.plazo);
+    const alCortar = (): void => {
+      interrumpido = true;
+      control.abort();
+    };
+    // Cortado antes de empezar: no se arranca nada que haya que matar despues.
+    if (opciones.senal?.aborted) alCortar();
+    else opciones.senal?.addEventListener("abort", alCortar, { once: true });
+
+    const lanzados: Trabajo[] = [];
+    let rechazo: string | null = null;
+    try {
+      for (const cadena of linea) {
+        if (control.signal.aborted) break;
+        if (cadena.fondo) lanzados.push(this.lanzarEnFondo(cadena, ctx));
+        else await this.cadena(cadena, ctx);
+      }
+    } catch (error) {
+      if (!(error instanceof Rechazo)) throw error;
+      rechazo = error.message;
+    } finally {
+      clearTimeout(reloj);
+      opciones.senal?.removeEventListener("abort", alCortar);
+    }
+    if (ctx.movioDir) this.dir = ctx.dir;
+
+    const errores = (ctx.errores as Tuberia).texto;
+    const salida = recortarPorElMedio(
+      (ctx.salida as Tuberia).texto + (errores ? `\n--- stderr ---\n${errores}` : ""),
+      TOPE_SALIDA_COMANDO,
+    ).trim();
+    // Donde corrio va en la salida: un comando en la carpeta equivocada da un
+    // error que no se entiende sin ver el sitio.
+    const sitio = ctx.dir === raiz ? "" : `en ${relativa(raiz, ctx.dir)}/ -- `;
+    const fondo = lanzados
+      .map((t) => `\n[${t.numero}] en segundo plano: ${t.texto}. Lo que imprima, con \`jobs\`; para pararlo, \`kill %${t.numero}\`.`)
+      .join("");
+    const acabados = this.acabadosSinAvisar(lanzados);
+
+    if (interrumpido) {
+      // Lo lee el modelo en el turno siguiente: tiene que saber que no fallo el
+      // programa, que lo paro la persona, y que lo que arranco ya no esta vivo.
+      return `ERROR: ${sitio}el usuario interrumpio el turno y el comando se corto, con todo lo que habia ` +
+        `arrancado. Lo que alcanzo a imprimir:\n${salida || "(nada)"}${fondo}`;
+    }
+    if (cortado) {
+      // Lo que alcanzo a imprimir va detras: "escuchando en el puerto 3000" es
+      // justo lo que dice que el servidor SI arrancaba.
+      return `ERROR: ${sitio}el comando paso de ${opciones.plazo / 1000}s y se corto, con todo lo que habia ` +
+        `arrancado. Si es un servidor o un modo "watch", no acaba nunca: dejalo en segundo plano con \`&\` al ` +
+        `final (\`npm run dev &\`), mira lo que imprime con \`jobs\` y paralo con \`kill %1\`. Si solo tarda, ` +
+        `pide mas con \`plazo\` (hasta ${PLAZO_MAXIMO} s). Lo que alcanzo a imprimir:\n${salida || "(nada)"}${fondo}`;
+    }
+    if (rechazo !== null) {
+      // Sin la frase del codigo de salida: el bucle la busca para dar algo por comprobado.
+      return `ERROR: ${rechazo}` +
+        (salida ? `\n(Lo de antes en la linea ya habia corrido. Lo que imprimio:)\n${salida}` : "") + fondo;
+    }
+    const notas = [...new Set(ctx.notas.map(({ nota, codigo }) => nota(codigo, salida)).filter(Boolean))].join("");
+    return `${aviso}${sitio}codigo de salida: ${ctx.mostrado}\n${salida || "(sin salida)"}${notas}${fondo}${acabados}`;
+  }
+
+  // ── encadenar ───────────────────────────────────────────────────────────────
+
+  private async cadena(cadena: Cadena, ctx: Contexto): Promise<void> {
+    for (let k = 0; k < cadena.tuberias.length; k++) {
+      if (ctx.corte.aborted) return;
+      if (k > 0 && (cadena.ops[k - 1] === "&&" ? ctx.ultimo !== 0 : ctx.ultimo === 0)) continue;
+      await this.tuberia(cadena.tuberias[k]!, ctx);
+    }
+  }
+
+  private lanzarEnFondo(cadena: Cadena, ctx: Contexto): Trabajo {
+    const corriendo = [...this.trabajos.values()].filter((t) => !t.acabado).length;
+    if (corriendo >= EN_FONDO_MAX) {
+      throw new Rechazo(
+        `ya hay ${corriendo} cosas en segundo plano: para alguna con \`kill %N\` (las ves con \`jobs\`) antes ` +
+          "de arrancar otra.",
+      );
+    }
+    const control = new AbortController();
+    const trabajo: Trabajo = {
+      numero: this.siguiente++,
+      texto: cadena.texto,
+      nuevo: new Tuberia(),
+      control,
+      procesos: new Set(),
+      codigo: null,
+      acabado: false,
+      parado: false,
+      avisado: false,
+    };
+    // Las dos salidas juntas, como se verian en una terminal.
+    const sumidero: Sumidero = { anadir: (t) => trabajo.nuevo.anadir(t) };
+    const suyo: Contexto = {
+      ...ctx,
+      vars: new Map(ctx.vars),
+      salida: sumidero,
+      errores: sumidero,
+      procesos: trabajo.procesos,
+      corte: control.signal,
+      notas: [],
+      movioDir: false,
+    };
+    control.signal.addEventListener("abort", () => {
+      for (const proceso of trabajo.procesos) proceso.matar();
+    });
+    this.trabajos.set(trabajo.numero, trabajo);
+    void this.cadena(cadena, suyo)
+      .catch((error: unknown) => {
+        sumidero.anadir(`\nERROR: ${(error as Error).message}\n`);
+        suyo.ultimo = 1;
+      })
+      .finally(() => {
+        trabajo.acabado = true;
+        trabajo.codigo = suyo.ultimo;
+      });
+    return trabajo;
+  }
+
+  /** Como avisa un shell al volver al prompt: lo que acabo en segundo plano, una vez. */
+  private acabadosSinAvisar(recien: Trabajo[]): string {
+    let texto = "";
+    for (const trabajo of this.trabajos.values()) {
+      if (!trabajo.acabado || trabajo.avisado || trabajo.parado || recien.includes(trabajo)) continue;
+      trabajo.avisado = true;
+      texto += `\n[${trabajo.numero}] acabo con codigo ${trabajo.codigo}: ${trabajo.texto} (lo que imprimio, con \`jobs\`)`;
+    }
+    return texto;
+  }
+
+  // ── una tuberia ─────────────────────────────────────────────────────────────
+
+  private valorEn(ctx: Contexto): Valor {
+    return (nombre) => {
+      if (nombre === "?") return String(ctx.ultimo);
+      if (nombre === "PWD") return ctx.dir;
+      if (ctx.vars.has(nombre)) return ctx.vars.get(nombre) ?? undefined;
+      return buscarEnEntorno(ctx.base, nombre);
+    };
+  }
+
+  private entornoPara(ctx: Contexto, asignaciones: Array<[string, string]>): NodeJS.ProcessEnv {
+    const entorno: NodeJS.ProcessEnv = { ...ctx.base };
+    for (const [nombre, valor] of ctx.vars) {
+      if (valor === null) delete entorno[nombre];
+      else entorno[nombre] = valor;
+    }
+    entorno["PWD"] = ctx.dir;
+    for (const [nombre, valor] of asignaciones) entorno[nombre] = valor;
+    return entorno;
+  }
+
+  private async tuberia(encadenados: Encadenados, ctx: Contexto): Promise<void> {
+    if (ctx.corte.aborted) return;
+    const valor = this.valorEn(ctx);
+    const n = encadenados.comandos.length;
+
+    // 1. Expandir y preparar, sin tocar nada: si algo no vale, no se ha abierto ni lanzado nada.
+    const etapas: Etapa[] = encadenados.comandos.map((comando, k) => {
+      const asignaciones = comando.asignaciones.map(
+        (a): [string, string] => [a.nombre, expandirEntera(a.valor, valor)],
+      );
+      const argv = comando.palabras.flatMap((p) => expandir(p, valor, ctx.dir));
+      const interno = !argv.length ? "" : INTERNOS.has(argv[0]!) ? argv[0]! : null;
+      return {
+        comando, argv, asignaciones, interno,
+        preparado: interno === null ? this.anfitrion.preparar(argv, ctx.dir, this.entornoPara(ctx, asignaciones)) : null,
+        entrada: k === 0 ? "nada" : "tuberia",
+        uno: { tipo: "salida" },
+        dos: { tipo: "errores" },
+        lectorSeFue: false,
+      };
+    });
+
+    // 2. Las redirecciones, en orden: `> f 2>&1` no es `2>&1 > f`.
+    const abiertos: number[] = [];
+    try {
+      for (const etapa of etapas) this.redirigir(etapa, valor, ctx.dir, abiertos);
+    } catch (error) {
+      for (const fd of abiertos) closeSync(fd);
+      throw error;
+    }
+
+    // 3. Arrancar los programas y cablear.
+    const stdio = (d: Destino): "pipe" | "ignore" | number =>
+      d.tipo === "archivo" ? d.fd : d.tipo === "nada" ? "ignore" : "pipe";
+    const entradas: Array<Entrada | null> = etapas.map(() => null);
+    for (const etapa of etapas) {
+      if (!etapa.preparado) continue;
+      const entrada = typeof etapa.entrada === "number" ? etapa.entrada : etapa.entrada === "tuberia" ? "pipe" : "ignore";
+      const arrancado = arrancar(etapa.preparado, ctx.dir, [entrada, stdio(etapa.uno), stdio(etapa.dos)]);
+      if (!("hijo" in arrancado)) {
+        etapa.final = arrancado;
+        continue;
+      }
+      etapa.proceso = arrancado;
+      ctx.procesos.add(arrancado);
+      void arrancado.fin.then(() => ctx.procesos.delete(arrancado));
+    }
+    etapas.forEach((etapa, k) => {
+      if (etapa.proceso?.hijo.stdin) entradas[k] = new Entrada(etapa.proceso.hijo.stdin);
+    });
+
+    /** A donde va lo que la etapa k manda a "salida" o a "errores". */
+    const destinoDe = (d: Destino, k: number): Sumidero | Entrada | null => {
+      if (d.tipo === "errores") return ctx.errores;
+      if (d.tipo !== "salida") return null;
+      return k === n - 1 ? ctx.salida : entradas[k + 1] ?? null;
+    };
+
+    const esperas: Promise<unknown>[] = [];
+    etapas.forEach((etapa, k) => {
+      const proceso = etapa.proceso;
+      if (proceso) {
+        for (const [lectura, d] of [[proceso.hijo.stdout, etapa.uno], [proceso.hijo.stderr, etapa.dos]] as const) {
+          if (!lectura) continue;
+          const destino = destinoDe(d, k);
+          if (destino instanceof Entrada) destino.fuente(lectura);
+          else if (destino) lectura.setEncoding("utf8").on("data", (t: string) => destino.anadir(t));
+          else lectura.resume(); // nadie la lee: un interno detras, o un `<` que gana a la tuberia
+        }
+        entradas[k + 1]?.sellar();
+        // El que lee se fue antes que el que escribe: a este se le cierra la
+        // tuberia y su fallo no cuenta (`yes | head -1`).
+        const siguiente = etapas[k + 1]?.proceso;
+        if (siguiente && entradas[k + 1]) {
+          siguiente.hijo.once("exit", () => {
+            if (!proceso.salio) {
+              etapa.lectorSeFue = true;
+              entradas[k + 1]!.cortar();
+            }
+          });
+        }
+        esperas.push(proceso.fin.then((final) => (etapa.final = final)));
+        return;
+      }
+      if (etapa.interno === null) {
+        entradas[k + 1]?.sellar(); // no llego a arrancar
+        return;
+      }
+      // Un interno dentro de una tuberia trabaja sobre una copia: su `cd` no se queda, como en sh.
+      const suyo = n > 1 ? { ...ctx, vars: new Map(ctx.vars), movioDir: false } : ctx;
+      esperas.push(
+        this.interno(etapa, suyo).then(({ codigo, salida, errores }) => {
+          etapa.codigoInterno = codigo;
+          for (const [texto, d] of [[salida, etapa.uno], [errores, etapa.dos]] as const) {
+            if (!texto) continue;
+            if (d.tipo === "archivo") {
+              writeSync(d.fd, texto);
+              continue;
+            }
+            const destino = destinoDe(d, k);
+            if (destino instanceof Entrada) destino.texto(texto);
+            else destino?.anadir(texto);
+          }
+          entradas[k + 1]?.sellar();
+        }),
+      );
+    });
+    try {
+      await Promise.all(esperas);
+    } finally {
+      for (const fd of abiertos) closeSync(fd);
+    }
+
+    const fallido = etapas.find((e) => e.final?.error);
+    if (fallido) throw new Rechazo(`al ejecutar \`${fallido.comando.texto}\`: ${fallido.final!.error!.message}`);
+
+    // 4. El codigo: el del ultimo, salvo que antes fallara otro que no se quedo sin lector.
+    const codigoDeEtapa = (e: Etapa): number => e.final ? codigoDe(e.final) : e.codigoInterno ?? 0;
+    let decide = n - 1;
+    for (let k = n - 1; k >= 0; k--) {
+      if (codigoDeEtapa(etapas[k]!) !== 0 && !etapas[k]!.lectorSeFue) {
+        decide = k;
+        break;
+      }
+    }
+    const etapa = etapas[decide]!;
+    ctx.ultimo = codigoDeEtapa(etapa);
+    const final = etapa.final;
+    ctx.mostrado = final && final.codigo === null && final.senal
+      ? `ninguno (lo termino la senal ${final.senal})`
+      : String(ctx.ultimo);
+    if (decide !== n - 1) {
+      ctx.mostrado += ` (lo dio \`${etapa.comando.texto}\`: en una tuberia cuenta el que falla, no el ultimo)`;
+    }
+    for (const e of etapas) {
+      if (e.preparado?.nota && e.final) ctx.notas.push({ nota: e.preparado.nota, codigo: e.final.codigo });
+    }
+  }
+
+  private redirigir(etapa: Etapa, valor: Valor, dir: string, abiertos: number[]): void {
+    for (const r of etapa.comando.redirecciones) {
+      if (r.fd > 2) throw new Rechazo(`el descriptor ${r.fd} no existe aqui: solo 0, 1 y 2 (\`2>\`, \`2>&1\`).`);
+      if (r.op === "dup") {
+        if (r.fd === 0 || (r.a !== 1 && r.a !== 2)) throw new Rechazo("`N>&M` solo junta la salida y los errores: `2>&1` o `1>&2`.");
+        const copia = r.a === 1 ? etapa.uno : etapa.dos;
+        if (r.fd === 1) etapa.uno = copia;
+        else etapa.dos = copia;
+        continue;
+      }
+      const ruta = expandirEntera(r.destino, valor);
+      if (r.op === "<") {
+        if (r.fd !== 0) throw new Rechazo(`\`${r.fd}<\`: solo se lee por la entrada, con \`<\`.`);
+        const fd = this.anfitrion.abrir(ruta, dir, "<");
+        if (fd !== null) abiertos.push(fd);
+        etapa.entrada = fd ?? "nada";
+        continue;
+      }
+      if (r.fd === 0) throw new Rechazo("`0>`: la entrada no se escribe; para leer un archivo, `<`.");
+      const fd = this.anfitrion.abrir(ruta, dir, r.op);
+      if (fd !== null) abiertos.push(fd);
+      const destino: Destino = fd === null ? { tipo: "nada" } : { tipo: "archivo", fd };
+      if (r.fd === 1) etapa.uno = destino;
+      else etapa.dos = destino;
+    }
+  }
+
+  // ── lo que hace el propio shell ─────────────────────────────────────────────
+
+  private async interno(
+    etapa: Etapa,
+    ctx: Contexto,
+  ): Promise<{ codigo: number; salida: string; errores: string }> {
+    const bien = (salida = ""): { codigo: number; salida: string; errores: string } => ({ codigo: 0, salida, errores: "" });
+    const mal = (errores: string): { codigo: number; salida: string; errores: string } => ({ codigo: 1, salida: "", errores: `${errores}\n` });
+    const args = etapa.argv.slice(1);
+    switch (etapa.interno) {
+      case "": // solo asignaciones (y quiza redirecciones, ya abiertas)
+        for (const [nombre, valor] of etapa.asignaciones) ctx.vars.set(nombre, valor);
+        return bien();
+      case "cd": {
+        if (args.length > 1) return mal("cd: una sola carpeta");
+        if (args[0] === "-") return mal("cd -: aqui no hay carpeta anterior; di a cual vas");
+        const destino = this.anfitrion.carpeta(args[0] ?? this.anfitrion.raiz, ctx.dir);
+        if (destino === null) return mal(`cd: no existe la carpeta ${args[0]}`);
+        ctx.dir = destino;
+        ctx.movioDir = true;
+        return bien();
+      }
+      case "pwd":
+        return bien(`${ctx.dir}\n`);
+      case "echo": {
+        let resto = args;
+        let saltoFinal = true;
+        let escapes = false;
+        while (resto[0] === "-n" || resto[0] === "-e") {
+          if (resto[0] === "-n") saltoFinal = false;
+          else escapes = true;
+          resto = resto.slice(1);
+        }
+        let texto = resto.join(" ");
+        if (escapes) texto = texto.replace(/\\([ntr\\])/g, (_, c: string) => ({ n: "\n", t: "\t", r: "\r", "\\": "\\" })[c]!);
+        return bien(saltoFinal ? `${texto}\n` : texto);
+      }
+      case "export":
+        for (const arg of args) {
+          const asignacion = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/.exec(arg);
+          if (asignacion) ctx.vars.set(asignacion[1]!, asignacion[2]!);
+          else if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(arg)) return mal(`export: \`${arg}\` no es un nombre de variable`);
+        }
+        return bien();
+      case "unset":
+        for (const arg of args) ctx.vars.set(arg, null);
+        return bien();
+      case "true":
+        return bien();
+      case "false":
+        return { codigo: 1, salida: "", errores: "" };
+      case "sleep": {
+        const segundos = Number(String(args[0] ?? "").replace(/s$/, ""));
+        if (args.length !== 1 || !Number.isFinite(segundos) || segundos < 0) {
+          return mal("sleep: un numero de segundos (`sleep 2`, `sleep 0.5`)");
+        }
+        // Arranca en el mismo tick que se miro `corte` (`tuberia`): no puede llegar ya cortado.
+        await new Promise<void>((listo) => {
+          const reloj = setTimeout(listo, segundos * 1000);
+          ctx.corte.addEventListener("abort", () => {
+            clearTimeout(reloj);
+            listo();
+          }, { once: true });
+        });
+        return bien();
+      }
+      case "jobs":
+        return bien(this.jobs());
+      case "kill":
+        return this.kill(args);
+      default:
+        throw new Error(`interno sin hacer: ${etapa.interno}`);
+    }
+  }
+
+  private jobs(): string {
+    if (!this.trabajos.size) return "(no hay nada en segundo plano)\n";
+    let texto = "";
+    for (const trabajo of [...this.trabajos.values()]) {
+      const estado = trabajo.acabado ? `acabo con codigo ${trabajo.codigo}` : "corriendo";
+      const nuevo = trabajo.nuevo.texto.trimEnd();
+      trabajo.nuevo = new Tuberia();
+      texto += `[${trabajo.numero}] ${estado}: ${trabajo.texto}\n` +
+        `${nuevo ? recortarPorElMedio(nuevo, 2_000) : "(no ha impreso nada desde la ultima vez)"}\n`;
+      // Ya visto acabado: como en un shell, sale de la lista.
+      if (trabajo.acabado) this.trabajos.delete(trabajo.numero);
+    }
+    return texto;
+  }
+
+  private kill(args: string[]): { codigo: number; salida: string; errores: string } {
+    // Las senales no se eligen: siempre se lleva el arbol entero.
+    const objetivos = args.filter((a) => !/^-/.test(a));
+    if (!objetivos.length) return { codigo: 1, salida: "", errores: "kill: di cual, por su numero: `kill %1`\n" };
+    let salida = "";
+    let errores = "";
+    for (const objetivo of objetivos) {
+      const numero = objetivo === "%%" || objetivo === "%+" ? Math.max(0, ...this.trabajos.keys()) : Number(/^%(\d+)$/.exec(objetivo)?.[1]);
+      const trabajo = this.trabajos.get(numero);
+      if (!trabajo) {
+        // Un PID suelto podria ser de cualquiera: aqui solo se para lo arrancado aqui.
+        errores += `kill: ${objetivo} no es nada que hayas dejado en segundo plano; se para por su numero, ` +
+          "`kill %1` (los ves con `jobs`)\n";
+        continue;
+      }
+      this.trabajos.delete(numero);
+      if (trabajo.acabado) {
+        salida += `[${numero}] ya habia acabado, con codigo ${trabajo.codigo}: ${trabajo.texto}\n`;
+        continue;
+      }
+      trabajo.parado = true;
+      trabajo.control.abort();
+      salida += `[${numero}] parado: ${trabajo.texto}\n`;
+    }
+    return { codigo: errores ? 1 : 0, salida, errores };
+  }
+}
+
+function esCarpeta(ruta: string): boolean {
+  try {
+    return existsSync(ruta) && statSync(ruta).isDirectory();
+  } catch {
+    return false;
+  }
+}

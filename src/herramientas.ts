@@ -20,7 +20,8 @@
 
 import { z } from "zod";
 
-import { Caja, ESPERA_COMANDO, PERMITIDOS } from "./caja.js";
+import { Caja, ESPERA_COMANDO, PERMITIDOS, PLAZO_MAXIMO } from "./caja.js";
+import { INTERNOS } from "./ejecutor.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEAS_LECTURA } from "./lectura.js";
 import { enmarcarSiDaOrdenes } from "./notas.js";
 import type { Fallo } from "./vision/lenguaje.js";
@@ -355,30 +356,39 @@ export const HERRAMIENTAS = {
 
   correr: {
     descripcion:
-      "Ejecuta UN programa y devuelve su salida y su codigo de salida. Usalo para probar " +
-      "el codigo que escribes.\n" +
-      "NO hay shell: `|`, `>` y `&&` NO funcionan -- se le pasan al programa como texto " +
-      "y el comando parece ir bien sin hacer nada. Encadena llamando dos veces; y como " +
-      "tampoco hay `cd`, para otra carpeta usa `carpeta`.\n" +
-      `Tiene que TERMINAR: a los ${ESPERA_COMANDO / 1000} s se corta con todo lo que arranco, ` +
-      "asi que un servidor o un modo watch no se deja corriendo; para probarlo, un guion " +
-      "que lo arranque, lo compruebe y salga. Las variables de entorno con claves " +
-      "(*KEY*, *TOKEN*, *SECRET*) no le llegan al programa.\n" +
-      `Solo estos programas: ${[...PERMITIDOS].sort().join(", ")}. Si necesitas otro, no ` +
-      "lo intentes: diselo al usuario.",
+      "Ejecuta una linea de shell, como en sh o bash, y devuelve su salida y su codigo de salida. Usalo " +
+      "para probar el codigo que escribes.\n" +
+      "Vale: tuberias (`grep -rn TODO src | head -20`), `&&`, `||`, `;`, `NOMBRE=valor programa`, `export`, " +
+      "`$NOMBRE`, comodines (`*.ts`), comillas, y `>`, `>>`, `<`, `2>&1`, `2>/dev/null`, `&>`. En una tuberia " +
+      "el codigo de salida es el del que falla, no el del ultimo. `cd` se queda para la llamada siguiente (la " +
+      "salida dice donde estas); las variables, no. No hay `$(...)`, comillas invertidas, if, for ni while: " +
+      "para eso, un guion.\n" +
+      `Tiene que TERMINAR: a los ${ESPERA_COMANDO / 1000} s (o los de \`plazo\`) se corta con todo lo que arranco. ` +
+      "Un servidor o un modo watch va en segundo plano, con `&` al final (`npm run dev &`): `jobs` dice como " +
+      "va y lo que imprimio, `sleep 2` espera y `kill %1` lo para.\n" +
+      "Nada escribe fuera de la carpeta de trabajo, y `>` no pisa un archivo que no hayas leido entero (`>>` " +
+      "anade). Las variables de entorno con claves (*KEY*, *TOKEN*, *SECRET*) no le llegan al programa.\n" +
+      `Programas: ${[...PERMITIDOS].sort().join(", ")}; del propio shell: ${[...INTERNOS].join(", ")}. Si ` +
+      "necesitas otro, no lo intentes: diselo al usuario. Mover y borrar son las herramientas `mover` y `borrar`.",
     args: z.object({
-      comando: z.string().describe("ej: node guion.js"),
+      comando: z.string().describe("ej: npm test 2>&1 | tail -20"),
       carpeta: z
         .string()
         .optional()
         .describe(
-          "subcarpeta donde ejecutarlo, relativa a la carpeta de trabajo. Es la unica " +
-          "forma de correr algo dentro de una subcarpeta",
+          "donde empieza ESTE comando, relativa a la carpeta de trabajo; sin ella, donde te dejo el ultimo `cd`",
         ),
+      plazo: z
+        .number()
+        .int()
+        .min(1)
+        .max(PLAZO_MAXIMO)
+        .optional()
+        .describe(`segundos antes de cortarlo; por defecto ${ESPERA_COMANDO / 1000}, como mucho ${PLAZO_MAXIMO}`),
     }),
     soloLee: false,
-    ejecutar: cualquiera((caja, a: { comando: string; carpeta?: string }, corte) =>
-      caja.correr(a.comando, a.carpeta, corte),
+    ejecutar: cualquiera((caja, a: { comando: string; carpeta?: string; plazo?: number }, corte) =>
+      caja.correr(a.comando, a.carpeta, corte, a.plazo),
     ),
   },
 

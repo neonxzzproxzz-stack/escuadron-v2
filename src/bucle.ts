@@ -23,7 +23,8 @@ import { encogerResultadosViejos, historialRoto, podar } from "./historial.js";
 import type { Caja } from "./caja.js";
 import { PERMITIDOS } from "./caja.js";
 import { ejecutarHerramienta, soloLee } from "./herramientas.js";
-import { nombreDelPrograma, partirComando } from "./comando.js";
+import { nombreDelPrograma } from "./comando.js";
+import { ErrorDeShell, analizar, programasDe } from "./shell.js";
 import { leerNotas, paraElSistema } from "./notas.js";
 import type { FuenteDeOficio } from "./oficio/oficio.js";
 import { NOMBRE_REGLAS, leerReglas, reglaQueBloquea } from "./permisos.js";
@@ -64,9 +65,15 @@ const EJECUTABLES_A_MANO = new Set([".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"
  * funciona, y el freno de `terminar` se abriria por la puerta de al lado.
  *
  * `git` y `pip` tampoco ejecutan el codigo del proyecto: un `git status` con
- * codigo 0 no dice nada de si el guion recien escrito corre.
+ * codigo 0 no dice nada de si el guion recien escrito corre. Los filtros de una
+ * tuberia (`grep`, `head`...) y lo que hace el propio shell (`cd`, `jobs`...),
+ * menos.
  */
-const NO_VERIFICAN = new Set(["echo", "ls", "dir", "cat", "type", "where", "which", "git", "pip"]);
+const NO_VERIFICAN = new Set([
+  "echo", "ls", "dir", "cat", "type", "where", "which", "git", "pip",
+  "grep", "head", "tail", "wc", "sort", "uniq",
+  "cd", "pwd", "export", "unset", "true", "false", "sleep", "jobs", "kill",
+]);
 
 export interface Respuesta {
   texto: string;
@@ -201,14 +208,16 @@ export function esCodigo(ruta: string): boolean {
   return EJECUTABLES_A_MANO.has(path.extname(ruta).toLowerCase());
 }
 
-/** Si ese comando ejecuta codigo, o solo mira. */
+/**
+ * Si esa linea ejecuta codigo, o solo mira: basta con que UN programa de ella
+ * ejecute algo (`cd web && npm test`, `ls | node a.js`).
+ */
 export function verificaAlgo(comando: string): boolean {
   try {
-    const partes = partirComando(comando);
-    if (!partes.length) return false;
-    return !NO_VERIFICAN.has(nombreDelPrograma(partes[0]!));
-  } catch {
-    return false;
+    return programasDe(analizar(comando)).some((p) => !NO_VERIFICAN.has(nombreDelPrograma(p)));
+  } catch (error) {
+    if (error instanceof ErrorDeShell) return false;
+    throw error;
   }
 }
 
@@ -701,6 +710,9 @@ export class Conversacion {
     private readonly fuenteDeOficio: FuenteDeOficio | null = null,
   ) {
     this.mensajes = [{ role: "system", content: sistemaBase() }];
+    // La app tiene una caja por carpeta y una conversacion nueva cada vez: lo que
+    // dejo en segundo plano la anterior, y su `cd`, no son de esta.
+    caja.reiniciarShell();
   }
 
   private get empezada(): boolean {

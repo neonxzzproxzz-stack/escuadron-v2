@@ -22,6 +22,8 @@
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
+import { comandosDe } from "./shell.js";
+
 /** En la raiz de la carpeta de trabajo, y solo ahi. Como las notas. */
 export const NOMBRE_REGLAS = "escuadron.json";
 
@@ -112,11 +114,17 @@ export function sujetosDe(nombre: string, args: Record<string, unknown>): string
     // Las reglas se escriben con `/`; en Windows las rutas pueden llegar con `\`.
     return typeof valor === "string" && valor ? valor.replace(/\\/g, "/") : null;
   };
+  if (nombre === "correr") {
+    // La linea entera, y cada comando de ella desde su programa: desde que
+    // `correr` es un shell, `correr(npm *)` se saltaba con `cd web && npm test`.
+    const linea = texto("comando");
+    if (linea === null) return [];
+    return [linea, ...(comandosDe(String(args["comando"])) ?? []).map((c) => c.replace(/\\/g, "/"))];
+  }
   // [medido, prueba vista en rojo] Sin `destino` en esta lista,
   // `mover(protegido/*)` deja pasar mover un archivo DENTRO de la carpeta
   // prohibida: la regla parecia puesta y no lo estaba.
-  const claves = nombre === "correr" ? ["comando"] : ["ruta", "origen", "destino"];
-  return claves.map(texto).filter((s): s is string => s !== null);
+  return ["ruta", "origen", "destino"].map(texto).filter((s): s is string => s !== null);
 }
 
 /** La regla que lo bloquea, tal y como la escribio el usuario, o null. */

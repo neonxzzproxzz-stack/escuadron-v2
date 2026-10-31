@@ -659,10 +659,16 @@ describe("el esquema que ve el modelo sale de UNA declaracion", () => {
     expect(leer.function.description).toContain("esquema");
   });
 
-  it("`correr` enumera lo que se puede correr, no lo que no", () => {
+  it("`correr` enumera lo que se puede correr, y dice lo que su shell no tiene", () => {
     const correr = esquemaParaElModelo(MAX_TOKENS).find((h) => h.function.name === "correr")!;
-    expect(correr.function.description).toContain("node");
-    expect(correr.function.description).toContain("NO hay shell");
+    const texto = correr.function.description;
+    expect(texto).toContain("node");
+    expect(texto).toContain("grep");
+    // Lo que se le oculte de sus limites se lo inventa: lo que no hay, dicho.
+    expect(texto).toContain("No hay `$(...)`");
+    // Y como se deja un servidor, que antes no se podia.
+    expect(texto).toContain("`jobs`");
+    expect(texto).toContain("kill %1");
   });
 
   // [medido, 24-09-2026, proxy contra NVIDIA] Un archivo que no cabe en

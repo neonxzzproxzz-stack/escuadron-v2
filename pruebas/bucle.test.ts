@@ -198,7 +198,7 @@ describe("modo plan: mira pero no toca", () => {
     // "solo lectura" mal hecho.
     const modelo = new ModeloDeMentira(
       contesta("", [
-        llamada("correr", { comando: "node -e require('fs').writeFileSync('hecho.txt','x')" }),
+        llamada("correr", { comando: `node -e "require('fs').writeFileSync('hecho.txt','x')"` }),
       ]),
       contesta("", [llamada("terminar", { resumen: "En modo plan." })]),
     );
@@ -286,7 +286,7 @@ describe("reglas de permiso del proyecto", () => {
     reglas({ permisos: { deny: ["correr(node *)"] } });
     const modelo = new ModeloDeMentira(
       contesta("", [
-        llamada("correr", { comando: "node -e require('fs').writeFileSync('salio.txt','x')" }),
+        llamada("correr", { comando: `node -e "require('fs').writeFileSync('salio.txt','x')"` }),
       ]),
       contesta("", [llamada("terminar", { resumen: "Bloqueado por las reglas." })]),
     );
@@ -319,7 +319,7 @@ describe("reglas de permiso del proyecto", () => {
     reglas({ permisos: { deny: ["correr(*)"], allow: ["correr(*)"] } });
     const modelo = new ModeloDeMentira(
       contesta("", [
-        llamada("correr", { comando: "node -e require('fs').writeFileSync('colado.txt','x')" }),
+        llamada("correr", { comando: `node -e "require('fs').writeFileSync('colado.txt','x')"` }),
       ]),
       contesta("", [llamada("terminar", { resumen: "Bloqueado." })]),
     );
@@ -366,6 +366,18 @@ describe("como casa una regla de permiso", () => {
   it("la forma corta prohibe la herramienta entera", () => {
     expect(reglaQueBloquea(con("borrar"), "borrar", { ruta: "lo-que-sea.txt" })).toBe("borrar");
     expect(reglaQueBloquea(con("borrar"), "escribir_archivo", { ruta: "a.txt" })).toBe(null);
+  });
+
+  it("en `correr` se mira cada comando de la linea, no solo el principio", () => {
+    // Desde que `correr` es un shell, `correr(npm *)` se saltaba con cualquier
+    // cosa delante: `cd web && npm test`, `NODE_ENV=x npm test`.
+    const reglas = con("correr(npm *)");
+    expect(reglaQueBloquea(reglas, "correr", { comando: "npm test" })).toBe("correr(npm *)");
+    expect(reglaQueBloquea(reglas, "correr", { comando: "cd web && npm test" })).toBe("correr(npm *)");
+    expect(reglaQueBloquea(reglas, "correr", { comando: "NODE_ENV=x npm test | tail -5" })).toBe("correr(npm *)");
+    expect(reglaQueBloquea(reglas, "correr", { comando: "node a.js | head" })).toBe(null);
+    // Y la linea entera sigue siendo un sujeto: una regla puede mirarla toda.
+    expect(reglaQueBloquea(con("correr(*rm*)"), "correr", { comando: "node a.js; rm x" })).toBeTruthy();
   });
 
   it("el `*` cruza las barras: `migraciones/*` tapa tambien lo de mas adentro", () => {
@@ -1321,7 +1333,7 @@ describe("cortar un turno: el Ctrl+C del chat", () => {
     const modelo = modeloQueSeCuelga(
       contesta("", [
         llamada("escribir_archivo", { ruta: "a.txt", contenido: "a\n" }),
-        llamada("correr", { comando: "node -e setInterval(()=>{},1000)" }),
+        llamada("correr", { comando: 'node -e "setInterval(()=>{},1000)"' }),
         llamada("escribir_archivo", { ruta: "b.txt", contenido: "b\n" }),
       ]),
       contesta("Vale."),
@@ -1377,7 +1389,7 @@ describe("cortar un turno: el Ctrl+C del chat", () => {
   it("un corte con solo `correr` en marcha pudo tocar el disco aunque la lista de tocados este vacia", async () => {
     // `tocados` solo cuenta las herramientas de archivos: `node guion.js`
     // escribe sin pasar por ahi. Decir "no toco nada" con eso en marcha seria mentir.
-    const modelo = modeloQueSeCuelga(contesta("", [llamada("correr", { comando: "node -e setInterval(()=>{},1000)" })]));
+    const modelo = modeloQueSeCuelga(contesta("", [llamada("correr", { comando: 'node -e "setInterval(()=>{},1000)"' })]));
     const conversacion = new Conversacion(banco.caja, modelo.pedir, "(de mentira)");
     const control = new AbortController();
     const salida = await conversacion.turno("corre algo", {

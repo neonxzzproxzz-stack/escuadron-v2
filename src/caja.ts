@@ -31,10 +31,8 @@
  * contenedor, un usuario aparte), y eso sigue sin estar.
  */
 
-import { spawn, spawnSync } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
 import {
-  existsSync, mkdirSync, readFileSync, writeFileSync, renameSync,
+  existsSync, mkdirSync, openSync, readFileSync, writeFileSync, renameSync,
   rmSync, statSync, readdirSync, realpathSync,
 } from "node:fs";
 import path from "node:path";
@@ -43,22 +41,12 @@ import * as edicion from "./edicion.js";
 import * as lectura from "./lectura.js";
 import type { Fallo } from "./vision/lenguaje.js";
 import { Vision, visionApagada, type OpcionesDeVision, type QueVer } from "./vision/vision.js";
-import {
-  comoLanzar, nombreDelPrograma, partirComando, recortarPorElMedio, resolverEjecutable,
-} from "./comando.js";
+import { comoLanzar, nombreDelPrograma, resolverEjecutable } from "./comando.js";
+import { Ejecutor, INTERNOS, PLAZO_MAXIMO, Rechazo, type Preparado } from "./ejecutor.js";
 import { MARCA, banderaQueApaga, entornoDeJaula } from "./jaula.js";
 
-export const TOPE_SALIDA_COMANDO = 6_000;
+export { TOPE_SALIDA_COMANDO, PLAZO_MAXIMO, Tuberia, matarArbol } from "./ejecutor.js";
 export const ESPERA_COMANDO = 120_000; // ms
-
-/**
- * Lo que se GUARDA de cada tuberia mientras el programa corre: medio mega de
- * cabeza y medio de cola que rueda. Al modelo le llegan 6.000 caracteres; lo
- * demas solo existe para no reventar la memoria. Un bucle infinito con un
- * `console.log` dentro escribe cientos de megas en los 120 s de espera, y lo
- * que tumbaria es el agente, no el programa.
- */
-const TOPE_GUARDADO = 1024 * 1024;
 
 /**
  * Variables del entorno que NO llegan a los programas que corre el agente.
@@ -92,17 +80,25 @@ export function entornoSinClaves(entorno: NodeJS.ProcessEnv = process.env): Node
 
 /**
  * Solo estos programas. Lista blanca, no lista negra: lo que no esta, no corre.
- * Una lista negra es una lista de lo que se te ocurrio.
+ * Una lista negra es una lista de lo que se te ocurrio. Lo que hace el propio
+ * shell (`cd`, `echo`, `jobs`...) va aparte, en `INTERNOS` (`src/ejecutor.ts`).
  *
  * `mkdir`, `mv`, `rm` y `del` NO estan a proposito, aunque el agente necesite
  * mover y borrar: un comando recibe sus rutas ya montadas y se salta
  * `resolver`, asi que `rm ..\..\importante.txt` saldria de la caja por la
- * puerta de al lado. Mover y borrar son herramientas.
+ * puerta de al lado. Mover y borrar son herramientas. Por lo mismo no estan
+ * `sed` (`-i`), `find` (`-delete`, `-exec`), `xargs` ni `tee`: escriben o lanzan
+ * otros programas por sus argumentos.
+ *
+ * `grep`, `head`, `tail`, `wc`, `sort` y `uniq` entraron con las tuberias: son
+ * lo que va detras de un `|`. En Windows vienen con Git (`usr\bin`), igual que
+ * `cat` y `ls`.
  */
 export const PERMITIDOS = new Set([
   "node", "npm", "npx", "tsc", "vitest",
   "python", "python3", "py", "pytest", "pip",
-  "git", "ls", "dir", "cat", "echo", "where", "which",
+  "git", "ls", "dir", "cat", "where", "which",
+  "grep", "head", "tail", "wc", "sort", "uniq",
 ]);
 // `type` estuvo aqui y se quito. [medido] Al probar los 17 nombres uno a uno
 // era el unico que fallaba por NO EXISTIR en disco, no por no estar instalado:
@@ -208,12 +204,25 @@ export class Caja {
    */
   readonly leidos = new Map<string, Tramo[]>();
 
+  /** Lo que creo o piso un `>` en esta sesion: lo puede volver a pisar sin leerlo. */
+  private readonly escritosPorElShell = new Set<string>();
+  /** El shell de `correr`: el `cd` que se queda y lo que va en segundo plano. */
+  private readonly shell: Ejecutor;
+
   constructor(raiz: string, opciones: OpcionesDeCaja = {}) {
     this.raiz = path.resolve(raiz);
     mkdirSync(this.raiz, { recursive: true });
     this.raizReal = realpathSync.native(this.raiz);
     this.esperaComando = opciones.esperaComando ?? ESPERA_COMANDO;
     this.opcionesDeVision = opciones.vision ?? {};
+    this.shell = new Ejecutor({
+      raiz: this.raiz,
+      noPermitido: (programa) => this.noPermitido(programa),
+      preparar: (argv, dir, entorno) => this.preparar(argv, dir, entorno),
+      carpeta: (ruta, desde) => this.carpetaDeCd(ruta, desde),
+      abrir: (ruta, desde, modo) => this.abrirRedireccion(ruta, desde, modo),
+      entorno: () => entornoSinClaves(),
+    });
   }
 
   /**
@@ -693,54 +702,129 @@ export class Caja {
   }
 
   /**
-   * Ejecuta UN programa de la lista blanca, SIN shell y dentro de la caja.
+   * Ejecuta una linea de shell: tuberias, `&&`, `cd`, variables, redirecciones
+   * y `&` (`src/shell.ts` la lee, `src/ejecutor.ts` la ejecuta). SIN un shell
+   * debajo, y no es negociable: con `exec()` o `bash -c`, la lista blanca se
+   * salta con un `;` o un `$(...)` -- `python x.js && rm -rf ..`. Aqui cada
+   * programa se lanza por `spawn` y pasa antes por `preparar`.
    *
-   * `shell: false` no es negociable y es la trampa numero uno de Node: con
-   * `exec("python x.js")` la orden pasa por un shell, y entonces la lista
-   * blanca se salta con un `;` o un `&&` -- `python x.js && rm -rf ..`. Con
-   * `spawn` y un array de argumentos, eso no existe.
-   *
-   * `carpeta` existe porque NO hay `cd`: sin esto, un proyecto con su
-   * `frontend/` aparte no se puede ni instalar. Pasa por `resolver` como
-   * cualquier otra ruta.
+   * `carpeta` es donde empieza ESTA linea, desde la raiz; sin ella, donde dejo
+   * el ultimo `cd`. Pasa por `resolver` como cualquier otra ruta.
    *
    * Es asincrona, y no por gusto: con `spawnSync` el hilo se quedaba parado
    * hasta dos minutos --ni un trozo de texto en pantalla, ni un Ctrl+C
-   * atendido-- y, al cortar, solo moria el hijo. Ver `lanzar`.
+   * atendido-- y, al cortar, solo moria el hijo.
    */
-  async correr(comando: string, carpeta?: string, senal?: AbortSignal): Promise<string> {
-    const donde = carpeta ? this.resolver(carpeta) : this.raiz;
-    if (!existsSync(donde) || !statSync(donde).isDirectory()) {
+  async correr(comando: string, carpeta?: string, senal?: AbortSignal, plazo?: number): Promise<string> {
+    const desde = carpeta ? this.resolver(carpeta) : undefined;
+    if (desde !== undefined && (!existsSync(desde) || !statSync(desde).isDirectory())) {
       return `ERROR: '${carpeta}' no es una carpeta de la caja. Usa \`listar\` para ver las que hay.`;
     }
+    return this.shell.correr(comando, {
+      ...(desde !== undefined ? { desde } : {}),
+      plazo: plazo === undefined ? this.esperaComando : Math.min(plazo, PLAZO_MAXIMO) * 1000,
+      senal,
+    });
+  }
 
-    let partes: string[];
+  /**
+   * Otra conversacion sobre esta caja (la app tiene una por carpeta): mata lo que
+   * dejo en segundo plano la anterior y vuelve a la raiz. El modelo nuevo no sabe
+   * que existen, y un servidor de otra conversacion con el puerto cogido es un
+   * EADDRINUSE que nadie entiende.
+   */
+  reiniciarShell(): void {
+    this.shell.reiniciar();
+  }
+
+  private noPermitido(programa: string): string | null {
+    const nombre = nombreDelPrograma(programa);
+    if (PERMITIDOS.has(nombre)) return null;
+    return `'${nombre}' no esta permitido. Programas: ${[...PERMITIDOS].sort().join(", ")}; y del propio ` +
+      `shell: ${[...INTERNOS].join(", ")}.`;
+  }
+
+  /** La carpeta de un `cd`, o null si no existe. Fuera de la caja no se va. */
+  private carpetaDeCd(ruta: string, desde: string): string | null {
+    let destino: string;
     try {
-      partes = partirComando(comando);
+      destino = this.resolver(path.resolve(desde, ruta));
     } catch (error) {
-      return `ERROR: no pude interpretar el comando: ${(error as Error).message}`;
+      throw new Rechazo(`cd ${ruta}: ${(error as Error).message}, y de la carpeta de trabajo no se sale.`);
     }
-    if (!partes.length) return "ERROR: comando vacio";
+    return existsSync(destino) && statSync(destino).isDirectory() ? destino : null;
+  }
 
-    const ejecutable = nombreDelPrograma(partes[0]!);
-    if (!PERMITIDOS.has(ejecutable)) {
-      return `ERROR: '${ejecutable}' no esta permitido. Solo: ${[...PERMITIDOS].sort().join(", ")}`;
+  /**
+   * El archivo de una redireccion, abierto. Un `>` es escribir por la puerta de
+   * al lado, asi que lleva las reglas de escribir: dentro de la caja, ni `.git`
+   * ni un archivo de claves, y no pisa lo que no ha visto entero.
+   */
+  private abrirRedireccion(ruta: string, desde: string, modo: "<" | ">" | ">>"): number | null {
+    if (ruta === "/dev/null" || (process.platform === "win32" && /^nul$/i.test(ruta))) return null;
+    let destino: string;
+    try {
+      destino = this.resolver(path.resolve(desde, ruta));
+    } catch (error) {
+      throw new Rechazo(`\`${modo} ${ruta}\`: ${(error as Error).message}. Una redireccion solo lee y escribe dentro de la carpeta de trabajo.`);
     }
+    if (modo === "<") {
+      if (!existsSync(destino) || !statSync(destino).isFile()) throw new Rechazo(`\`< ${ruta}\`: no existe ese archivo.`);
+      return openSync(destino, "r");
+    }
+    const intocable = this.protegido(destino);
+    if (intocable) {
+      throw new Rechazo(`'${intocable}' no se toca (${ruta}): es el control de versiones, el unico deshacer que hay si algo sale mal.`);
+    }
+    if (lectura.esSecreto(ruta)) {
+      throw new Rechazo(`${ruta} guarda claves que no has visto (te llegan tapadas), asi que no escribes en el: ` +
+        "si hay que cambiarlo, diselo al usuario en tu resumen.");
+    }
+    if (existsSync(destino) && statSync(destino).isDirectory()) throw new Rechazo(`\`${modo} ${ruta}\`: es una carpeta.`);
+    if (!existsSync(path.dirname(destino))) {
+      throw new Rechazo(`\`${modo} ${ruta}\`: no existe su carpeta. escribir_archivo crea las que falten.`);
+    }
+    // [medido en el v1, con escribir] leidas 1 de 5.000 lineas, se llevo el
+    // archivo entero. `>` es esa misma escritura; `>>` no pisa nada.
+    if (modo === ">" && existsSync(destino) && !this.vistoEntero(destino) && !this.escritosPorElShell.has(destino)) {
+      throw new Rechazo(`\`> ${ruta}\` lo pisaria entero, y no lo has visto entero en esta sesion. Para anadir al ` +
+        "final, `>>`; para no pisarlo, otro nombre; para reemplazarlo, leelo antes con leer_archivo.");
+    }
+    const fd = openSync(destino, modo === ">" ? "w" : "a");
+    this.tocados.add(destino);
+    this.escritosPorElShell.add(destino);
+    // Lo que habia visto ya no es lo que hay.
+    this.olvidar(destino);
+    return fd;
+  }
 
-    const resuelto = resolverEjecutable(partes[0]!, this.binesDelProyecto(donde), donde);
+  /**
+   * Un programa de la lista blanca, listo para lanzar SIN shell: resuelto,
+   * metido en su caja si es codigo del modelo, y con lo que hay que decirle al
+   * acabar. Lanza `Rechazo` con lo que no se puede. Se mira con la linea YA
+   * expandida: `F=--allow-fs-write=*; node $F` no abre la caja.
+   */
+  private preparar(argv: string[], donde: string, entornoDeLinea: NodeJS.ProcessEnv): Preparado {
+    const ejecutable = nombreDelPrograma(argv[0]!);
+    const porque = this.noPermitido(argv[0]!);
+    if (porque) throw new Rechazo(porque);
+
+    const bines = this.binesDelProyecto(donde);
+    const resuelto = resolverEjecutable(argv[0]!, bines, donde);
     if (!resuelto) {
       const pista = ejecutable === "tsc" ? pistaDelCompilador() : "";
-      return `ERROR: '${ejecutable}' esta permitido pero no esta instalado en esta maquina.${pista}`;
+      throw new Rechazo(`'${ejecutable}' esta permitido pero no esta instalado en esta maquina.${pista}`);
     }
     // Un `.cmd`/`.bat` no se lanza sin shell en Windows, y meter un shell aqui
     // abriria la puerta que `shell: false` cierra. Pero detras de esos shims
     // hay un `.js` que `node` lanza directamente: eso es lo que se hace.
     const lanzamiento = comoLanzar(resuelto);
     if (!lanzamiento) {
-      return `ERROR: '${ejecutable}' en esta maquina es un ${path.extname(resuelto)} y no ` +
+      throw new Rechazo(`'${ejecutable}' en esta maquina es un ${path.extname(resuelto)} y no ` +
         `encuentro el .js que hay detras, asi que no puedo lanzarlo sin un shell -- y con ` +
-        `shell la lista blanca se saltaria con un \`&&\`. Prueba con \`node\` directamente.`;
+        `shell la lista blanca se saltaria con un \`&&\`. Prueba con \`node\` directamente.`);
     }
+    const argumentos = argv.slice(1);
 
     // El codigo que el modelo acaba de escribir se corre METIDO en la caja; las
     // herramientas del proyecto (`npm`, `tsc`, `vitest`... que llegan aqui como
@@ -749,11 +833,11 @@ export class Caja {
     if (enCaja) {
       // Si no, `node --allow-fs-write=* -e ...` abre la caja desde dentro: las
       // banderas se suman a las nuestras.
-      const suyas = partes.slice(1).filter((a) => a === "--permission" || a.startsWith("--allow-"));
+      const suyas = argumentos.filter((a) => a === "--permission" || a.startsWith("--allow-"));
       if (suyas.length) {
-        return `ERROR: ${suyas.join(", ")} no se puede pasar: los permisos de node los pone la ` +
+        throw new Rechazo(`${suyas.join(", ")} no se puede pasar: los permisos de node los pone la ` +
           `caja, y escribir fuera de ${this.raiz} no esta en tu mano. Si el trabajo lo necesita, ` +
-          `diselo al usuario.`;
+          `diselo al usuario.`);
       }
     }
 
@@ -764,25 +848,26 @@ export class Caja {
     if (enJaula) {
       // El equivalente de las `--allow-*` de node: estas banderas apagan el
       // guard antes de que llegue a instalarse.
-      const apaga = banderaQueApaga(partes.slice(1));
+      const apaga = banderaQueApaga(argumentos);
       if (apaga) {
-        return `ERROR: ${apaga} no se puede pasar: apaga la caja de python --sin \`site\` no se ` +
+        throw new Rechazo(`${apaga} no se puede pasar: apaga la caja de python --sin \`site\` no se ` +
           `carga el guard--, y escribir fuera de ${this.raiz} no esta en tu mano. Si el trabajo ` +
-          `lo necesita, diselo al usuario.`;
+          `lo necesita, diselo al usuario.`);
       }
     }
 
     const banderas = enCaja ? banderasDeCaja(this.raiz) : [];
-    let entorno = entornoSinClaves();
+    let entorno = { ...entornoDeLinea };
     if (enCaja) {
       // [medido, 13-09-2026] Con `NODE_OPTIONS=--allow-fs-write=*` en el entorno
       // del usuario, el hijo lo heredaba y escribia fuera con codigo 0: la caja
-      // quedaba apagada y nadie se enteraba. El modelo no puede poner esa
-      // variable, pero el usuario a veces la tiene puesta.
+      // quedaba apagada y nadie se enteraba. Y ahora el modelo tambien puede
+      // ponerla (`NODE_OPTIONS=... node x.js`): se quita igual.
       delete entorno["NODE_OPTIONS"];
     }
     // Si el temporal del guard no se puede escribir se corre SIN jaula, y se
-    // dice abajo en vez de fingirla.
+    // dice al acabar en vez de fingirla. La jaula va DESPUES de las variables
+    // de la linea: su `PYTHONPATH` y su raiz ganan a las que ponga el modelo.
     let sinJaula = false;
     if (enJaula) {
       const conJaula = entornoDeJaula(this.raiz, entorno);
@@ -790,73 +875,44 @@ export class Caja {
       else sinJaula = true;
     }
 
-    const hecho = await lanzar(
-      lanzamiento.programa,
-      enCaja
-        ? [...banderas, ...partes.slice(1)]
-        : [...lanzamiento.previos, ...partes.slice(1)],
-      donde,
-      this.esperaComando,
+    return {
+      programa: lanzamiento.programa,
+      args: enCaja ? [...banderas, ...argumentos] : [...lanzamiento.previos, ...argumentos],
       entorno,
-      senal,
-    );
-    if (hecho.error) return `ERROR al ejecutar: ${hecho.error.message}`;
-
-    const salida = recortarPorElMedio(
-      hecho.stdout + (hecho.stderr ? `\n--- stderr ---\n${hecho.stderr}` : ""),
-      TOPE_SALIDA_COMANDO,
-    ).trim();
-    // Donde corrio va en la salida y no solo en la peticion: un comando que se
-    // ejecuta en la carpeta equivocada da un error que no se entiende sin ver
-    // el sitio.
-    const sitio = donde === this.raiz ? "" : `en ${carpeta}/ -- `;
-    if (hecho.interrumpido) {
-      // Lo lee el modelo en el turno siguiente: tiene que saber que no fallo el
-      // programa, que lo paro la persona, y que lo que arranco ya no esta vivo.
-      return `ERROR: ${sitio}el usuario interrumpio el turno y el comando se corto, con todo lo ` +
-        `que habia arrancado. Lo que alcanzo a imprimir:\n${salida || "(nada)"}`;
-    }
-    if (hecho.cortado) {
-      // Lo que alcanzo a imprimir va detras: "escuchando en el puerto 3000" es
-      // justo lo que dice que el servidor SI arrancaba.
-      return `ERROR: ${sitio}el comando paso de ${this.esperaComando / 1000}s y se corto, con ` +
-        `todo lo que habia arrancado. Si es un servidor o un modo "watch", no acaba nunca y ` +
-        `aqui no se puede dejar corriendo: para comprobarlo, escribe un guion que lo arranque, ` +
-        `lo pruebe y termine. Lo que alcanzo a imprimir:\n${salida || "(nada)"}`;
-    }
-    const codigo = hecho.codigo ?? `ninguno (lo termino la senal ${hecho.senal ?? "?"})`;
-    // Un error es un paso perdido: Node dice "use --allow-fs-write" y el guard
-    // de python lanza un PermissionError, pero el modelo no puede pasar banderas
-    // ni sabe que hay un hook. Se le traduce a lo que si puede hacer.
-    let porLaCaja = "";
-    if (enCaja && salida.includes("Access to this API has been restricted")) {
-      porLaCaja =
-        `\n(Esto lo paro la caja: lo que corres con \`node\` solo puede escribir dentro de ` +
-        `${this.raiz} y no puede lanzar otros programas. Trabaja dentro de la carpeta; si el ` +
-        `encargo de verdad necesita salir de ahi, no busques otra via: diselo al usuario.)`;
-    } else if (enJaula && salida.includes(MARCA)) {
-      porLaCaja =
-        `\n(Esto lo paro la caja: lo que corres con \`python\` solo puede escribir dentro de ` +
-        `${this.raiz} y no puede lanzar otros programas. Trabaja dentro de la carpeta; si el ` +
-        `encargo de verdad necesita salir de ahi, no busques otra via: diselo al usuario.)`;
-    } else if (enCaja && !banderas.length) {
-      // Un usuario sin caja Y sin saberlo es lo peor de los dos mundos, igual
-      // que con el punto de retorno: si este Node no trae los permisos, se dice.
-      porLaCaja =
-        `\n(Aviso: este Node (v${process.versions.node}) no trae el modelo de permisos estable ` +
-        `--hace falta v22.13 o mas--, asi que esto ha corrido SIN caja: podia escribir fuera de ` +
-        `${this.raiz}. Diselo al usuario.)`;
-    } else if (enJaula && sinJaula) {
-      porLaCaja =
-        `\n(Aviso: no pude preparar la caja de python, asi que esto ha corrido SIN ella: podia ` +
-        `escribir fuera de ${this.raiz}. Diselo al usuario.)`;
-    }
-    // Lo que baja `npx` cuando no hay compilador no es el compilador, y su error no
-    // dice que hacer. Con el compilador en el proyecto, un fallo son sus errores.
-    const sinCompilador = ejecutable === "npx" && hecho.codigo !== 0 && pideElCompilador(partes.slice(1)) &&
-      !resolverEjecutable("tsc", this.binesDelProyecto(donde), donde);
-    return `${sitio}codigo de salida: ${codigo}\n${salida || "(sin salida)"}${porLaCaja}` +
-      (sinCompilador ? pistaDelCompilador() : "");
+      // Un error es un paso perdido: Node dice "use --allow-fs-write" y el guard
+      // de python lanza un PermissionError, pero el modelo no puede pasar
+      // banderas ni sabe que hay un hook. Se le traduce a lo que si puede hacer.
+      nota: (codigo, salida) => {
+        let porLaCaja = "";
+        if (enCaja && salida.includes("Access to this API has been restricted")) {
+          porLaCaja =
+            `\n(Esto lo paro la caja: lo que corres con \`node\` solo puede escribir dentro de ` +
+            `${this.raiz} y no puede lanzar otros programas. Trabaja dentro de la carpeta; si el ` +
+            `encargo de verdad necesita salir de ahi, no busques otra via: diselo al usuario.)`;
+        } else if (enJaula && salida.includes(MARCA)) {
+          porLaCaja =
+            `\n(Esto lo paro la caja: lo que corres con \`python\` solo puede escribir dentro de ` +
+            `${this.raiz} y no puede lanzar otros programas. Trabaja dentro de la carpeta; si el ` +
+            `encargo de verdad necesita salir de ahi, no busques otra via: diselo al usuario.)`;
+        } else if (enCaja && !banderas.length) {
+          // Un usuario sin caja Y sin saberlo es lo peor de los dos mundos, igual
+          // que con el punto de retorno: si este Node no trae los permisos, se dice.
+          porLaCaja =
+            `\n(Aviso: este Node (v${process.versions.node}) no trae el modelo de permisos estable ` +
+            `--hace falta v22.13 o mas--, asi que esto ha corrido SIN caja: podia escribir fuera de ` +
+            `${this.raiz}. Diselo al usuario.)`;
+        } else if (enJaula && sinJaula) {
+          porLaCaja =
+            `\n(Aviso: no pude preparar la caja de python, asi que esto ha corrido SIN ella: podia ` +
+            `escribir fuera de ${this.raiz}. Diselo al usuario.)`;
+        }
+        // Lo que baja `npx` cuando no hay compilador no es el compilador, y su error no
+        // dice que hacer. Con el compilador en el proyecto, un fallo son sus errores.
+        const sinCompilador = ejecutable === "npx" && codigo !== 0 && pideElCompilador(argumentos) &&
+          !resolverEjecutable("tsc", bines, donde);
+        return porLaCaja + (sinCompilador ? pistaDelCompilador() : "");
+      },
+    };
   }
 }
 
@@ -878,76 +934,6 @@ function pistaDelCompilador(): string {
 function pideElCompilador(argumentos: string[]): boolean {
   const programa = argumentos.find((a) => !a.startsWith("-"));
   return programa !== undefined && /^(tsc|typescript)(@.*)?$/.test(programa);
-}
-
-// ── lanzar un programa sin dejar cabos sueltos ────────────────────────────────
-
-interface Terminado {
-  codigo: number | null;
-  senal: string | null;
-  stdout: string;
-  stderr: string;
-  /** Se paso del plazo. */
-  cortado: boolean;
-  /** Lo corto la persona (la senal), no el plazo. */
-  interrumpido: boolean;
-  error?: Error;
-}
-
-/**
- * La salida de una tuberia, sin dejar que se coma la memoria: la cabeza, y una cola que rueda.
- * Exportada para el piloto (`src/piloto/proceso.ts`), que lanza sus programas por su cuenta.
- */
-export class Tuberia {
-  private cabeza = "";
-  private cola = "";
-  private perdidos = 0;
-
-  anadir(trozo: string): void {
-    const hueco = TOPE_GUARDADO / 2 - this.cabeza.length;
-    const resto = hueco > 0 ? trozo.slice(hueco) : trozo;
-    if (hueco > 0) this.cabeza += trozo.slice(0, hueco);
-    if (!resto) return;
-    this.cola += resto;
-    const sobra = this.cola.length - TOPE_GUARDADO / 2;
-    if (sobra > 0) {
-      this.cola = this.cola.slice(sobra);
-      this.perdidos += sobra;
-    }
-  }
-
-  get texto(): string {
-    return this.perdidos
-      ? `${this.cabeza}\n... (${this.perdidos} caracteres que ni se guardaron) ...\n${this.cola}`
-      : this.cabeza + this.cola;
-  }
-}
-
-/**
- * Mata el programa Y todo lo que arranco.
- *
- * [medido, 12-09-2026] Con el `timeout` de `spawnSync` solo moria el hijo: el
- * nieto --el servidor que arranca `npm start`-- seguia vivo colgando de un
- * padre muerto, con su puerto ocupado.
- *
- * Exportada para el piloto: un `claude -p` cortado deja igual sus nietos (la
- * bateria que lanzo) vivos, y la receta es la misma.
- */
-export function matarArbol(hijo: ChildProcess): void {
-  if (hijo.pid === undefined) return;
-  if (process.platform === "win32") {
-    // `/T` es el arbol entero. Por ruta absoluta: que ninguna carpeta del PATH
-    // decida que programa se encarga de matar procesos.
-    const taskkill = path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "taskkill.exe");
-    spawnSync(taskkill, ["/pid", String(hijo.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
-    return;
-  }
-  try {
-    // Con `detached` tiene su propio grupo de procesos: el signo menos mata el grupo entero.
-    process.kill(-hijo.pid, "SIGKILL");
-  } catch {
-    hijo.kill("SIGKILL");
-  }
 }
 
 /**
@@ -990,109 +976,4 @@ export function banderasDeCaja(raiz: string, versionNode = process.versions.node
   const hayPermisos = mayor > 22 || (mayor === 22 && menor >= 13);
   if (!hayPermisos) return [];
   return ["--permission", "--allow-fs-read=*", `--allow-fs-write=${raiz}`];
-}
-
-/**
- * Lo que `correr` tiene arrancado ahora mismo. Si el agente se cierra a mitad
- * --un Ctrl+C, un `process.exit`-- se lleva por delante sus arboles: en POSIX
- * cada uno vive en su propio grupo (`detached`) y el Ctrl+C de la terminal no
- * le llega.
- */
-const vivos = new Set<ChildProcess>();
-process.on("exit", () => {
-  for (const hijo of vivos) matarArbol(hijo);
-});
-
-function lanzar(
-  programa: string,
-  args: string[],
-  cwd: string,
-  espera: number,
-  entorno: NodeJS.ProcessEnv,
-  corte?: AbortSignal,
-): Promise<Terminado> {
-  return new Promise((listo) => {
-    const stdout = new Tuberia();
-    const stderr = new Tuberia();
-    let cortado = false;
-    let interrumpido = false;
-    let acabado = false;
-    let reloj: NodeJS.Timeout | undefined;
-    let gracia: NodeJS.Timeout | undefined;
-    let alCortar: (() => void) | undefined;
-
-    const acabar = (codigo: number | null, senal: string | null, error?: Error): void => {
-      if (acabado) return;
-      acabado = true;
-      clearTimeout(reloj);
-      clearTimeout(gracia);
-      if (alCortar) corte?.removeEventListener("abort", alCortar);
-      listo({
-        codigo, senal, stdout: stdout.texto, stderr: stderr.texto, cortado, interrumpido,
-        ...(error ? { error } : {}),
-      });
-    };
-
-    // Cortado antes de empezar: no se arranca nada que haya que matar despues.
-    if (corte?.aborted) {
-      interrumpido = true;
-      acabar(null, null);
-      return;
-    }
-
-    let hijo: ChildProcess;
-    try {
-      hijo = spawn(programa, args, {
-        cwd,
-        shell: false,
-        windowsHide: true,
-        // Sin entrada: un `input()` recibe fin de archivo y falla en el acto,
-        // en vez de quedarse esperando a un teclado que no hay.
-        stdio: ["ignore", "pipe", "pipe"],
-        env: entorno,
-        detached: process.platform !== "win32",
-      });
-    } catch (error) {
-      acabar(null, null, error as Error);
-      return;
-    }
-
-    vivos.add(hijo);
-    hijo.once("close", () => vivos.delete(hijo));
-
-    /** Si algo sigue sujetando las tuberias, no se espera por el. */
-    const soltar = (codigo: number | null, senal: string | null, ms: number): void => {
-      gracia ??= setTimeout(() => {
-        hijo.stdout?.destroy();
-        hijo.stderr?.destroy();
-        vivos.delete(hijo);
-        acabar(codigo, senal);
-      }, ms);
-    };
-
-    hijo.stdout?.setEncoding("utf8").on("data", (t: string) => stdout.anadir(t));
-    hijo.stderr?.setEncoding("utf8").on("data", (t: string) => stderr.anadir(t));
-    hijo.on("error", (error) => acabar(null, null, error));
-    // `close` y no `exit`: `exit` llega antes de vaciar las tuberias, y se
-    // perderia el final de la salida -- justo donde esta el error.
-    hijo.on("close", (codigo, senal) => acabar(codigo, senal));
-    // Pero si el programa ya salio y algo que dejo detras sigue con la tuberia
-    // abierta, se le dan dos segundos para vaciarla y se cierra.
-    hijo.on("exit", (codigo, senal) => soltar(codigo, senal, 2_000));
-
-    reloj = setTimeout(() => {
-      cortado = true;
-      matarArbol(hijo);
-      soltar(null, "SIGKILL", 5_000);
-    }, espera);
-
-    // El Ctrl+C del chat: lo mismo que el plazo, pero ya. Sin esto el turno se
-    // quedaba hasta dos minutos esperando a un programa que nadie queria.
-    alCortar = () => {
-      interrumpido = true;
-      matarArbol(hijo);
-      soltar(null, "SIGKILL", 5_000);
-    };
-    corte?.addEventListener("abort", alCortar, { once: true });
-  });
 }
