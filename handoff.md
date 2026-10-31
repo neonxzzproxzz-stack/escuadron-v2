@@ -263,15 +263,14 @@ Mías (reversibles; nada de esto se le planteó al usuario):
 2. **Ordenar, sin prisa:** fusionar este handoff (`git merge --ff-only
    origin/claude/compassionate-ramanujan-v4wf9l`: la rama es `master` más estos
    commits). **La copia vieja de `.claude\worktrees\proyecto-harness-2-evaluacion-0ff899`
-   ya está vacía y sin `.git`**, y `git worktree list` no la nombra; solo queda la
-   carpeta, que retenía un PowerShell de la Terminal de la app de Claude (PID 9188,
-   con ella como carpeta actual) [MEDIDO por la sesión local, 31-10]. Cerrada esa
-   pestaña o tras reiniciar: `Remove-Item <esa ruta>`, sin `-Recurse`, para que
-   falle si algo reapareció dentro. **No borrar la rama
+   ya no existe**: se vació y salió de `git worktree list`, y la carpeta, que
+   retenía un PowerShell de la Terminal de la app de Claude (PID 9188, con ella como
+   carpeta actual) [MEDIDO por la sesión local, 31-10], la borró el usuario con
+   `Remove-Item` sin `-Recurse`, igual que `bateria.txt` de la raíz [MEDIDO: su
+   salida, sin error, 31-10]. **No borrar la rama
    `claude/proyecto-harness-2-evaluacion-0ff899`**: el handoff del 30-10 (`0970ded`)
    solo está ahí, local y en origin; las otras dos ramas `claude/` sí se pueden
-   borrar. Y `bateria.txt`, en la raíz del repo, sin seguimiento, es una salida de
-   la batería que se guardó para buscar un rojo: se puede borrar.
+   borrar.
 3. **Una prueba corta con el modelo de verdad** de `ver_codigo` con Python
    (`CLAUDE.md`: una tarea mínima con NVIDIA, `--pasos` bajo, salida a un
    archivo): un proyecto Python pequeño con un fallo, y mirar que la usa y que
