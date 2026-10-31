@@ -577,7 +577,10 @@ Lo que el agente aprende trabajando, por modelo, y el ciclo con el que lo aprend
 - **Decide un programa** (`decidir`): acertar más, o igual con menos pasos sin más
   tokens, o un 5 % menos de tokens. Los tokens ya cuentan lo que cuesta llevar el
   texto en cada llamada. Las tareas de control no pueden empeorar, y con N<5 no se
-  adopta nada (`ensayo`).
+  adopta nada (`ensayo`). **Y la diferencia no puede caber en la suerte**
+  (`probabilidadDeSuerte` < 5 %): sin eso, un oficio que no cambiaba nada se
+  adoptaba el 28 % de las veces, con N=5 y con N=10 [medido, 31-10]. Con N=5 solo
+  pasan mejoras grandes; para afinar fino, más N.
 - **El que escribe no ve el veredicto** (prueba: sus prompts salen idénticos diga lo
   que diga el juez): si no, aprendería a contentar al juez. **Y no puede nombrar los
   archivos de la tarea** (`prohibidasDe`): es memorizar la respuesta, y en el juez

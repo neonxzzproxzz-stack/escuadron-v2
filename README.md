@@ -122,7 +122,9 @@ node afinar.js --ver                       # lo aprendido y lo que se intentó
 node afinar.js --olvidar                   # vuelve al agente de fábrica
 ```
 
-Se queda solo si acierta más o gasta menos, sin empeorar las tareas de control.
+Se queda solo si acierta más o gasta menos, sin empeorar las tareas de control, y
+si esa diferencia no se explica por la suerte: los modelos varían de una corrida a
+otra, y con N=5 solo se ven las mejoras grandes.
 Solo puede cambiar **texto**: ni la caja ni los permisos, y no puede decir quién es
 el agente ni quitarle comprobaciones. Hay un oficio por modelo, vive en tu carpeta
 de datos y al arrancar se avisa de que se cargó. `ESCUADRON_SIN_OFICIO=1` lo apaga.

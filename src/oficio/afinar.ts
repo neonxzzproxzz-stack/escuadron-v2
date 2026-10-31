@@ -55,6 +55,18 @@ const MEJORA_MINIMA_DE_TOKENS = 0.95;
 /** Lo que puede subir un control sin que cuente: [medido] la misma tarea dio 8, 10, 12, 12 y 14. */
 const HOLGURA_DE_PASOS_EN_CONTROL = 1;
 
+/**
+ * Lo que se acepta que salga por suerte. Con "cualquier bajada de la mediana", un
+ * oficio que no cambiaba nada se adoptaba el 28 % de las veces con N=5, y el 28 %
+ * con N=10: subir N no lo arreglaba [medido, 31-10, `pruebas/afinar.test.ts` con
+ * el reparto de 8 a 14 pasos de arriba].
+ */
+const ALFA = 0.05;
+
+/** Hasta aqui se cuentan todos los repartos (N=10 contra 10 son 184.756); mas alla, se sortean. */
+const REPARTOS_EXACTOS = 200_000;
+const REPARTOS_SORTEADOS = 20_000;
+
 const TOPE_TRAZA_EN_PROMPT = 20_000;
 const INTENTOS_DE_PROPUESTA = 2;
 
@@ -138,6 +150,77 @@ export function resumir(corridas: Corrida[]): Resumen {
   };
 }
 
+/** Un sorteo con semilla fija (mulberry32): el mismo juicio cada vez que se repite. */
+function sorteoFijo(): () => number {
+  let s = 0x2610_31;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function combinaciones(n: number, k: number): number {
+  let c = 1;
+  for (let i = 1; i <= k; i++) c = (c * (n - k + i)) / i;
+  return Math.round(c);
+}
+
+/**
+ * Con que frecuencia saldria `ahora` asi de bajo si el oficio no cambiara nada: si
+ * las corridas de las dos fueran del mismo reparto, cualquier forma de repartirlas
+ * entre "antes" y "ahora" seria igual de probable. Se cuentan los repartos cuya
+ * suma de `ahora` es igual o menor que la de verdad (una cola: menos es mejor).
+ * Es una prueba de permutacion; con valores de 0 y 1 es la exacta de Fisher.
+ */
+export function probabilidadDeSuerte(antes: number[], ahora: number[]): number {
+  if (!antes.length || !ahora.length) return 1;
+  const todos = [...antes, ...ahora];
+  const k = ahora.length;
+  // Sumas enteras en las pruebas; con decimales, una holgura para no perder empates.
+  const observada = ahora.reduce((a, b) => a + b, 0) + 1e-9;
+  const total = combinaciones(todos.length, k);
+  if (total <= REPARTOS_EXACTOS) {
+    let extremos = 0;
+    const recorrer = (desde: number, quedan: number, suma: number): void => {
+      if (quedan === 0) {
+        if (suma <= observada) extremos++;
+        return;
+      }
+      for (let i = desde; i <= todos.length - quedan; i++) recorrer(i + 1, quedan - 1, suma + todos[i]!);
+    };
+    recorrer(0, k, 0);
+    return extremos / total;
+  }
+  const azar = sorteoFijo();
+  let extremos = 0;
+  const mezcla = [...todos];
+  for (let r = 0; r < REPARTOS_SORTEADOS; r++) {
+    let suma = 0;
+    for (let i = 0; i < k; i++) {
+      const j = i + Math.floor(azar() * (mezcla.length - i));
+      [mezcla[i], mezcla[j]] = [mezcla[j]!, mezcla[i]!];
+      suma += mezcla[i]!;
+    }
+    if (suma <= observada) extremos++;
+  }
+  return (extremos + 1) / (REPARTOS_SORTEADOS + 1);
+}
+
+/** "el 21 % de las veces": lo entiende quien lee el informe sin saber estadistica. */
+function vecesDeCien(p: number): string {
+  return p < 0.01 ? "menos del 1 % de las veces" : `el ${Math.round(p * 100)} % de las veces`;
+}
+
+const fallos = (corridas: Corrida[]): number[] =>
+  corridas.filter((c) => c.falloDelProveedor === null).map((c) => (c.acerto ? 0 : 1));
+const pasosBuenos = (corridas: Corrida[]): number[] =>
+  corridas.filter((c) => c.falloDelProveedor === null && c.acerto).map((c) => c.pasos);
+const tokensBuenos = (corridas: Corrida[]): number[] =>
+  corridas.flatMap((c) => (c.falloDelProveedor === null && c.acerto && c.tokens !== null ? [c.tokens] : []));
+
 /** Una linea para el informe y la memoria. Lo medido, con su N a la vista. */
 export function enPalabras(r: Resumen): string {
   return `${r.aciertos}/${r.validas} aciertan, mediana ${r.pasos ?? "-"} pasos y ${r.tokens ?? "-"} tokens`;
@@ -151,6 +234,12 @@ export function enPalabras(r: Resumen): string {
  *
  * Las de control no pueden empeorar: lo que solo mejora la tarea de la que salio es
  * sobreajuste, no oficio.
+ *
+ * Y la diferencia no puede caber en la suerte (`probabilidadDeSuerte` < `ALFA`),
+ * medida en lo que la hace mejor: los fallos si acierta mas, los pasos si gasta
+ * menos, los tokens si baja un 5 %. Con N=5 esto solo deja pasar mejoras grandes
+ * (una de 2 pasos sobre 8–14 se adopta pocas veces): para menos, mas N. Es el
+ * precio de que un "adoptado" signifique algo.
  */
 export function decidir(
   principal: Medida,
@@ -176,17 +265,23 @@ export function decidir(
   if (tasa(nuevo) < tasa(base)) return { decision: "rechazado", motivo: `acierta menos: ${cuentas}.` };
 
   let porQue: string | null = null;
-  if (tasa(nuevo) > tasa(base)) porQue = "acierta mas";
-  else if (base.aciertos > 0 && base.pasos !== null && nuevo.pasos !== null) {
+  let suerte = 1;
+  if (tasa(nuevo) > tasa(base)) {
+    porQue = "acierta mas";
+    suerte = probabilidadDeSuerte(fallos(principal.base), fallos(principal.candidato));
+  } else if (base.aciertos > 0 && base.pasos !== null && nuevo.pasos !== null) {
     const noSubeTokens = base.tokens === null || nuevo.tokens === null || nuevo.tokens <= base.tokens;
-    if (nuevo.pasos < base.pasos && noSubeTokens) porQue = "gasta menos pasos sin gastar mas tokens";
-    else if (
+    if (nuevo.pasos < base.pasos && noSubeTokens) {
+      porQue = "gasta menos pasos sin gastar mas tokens";
+      suerte = probabilidadDeSuerte(pasosBuenos(principal.base), pasosBuenos(principal.candidato));
+    } else if (
       nuevo.pasos === base.pasos &&
       base.tokens !== null &&
       nuevo.tokens !== null &&
       nuevo.tokens <= base.tokens * MEJORA_MINIMA_DE_TOKENS
     ) {
       porQue = "gasta un 5 % menos de tokens";
+      suerte = probabilidadDeSuerte(tokensBuenos(principal.base), tokensBuenos(principal.candidato));
     }
   }
   if (porQue === null) return { decision: "rechazado", motivo: `no mejora: ${cuentas}.` };
@@ -204,7 +299,15 @@ export function decidir(
   if (n < N_PARA_ADOPTAR) {
     return { decision: "ensayo", motivo: `${porQue}, pero con N=${n} no es una medida y no se adopta: ${cuentas}.` };
   }
-  return { decision: "adoptado", motivo: `${porQue}: ${cuentas}.` };
+  if (suerte >= ALFA) {
+    return {
+      decision: "rechazado",
+      motivo:
+        `${porQue}, pero cabe en la suerte: con un oficio que no cambiara nada saldria asi ${vecesDeCien(suerte)}. ` +
+        `Hace falta una diferencia mayor o mas N: ${cuentas}.`,
+    };
+  }
+  return { decision: "adoptado", motivo: `${porQue}, y por suerte saldria asi ${vecesDeCien(suerte)}: ${cuentas}.` };
 }
 
 // ── lo que se le dice al que propone ─────────────────────────────────────────

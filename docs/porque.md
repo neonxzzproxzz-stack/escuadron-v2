@@ -134,6 +134,24 @@ está en un commit, va citado: `git show <hash>` lo trae entero.
   que es lo que cabe en un cupo gratis que no se sabe cuál es.
 - **Sobreajuste.** Una mejora medida solo en su tarea puede ser memorizar. Por eso
   `prohibidasDe` y las tareas de control.
+- **La suerte** [medido, 31-10, sin API: corridas sorteadas con el reparto de 8, 10,
+  12, 12 y 14 pasos de `CLAUDE.md` (Medir) y los tokens proporcionales, con un 10 %
+  de ruido (SUPUESTO); 2.000 juicios por fila; control con el mismo reparto]. Qué
+  parte se adopta:
+
+  | | nada cambia | 2 pasos menos | 4 menos | 6 menos |
+  |---|---|---|---|---|
+  | antes («cualquier bajada»), N=5 | 28 % | 59 % | | 73 % |
+  | antes, N=10 | 28 % | 75 % | | |
+  | con `probabilidadDeSuerte`, N=5 | 2 % | 18 % | 57 % | 73 % |
+  | con `probabilidadDeSuerte`, N=10 | 3 % | 51 % | 83 % | 83 % |
+
+  El techo del 73–83 % es el control: con 1 paso de holgura, su propio ruido tumba
+  una de cada cuatro mejoras de verdad (sin control, la de 6 pasos sale el 99,5 %).
+  Se dejó así: aflojarlo es cambiar la regla de que los controles no empeoren.
+  *Descartado:* confirmar con otra medida de N=5 (8 % de falsas, y la mejora de 2
+  pasos baja al 35 %, por el doble de corridas) y un margen fijo de 2 pasos (20 %
+  de falsas).
 
 ## Cosas que dan falsos negativos
 

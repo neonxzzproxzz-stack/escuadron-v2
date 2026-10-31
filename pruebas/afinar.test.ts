@@ -18,6 +18,7 @@ import {
   mediana,
   misionDeProponer,
   N_PARA_ADOPTAR,
+  probabilidadDeSuerte,
   resumir,
   type Corrida,
   type Dependencias,
@@ -45,9 +46,36 @@ const medida = (tarea: string, base: Corrida[], candidato: Corrida[]): Medida =>
 describe("decidir: un programa, no una opinion", () => {
   const N = N_PARA_ADOPTAR;
 
-  it("acertar mas se adopta", () => {
-    const m = medida("t", [...varias(true, [8, 8]), ...varias(false, [9, 9, 9])], varias(true, [9, 9, 9, 9, 9]));
+  it("acertar mas se adopta si no cabe en la suerte", () => {
+    const m = medida("t", [corrida(true, 8), ...varias(false, [9, 9, 9, 9])], varias(true, [9, 9, 9, 9, 9]));
     expect(decidir(m, [], N).decision).toBe("adoptado");
+    // De 2 a 5 aciertos de 5 sale por suerte el 8 % de las veces (Fisher: 21 de 252).
+    const poco = medida("t", [...varias(true, [8, 8]), ...varias(false, [9, 9, 9])], varias(true, [9, 9, 9, 9, 9]));
+    const hecho = decidir(poco, [], N);
+    expect(hecho.decision).toBe("rechazado");
+    expect(hecho.motivo).toContain("cabe en la suerte");
+    expect(hecho.motivo).toContain("el 8 %");
+  });
+
+  it("una bajada de la mediana que cabe en la suerte no se adopta, y dice que hace falta", () => {
+    // Los pasos de antes y de ahora son casi los mismos, repartidos distinto.
+    const m = medida("t", varias(true, [8, 10, 12, 12, 14]), varias(true, [8, 10, 11, 12, 14], 900));
+    const hecho = decidir(m, [], N);
+    expect(hecho.decision).toBe("rechazado");
+    expect(hecho.motivo).toContain("mas N");
+  });
+
+  it("la probabilidad de suerte cuenta todos los repartos, y con 0 y 1 es la de Fisher", () => {
+    expect(probabilidadDeSuerte([10, 10, 10, 10, 10], [8, 8, 8, 8, 8])).toBeCloseTo(1 / 252);
+    expect(probabilidadDeSuerte([1, 1, 1, 0, 0], [0, 0, 0, 0, 0])).toBeCloseTo(21 / 252);
+    expect(probabilidadDeSuerte([5, 5], [5, 5])).toBe(1);
+    expect(probabilidadDeSuerte([], [1])).toBe(1);
+    // Mas de 200.000 repartos: se sortean con semilla fija, y sale lo mismo cada vez.
+    const muchos = Array.from({ length: 15 }, (_, i) => 10 + (i % 5));
+    const menos = muchos.map((p) => p - 2);
+    const una = probabilidadDeSuerte(muchos, menos);
+    expect(una).toBe(probabilidadDeSuerte(muchos, menos));
+    expect(una).toBeLessThan(0.05);
   });
 
   it("acertar menos se rechaza, aunque gaste menos pasos: rendirse pronto sale barato", () => {
@@ -112,6 +140,59 @@ describe("decidir: un programa, no una opinion", () => {
     expect(mediana([3, 1, 2, 4])).toBe(3);
     expect(mediana([])).toBeNull();
     expect(resumir([corrida(true, 8), corrida(false, 1), corrida(true, 10)]).pasos).toBe(10);
+  });
+});
+
+describe("decidir y la suerte: lo que cabe en el ruido no es una mejora", () => {
+  const N = N_PARA_ADOPTAR;
+  // [medido, CLAUDE.md «Medir»] la misma tarea dio 8, 10, 12, 12 y 14 pasos.
+  const PASOS = [8, 10, 12, 12, 14];
+
+  /** Un sorteo con semilla (mulberry32): la misma cuenta cada vez que se corre. */
+  function sorteo(semilla: number): () => number {
+    let s = semilla >>> 0;
+    return () => {
+      s = (s + 0x6d2b79f5) >>> 0;
+      let t = s;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /**
+   * Cuantas veces se adopta un oficio cuyas corridas salen del mismo reparto que las
+   * de antes, con `menos` pasos menos en cada una. Los tokens, proporcionales a los
+   * pasos con un 10 % de ruido [SUPUESTO: no se ha medido su reparto]. Con un
+   * control que tampoco cambia, como `node afinar.js lectura --control edicion`.
+   */
+  function adoptadas(menos: number, conControl: boolean, veces = 2000): number {
+    const azar = sorteo(20261031);
+    const una = (quita: number): Corrida => {
+      const pasos = PASOS[Math.floor(azar() * PASOS.length)]! - quita;
+      return corrida(true, pasos, Math.round(pasos * 6000 * (0.9 + 0.2 * azar())));
+    };
+    const cinco = (quita = 0): Corrida[] => Array.from({ length: N }, () => una(quita));
+    let adoptado = 0;
+    for (let i = 0; i < veces; i++) {
+      const controles = conControl ? [medida("c", cinco(), cinco())] : [];
+      if (decidir(medida("t", cinco(), cinco(menos)), controles, N).decision === "adoptado") adoptado++;
+    }
+    return adoptado / veces;
+  }
+
+  it("un oficio que no cambia nada casi nunca se adopta por suerte", () => {
+    // [medido, 31-10] con "cualquier bajada de la mediana", el 28 % con el control y
+    // el 39 % sin el; con la prueba de la suerte, el 2 y el 3 %.
+    expect(adoptadas(0, true)).toBeLessThan(0.05);
+    expect(adoptadas(0, false)).toBeLessThan(0.05);
+  });
+
+  it("una mejora grande se sigue adoptando: rechazarlo todo tambien pasaria la de arriba", () => {
+    // Sin control, para mirar solo esto: [medido, 31-10] el 99,5 %. Con el control
+    // y su holgura de 1 paso baja al 73 %: el ruido del control tumba una de cada
+    // cuatro, igual que antes de este cambio.
+    expect(adoptadas(6, false)).toBeGreaterThan(0.95);
   });
 });
 
