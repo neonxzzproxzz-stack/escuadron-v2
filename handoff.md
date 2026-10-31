@@ -20,6 +20,7 @@
 > | `0f27bcf` | `zod` 4.6.7 y `vitest` 5.0.5 (con ellos `vite` 8.3.5 y `source-map-js` 1.2.2): `npm audit` pasa de 5 avisos a 0. De producción solo cambia `zod` |
 > | `0873143` | `vitest` solo busca en `pruebas/`: cogía también las copias del repo que deja la app de Claude en `.claude/worktrees/` (§5) |
 > | `92c3075` | El compilador de `ver_codigo` se suelta al acabar cada turno: desde `7299f2e` se abría en casi todo turno que escribe código y se quedaba vivo 60 s (§5) |
+> | (después) | El agente no recorre `.claude` (listar, buscar y `ver_codigo` veían las copias), y `npm test` y `npm run todo` se niegan si `node_modules` no es el del lock (§5) |
 >
 > **Verificado:** `npm run todo` en Linux, 786 pasan y 2 saltadas (788) [VERIFICADO];
 > **en el Windows del usuario, 784 pasan y 4 saltadas (788), 31 archivos, 352 s**
@@ -302,11 +303,18 @@ Del 31-10 por la mañana:
 - **La app de Claude deja copias enteras del repo en `.claude/worktrees/<sesión>/`**,
   y `vitest` sin `include` las corría: en el Windows del usuario, 62 archivos en vez
   de 31 y 1551 pruebas, 867 s, con el código de otra rama mezclado [VERIFICADO: su
-  salida]. Arreglado en `0873143`. **Esas copias las ve también el agente** al
-  listar y buscar: `.claude` no está en `CARPETAS_IGNORADAS` (§7).
+  salida]. Arreglado en `0873143`. **El agente también las veía**: `buscar`
+  enseñaba primero el archivo de la copia y `ver_codigo` encontraba cada función
+  dos veces [VERIFICADO: un `git worktree` de verdad]. Arreglado añadiendo `.claude`
+  a `CARPETAS_IGNORADAS` (se sigue leyendo y editando por su ruta, como `.vscode`).
+  **Deshacer no las toca**: git ve cada copia como otro repositorio, y volver a un
+  punto dejó intacto lo que otra sesión había cambiado y creado en ella
+  [VERIFICADO, el mismo guion].
 - **Tras fusionar, `npm.cmd ci`**: la batería salió con `RUN v5.0.0` porque
   `node_modules` seguía con lo de antes aunque el `package-lock.json` ya pidiera
-  5.0.5 [VERIFICADO: su salida].
+  5.0.5 [VERIFICADO: su salida]. Ahora `npm test` y `npm run todo` se niegan y lo
+  dicen (`pruebas/dependencias.mjs`, por `pretest` y `pretodo`) [VERIFICADO: con un
+  `vitest` 5.0.0 de mentira en `node_modules`].
 - **El compilador de `ver_codigo` en la batería**: con cada prueba dejando el suyo
   vivo 60 s, `bucle` + `modelo` + `caja` pasaron de ~694 MB de pico a ~1065
   [VERIFICADO: Linux, el árbol de procesos por `/proc`], y en Windows salió un
@@ -390,10 +398,6 @@ Todo esto es del equipo del usuario, y no se miró hoy [MEDIDO el 29-09]:
   propio ruido tumba una de cada cuatro mejoras de verdad (la de 6 pasos sale el
   73 %; sin control, el 99,5 %) [VERIFICADO, 31-10, sorteadas]. Aflojarlo es
   cambiar la regla de que los controles no empeoren: lo decide el usuario.]
-- [DESCONOCIDO: ¿se añade `.claude` a `CARPETAS_IGNORADAS` (`src/lectura.ts`)?
-  Sin eso, el agente que trabaje en una carpeta donde Claude Code dejó copias ve
-  el código repetido al listar, buscar y en `ver_codigo`. Cambia lo que ve el
-  agente: lo decide el usuario.]
 - [DESCONOCIDO: ¿cómo le va al modelo con los errores tras editar? ¿Los usa, o
   los repite sin arreglarlos? Solo lo dice la prueba corta (§3, paso 3).]
 - [DESCONOCIDO: ¿hace falta más en Python (tipos, `import`, el esquema de
@@ -425,8 +429,7 @@ Todo esto es del equipo del usuario, y no se miró hoy [MEDIDO el 29-09]:
    `92c3075`, no hace falta batería: la del usuario dio 784 + 4 sobre esto.
 2. **Preguntarle qué va ahora**: la prueba corta con NVIDIA (§3, 3: es la que
    dice si los errores tras editar le sirven al modelo), la medida de `afinar`
-   (§3, 1; gasta cupo) o las decisiones de §7 (el control de `decidir`,
-   `.claude` en lo que ignora el agente).
+   (§3, 1; gasta cupo) o la decisión de §7 (el control de `decidir`).
 3. Lo del 29-09 que sigue (§3, 5).
 
 ---
