@@ -23,7 +23,8 @@ import { z } from "zod";
 import { Caja, ESPERA_COMANDO, PERMITIDOS } from "./caja.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEAS_LECTURA } from "./lectura.js";
 import { enmarcarSiDaOrdenes } from "./notas.js";
-import { QUE_VER, type QueVer } from "./vision/vision.js";
+import type { Fallo } from "./vision/lenguaje.js";
+import { QUE_VER, visionApagada, type QueVer } from "./vision/vision.js";
 
 export interface Herramienta {
   /**
@@ -51,11 +52,77 @@ export interface Herramienta {
 }
 
 /**
- * `corte` es el Ctrl+C del chat. Solo lo usa `correr`: las demas acaban en
- * milisegundos, y cortar una escritura a medias es justo lo que la escritura
- * atomica esta para impedir.
+ * `corte` es el Ctrl+C del chat. Lo usan `correr`, `ver_codigo` y la mirada de
+ * errores de alrededor de una edicion: la escritura en si acaba en milisegundos, y
+ * cortarla a medias es justo lo que la escritura atomica esta para impedir.
  */
 const cualquiera = (f: (caja: Caja, args: never, corte?: AbortSignal) => string | Promise<string>) => f;
+
+/** Lo que el modelo sabe de esto lo lee en el esquema de las dos que editan. */
+export const NOTA_TRAS_EDITAR =
+  "\nEn TypeScript, JavaScript y Python, si el cambio deja en ese archivo errores que antes no tenia " +
+  "(de sintaxis, y en TS y JS tambien de tipos), te los dice al final del resultado, sin correr nada. " +
+  "No sustituye a correrlo.";
+
+const TOPE_ERRORES_TRAS_EDITAR = 10;
+const TOPE_MENSAJE_TRAS_EDITAR = 300;
+
+/** Los de `despues` que no estaban en `antes`, por codigo y texto: la linea se mueve al editar. */
+function nuevos(despues: Fallo[], antes: Fallo[]): Fallo[] {
+  const clave = (f: Fallo): string => `${f.codigo}|${f.texto}`;
+  const quedan = new Map<string, number>();
+  for (const f of antes) quedan.set(clave(f), (quedan.get(clave(f)) ?? 0) + 1);
+  return despues.filter((f) => {
+    const veces = quedan.get(clave(f)) ?? 0;
+    if (veces === 0) return true;
+    quedan.set(clave(f), veces - 1);
+    return false;
+  });
+}
+
+/**
+ * Una edicion de TS, JS o Python, y despues los errores que ese archivo no tenia
+ * antes, como hace un editor con su servidor de lenguaje (Claude Code los mete en
+ * el contexto tras cada edicion). Un modelo flojo se olvida de pedir `ver_codigo`
+ * -- es su fallo tipico --, y asi se entera en el resultado del paso que lo rompio,
+ * no tres pasos despues al correrlo. Solo los NUEVOS y solo de ese archivo: los que
+ * ya estaban lo mandarian a arreglar lo que nadie le pidio, y lo que rompe en otro
+ * archivo es de `ver_codigo` (`referencias` antes de cambiar una firma).
+ *
+ * Cortar ANTES de editar lanza y no se toca nada. Cortar DESPUES no lanza: el cambio
+ * ya esta en el disco, y un "ERROR" lo mandaria a repetirlo.
+ */
+async function conErroresNuevos(caja: Caja, ruta: string, corte: AbortSignal | undefined, editar: () => string): Promise<string> {
+  if (visionApagada()) return editar();
+  let antes: Fallo[] | null;
+  try {
+    antes = await caja.erroresDe(ruta, corte);
+  } catch (error) {
+    if (corte?.aborted) throw error;
+    // Una ruta que no vale: lo dice la propia edicion, con su texto de siempre.
+    antes = null;
+  }
+  const resultado = editar();
+  if (antes === null || resultado.startsWith("ERROR")) return resultado;
+  let despues: Fallo[] | null;
+  try {
+    despues = await caja.erroresDe(ruta, corte);
+  } catch (error) {
+    if (corte?.aborted) return `${resultado}\n(El cambio esta hecho; se corto antes de mirar sus errores.)`;
+    return `${resultado}\n(El cambio esta hecho; sus errores no se pudieron mirar: ${(error as Error).message})`;
+  }
+  const lista = despues === null ? [] : nuevos(despues, antes);
+  if (!lista.length) return resultado;
+  const lineas = lista
+    .slice(0, TOPE_ERRORES_TRAS_EDITAR)
+    .map((f) => `${ruta}:${f.linea}  ${f.codigo}: ${f.texto.slice(0, TOPE_MENSAJE_TRAS_EDITAR)}`);
+  const resto = lista.length - lineas.length;
+  return (
+    `${resultado}\n\nTras este cambio, ${ruta} tiene ${lista.length} error(es) que antes no tenia, ` +
+    `vistos sin correr nada:\n${lineas.join("\n")}` +
+    (resto > 0 ? `\n...y ${resto} mas: \`ver_codigo\` con \`errores\` y esta \`ruta\`.` : "")
+  );
+}
 
 /**
  * Cuantos caracteres de archivo caben en una respuesta de `maxTokens` tokens,
@@ -149,8 +216,8 @@ export const HERRAMIENTAS = {
         ),
     }),
     soloLee: false,
-    ejecutar: cualquiera((caja, a: { ruta: string; contenido: string }) =>
-      caja.escribirArchivo(a.ruta, a.contenido),
+    ejecutar: cualquiera((caja, a: { ruta: string; contenido: string }, corte) =>
+      conErroresNuevos(caja, a.ruta, corte, () => caja.escribirArchivo(a.ruta, a.contenido)),
     ),
   },
 
@@ -180,8 +247,8 @@ export const HERRAMIENTAS = {
     }),
     soloLee: false,
     ejecutar: cualquiera(
-      (caja, a: { ruta: string; ediciones: Array<{ viejo: string; nuevo: string; todas?: boolean }> }) =>
-        caja.editarArchivo(a.ruta, a.ediciones),
+      (caja, a: { ruta: string; ediciones: Array<{ viejo: string; nuevo: string; todas?: boolean }> }, corte) =>
+        conErroresNuevos(caja, a.ruta, corte, () => caja.editarArchivo(a.ruta, a.ediciones)),
     ),
   },
 
@@ -339,6 +406,11 @@ export type NombreDeHerramienta = keyof typeof HERRAMIENTAS;
  */
 export const NOMBRES = Object.keys(HERRAMIENTAS) as NombreDeHerramienta[];
 
+/** Las que se le ofrecen ahora: sin `ver_codigo` con `ESCUADRON_SIN_VISION=1`. */
+function nombresParaElModelo(): NombreDeHerramienta[] {
+  return visionApagada() ? NOMBRES.filter((n) => n !== "ver_codigo") : NOMBRES;
+}
+
 export function soloLee(nombre: string): boolean {
   const herramienta = HERRAMIENTAS[nombre as NombreDeHerramienta] as Herramienta | undefined;
   // Lo que no se conoce se trata como si escribiera. Equivocarse hacia este
@@ -355,14 +427,17 @@ export function esquemaParaElModelo(maxTokens: number): Array<{
   type: "function";
   function: { name: string; description: string; parameters: Record<string, unknown> };
 }> {
-  return NOMBRES.map((nombre) => {
+  const conVision = !visionApagada();
+  return nombresParaElModelo().map((nombre) => {
     const herramienta = HERRAMIENTAS[nombre] as Herramienta;
     const parametros = z.toJSONSchema(herramienta.args) as Record<string, unknown>;
     delete parametros["$schema"]; // la API no lo quiere y ocupa en cada llamada
-    const descripcion =
+    const propia =
       typeof herramienta.descripcion === "function"
         ? herramienta.descripcion(maxTokens)
         : herramienta.descripcion;
+    const descripcion =
+      conVision && (nombre === "editar_archivo" || nombre === "escribir_archivo") ? propia + NOTA_TRAS_EDITAR : propia;
     return {
       type: "function" as const,
       function: { name: nombre, description: descripcion, parameters: parametros },
@@ -383,12 +458,13 @@ export async function ejecutarHerramienta(
   argsCrudos: unknown,
   corte?: AbortSignal,
 ): Promise<string> {
-  const herramienta = HERRAMIENTAS[nombre as NombreDeHerramienta] as Herramienta | undefined;
+  const apagada = nombre === "ver_codigo" && visionApagada();
+  const herramienta = apagada ? undefined : (HERRAMIENTAS[nombre as NombreDeHerramienta] as Herramienta | undefined);
   if (!herramienta) {
     // Inventarse un nombre plausible (`crear_carpeta`, `renombrar`) es de los
     // errores mas baratos de corregir si el error trae la lista, y de los mas
     // caros si solo dice que no existe.
-    return `ERROR: no existe la herramienta '${nombre}'. Las que tienes: ${NOMBRES.join(", ")}.`;
+    return `ERROR: no existe la herramienta '${nombre}'. Las que tienes: ${nombresParaElModelo().join(", ")}.`;
   }
   if (!herramienta.ejecutar) {
     return `ERROR: '${nombre}' la maneja el bucle, no deberia llegar aqui.`;

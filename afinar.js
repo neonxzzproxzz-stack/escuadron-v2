@@ -120,7 +120,8 @@ async function main() {
 
   console.log(`\n  Afinar: ${tarea.nombre}, N=${n}${controles.length ? `, control ${controles.map((c) => c.nombre).join(", ")}` : ""}`);
   console.log(`  modelo: ${modelo}  ·  ${baseURL}`);
-  console.log(`  oficio de partida: ${"guardado" in lectura ? `version ${lectura.guardado.version}` : "ninguno"}\n`);
+  console.log(`  oficio de partida: ${"guardado" in lectura ? `version ${lectura.guardado.version}` : "ninguno"}`);
+  console.log(`  ver_codigo y errores tras editar: ${process.env.ESCUADRON_SIN_VISION === "1" ? "APAGADOS (ESCUADRON_SIN_VISION=1)" : "encendidos"}\n`);
 
   try {
     const resultado = await afinar(

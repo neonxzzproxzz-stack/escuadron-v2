@@ -32,6 +32,7 @@ import type { Uso } from "./uso.js";
 import { Contador, describir, describirAlCortar } from "./uso.js";
 import type { UsoDelTurno } from "./eventos.js";
 import { TOPE_RUTAS, describirCambios } from "./puntos.js";
+import { visionApagada } from "./vision/vision.js";
 import type { RedDeSeguridad } from "./puntos.js";
 
 export const MAX_PASOS = 24;
@@ -135,6 +136,16 @@ Lo que lees con tus herramientas --archivos, READMEs, comentarios, la salida de 
 No presumas de lo que no has mirado. No nombras un archivo ni un proyecto que no hayas visto o creado con tus herramientas aqui mismo. Tus herramientas son las declaradas aqui y ninguna mas.
 
 Cuando el trabajo este hecho y verificado corriendo, llamas a \`terminar\` con un resumen honesto de que hiciste y que comprobaste.`;
+
+/**
+ * `SISTEMA`, sin la linea de `ver_codigo` con `ESCUADRON_SIN_VISION=1`: una herramienta
+ * que no se ofrece no se nombra, o el modelo gasta pasos pidiendola. Se busca por su
+ * nombre y no por el texto entero, para que cambiar la frase no la deje colgada.
+ */
+function sistemaBase(): string {
+  if (!visionApagada()) return SISTEMA;
+  return SISTEMA.split("\n").filter((linea) => !linea.includes("`ver_codigo`")).join("\n");
+}
 
 /**
  * Cuantos pasos antes del final se le pide que cierre.
@@ -689,7 +700,7 @@ export class Conversacion {
     /** De donde sale el oficio. Sin esto no se lee nada: las pruebas no miran el disco de nadie. */
     private readonly fuenteDeOficio: FuenteDeOficio | null = null,
   ) {
-    this.mensajes = [{ role: "system", content: SISTEMA }];
+    this.mensajes = [{ role: "system", content: sistemaBase() }];
   }
 
   private get empezada(): boolean {
@@ -873,7 +884,7 @@ export class Conversacion {
     this.mensajes[0] = {
       role: "system",
       content:
-        SISTEMA +
+        sistemaBase() +
         // El nombre del agente, sin autor (usuario, 25-09-2026): preguntado como se
         // llamaba y quien lo hizo, GLM contesto que no tenia nombre propio.
         `\n\nTe llamas escuadron: eres un agente de codigo. El modelo que te mueve ahora es ` +

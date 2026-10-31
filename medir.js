@@ -179,6 +179,8 @@ async function main() {
   const oficio = () => fuente(modelo);
   const guardado = leerOficio(modelo);
   console.log(`  oficio: ${process.env.ESCUADRON_SIN_OFICIO === "1" ? "APAGADO (ESCUADRON_SIN_OFICIO=1)" : "guardado" in guardado ? `version ${guardado.guardado.version}` : "ninguno"}`);
+  // Lo mismo: sin `ver_codigo` ni los errores tras editar es otro agente, y otra tabla.
+  console.log(`  ver_codigo y errores tras editar: ${process.env.ESCUADRON_SIN_VISION === "1" ? "APAGADOS (ESCUADRON_SIN_VISION=1)" : "encendidos"}`);
 
   const resumen = [];
   for (const tarea of tareas) {

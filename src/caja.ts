@@ -41,6 +41,7 @@ import path from "node:path";
 
 import * as edicion from "./edicion.js";
 import * as lectura from "./lectura.js";
+import type { Fallo } from "./vision/lenguaje.js";
 import { Vision, type OpcionesDeVision, type QueVer } from "./vision/vision.js";
 import {
   comoLanzar, nombreDelPrograma, partirComando, recortarPorElMedio, resolverEjecutable,
@@ -636,6 +637,16 @@ export class Caja {
     const ruta = peticion.ruta === undefined ? undefined : this.resolver(peticion.ruta);
     this.vision ??= new Vision(this.raiz, this.opcionesDeVision);
     return this.vision.pedir({ que: peticion.que, simbolo: peticion.simbolo, ruta }, corte);
+  }
+
+  /**
+   * Los errores de un archivo, como datos, para mirarlos tras editarlo
+   * (`Vision.erroresDe`). La ruta pasa por `resolver`, como en `verCodigo`.
+   */
+  erroresDe(ruta: string, corte?: AbortSignal): Promise<Fallo[] | null> {
+    const destino = this.resolver(ruta);
+    this.vision ??= new Vision(this.raiz, this.opcionesDeVision);
+    return this.vision.erroresDe(destino, corte);
   }
 
   /** Suelta el analizador ya, sin esperar a que se cierre solo. */

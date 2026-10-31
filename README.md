@@ -107,7 +107,9 @@ qué errores hay, sin correr nada y sin confundir un comentario con código.
   Python no tiene tipos sin correrlo, las referencias van por nombre (y avisa de lo
   que se llama igual) y los errores son los de sintaxis y sangría.
 
-En ninguno de los dos `errores` sustituye a correr el código.
+Después de editar uno de esos archivos, el agente recibe sin pedirlo los errores que
+el cambio dejó en él (solo los nuevos). En ninguno de los dos `errores` sustituye a
+correr el código. `ESCUADRON_SIN_VISION=1` lo apaga, para medir con y sin.
 
 ## Afinar: el agente mejora con el trabajo
 

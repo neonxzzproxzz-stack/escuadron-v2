@@ -43,6 +43,16 @@ const TOPE_ROTOS = 5;
 
 const PARA_OTROS = "Para otro lenguaje: `buscar`, y `leer_archivo` con `esquema: true`.";
 
+/**
+ * `ESCUADRON_SIN_VISION=1` apaga `ver_codigo` y los errores tras editar: la
+ * herramienta, su linea del sistema y lo que se anade a una edicion. Solo existe
+ * para medir con y sin (`medir.js`), como `ESCUADRON_SIN_INDICE`: sin esto no habia
+ * forma de saber si ayuda. Se lee en cada llamada, no al cargar.
+ */
+export function visionApagada(): boolean {
+  return process.env["ESCUADRON_SIN_VISION"] === "1";
+}
+
 const enWindows = process.platform === "win32";
 const conBarras = (f: string): string => f.split(path.sep).join("/");
 
@@ -84,6 +94,36 @@ export class Vision {
     const turno = this.cola.then(() => this.atender(peticion, corte));
     this.cola = turno.catch(() => undefined);
     return turno;
+  }
+
+  /**
+   * Los errores de UN archivo, como datos: para mirar solo lo que cambio una
+   * edicion (`herramientas.ts`), sin que el modelo lo pida. `null` es "no se mira":
+   * otro lenguaje, nombre de secreto, demasiado grande, o el analizador falla (no hay
+   * Python, el plazo). Lo que el modelo no pidio no se le llena de avisos; cuando lo
+   * pida con `ver_codigo`, el fallo se le dice. Un archivo que no existe no tiene
+   * errores. Cortar lanza, como siempre. Va por la misma cola que `pedir`.
+   */
+  erroresDe(ruta: string, corte?: AbortSignal): Promise<Fallo[] | null> {
+    const turno = this.cola.then(() => this.erroresDeUno(ruta, corte));
+    this.cola = turno.catch(() => undefined);
+    return turno;
+  }
+
+  private async erroresDeUno(ruta: string, corte?: AbortSignal): Promise<Fallo[] | null> {
+    const lenguaje = this.lenguajeDe(ruta);
+    if (!lenguaje || esSecreto(ruta)) return null;
+    if (corte?.aborted) throw new Error("Interrumpido por el usuario.");
+    const datos = statSync(ruta, { throwIfNoEntry: false });
+    if (!datos) return [];
+    if (!datos.isFile() || datos.size > TOPE_TAMANO) return null;
+    const { porLenguaje } = this.archivos(ruta);
+    try {
+      return await lenguaje.errores([conBarras(ruta)], porLenguaje.get(lenguaje)!, corte);
+    } catch (error) {
+      if (error instanceof FalloDeVision) return null;
+      throw error;
+    }
   }
 
   private lenguajeDe(ruta: string): Lenguaje | undefined {

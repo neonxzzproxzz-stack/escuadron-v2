@@ -6,7 +6,7 @@
  * no leer `node_modules`, que suelte la memoria y que se pueda cortar.
  */
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,7 +16,7 @@ import { Conversacion, pistaDe } from "../src/bucle.js";
 import { Caja } from "../src/caja.js";
 import { resolverEjecutable } from "../src/comando.js";
 import type { Evento } from "../src/eventos.js";
-import { ejecutarHerramienta, soloLee } from "../src/herramientas.js";
+import { ejecutarHerramienta, esquemaParaElModelo, soloLee } from "../src/herramientas.js";
 import { contesta, deTipo, llamada, ModeloDeMentira } from "./banco.js";
 
 const LENTO = 60_000;
@@ -206,6 +206,10 @@ describe("la caja, tambien aqui", () => {
   it("una ruta de fuera no llega al analizador", () => {
     const { caja } = proyecto({ "a.ts": "export const a = 1;\n" });
     expect(() => caja.verCodigo({ que: "simbolos", ruta: "../fuera.ts" })).toThrow();
+    // Lo mismo la mirada de tras editar: si no pasara por `resolver`, analizaria
+    // un archivo de fuera de la carpeta.
+    expect(() => caja.erroresDe("../fuera.ts")).toThrow();
+    expect(caja.visionAbierta).toBe(false);
   });
 
   it("no lee node_modules, aunque el proyecto importe de ahi", async () => {
@@ -497,6 +501,104 @@ describe("la herramienta, en el bucle", () => {
     await turno;
     expect(deTipo(eventos, "cancelado")).toHaveLength(1);
     expect(caja.visionAbierta).toBe(false);
+  }, LENTO);
+});
+
+describe("los errores tras editar, sin pedirlos: como un servidor de lenguaje", () => {
+  async function editar(caja: Caja, ruta: string, viejo: string, nuevo: string, corte?: AbortSignal): Promise<string> {
+    await ejecutarHerramienta(caja, "leer_archivo", { ruta });
+    return ejecutarHerramienta(caja, "editar_archivo", { ruta, ediciones: [{ viejo, nuevo }] }, corte);
+  }
+
+  it("una edicion que rompe los tipos lo dice en su resultado, con la linea", async () => {
+    const { caja } = proyecto({ "a.ts": "export const n: number = 1;\nexport const m = n + 1;\n" });
+    const dicho = await editar(caja, "a.ts", "= 1;", '= "uno";');
+    expect(dicho).toMatch(/^Editado a\.ts/);
+    expect(dicho).toContain("que antes no tenia");
+    expect(dicho).toContain("1  TS2322");
+  }, LENTO);
+
+  it("lo que ya estaba roto no se repite, y una edicion limpia no anade nada", async () => {
+    const { caja } = proyecto({ "a.ts": 'export const roto: number = "x";\nexport const n = 1;\n' });
+    const dicho = await editar(caja, "a.ts", "n = 1", "n = 2");
+    expect(dicho).toMatch(/^Editado a\.ts/);
+    expect(dicho).not.toContain("TS2322");
+    expect(dicho).not.toContain("antes no tenia");
+  }, LENTO);
+
+  it("un archivo nuevo con un error tambien, y lo que no es codigo ni abre el analizador", async () => {
+    const { caja } = proyecto({ "a.ts": "export const a = 1;\n" });
+    const nuevo = await ejecutarHerramienta(caja, "escribir_archivo", { ruta: "b.ts", contenido: 'import { a } from "./a.js";\nexport const b: string = a;\n' });
+    expect(nuevo).toMatch(/^Escrito b\.ts/);
+    expect(nuevo).toContain("2  TS2322");
+
+    const otro = proyecto({ "notas.md": "uno\n" });
+    const md = await editar(otro.caja, "notas.md", "uno", "dos");
+    expect(md).toMatch(/^Editado notas\.md/);
+    expect(otro.caja.visionAbierta).toBe(false);
+  }, LENTO);
+
+  it.skipIf(!HAY_PYTHON)("en Python, la sangria que rompe una edicion", async () => {
+    const { caja } = proyecto({ "f.py": "def f():\n    x = 1\n    return x\n" });
+    const dicho = await editar(caja, "f.py", "    return x", "      return x");
+    expect(dicho).toMatch(/^Editado f\.py/);
+    expect(dicho).toContain("3  IndentationError");
+  }, LENTO);
+
+  it("cortar mientras mira: antes de editar no se toca nada; despues, el resultado dice la verdad", async () => {
+    const { caja, raiz } = proyecto({ "a.ts": "export const n: number = 1;\n" });
+    await ejecutarHerramienta(caja, "leer_archivo", { ruta: "a.ts" });
+    const cortarEnLa = (cual: number): AbortController => {
+      const control = new AbortController();
+      let vez = 0;
+      const original = caja.erroresDe.bind(caja);
+      caja.erroresDe = async (ruta, corte) => {
+        if (++vez === cual) {
+          control.abort();
+          throw new Error("Interrumpido por el usuario.");
+        }
+        return original(ruta, corte);
+      };
+      return control;
+    };
+
+    const antes = cortarEnLa(1);
+    const nada = await ejecutarHerramienta(caja, "editar_archivo", { ruta: "a.ts", ediciones: [{ viejo: "= 1", nuevo: '= "x"' }] }, antes.signal);
+    expect(nada).toContain("Interrumpido");
+    expect(readFileSync(path.join(raiz, "a.ts"), "utf8")).toBe("export const n: number = 1;\n");
+
+    const despues = cortarEnLa(2);
+    const hecho = await ejecutarHerramienta(caja, "editar_archivo", { ruta: "a.ts", ediciones: [{ viejo: "= 1", nuevo: '= "x"' }] }, despues.signal);
+    // El cambio se hizo: decir "ERROR" mandaria al modelo a repetirlo.
+    expect(hecho).toMatch(/^Editado a\.ts/);
+    expect(hecho).toContain("se corto antes de mirar");
+  }, LENTO);
+
+  it("ESCUADRON_SIN_VISION=1 lo apaga todo, para medir con y sin: la herramienta, su linea y los errores tras editar", async () => {
+    const antes = process.env["ESCUADRON_SIN_VISION"];
+    process.env["ESCUADRON_SIN_VISION"] = "1";
+    try {
+      const esquema = esquemaParaElModelo(8192);
+      expect(esquema.map((h) => h.function.name)).not.toContain("ver_codigo");
+      const edita = esquema.find((h) => h.function.name === "editar_archivo")!;
+      expect(edita.function.description).not.toContain("antes no tenia");
+
+      const { caja } = proyecto({ "a.ts": "export const n: number = 1;\n" });
+      expect(await ejecutarHerramienta(caja, "ver_codigo", { que: "errores" })).toContain("no existe la herramienta");
+      const dicho = await editar(caja, "a.ts", "= 1;", '= "uno";');
+      expect(dicho).not.toContain("TS2322");
+      expect(caja.visionAbierta).toBe(false);
+
+      const modelo = new ModeloDeMentira(contesta("Hola."));
+      await new Conversacion(caja, modelo.pedir, "(de mentira)").turno("hola", { alEvento: () => {} });
+      expect(modelo.sistema).not.toContain("ver_codigo");
+    } finally {
+      if (antes === undefined) delete process.env["ESCUADRON_SIN_VISION"];
+      else process.env["ESCUADRON_SIN_VISION"] = antes;
+    }
+    // Y encendida, todo vuelve.
+    expect(esquemaParaElModelo(8192).map((h) => h.function.name)).toContain("ver_codigo");
+    expect(esquemaParaElModelo(8192).find((h) => h.function.name === "editar_archivo")!.function.description).toContain("antes no tenia");
   }, LENTO);
 });
 

@@ -47,7 +47,7 @@ node banco/generar-tarifas.mjs            rehace el archivo grande de la tarea e
 node afinar.js lectura --control edicion  el agente afina su oficio y lo adopta si mejora lo medido (N=5). SÍ gasta API y EXIGE construir
 node afinar.js lectura --n 1              un ensayo del ciclo: no adopta nada
 node afinar.js --ver                      el oficio de ese modelo y lo intentado; --olvidar vuelve al de fábrica
-ESCUADRON_SIN_OFICIO=1 node medir.js 5    el mismo banco sin oficio (el A/B)
+ESCUADRON_SIN_OFICIO=1 node medir.js 5    el mismo banco sin oficio (el A/B); con ESCUADRON_SIN_VISION=1, sin ver_codigo
 node dist/cli.js --dir Y                  en una terminal: modo chat (tambien --chat); --seguir retoma la ultima de ahi
 node dist/cli.js --hilos --dir Y          las conversaciones guardadas; --hilo <id> retoma una concreta
 node dist/cli.js "X" --plan --dir Y       modo plan: solo lee, no toca nada (en la ventana, el selector Auto / Plan)
@@ -171,7 +171,11 @@ lo estrecho, en el panel.
 - **`ver_codigo` (`src/vision/`) ve TS, JS y Python como su compilador, y tiene
   que caber en 4 GB.** Cada lenguaje (`typescript.ts`, `python.ts`) solo devuelve
   datos; las reglas y el texto del modelo, una vez, en `vision.ts`: un lenguaje
-  nuevo es lo que sabe leer, no otra copia de las reglas.
+  nuevo es lo que sabe leer, no otra copia de las reglas. **Tras editar o escribir
+  uno de esos archivos, el resultado trae los errores que antes no tenía**
+  (`conErroresNuevos`, como el servidor de lenguaje de Claude Code): solo los nuevos
+  y solo de ese archivo, y cortar después de editar no dice ERROR (el cambio ya está
+  hecho). `ESCUADRON_SIN_VISION=1` apaga la herramienta, su línea y esto.
   - **TS y JS**: el compilador en un hilo con tope de memoria que se cierra a los
     60 s sin uso [medido, 30-10: 427 MB con `node_modules` y `lib.dom`, 172 MB sin
     ellos, 80 MB solo parseando]; por eso `node_modules` no se lee (cuenta como
