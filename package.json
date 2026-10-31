@@ -20,10 +20,12 @@
   },
   "scripts": {
     "comprobar": "vitest run",
+    "pretest": "node pruebas/dependencias.mjs",
     "test": "vitest run",
     "vigilar": "vitest",
     "tipos": "tsc -p tsconfig.pruebas.json && tsc -p src/ventana --noEmit",
     "construir": "tsc && tsc -p src/ventana && node -e \"for (const f of ['index.html', 'estilo.css', 'fondo.webp']) require('node:fs').cpSync('src/ventana/' + f, 'dist/ventana/' + f)\"",
+    "pretodo": "node pruebas/dependencias.mjs",
     "todo": "npm run tipos && npm test",
     "app": "node dist/app.js",
     "afinar": "node afinar.js",

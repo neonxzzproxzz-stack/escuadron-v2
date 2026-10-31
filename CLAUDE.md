@@ -680,7 +680,9 @@ su número, o no vale.
   `WaitForExit()`; los detalles, en `docs/porque.md`.
 - **La tubería se traga el código de salida**: `comando | tee x` devuelve el de
   `tee`. Redirige a un archivo y lee `$?` en el acto.
-- **`npm install` puede fallar reportando éxito**: comprueba `node_modules`.
+- **`npm install` puede fallar reportando éxito**: comprueba `node_modules`. Y tras
+  fusionar, `npm test` y `npm run todo` se niegan si no es el del lock
+  (`pruebas/dependencias.mjs`): sin `npm.cmd ci` corrían con el `vitest` viejo [medido, 31-10].
 - **Git Bash cambia lo que le pasas**: un argumento que empieza por `//` se
   vuelve ruta (MSYS) y un guion casa a mitad de línea (pásalo en un archivo, o
   con `MSYS_NO_PATHCONV=1`); su `/tmp` no es el de un `node -e` (usa rutas de
@@ -708,7 +710,9 @@ su número, o no vale.
   cambios y un `git add .` se los lleva. Commit solo de tus archivos, y tu
   batería en una copia limpia (`git worktree add` en el scratchpad, tu patch
   encima, `node_modules` con `mklink /J`); **al acabar, `rmdir` del enlace ANTES
-  de `git worktree remove`**, o se lleva el `node_modules` de verdad.
+  de `git worktree remove`**, o se lleva el `node_modules` de verdad. Las copias
+  de la app de Claude viven en `.claude/worktrees/`: `vitest` solo busca en
+  `pruebas/` y el agente no recorre `.claude` (`CARPETAS_IGNORADAS`) [medido, 31-10].
 - **Una prueba de «matar el árbol» con un padre `node` no prueba nada en
   Windows**: Node mete a sus hijos en un «job» que muere con el padre, y el
   nieto muere aunque nadie mate el árbol [medido, 27-09]. El nieto de la prueba
