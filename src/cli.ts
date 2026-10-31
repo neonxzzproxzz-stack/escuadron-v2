@@ -27,6 +27,7 @@ import { expandir, leerComando, noExiste, nombreInvocado } from "./comandos.js";
 import { Conversacion, MAX_PASOS } from "./bucle.js";
 import type { PeticionDePermiso } from "./bucle.js";
 import { crearPedir } from "./modelo.js";
+import { fuenteDeOficio } from "./oficio/oficio.js";
 import { Puntos } from "./puntos.js";
 import type { Evento, EventoDeSesion } from "./eventos.js";
 import { carpetaDeHilos, hilosDe, leerHilo, mismaCarpeta } from "./hilos.js";
@@ -563,7 +564,7 @@ async function main(): Promise<number> {
   // La red va aqui y no por defecto en `Conversacion`: las pruebas del bucle
   // no necesitan git, y crear repositorios de verdad en cada una seria lento y
   // ensuciaria la maquina.
-  const conversacion = new Conversacion(caja, pedir, modelo, new Puntos(caja.raiz));
+  const conversacion = new Conversacion(caja, pedir, modelo, new Puntos(caja.raiz), fuenteDeOficio());
   enMarcha = conversacion;
   const base = { maxPasos, ...(values.plan ? { soloPlan: true } : {}) };
   // En el chat se pregunta en la misma entrada, y solo con alguien delante. Un

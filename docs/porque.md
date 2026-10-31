@@ -103,6 +103,55 @@ está en un commit, va citado: `git show <hash>` lo trae entero.
   `podar`, 33 min de Claude.
 - **Lanzarlo como tarea de fondo del Bash** [medido, 28-09]: dos corridas de 48
   y 23 min, enteras.
+- **La forma del flujo `stream-json`** [medido, 27-09, la sonda con Opus 5.5]:
+  `system/init` (modelo, modo de permisos, `mcp_servers: []`), el informe como
+  una llamada a la herramienta `StructuredOutput` (no cuenta como algo que
+  hizo), `rate_limit_event` y el `result` con `structured_output`.
+- **Lo que gasta una tarea** [medido, 27 y 28-09, cinco tareas con Opus 5.5, plan
+  Pro; cotas que incluyen la sesión que vigila]: 1–2 puntos de la semana y, de la
+  ventana de 5 h, 7–18 en `xhigh` y 28 en `max`. La que aprieta es la de 5 h.
+- **Una sesión interactiva gasta del mismo plan** [medido, 27-09: la semana pasó
+  de 86 % a 88 % entre dos tareas, sin tarea en marcha]. [SUPUESTO] Vigilar al
+  piloto evento a evento lo agrava: cada aviso es un turno de la sesión.
+- **[SUPUESTO, sin probar]** `claude install` («Install Claude Code native build»)
+  dejaría `claude` en el PATH.
+
+## El oficio
+
+- **De dónde salió la idea.** Del artículo *Harness²: Recursive Agent Harnessing
+  for an Open World* (Xu y otros, Google Research, arXiv:2610.14224, 2026), con
+  código en `github.com/google-research/harness2` (Apache 2.0). Se tomó la idea
+  —proponer cambios, probarlos en la misma tarea, componer comparando corridas y
+  guardar lecciones entre tareas—, no el código ni los textos. Es el único sitio
+  del proyecto que lo nombra, a propósito: el agente es escuadron (usuario, 30-10).
+- **Por qué no su código** [medido, 30-10]: es Python para Linux, sus ejecutores son
+  OpenCode y Codex y espera Google Cloud; en este equipo no hay WSL, Docker ni
+  `gcloud`. Y escuadron es todo TypeScript, por el destino en Electron.
+- **Dónde se aparta.** Ellos no tienen con qué comprobar una tarea nueva, y deciden
+  con otro modelo; aquí hay un juez que es un programa. Ellos dejan editar guiones y
+  extensiones; aquí solo texto, porque un guion del modelo se saltaría la caja. Y
+  su improver es un agente con hasta 120 pasos; aquí una petición por propuesta,
+  que es lo que cabe en un cupo gratis que no se sabe cuál es.
+- **Sobreajuste.** Una mejora medida solo en su tarea puede ser memorizar. Por eso
+  `prohibidasDe` y las tareas de control.
+- **La suerte** [medido, 31-10, sin API: corridas sorteadas con el reparto de 8, 10,
+  12, 12 y 14 pasos de `CLAUDE.md` (Medir) y los tokens proporcionales, con un 10 %
+  de ruido (SUPUESTO); 2.000 juicios por fila; control con el mismo reparto]. Qué
+  parte se adopta:
+
+  | | nada cambia | 2 pasos menos | 4 menos | 6 menos |
+  |---|---|---|---|---|
+  | antes («cualquier bajada»), N=5 | 28 % | 59 % | | 73 % |
+  | antes, N=10 | 28 % | 75 % | | |
+  | con `probabilidadDeSuerte`, N=5 | 2 % | 18 % | 57 % | 73 % |
+  | con `probabilidadDeSuerte`, N=10 | 3 % | 51 % | 83 % | 83 % |
+
+  El techo del 73–83 % es el control: con 1 paso de holgura, su propio ruido tumba
+  una de cada cuatro mejoras de verdad (sin control, la de 6 pasos sale el 99,5 %).
+  Se dejó así: aflojarlo es cambiar la regla de que los controles no empeoren.
+  *Descartado:* confirmar con otra medida de N=5 (8 % de falsas, y la mejora de 2
+  pasos baja al 35 %, por el doble de corridas) y un margen fijo de 2 pasos (20 %
+  de falsas).
 
 ## Cosas que dan falsos negativos
 
@@ -125,6 +174,12 @@ está en un commit, va citado: `git show <hash>` lo trae entero.
 - **Las pruebas leen el fuente en vivo** [medido, 23-09]: una edición a medias
   de `bucle.ts` (la llamada ya cambiada, la función aún sin escribir) tumbó dos
   pruebas de la CLI con `ReferenceError: pistaDe is not defined`.
+- **Los 127, el detalle** [medido, 24-09]: `process.exit()` tras una llamada HTTP da
+  `Assertion failed ... src\win\async.c`. El aborto de vitest es `0xC0000409` y un
+  proceso matado desde fuera, `0xFFFFFFFF`; `0xC0000005` sale 139, `0xC000013A` 130 y
+  `0xC0000017` 138. Para el código de verdad: `Start-Process -PassThru
+  -RedirectStandardError` y `--report-on-fatalerror`; sin tocar `$p.Handle`, PowerShell
+  5.1 puede dejar `ExitCode` vacío (fallo conocido de .NET, no visto aquí).
 - **Los 127**: [medido, 22-09] `medir.js`, que sale con `exitCode`, murió con 127
   y sin decir nada. La app contra NVIDIA murió así el 24-09 (`git show
   4deea94:handoff.md` §4). [medido, 24-09] Lanzada con `Start-Process -PassThru`

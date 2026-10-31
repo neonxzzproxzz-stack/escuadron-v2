@@ -473,6 +473,24 @@ describe("crearPedir no se cuelga ni reintenta a escondidas", () => {
     expect(ultimoCuerpo?.["stream_options"]).toEqual({ include_usage: true });
   }, 20_000);
 
+  it("sin herramientas no las manda: al que escribe el oficio se le pide solo texto", async () => {
+    await levantar((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "{}" } }] })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+    const conHerramientas = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 0 });
+    await conHerramientas([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {} });
+    expect(ultimoCuerpo?.["tools"]).toBeDefined();
+
+    const sin = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 0, sinHerramientas: true });
+    const respuesta = await sin([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {} });
+    expect(respuesta.texto).toBe("{}");
+    expect(ultimoCuerpo?.["tools"]).toBeUndefined();
+    expect(ultimoCuerpo?.["tool_choice"]).toBeUndefined();
+  }, 20_000);
+
   it("el esquema le dice al modelo el MISMO tope que va en la peticion", async () => {
     // Si el esquema dijera mas de lo que se pide, el modelo mandaria el archivo
     // entero y se cortaria; si dijera menos, partiria archivos que caben, y

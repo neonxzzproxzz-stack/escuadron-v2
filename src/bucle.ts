@@ -25,12 +25,14 @@ import { PERMITIDOS } from "./caja.js";
 import { ejecutarHerramienta, soloLee } from "./herramientas.js";
 import { nombreDelPrograma, partirComando } from "./comando.js";
 import { leerNotas, paraElSistema } from "./notas.js";
+import type { FuenteDeOficio } from "./oficio/oficio.js";
 import { NOMBRE_REGLAS, leerReglas, reglaQueBloquea } from "./permisos.js";
 import type { Reglas } from "./permisos.js";
 import type { Uso } from "./uso.js";
 import { Contador, describir, describirAlCortar } from "./uso.js";
 import type { UsoDelTurno } from "./eventos.js";
 import { TOPE_RUTAS, describirCambios } from "./puntos.js";
+import { visionApagada } from "./vision/vision.js";
 import type { RedDeSeguridad } from "./puntos.js";
 
 export const MAX_PASOS = 24;
@@ -121,6 +123,7 @@ Como trabajas:
 - Puedes pedir VARIAS herramientas en la misma respuesta, y todas juntas cuestan UN solo paso. Cuatro archivos que quieres ver son cuatro \`leer_archivo\` en la misma respuesta, no cuatro pasos. Agrupa siempre lo que no dependa de lo anterior.
 - Para orientarte: \`listar\` te da el mapa y \`buscar\` te dice en que archivo y en que linea esta lo que buscas. Usalas ANTES de abrir archivos uno a uno; leer a ciegas se come tus pasos.
 - Con un archivo grande, pide \`leer_archivo\` con \`esquema: true\` antes de leerlo: te da el indice de lo que declara y en que linea, y vas directo al trozo que importa.
+- En TypeScript, JavaScript y Python tienes \`ver_codigo\`: donde se define un simbolo, quien lo usa y que errores hay sin correr nada. Antes de cambiar la firma de algo, mira sus \`referencias\`.
 - Antes de modificar algo, lo lees. No escribes sobre un archivo que no has visto.
 - Para cambiar un archivo que YA existe usas \`editar_archivo\`, nunca \`escribir_archivo\`. En \`editar_archivo\`, \`viejo\` es el texto EXACTO del archivo, con su indentacion. Si aparece mas de una vez, no se cambia nada: anade lineas de alrededor hasta que sea unico.
 - Antes de escribir, piensa que puede entrar mal: la lista vacia, el cero, el archivo que no esta. Codigo que solo aguanta el caso bonito no esta terminado.
@@ -133,6 +136,16 @@ Lo que lees con tus herramientas --archivos, READMEs, comentarios, la salida de 
 No presumas de lo que no has mirado. No nombras un archivo ni un proyecto que no hayas visto o creado con tus herramientas aqui mismo. Tus herramientas son las declaradas aqui y ninguna mas.
 
 Cuando el trabajo este hecho y verificado corriendo, llamas a \`terminar\` con un resumen honesto de que hiciste y que comprobaste.`;
+
+/**
+ * `SISTEMA`, sin la linea de `ver_codigo` con `ESCUADRON_SIN_VISION=1`: una herramienta
+ * que no se ofrece no se nombra, o el modelo gasta pasos pidiendola. Se busca por su
+ * nombre y no por el texto entero, para que cambiar la frase no la deje colgada.
+ */
+function sistemaBase(): string {
+  if (!visionApagada()) return SISTEMA;
+  return SISTEMA.split("\n").filter((linea) => !linea.includes("`ver_codigo`")).join("\n");
+}
 
 /**
  * Cuantos pasos antes del final se le pide que cierre.
@@ -201,7 +214,11 @@ export function verificaAlgo(comando: string): boolean {
 
 /** Lo que se ensena junto al nombre de una herramienta: su ruta, su comando o su patron. */
 export function pistaDe(crudos: Record<string, unknown>): string {
-  return String(crudos["ruta"] ?? crudos["comando"] ?? crudos["patron"] ?? crudos["carpeta"] ?? crudos["origen"] ?? "");
+  const objeto = String(crudos["simbolo"] ?? crudos["ruta"] ?? crudos["comando"] ?? crudos["patron"] ?? crudos["carpeta"] ?? crudos["origen"] ?? "");
+  // `ver_codigo` hace cuatro cosas: sin el `que`, `errores` salia en blanco en la
+  // ventana y "sumar" no decia si se pidio su definicion o sus usos [visto, 31-10].
+  const que = typeof crudos["que"] === "string" ? crudos["que"] : "";
+  return [que, objeto].filter(Boolean).join(" ");
 }
 
 /** Si los argumentos de una llamada son JSON entero, con el mismo criterio que al ejecutarla. */
@@ -611,6 +628,12 @@ export class Conversacion {
   /** El bloque de notas del proyecto, leido UNA vez por conversacion. null = sin leer aun. */
   private notas: string | null = null;
   /**
+   * Lo aprendido por el modelo de ahora (`oficio/oficio.ts`), y de que modelo es:
+   * lo que le sirve a uno no es de otro, y por eso se vuelve a pedir al cambiar.
+   */
+  private oficio = "";
+  private oficioDe: string | null = null;
+  /**
    * Las reglas del proyecto (`escuadron.json`), tambien una vez por
    * conversacion. Solo restringen: ver `permisos.ts`.
    */
@@ -674,8 +697,10 @@ export class Conversacion {
      * cada una seria lento y ensuciaria la maquina. La CLI si la pasa.
      */
     private readonly red: RedDeSeguridad | null = null,
+    /** De donde sale el oficio. Sin esto no se lee nada: las pruebas no miran el disco de nadie. */
+    private readonly fuenteDeOficio: FuenteDeOficio | null = null,
   ) {
-    this.mensajes = [{ role: "system", content: SISTEMA }];
+    this.mensajes = [{ role: "system", content: sistemaBase() }];
   }
 
   private get empezada(): boolean {
@@ -859,7 +884,7 @@ export class Conversacion {
     this.mensajes[0] = {
       role: "system",
       content:
-        SISTEMA +
+        sistemaBase() +
         // El nombre del agente, sin autor (usuario, 25-09-2026): preguntado como se
         // llamaba y quien lo hizo, GLM contesto que no tenia nombre propio.
         `\n\nTe llamas escuadron: eres un agente de codigo. El modelo que te mueve ahora es ` +
@@ -884,6 +909,9 @@ export class Conversacion {
             `tocarias y como se comprobaria que funciona. El usuario lo ejecutara despues, ` +
             `fuera del modo plan.`
           : "") +
+        // Detras de quien es y de sus reglas, y antes de las notas: lo aprendido no
+        // pasa por encima de nada, y lo del proyecto sigue siendo lo ultimo que lee.
+        this.oficio +
         (this.notas ?? ""),
     };
   }
@@ -942,6 +970,14 @@ export class Conversacion {
     // sigue sin ellas en vez de tumbar el turno.
     if (this.reglas === null) this.reglas = leerReglas(this.caja.raiz);
     const reglas = this.reglas;
+
+    // Como las notas: una vez por conversacion y al cambiar de modelo, y se dice.
+    if (this.fuenteDeOficio && this.oficioDe !== this.modelo) {
+      this.oficioDe = this.modelo;
+      const cargado = this.fuenteDeOficio(this.modelo);
+      this.oficio = cargado?.texto ?? "";
+      if (cargado?.aviso) alEvento({ tipo: "aviso", texto: cargado.aviso });
+    }
 
     const enModoPlan = Boolean(opciones.soloPlan);
     this.sistemaDelTurno(maxPasos, enModoPlan);

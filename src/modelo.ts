@@ -93,6 +93,11 @@ export interface OpcionesDeModelo {
   esperaBaseMs?: number;
   esperaMaxMs?: number;
   silencioMaxMs?: number;
+  /**
+   * Para preguntarle algo que se contesta con texto (`oficio/afinar.ts`). Sin
+   * herramientas delante no puede ponerse a usarlas, y se ahorran sus descripciones.
+   */
+  sinHerramientas?: boolean;
 }
 
 /**
@@ -337,8 +342,7 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
           {
             model: opciones.modelo,
             messages: mensajes as never,
-            tools: herramientas as never,
-            tool_choice: "auto",
+            ...(opciones.sinHerramientas ? {} : { tools: herramientas as never, tool_choice: "auto" as const }),
             temperature: opciones.temperatura ?? 0.4,
             max_tokens: maxTokens,
             stream: true,
