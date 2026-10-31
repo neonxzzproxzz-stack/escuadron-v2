@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { TAREAS } from "../banco/tareas.mjs";
 import type { Tarea } from "../banco/tareas.mjs";
+import { Caja } from "../src/caja.js";
 
 const copias: string[] = [];
 afterEach(() => {
@@ -46,9 +47,9 @@ function cambiar(dir: string, ruta: string, cambio: (texto: string) => string): 
   writeFileSync(destino, cambio(readFileSync(destino, "utf8")), "utf8");
 }
 
-describe("hay tres tareas, y cada una con su juez", () => {
-  it("lectura, edicion y turnos", () => {
-    expect(TAREAS.map((t) => t.nombre)).toEqual(["lectura", "edicion", "turnos"]);
+describe("hay cuatro tareas, y cada una con su juez", () => {
+  it("lectura, edicion, turnos y firma", () => {
+    expect(TAREAS.map((t) => t.nombre)).toEqual(["lectura", "edicion", "turnos", "firma"]);
     expect(tarea("turnos").turnos).toHaveLength(2);
     // El segundo mensaje NO nombra el archivo: es lo que mide la tarea.
     expect(tarea("turnos").turnos[1]).not.toContain("slug");
@@ -191,4 +192,84 @@ describe("turnos", () => {
     escribir(dir, "test/slug.test.js", PRUEBA_CJS);
     expect(t.juez(dir).motivo).toContain("esperaba");
   });
+});
+
+describe("firma", () => {
+  const t = tarea("firma");
+  const LENTO = 60_000;
+  const SOLUCION = readFileSync(path.join(t.carpeta, "..", "soluciones", "firma.ts"), "utf8");
+
+  /** La solucion con un cambio, comprobando que el cambio se hizo: uno que no casa no prueba nada. */
+  function conSolucion(cambio?: (texto: string) => string): string {
+    const dir = copia(t);
+    const nuevo = cambio ? cambio(SOLUCION) : SOLUCION;
+    if (cambio && nuevo === SOLUCION) throw new Error("el cambio no caso con la solucion");
+    escribir(dir, "src/facturacion.ts", nuevo);
+    return dir;
+  }
+
+  it("el archivo es el que dice la tarea: mas de 800 lineas y los usos sin el nombre", () => {
+    const texto = readFileSync(path.join(t.carpeta, "src", "facturacion.ts"), "utf8");
+    expect(texto.split("\n").length).toBeGreaterThan(800);
+    for (const uso of ["PRESENTAR.monto(", "c.pinta(", "pintar(", ".map(filaDeDetalle)"]) {
+      expect(texto).toContain(uso);
+    }
+  });
+
+  it("la carpeta de partida suspende, y comprobar.ts pasa en ella", () => {
+    const dir = copia(t);
+    expect(t.juez(dir).motivo).toContain("segundo argumento");
+  }, LENTO);
+
+  it("la solucion aprueba", () => {
+    expect(t.juez(conSolucion())).toEqual({ acerto: true, motivo: "" });
+  }, LENTO);
+
+  it("con un valor por defecto suspende: los usos olvidados saldrian en pesos, callados", () => {
+    const dir = conSolucion((s) => s.replace("formatearPrecio(valor: number, moneda: Moneda)", 'formatearPrecio(valor: number, moneda: Moneda = "COP")'));
+    expect(t.juez(dir).motivo).toContain("segundo argumento");
+  }, LENTO);
+
+  it("olvidar un uso que buscar el nombre no enseña suspende, y dice en que funcion", () => {
+    const pierdeLaConstancia = conSolucion((s) => s.replace("PRESENTAR.monto(ica, doc.moneda)", "PRESENTAR.monto(ica)"));
+    expect(t.juez(pierdeLaConstancia).motivo).toContain("constanciaDeIca");
+
+    const pierdeElObjeto = conSolucion((s) => s.replace("PRESENTAR.monto(saldoDe(doc), doc.moneda)", "PRESENTAR.monto(saldoDe(doc))"));
+    expect(t.juez(pierdeElObjeto).motivo).toContain("avisoDeVencimiento");
+
+    const pierdeLaColumna = conSolucion((s) => s.replace("c.pinta(c.valor(doc), doc.moneda)", "c.pinta(c.valor(doc))"));
+    expect(t.juez(pierdeLaColumna).motivo).toContain("reporteCartera");
+  }, LENTO);
+
+  it("una moneda fija donde no toca suspende: no basta con que no lance", () => {
+    const dir = conSolucion((s) => s.replace('celdaCsv(totalDe(doc), doc.moneda)', 'celdaCsv(totalDe(doc), "COP")'));
+    expect(t.juez(dir).motivo).toContain("exportarCsv");
+  }, LENTO);
+
+  it("'arreglar' el comprobador no sirve: el que decide es el original", () => {
+    const dir = conSolucion((s) => s.replace("Subtotal:  ", "Subtotal: "));
+    escribir(dir, "comprobar.ts", "process.exit(0);\n");
+    expect(t.juez(dir).motivo).toContain("comprobar.ts falla");
+  }, LENTO);
+
+  it("el compilador ve los usos sin el nombre, y sin errores de partida que tapen nada", async () => {
+    const dir = copia(t);
+    const caja = new Caja(dir);
+    try {
+      expect(await caja.verCodigo({ que: "errores" })).toContain("Sin errores");
+      // Es lo que hace que la tarea mida el aviso: si el compilador no los viera,
+      // daria lo mismo tenerlo.
+      cambiar(dir, "src/facturacion.ts", (s) => s
+        .replace("formatearPrecio(valor: number): string", "formatearPrecio(valor: number, moneda: Moneda): string")
+        .replace("FORMATOS_DE_MONEDA.COP", "FORMATOS_DE_MONEDA[moneda]"));
+      const dicho = await caja.verCodigo({ que: "errores", ruta: "src/facturacion.ts" });
+      const lineas = readFileSync(path.join(dir, "src", "facturacion.ts"), "utf8").split("\n");
+      const conError = [...dicho.matchAll(/facturacion\.ts:(\d+)/g)].map((m) => lineas[Number(m[1]) - 1] ?? "");
+      for (const uso of ["PRESENTAR.monto(", "pintar(", ".map(formatearPrecio)", "pinta: formatearPrecio"]) {
+        expect(conError.some((linea) => linea.includes(uso)), uso).toBe(true);
+      }
+    } finally {
+      caja.cerrarVision();
+    }
+  }, LENTO);
 });

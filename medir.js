@@ -7,7 +7,7 @@
  *   node medir.js 5 edicion       # 5 solo de `edicion` (se pueden poner varias)
  *
  * Por que existe: una corrida no es una medida. La misma tarea dio 8, 9, 11, 12
- * y 12 pasos con el mismo modelo y el mismo codigo. Y por que TRES tareas:
+ * y 12 pasos con el mismo modelo y el mismo codigo. Y por que varias tareas:
  * [medido] 5/5 en una sola no decia nada de la siguiente (handoff §8.4).
  *
  * Lo que se mide, y por que cada cosa:
@@ -30,7 +30,7 @@
  * test` a proposito. Los jueces si se prueban sin API: `pruebas/tareas.test.ts`.
  */
 
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -121,6 +121,12 @@ async function unaCorrida(tarea, pedir, almacenes, oficio) {
     const parcialUso = conUso.length > 0 && (conUso.length < cierres.length || conUso.some((e) => e.uso.parcial));
 
     const veredicto = tarea.juez(dir);
+    // La tabla dice cuanto costo; que hizo y que leyo el modelo, solo los eventos.
+    if (process.env.ESCUADRON_TRAZAS) {
+      mkdirSync(process.env.ESCUADRON_TRAZAS, { recursive: true });
+      writeFileSync(path.join(process.env.ESCUADRON_TRAZAS, `${tarea.nombre}-${arranque}.json`),
+        JSON.stringify({ tarea: tarea.nombre, cerro, segundos, veredicto, eventos }));
+    }
     return {
       tokens,
       parcialUso,
@@ -180,7 +186,9 @@ async function main() {
   const guardado = leerOficio(modelo);
   console.log(`  oficio: ${process.env.ESCUADRON_SIN_OFICIO === "1" ? "APAGADO (ESCUADRON_SIN_OFICIO=1)" : "guardado" in guardado ? `version ${guardado.guardado.version}` : "ninguno"}`);
   // Lo mismo: sin `ver_codigo` ni los errores tras editar es otro agente, y otra tabla.
-  console.log(`  ver_codigo y errores tras editar: ${process.env.ESCUADRON_SIN_VISION === "1" ? "APAGADOS (ESCUADRON_SIN_VISION=1)" : "encendidos"}`);
+  const sinVision = process.env.ESCUADRON_SIN_VISION === "1";
+  const sinAviso = process.env.ESCUADRON_SIN_AVISO === "1";
+  console.log(`  ver_codigo: ${sinVision ? "APAGADO (ESCUADRON_SIN_VISION=1)" : "encendido"}  ·  errores tras editar: ${sinVision ? "APAGADOS (ESCUADRON_SIN_VISION=1)" : sinAviso ? "APAGADOS (ESCUADRON_SIN_AVISO=1)" : "encendidos"}`);
 
   const resumen = [];
   for (const tarea of tareas) {

@@ -109,7 +109,8 @@ qué errores hay, sin correr nada y sin confundir un comentario con código.
 
 Después de editar uno de esos archivos, el agente recibe sin pedirlo los errores que
 el cambio dejó en él (solo los nuevos). En ninguno de los dos `errores` sustituye a
-correr el código. `ESCUADRON_SIN_VISION=1` lo apaga, para medir con y sin.
+correr el código. `ESCUADRON_SIN_VISION=1` lo apaga, para medir con y sin;
+`ESCUADRON_SIN_AVISO=1`, solo los errores tras editar.
 
 ## Afinar: el agente mejora con el trabajo
 
@@ -218,5 +219,5 @@ cortar un comando que no acaba se lleva todo lo que arrancó.
 - Aislamiento de `correr` contra código **dirigido** (contenedor o usuario
   aparte): hoy a `node` lo sujeta el runtime y `python` solo lleva media caja.
 - Interfaz web sobre los mismos eventos, e hilos guardados en disco.
-- Más tareas en el banco: hoy son tres (`banco/tareas.mjs`), cada una con un
+- Más tareas en el banco: hoy son cuatro (`banco/tareas.mjs`), cada una con un
   juez que se ve aprobar y suspender en `pruebas/tareas.test.ts`.

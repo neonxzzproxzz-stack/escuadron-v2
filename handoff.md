@@ -1,16 +1,111 @@
 # Handoff — escuadron v2 (TypeScript)
 
-> **Actualización del 31-10, hasta las 11:20 −05:00** [VERIFICADO: `date`], otra
-> sesión en la nube, con Opus 5.5, en `claude/compassionate-ramanujan-v4wf9l`. **Todo
-> está en `master`**: el usuario fusionó en su PowerShell y lo subió (`182505e`)
-> [VERIFICADO: `git ls-remote`]. Lo de abajo (§1 a §8) es de la sesión de antes de
-> las 01:54, corregido donde esto lo cambia (las ramas, §3, §5, §7 y §8).
+> **Actualización del 31-10 por la tarde, hasta las ~18:00 −05:00** [VERIFICADO:
+> `date`], sesión de Claude Code en el equipo del usuario, con Opus 5.5. **La medida
+> y el error de `tsc` están en `claude/medida-aviso-errores`** (`0536c5f`, `0625575` y
+> `76e0319`, sale de `1d4e974`), **subida y sin fusionar** [VERIFICADO: `git ls-remote`]:
+> en `master` todavía no está, y el CI de la rama no se ha mirado. La segunda medida,
+> abajo, va en el commit siguiente de esa rama (estos documentos y un comentario de
+> `src/caja.ts`).
 >
-> El usuario preguntó si escuadron se auto mejora de verdad (el agente de NVIDIA,
-> no el piloto), y cómo se compara con Harness² y con Claude Code. Respuesta: aún
-> no; `afinar` copia bien la idea de Harness², pero su juez adoptaba por suerte; a
-> Claude Code tampoco se le re-entrena: guarda notas (`CLAUDE.md` y su memoria
-> automática). Después pidió los tres arreglos, y salieron otros tres:
+> **Después, el error de `tsc`, en `76e0319`** (`src/caja.ts`,
+> `pruebas/caja.test.ts` y los documentos). `tsc` sin instalar, y `npx tsc` o `npx
+> typescript` que fallan sin compilador en el proyecto, añaden una línea que manda a
+> `ver_codigo` con `errores` (`pistaDelCompilador`), salvo con `ESCUADRON_SIN_VISION=1`.
+> 7 pruebas, 3 en rojo antes del código, y 9 roturas a propósito, una por vez, todas en
+> rojo: la de quitar «solo `npx`» salió verde y pidió un caso más [VERIFICADO].
+> `npm run todo`: 807 pasan y 4 saltadas (811), 32 archivos, 389 s [VERIFICADO]. **Con
+> NVIDIA, N=1**, sin aviso y con el encargo pidiendo `tsc`: `npx tsc` en el paso 6,
+> `ver_codigo` con `errores` en el 7, y el cambio bien, alias incluido (leído el archivo);
+> 12 pasos de 12, 90.787 tokens, PARCIAL [VERIFICADO].
+>
+> **Y el usuario pidió medirlo: la línea no demuestra nada en el acierto; lo que ayuda
+> es que el aviso llegue sin pedirlo.** `firma` con `ESCUADRON_SIN_AVISO=1` y la línea, 10
+> válidas sin perder ninguna, 8,97 M de tokens, 55 min [VERIFICADO]. Es una hora después
+> de las otras dos, no intercalada:
+>
+> | | Con aviso | Sin aviso, sin la línea | Sin aviso, con la línea |
+> |---|---|---|---|
+> | **Aciertan** | **10/10** | **5/10** | **6/10** |
+> | Aciertan y cierran | 9/10 | 4/10 | 5/10 |
+> | Probaron `tsc` | 5/10 | 8/10 | 4/10 |
+> | Pidieron `ver_codigo` con `errores` | 7/10 | 0/10 | 4/10 |
+> | Pasos, mediana | 34,5 | 32 | 38 |
+> | Tokens, mediana | 855.588 | 932.499 | 891.140 |
+>
+> - **¿Cabe en la suerte?** La línea sobre no tenerla: sí (aciertos, p = 0,50; tokens,
+>   p = 0,31; pasos, no mejora). El aviso sobre la línea: no (aciertos, p = 0,043).
+> - **Donde sale, se sigue:** las 4 corridas que la vieron pidieron `errores` en el paso
+>   siguiente. A 2 les quedaban 6 errores, los arreglaron y acertaron; a 1 le quedaban 10
+>   con la línea en la llamada 35 y agotó los 40 pasos; la otra ya estaba bien.
+> - **Pero solo sale al que busca el compilador:** las otras 6 no probaron `tsc`. Las 3
+>   de ellas que fallaron cerraron tras pasar `node comprobar.ts`, que no ve lo que falta.
+>   Probar `tsc` varía mucho: 8/10 antes, 4/10 ahora, con el mismo encargo y modelo.
+> - **Decisión:** la línea se queda (es texto, solo cuando `tsc` falla, y no se vio
+>   daño) y el aviso sigue siendo lo que hace acertar.
+>
+> **El usuario pidió medir si el aviso de errores ayuda de verdad, con una tarea buena
+> y gastando cupo de NVIDIA. Ayuda a acertar; no ahorra pasos.** `nemotron-3-ultra`,
+> tarea nueva `firma`, 10 corridas válidas por brazo, intercaladas A B B A [VERIFICADO:
+> 22 corridas, 18,1 M de tokens en las 20 válidas, 2 h 39 min]:
+>
+> | | Con aviso | `ESCUADRON_SIN_AVISO=1` | ¿Cabe en la suerte? (una cola) |
+> |---|---|---|---|
+> | **Aciertan** (lo decidido de antemano) | **10/10** | **5/10** | **p = 0,016** |
+> | Aciertan y cierran | 9/10 | 4/10 | p = 0,029 |
+> | Pasos, mediana | 34,5 | 32 | no mejora (p = 0,77) |
+> | Tokens, mediana | 855.588 | 932.499 | sin demostrar (p = 0,16) |
+> | Tokens, solo las que aciertan | 855.588 | 1.162.886 | p = 0,004, pero el grupo sale del resultado |
+> | Caracteres leídos, mediana | 33.539 | 55.852 | no se calculó |
+> | Segundos, mediana | 373 | 340 | no se calculó (el aviso compila en cada edición) |
+> | Pidió `ver_codigo` con `errores` | 7/10 | **0/10** | no se calculó |
+> | Comprobó los tipos con algo que funcionó | 8/10 | **0/10** | no se calculó |
+>
+> - **Qué pasa en las trazas** [VERIFICADO]: el primer aviso llega en las 11 corridas
+>   con aviso, entre los pasos 7 y 11, con «26 errores» y «...y 16 mas: `ver_codigo`
+>   con `errores`». Sin aviso, la herramienta sigue en el esquema y nadie la pide: 8 de
+>   10 prueban `npx tsc`, que falla porque el proyecto no trae TypeScript («This is
+>   not the tsc command you are looking for»), y siguen sin comprobar nada. Los 5
+>   fallos dejan usos que el compilador veía (`avisoDeVencimiento` en 3,
+>   `certificadoDeRetencion` en 3, `notaCredito` y `cuentaDeCobro` en 2), y 4 de los 5
+>   cierran dando el trabajo por hecho.
+> - **Lo que no queda demostrado:** otro modelo; Python (ahí `errores` solo ve sintaxis); **entre
+>   archivos**, porque `conErroresNuevos` solo mira el editado, y `firma` es el mejor caso
+>   del aviso a propósito (todo en un archivo). Es una tarea sola.
+> - **Las dos corridas perdidas, ninguna por el agente** [VERIFICADO]: la ronda 2 con
+>   aviso murió con `Connection error.` porque el equipo se suspendió de 19:14 a 19:34
+>   UTC (evento 42, motivo «Button or Lid»); si contara como fallo del aviso, 10/11
+>   frente a 5/10, p = 0,056. La ronda 9 sin aviso, un aborto `3221226505`, sin salida
+>   ni traza (§5). Otra suspensión igual, de 3,6 min, cayó dentro de la ronda 1 con
+>   aviso, que acabó bien: sus pasos y tokens valen, sus segundos no.
+> - **Sin cambiar el producto:** el aviso se queda como estaba. Lo nuevo es la
+>   tarea, el interruptor `ESCUADRON_SIN_AVISO` (`avisoApagado`, en `vision.ts`) y
+>   `ESCUADRON_TRAZAS` en `medir.js`.
+> - **`firma`**: `banco/generar-firma.mjs` hace la partida (`banco/firma/src/facturacion.ts`,
+>   1.140 líneas) y la solución (`banco/soluciones/firma.ts`) de una sola plantilla. El
+>   juez corre `comprobar.ts` original, exige `formatearPrecio.length === 2` y compara
+>   9 funciones × 3 monedas con la solución. `comprobar.ts` solo pasa por `emitirFactura`
+>   en COP: pasa aunque esté mal, a propósito.
+> - **Los guiones de la medida no están en el repo**: `medir-ab.mjs`, `analizar.mjs`,
+>   `seguir-aviso.mjs` y `cuentas-finales.mjs`, con las trazas en `medida/`, en
+>   `%TEMP%\claude\C--Users-samuel--claude\5b9dea73-c0a7-4cf0-9508-6b37d18e1eaa\scratchpad\`.
+>   Los de la línea de `tsc` (`medir-pista.mjs`, `analizar-pista.mjs`, `tras-la-linea.mjs`),
+>   con sus trazas en `medida-pista/`, en
+>   `%TEMP%\claude\C--Users-samuel--claude\a1ece220-748f-47f3-96f7-a2be9c4e3f24\scratchpad\`.
+>   Son temporales.
+> - **Verificado de código:** `npm run todo` en este equipo, 800 pasan y 4 saltadas
+>   (804), 32 archivos, 476 s [VERIFICADO]. El juez de `firma`, visto aprobar y suspender
+>   (`pruebas/tareas.test.ts`); la prueba del interruptor, vista en rojo y luego en
+>   verde (`pruebas/vision.test.ts`). Después de la batería solo cambió un comentario
+>   de `medir.js`, con su `node --check` y `pruebas/tareas.test.ts` otra vez.
+> - **Vuelto a la skill** `agente-herramientas` (`herramientas-para-modelos.md` §5 y
+>   `probar-sin-quemar-api.md`) y, con las cifras, a `docs/porque.md`, Medir.
+>
+> **Lo de la mañana (sesión en la nube, `claude/compassionate-ramanujan-v4wf9l`, ya en
+> `master` por la fusión del usuario, `182505e`):** preguntó si escuadron se auto mejora
+> de verdad y cómo se compara con Harness² y con Claude Code. Respuesta: aún no; `afinar`
+> copia bien la idea de Harness², pero su juez adoptaba por suerte; a Claude Code tampoco
+> se le re-entrena: guarda notas. Lo que salió:
 >
 > | Commit | Qué |
 > |---|---|
@@ -38,9 +133,6 @@
 > `factura.ts`): el agente abrió `tipos.ts` por su cuenta en el paso 2 y lo cambió
 > antes de tocar `factura.ts`, otra vez sin errores que avisar; 8 pasos de 10, 42.858
 > tokens (41.893 de entrada), ~40 s, sin errores del proveedor [MEDIDO, igual].
-> **Con las herramientas nuevas el proveedor contesta bien; si el aviso ayuda no se
-> ve en tareas que Nemotron no falla**: lo diría el banco con y sin
-> (`ESCUADRON_SIN_VISION=1`, N=5), que gasta cupo (§3, paso 3).
 >
 > **El handoff de la sesión del 30-10 nunca se commiteó**: vivía sin commitear en su
 > copia de `.claude\worktrees\`. El usuario lo commiteó y lo subió para borrarla
@@ -90,9 +182,8 @@ log`; el porqué de cada cambio, en su commit y en los comentarios del código.
 
 ### 1.1 Qué funciona
 
-- **La batería en esta rama:** 774 pasan, 2 saltadas (776), 31 archivos, 27 s
-  [VERIFICADO: `npm run todo`, salida 0, Linux con 16 GB]. Con 4 GB y en Windows
-  tarda mucho más (`CLAUDE.md`: 95–460 s).
+- **La batería, con todo lo de hoy:** 807 pasan, 4 saltadas (811), 32 archivos,
+  389 s [VERIFICADO: `npm run todo`, Windows con 4 GB].
 - **`ver_codigo` con Python (hoy)** [VERIFICADO]:
   - `definicion` y `simbolos` con el `ast` del intérprete: líneas desde–hasta con
     los decoradores, clases, métodos, constantes del módulo y de la clase, sin
@@ -261,10 +352,9 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    el 18 %): con `--n 10` son 24 corridas de `lectura` y 20 de `edicion`, y la de
    2 pasos sale el 51 %. Un rechazo «cabe en la suerte» no dice que no mejore:
    dice que con esa N no se distingue. Después: `node afinar.js --ver`, y para la
-   tabla, `node medir.js 5` frente a `ESCUADRON_SIN_OFICIO=1 node medir.js 5`; y
-   lo mismo con `ESCUADRON_SIN_VISION=1` para saber si `ver_codigo` y los errores
-   tras editar ayudan. Ojo: con el banco al 15/15 (`CLAUDE.md`, Medir) solo se ven
-   pasos y tokens.
+   tabla, `node medir.js 5` frente a `ESCUADRON_SIN_OFICIO=1 node medir.js 5`. Ojo:
+   con el banco al 15/15 (`CLAUDE.md`, Medir) solo se ven pasos y tokens, y `firma`,
+   al 10/10 con el aviso, tampoco mide el acierto.
 2. **Ordenar, sin prisa:** fusionar este handoff (`git merge --ff-only
    origin/claude/compassionate-ramanujan-v4wf9l`: la rama es `master` más estos
    commits). **La copia vieja de `.claude\worktrees\proyecto-harness-2-evaluacion-0ff899`
@@ -288,14 +378,6 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    ```
 
    Lo que dice si funciona: una llamada `ver_codigo` en la salida, y que acierta.
-   **Los errores tras editar, todavía sin ver con un modelo de verdad**: las dos
-   pruebas (arriba, en el resumen) no los provocaron, porque Nemotron no se
-   equivocó: en la segunda, con el tipo en `tipos.ts` (`import type { Producto }
-   from "./tipos.ts"`, que Node corre y el compilador acepta sin errores de
-   partida), abrió ese archivo antes de editar. Más corridas sueltas no lo
-   resuelven («una por cambio»): lo que dice si ayuda es `node medir.js 5` frente a
-   `ESCUADRON_SIN_VISION=1 node medir.js 5`, con el mismo modelo, cuando el usuario
-   lo pida.
 4. **La ventana, en el equipo del usuario**, con Edge: lo de la nube ya se miró
    con Chromium (§1.2); falta verlo en su app, con su fondo y su escala.
 5. **Lo del 29-09 que sigue** [MEDIDO el 29-09]: preguntar al usuario por el
@@ -303,18 +385,19 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    tarea del piloto, una de (a), (b) o (c) (§4), sin la frase «`echo` no está
    permitido»; la noche (van 5 tareas de día bien juzgadas; decide él);
    `git merge-base` en `PERMITIDAS`.
-6. **`CLAUDE.md` tiene 801 líneas**, el doble de su propia regla de 400: una
-   pasada que junte reglas o lleve la historia a `docs/porque.md`. El 31-10 por la
-   mañana creció 10 líneas, todas dentro de reglas que ya estaban.
+6. **`CLAUDE.md` tiene 821 líneas**, el doble de su propia regla de 400: una
+   pasada que junte reglas o lleve la historia a `docs/porque.md`. El 31-10 creció 24
+   líneas, todas dentro de reglas y comandos que ya estaban.
 7. **`ver_codigo`, lo que queda fuera a propósito** (si se pide, y mejor con un
    banco que lo mida): `leer_archivo` con `esquema: true` en Python con el `ast`
    en vez de la regex; tipos en Python; referencias que sigan los `import`; una
    caché de Python para proyectos grandes.
 8. **`medir.js` tiene un modelo por defecto que ya no existe:** `nemotron-3-super`
-   daba 404 el 30-10 [MEDIDO el 30-10] y sigue en `medir.js:163` [VERIFICADO]. Es
+   daba 404 el 30-10 [MEDIDO el 30-10] y sigue en `medir.js:169` [VERIFICADO]. Es
    una línea, la de `afinar.js` (`nemotron-3-ultra`). Hasta entonces, `medir.js`
    con `ESCUADRON_MODELO` puesta, como dice `CLAUDE.md`.
-9. **Un banco que hoy falle**, con la idea del 30-10 sin probar: las 5 tareas de
+9. **Un banco que hoy falle** (`firma` solo falla sin el aviso), con la idea del
+   30-10 sin probar: las 5 tareas de
    `piloto/tareas/`, sobre el commit de antes de su arreglo, ya tienen solución y
    juez; correrlas con el agente de NVIDIA, sin gastar el plan de Claude [SUPUESTO:
    costarán: Claude gastó de 45 a 126 turnos, y aquí el tope son 24 pasos]. Si
@@ -327,6 +410,13 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    `ver_codigo` con Python; la shell y los «ojos», la Fase 5,
    los pulidos de Auto / Plan, Electron (antes, medir la RAM), las ideas de
    `notas/autocritica-del-agente.md`, y más opciones del menú ⋯ si las pide.
+11. **Lo visto en las trazas de `firma`, sin arreglar** [VERIFICADO, salvo lo marcado]:
+   - El error de `tsc` ya manda a `ver_codigo` con `errores`, y ya se midió (arriba).
+   - `buscar` corta en 6 por archivo sin decir cómo ver el resto, y el modelo repite
+     la búsqueda.
+   - Nemotron va a una edición por paso, releyendo antes: de ahí sale casi todo el coste.
+   - [SUPUESTO, leído en el código] `nuevos()` compara por `codigo|texto`: un cambio que
+     arregla y rompe a la vez errores con el mismo texto puede tapar los nuevos.
 
 ---
 
@@ -369,6 +459,15 @@ Del 30-10 [MEDIDO el 30-10, del handoff rescatado]:
   es la sesión, no el repo.
 
 Del 31-10 por la tarde:
+- **Cerrar la tapa o pulsar el botón corta una medida**, con la suspensión por
+  inactividad en 0: la ronda 2 con aviso duró 1.602 s y acabó en `Connection
+  error.`, que parecía del proveedor hasta mirar el evento 42 de Kernel-Power
+  [VERIFICADO: 18:59:59 y 19:14:09 UTC, «Button or Lid»].
+- **El aborto `3221226505` no es de vitest**: le pasó a `medir.js` en 1 de 22 corridas,
+  sin salida ni traza [VERIFICADO: `medida/progreso.log`]. La causa sigue sin saberse.
+- **Los informes `BlueScreen` y `LiveKernelEvent` que Windows envió el 31-10 no son de
+  ese día** [SUPUESTO: el último volcado es del 25-09 y el equipo no arrancó de
+  nuevo desde las 17:15 UTC]: no explican ni la suspensión ni el aborto.
 - **Lo que escuadron escribe en `%LOCALAPPDATA%` va a la carpeta del paquete de la
   app de Claude si se lanza desde una de sus sesiones**: el hilo de la segunda
   prueba quedó en `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Local\escuadron\hilos\`,
@@ -483,8 +582,8 @@ Todo esto es del equipo del usuario, y no se miró hoy [MEDIDO el 29-09]:
   propio ruido tumba una de cada cuatro mejoras de verdad (la de 6 pasos sale el
   73 %; sin control, el 99,5 %) [VERIFICADO, 31-10, sorteadas]. Aflojarlo es
   cambiar la regla de que los controles no empeoren: lo decide el usuario.]
-- [DESCONOCIDO: ¿cómo le va al modelo con los errores tras editar? ¿Los usa, o
-  los repite sin arreglarlos? Las dos pruebas no los provocaron (§3, paso 3).]
+- [DESCONOCIDO: ¿y cuando el error cae en otro archivo, que el aviso no mira? Hace
+  falta una tarea así: `firma` lo tiene todo en uno.]
 - [DESCONOCIDO: ¿hace falta más en Python (tipos, `import`, el esquema de
   `leer_archivo`)? Mejor decidirlo con una tarea de Python en el banco.]
 - [DESCONOCIDO: ¿un oficio adoptado se ve en la ventana? Hoy se avisa en el hilo
@@ -509,16 +608,14 @@ Todo esto es del equipo del usuario, y no se miró hoy [MEDIDO el 29-09]:
    git fetch; git status -sb; git log --oneline -3 origin/master
    ```
 
-   `origin/master` en `182505e` (o lo que el usuario haya subido después), y el
-   CI #52 en verde en la pestaña Actions. Si el código no cambió desde
-   `92c3075`, no hace falta batería: la del usuario dio 784 + 4 sobre esto.
-2. **Preguntarle qué va ahora**: la prueba corta con NVIDIA (§3, 3: es la que
-   dice si los errores tras editar le sirven al modelo), la medida de `afinar`
-   (§3, 1; gasta cupo) o la decisión de §7 (el control de `decidir`).
+   `origin/master` en `1d4e974` mientras `claude/medida-aviso-errores` no esté
+   fusionada; fusionada, ese commit, con el CI en verde en la pestaña Actions.
+2. **Preguntarle qué va ahora**: una tarea con el error en otro archivo (§7), la
+   prueba corta de `ver_codigo` con Python (§3, 3), la medida
+   de `afinar` (§3, 1; gasta cupo) o la decisión de §7 (el control de `decidir`).
 3. Lo del 29-09 que sigue (§3, 5).
 
 ---
 
-*31 de octubre de 2026, 11:20. Último commit con código: **`92c3075`**; en
-`master` por la fusión del usuario, `182505e`. Este handoff, en el commit
-siguiente, en `claude/compassionate-ramanujan-v4wf9l`.*
+*31 de octubre de 2026, ~18:00. `master` sigue en **`1d4e974`**; las dos medidas y el
+error de `tsc`, en `claude/medida-aviso-errores`, subida y sin fusionar.*

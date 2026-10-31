@@ -203,6 +203,91 @@ describe("las comillas no viajan al programa", () => {
   });
 });
 
+describe("quien busca el compilador y no lo hay", () => {
+  /**
+   * [medido, 31-10, `firma`, N=10, sin los errores tras editar] 8 de 10 corridas
+   * probaron `npx tsc`, que bajaba un paquete que no es el compilador, y siguieron
+   * sin mirar los tipos teniendo `ver_codigo` delante: ninguna lo pidio.
+   */
+  const PATH_DE_VERDAD = process.env["PATH"];
+  beforeEach(() => {
+    // Sin el PATH de la maquina: un `tsc` global cambiaria lo que se prueba. Solo se
+    // deja el de node, que hace falta fuera de Windows para los programas de mentira.
+    process.env["PATH"] = path.dirname(process.execPath);
+  });
+  afterEach(() => {
+    process.env["PATH"] = PATH_DE_VERDAD;
+    delete process.env["ESCUADRON_SIN_VISION"];
+  });
+
+  /** Un programa de mentira en `node_modules/.bin`, con la forma que tiene en cada sistema. */
+  function ponerPrograma(nombre: string, codigo: string): void {
+    const bin = dentro(path.join("node_modules", ".bin"));
+    mkdirSync(bin, { recursive: true });
+    if (process.platform !== "win32") {
+      writeFileSync(path.join(bin, nombre), `#!/usr/bin/env node\n${codigo}\n`, { encoding: "utf8", mode: 0o755 });
+      return;
+    }
+    const paquete = dentro(path.join("node_modules", `falso-${nombre}`));
+    mkdirSync(paquete, { recursive: true });
+    writeFileSync(path.join(paquete, "package.json"),
+      JSON.stringify({ name: `falso-${nombre}`, bin: { [nombre]: "./corre.js" } }), "utf8");
+    writeFileSync(path.join(paquete, "corre.js"), `${codigo}\n`, "utf8");
+    writeFileSync(path.join(bin, `${nombre}.cmd`), "@ECHO off\r\n", "utf8");
+  }
+
+  const FALLA_COMO_EL_PAQUETE = "console.log('This is not the tsc command'); process.exitCode = 1;";
+
+  it("`tsc` sin instalar manda a `ver_codigo` con `errores`", async () => {
+    const salida = await caja().correr("tsc --noEmit");
+    expect(salida).toContain("no esta instalado");
+    expect(salida).toContain("`ver_codigo` con `errores`");
+  });
+
+  it("`npx tsc` sin compilador en el proyecto, igual, detras de lo que imprimio", async () => {
+    ponerPrograma("npx", FALLA_COMO_EL_PAQUETE);
+    const salida = await caja().correr("npx tsc --noEmit src/a.ts");
+    expect(salida).toContain("codigo de salida: 1");
+    expect(salida).toContain("This is not the tsc command");
+    expect(salida.indexOf("`ver_codigo` con `errores`")).toBeGreaterThan(salida.indexOf("This is not"));
+  });
+
+  it("tambien con banderas y version delante: `npx -y typescript@latest`", async () => {
+    ponerPrograma("npx", FALLA_COMO_EL_PAQUETE);
+    expect(await caja().correr("npx -y typescript@latest --noEmit")).toContain("`ver_codigo` con `errores`");
+  });
+
+  it("`npx tsc` que acaba bien no lleva pista", async () => {
+    ponerPrograma("npx", "console.log('ok');");
+    const salida = await caja().correr("npx tsc --noEmit");
+    expect(salida).toContain("codigo de salida: 0");
+    expect(salida).not.toContain("ver_codigo");
+  });
+
+  it("con el compilador en el proyecto, un fallo son sus errores: no lleva pista", async () => {
+    ponerPrograma("npx", "console.log('error TS2554'); process.exitCode = 2;");
+    ponerPrograma("tsc", "");
+    const salida = await caja().correr("npx tsc --noEmit");
+    expect(salida).toContain("codigo de salida: 2");
+    expect(salida).not.toContain("ver_codigo");
+  });
+
+  it("otro programa no lleva pista, por `npx` ni sin instalar", async () => {
+    expect(await caja().correr("vitest run")).not.toContain("ver_codigo");
+    // `tsc` como argumento de otro programa que falla no es buscar el compilador.
+    expect(await caja().correr("node tsc")).not.toContain("ver_codigo");
+    ponerPrograma("npx", FALLA_COMO_EL_PAQUETE);
+    expect(await caja().correr("npx -y vitest run")).not.toContain("ver_codigo");
+  });
+
+  it("con ESCUADRON_SIN_VISION=1 no manda a una herramienta que no existe", async () => {
+    process.env["ESCUADRON_SIN_VISION"] = "1";
+    expect(await caja().correr("tsc --noEmit")).not.toContain("ver_codigo");
+    ponerPrograma("npx", FALLA_COMO_EL_PAQUETE);
+    expect(await caja().correr("npx tsc --noEmit")).not.toContain("ver_codigo");
+  });
+});
+
 describe("el agente alcanza las herramientas del proyecto", () => {
   /**
    * [medido] Antes de esto, de los 17 nombres de `PERMITIDOS`, en un proyecto

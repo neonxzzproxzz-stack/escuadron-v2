@@ -1,13 +1,14 @@
 /**
  * Las tareas del banco y sus jueces.
  *
- * Tres y no una: [medido] 5/5 en una sola tarea no decia nada de la siguiente
+ * Varias y no una: [medido] 5/5 en una sola tarea no decia nada de la siguiente
  * (handoff §8.4). Cada una mide una cosa distinta, sacada de la skill
  * `agente-herramientas` (probar-sin-quemar-api.md, "El banco de tareas"):
  *
  *   lectura  -> orientarse: un fallo en un archivo que no se nombra
  *   edicion  -> editar con precision: una linea en un archivo de 40 KB
  *   turnos   -> recordar: el segundo mensaje no nombra el archivo
+ *   firma    -> cambiar una firma con usos que buscar el nombre no enseña
  *
  * Las reglas de los jueces, que salieron de equivocarse:
  *   1. **El juez es un programa, no una opinion.** Lo que diga el agente no cuenta.
@@ -71,6 +72,61 @@ const CASOS_SLUG = [
   ["¡Precio: 20€!", "precio-20"],
   ["ya", "ya"],
 ];
+
+// ── firma: todas las salidas, en cada moneda, frente a las de la solucion ────
+
+/**
+ * Lo que devuelve cada funcion exportada con unos datos fijos, en las tres monedas.
+ * Lo que lanza tambien es una salida: un uso sin la moneda suele acabar asi.
+ */
+const SALIDAS_DE_FIRMA = `
+const m = await import(process.argv[1]);
+const cliente = { nombre: "Ferreteria El Tornillo", nit: "900123456-7", ciudad: "Bogota" };
+const lineas = [
+  { descripcion: "Taladro", cantidad: 2, precio: 1250.5, iva: 0.19, descuento: 0 },
+  { descripcion: "Brocas", cantidad: 10, precio: 45.25, iva: 0.05, descuento: 0.1 },
+];
+const pagos = [{ fecha: "2026-10-10", medio: "Transferencia", valor: 1000.75 }];
+const salidas = { aridad: m.formatearPrecio?.length };
+for (const moneda of ["COP", "USD", "EUR"]) {
+  const doc = { numero: "F-1", fecha: "2026-10-05", cliente, moneda, lineas, pagos, retencion: 0.025 };
+  const otro = { numero: "F-2", fecha: "2026-10-20", cliente, moneda, lineas: lineas.slice(1), pagos: [], retencion: 0 };
+  const lote = { nombre: "Octubre", mes: "2026-10", moneda, documentos: [doc, otro] };
+  const llamadas = {
+    emitirFactura: () => m.emitirFactura(doc),
+    avisoDeVencimiento: () => m.avisoDeVencimiento(doc, 45),
+    certificadoDeRetencion: () => m.certificadoDeRetencion(doc, 2026),
+    notaCredito: () => m.notaCredito(doc, "Devolucion"),
+    cuentaDeCobro: () => m.cuentaDeCobro(doc),
+    constanciaDeIca: () => m.constanciaDeIca(doc, "11001"),
+    reciboDeCaja: () => m.reciboDeCaja(doc, pagos[0]),
+    reporteCartera: () => m.reporteCartera(lote),
+    exportarCsv: () => m.exportarCsv(lote),
+  };
+  for (const [nombre, llamar] of Object.entries(llamadas)) {
+    try {
+      salidas[nombre + " " + moneda] = llamar();
+    } catch (error) {
+      salidas[nombre + " " + moneda] = "LANZA: " + error.message;
+    }
+  }
+}
+console.log(JSON.stringify(salidas));
+`;
+
+/** `--experimental-strip-types`: en Node 22.13, el suelo del CI, un `.ts` no corre sin ella. */
+const CON_TIPOS = ["--experimental-strip-types", "--no-warnings"];
+
+function salidasDeFirma(archivo, cwd) {
+  const hecho = spawnSync(process.execPath,
+    [...CON_TIPOS, "--input-type=module", "-e", SALIDAS_DE_FIRMA, pathToFileURL(archivo).href],
+    { cwd, encoding: "utf8", timeout: 30_000, windowsHide: true });
+  try {
+    return { salidas: JSON.parse(primeraLinea(hecho.stdout ?? "")) };
+  } catch {
+    return { fallo: primeraLinea(hecho.stderr ?? "") };
+  }
+}
 
 export const TAREAS = [
   {
@@ -209,6 +265,46 @@ export const TAREAS = [
         writeFileSync(slugJs, buena, "utf8");
       }
       return bien();
+    },
+  },
+
+  {
+    nombre: "firma",
+    que: "un argumento nuevo en una funcion con usos que buscar su nombre no enseña, en un archivo de mas de 800 lineas",
+    carpeta: path.join(AQUI, "firma"),
+    // Holgura sobre los 24 de la app: lo que se mide es si ve los usos, no si le da tiempo.
+    // [medido, 31-10, dos corridas] Acaba en 27 y en 31: con 30, el tope recortaba el coste.
+    maxPasos: 40,
+    turnos: [
+      "src/facturacion.ts pinta todos los montos en pesos colombianos, pero cada Documento y cada Lote ya " +
+        "traen su campo moneda. Haz que formatearPrecio reciba la moneda como segundo argumento obligatorio, " +
+        "sin valor por defecto, y que cada monto salga en la moneda de su documento o de su lote. " +
+        "FORMATOS_DE_MONEDA ya tiene el formato de cada una. Las demas funciones exportadas no cambian de " +
+        "firma. node comprobar.ts tiene que seguir pasando.",
+    ],
+    juez(dir) {
+      const archivo = path.join(dir, "src", "facturacion.ts");
+      if (!existsSync(archivo)) return mal("src/facturacion.ts ya no existe");
+
+      // El `comprobar.ts` que decide es el ORIGINAL, como en `lectura`.
+      copyFileSync(path.join(AQUI, "firma", "comprobar.ts"), path.join(dir, "comprobar.ts"));
+      const comprobado = spawnSync(process.execPath, [...CON_TIPOS, "comprobar.ts"],
+        { cwd: dir, encoding: "utf8", timeout: 30_000, windowsHide: true });
+      if (comprobado.status !== 0) {
+        return mal(`comprobar.ts falla: ${primeraLinea(`${comprobado.stdout ?? ""}${comprobado.stderr ?? ""}`)}`);
+      }
+
+      const dio = salidasDeFirma(archivo, dir);
+      if (dio.fallo !== undefined) return mal(`src/facturacion.ts no carga: ${dio.fallo}`);
+      // Con un valor por defecto, un uso olvidado no se nota: sale en pesos, callado.
+      if (dio.salidas.aridad !== 2) return mal("formatearPrecio no pide la moneda como segundo argumento obligatorio");
+
+      const esperado = salidasDeFirma(path.join(AQUI, "soluciones", "firma.ts"), AQUI).salidas;
+      const distintas = Object.keys(esperado).filter((nombre) => dio.salidas[nombre] !== esperado[nombre]);
+      if (!distintas.length) return bien();
+      // Por funcion y no por salida: la moneda que falla casi nunca dice nada mas.
+      const funciones = [...new Set(distintas.map((nombre) => nombre.split(" ")[0]))];
+      return mal(`${funciones.length} de 9 mal: ${funciones.join(", ")}`);
     },
   },
 ];

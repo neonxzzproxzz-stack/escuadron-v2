@@ -42,7 +42,7 @@ import path from "node:path";
 import * as edicion from "./edicion.js";
 import * as lectura from "./lectura.js";
 import type { Fallo } from "./vision/lenguaje.js";
-import { Vision, type OpcionesDeVision, type QueVer } from "./vision/vision.js";
+import { Vision, visionApagada, type OpcionesDeVision, type QueVer } from "./vision/vision.js";
 import {
   comoLanzar, nombreDelPrograma, partirComando, recortarPorElMedio, resolverEjecutable,
 } from "./comando.js";
@@ -729,7 +729,8 @@ export class Caja {
 
     const resuelto = resolverEjecutable(partes[0]!, this.binesDelProyecto(donde), donde);
     if (!resuelto) {
-      return `ERROR: '${ejecutable}' esta permitido pero no esta instalado en esta maquina.`;
+      const pista = ejecutable === "tsc" ? pistaDelCompilador() : "";
+      return `ERROR: '${ejecutable}' esta permitido pero no esta instalado en esta maquina.${pista}`;
     }
     // Un `.cmd`/`.bat` no se lanza sin shell en Windows, y meter un shell aqui
     // abriria la puerta que `shell: false` cierra. Pero detras de esos shims
@@ -850,8 +851,33 @@ export class Caja {
         `\n(Aviso: no pude preparar la caja de python, asi que esto ha corrido SIN ella: podia ` +
         `escribir fuera de ${this.raiz}. Diselo al usuario.)`;
     }
-    return `${sitio}codigo de salida: ${codigo}\n${salida || "(sin salida)"}${porLaCaja}`;
+    // Lo que baja `npx` cuando no hay compilador no es el compilador, y su error no
+    // dice que hacer. Con el compilador en el proyecto, un fallo son sus errores.
+    const sinCompilador = ejecutable === "npx" && hecho.codigo !== 0 && pideElCompilador(partes.slice(1)) &&
+      !resolverEjecutable("tsc", this.binesDelProyecto(donde), donde);
+    return `${sitio}codigo de salida: ${codigo}\n${salida || "(sin salida)"}${porLaCaja}` +
+      (sinCompilador ? pistaDelCompilador() : "");
   }
+}
+
+/**
+ * Lo que se le dice al que busca el compilador y no lo hay. [medido, 31-10, `firma`,
+ * N=10, sin los errores tras editar] 8 de 10 corridas probaron `npx tsc`, que bajaba
+ * un paquete que no es el compilador, y siguieron sin mirar los tipos teniendo
+ * `ver_codigo` delante: ninguna lo pidio. Con esta linea [medido, 31-10, N=10], las 4
+ * que la vieron lo pidieron en el paso siguiente, pero solo 4 la vieron: 6/10 aciertan
+ * frente a 5/10 (p = 0,50). No sustituye a los errores tras editar (10/10).
+ */
+function pistaDelCompilador(): string {
+  if (visionApagada()) return "";
+  return "\n(Para mirar los tipos no hace falta instalar nada: `ver_codigo` con `errores`, " +
+    "con `ruta` o sin ella para todo el proyecto.)";
+}
+
+/** Si lo que se le pide a `npx` es el compilador: `npx -y tsc`, `npx typescript@latest`. */
+function pideElCompilador(argumentos: string[]): boolean {
+  const programa = argumentos.find((a) => !a.startsWith("-"));
+  return programa !== undefined && /^(tsc|typescript)(@.*)?$/.test(programa);
 }
 
 // ── lanzar un programa sin dejar cabos sueltos ────────────────────────────────
