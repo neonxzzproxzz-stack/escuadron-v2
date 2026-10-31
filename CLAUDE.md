@@ -176,8 +176,9 @@ lo estrecho, en el panel.
   (`conErroresNuevos`, como el servidor de lenguaje de Claude Code): solo los nuevos
   y solo de ese archivo, y cortar después de editar no dice ERROR (el cambio ya está
   hecho). `ESCUADRON_SIN_VISION=1` apaga la herramienta, su línea y esto.
-  - **TS y JS**: el compilador en un hilo con tope de memoria que se cierra a los
-    60 s sin uso [medido, 30-10: 427 MB con `node_modules` y `lib.dom`, 172 MB sin
+  - **TS y JS**: el compilador en un hilo con tope de memoria que se cierra al
+    acabar cada turno o a los 60 s sin uso (los errores tras editar lo abren en casi
+    todo turno) [medido, 30-10: 427 MB con `node_modules` y `lib.dom`, 172 MB sin
     ellos, 80 MB solo parseando]; por eso `node_modules` no se lee (cuenta como
     `any`). **Este repo tiene que salir limpio en `errores`**: un error falso manda
     al modelo a arreglar lo que no está roto. El hilo va como texto
