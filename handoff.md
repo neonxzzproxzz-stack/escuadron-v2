@@ -1,21 +1,33 @@
 # Handoff — escuadron v2 (TypeScript)
 
-> **Actualización del 31-10 por la mañana (otra sesión en la nube, hasta las
-> 09:23 −05:00 [VERIFICADO: `date`]), en `claude/compassionate-ramanujan-v4wf9l`,
-> que sale de `claude/happy-bell-4iwk0m` y le suma tres commits.** El usuario pidió
-> revisar si escuadron se auto mejora de verdad (el agente de NVIDIA, no el
-> piloto), compararlo con Harness² y Claude Code, y después arreglar tres cosas:
+> **Actualización del 31-10, hasta las 11:20 −05:00** [VERIFICADO: `date`], otra
+> sesión en la nube, con Opus 5.5, en `claude/compassionate-ramanujan-v4wf9l`. **Todo
+> está en `master`**: el usuario fusionó en su PowerShell y lo subió (`182505e`)
+> [VERIFICADO: `git ls-remote`]. Lo de abajo (§1 a §8) es de la sesión de antes de
+> las 01:54, corregido donde esto lo cambia (las ramas, §3, §5, §7 y §8).
+>
+> El usuario preguntó si escuadron se auto mejora de verdad (el agente de NVIDIA,
+> no el piloto), y cómo se compara con Harness² y con Claude Code. Respuesta: aún
+> no; `afinar` copia bien la idea de Harness², pero su juez adoptaba por suerte; a
+> Claude Code tampoco se le re-entrena: guarda notas (`CLAUDE.md` y su memoria
+> automática). Después pidió los tres arreglos, y salieron otros tres:
 >
 > | Commit | Qué |
 > |---|---|
 > | `54969cc` | `decidir` ya no adopta lo que cabe en la suerte (prueba de permutación, alfa 0,05). Un oficio que no cambia nada se adoptaba el 28 % de las veces; ahora el 2 %. Una mejora de 4 pasos sale el 57 % con N=5; una de 2 pasos, el 18 % con N=5 y el 51 % con N=10 [VERIFICADO: corridas sorteadas, sin API; la tabla en `docs/porque.md`, El oficio] |
 > | `38f4b7f` | El que propone ya no ve las cuentas del juez de los intentos anteriores (iban en el `motivo`): de cada uno, qué se probó y si se quedó |
-> | `7299f2e` | Tras editar o escribir un TS, JS o Python, el resultado trae los errores que el archivo no tenía antes, sin pedirlos (como el servidor de lenguaje de Claude Code). Y `ESCUADRON_SIN_VISION=1` apaga `ver_codigo` y esto, para medirlo |
+> | `7299f2e` | Tras editar o escribir un TS, JS o Python, el resultado trae los errores que el archivo no tenía antes, sin pedirlos (como el servidor de lenguaje de Claude Code). `ESCUADRON_SIN_VISION=1` apaga `ver_codigo` y esto, para medirlo |
+> | `0f27bcf` | `zod` 4.6.7 y `vitest` 5.0.5 (con ellos `vite` 8.3.5 y `source-map-js` 1.2.2): `npm audit` pasa de 5 avisos a 0. De producción solo cambia `zod` |
+> | `0873143` | `vitest` solo busca en `pruebas/`: cogía también las copias del repo que deja la app de Claude en `.claude/worktrees/` (§5) |
+> | `92c3075` | El compilador de `ver_codigo` se suelta al acabar cada turno: desde `7299f2e` se abría en casi todo turno que escribe código y se quedaba vivo 60 s (§5) |
 >
-> `npm run todo`: 785 pasan, 2 saltadas, 31 archivos [VERIFICADO, Linux con
-> 16 GB]; 21 roturas a propósito, una por vez, todas en rojo. **Sin probar con
-> un modelo de verdad**: desde la nube no hay clave y NVIDIA da 403 en el proxy
-> [VERIFICADO: `curl`]. Lo que esto cambia de lo de abajo: §3, pasos 1 a 3, y §7.
+> **Verificado:** `npm run todo` en Linux, 786 pasan y 2 saltadas (788) [VERIFICADO];
+> **en el Windows del usuario, 784 pasan y 4 saltadas (788), 31 archivos, 352 s**
+> [VERIFICADO: su salida pegada, 11:09]; `npm.cmd audit`, 0 [VERIFICADO: la suya]; CI
+> #48 a #51 de la rama, verdes, y el #52 de `master` en marcha al escribir esto
+> [VERIFICADO: la API de Actions]. 22 roturas a propósito, una por vez, todas en
+> rojo. **Sin probar con un modelo de verdad**: desde la nube no hay clave y NVIDIA
+> da 403 en el proxy [VERIFICADO: `curl`] (§3, paso 3).
 
 **Sin compactación de contexto en esta sesión.** Sesión del 31-10-2026 (−05:00),
 hasta pasadas las 01:54 [VERIFICADO: `date`], con Opus 5.5 y **en la nube**
@@ -32,13 +44,12 @@ con lo que queda**.
 
 | Rama | Qué lleva | Subida | CI |
 |---|---|---|---|
-| `master` | `182c0a1` (29-09) | sí | #44 verde |
+| `master` | `182505e` (31-10): todo lo de abajo, fusionado por el usuario | sí | #52 en marcha al escribir esto; #44 verde sobre `182c0a1` |
 | `claude/proyecto-harness-2-evaluacion-0ff899` | `235b33e` (30-10 00:52): `ver_codigo` TS/JS, el oficio y `afinar` | sí | #45 verde (Linux 22.13 y 24, Windows 24) |
 | `claude/happy-bell-4iwk0m` | `235b33e` + `54ffd96` + `4bd1260` + `6c8ae49` (handoff) + `2152c6c` (ventana) + `7ba631a` (handoff) | sí | #46 verde sobre `6c8ae49`, #47 verde sobre `7ba631a` |
-| `claude/compassionate-ramanujan-v4wf9l` | `7ba631a` + `54969cc` + `38f4b7f` + `7299f2e` + este handoff | ver el CI de esta rama | — |
+| `claude/compassionate-ramanujan-v4wf9l` | `master` + este handoff | sí | #48 a #51 verdes |
 
-**Ninguna de las ramas `claude/` está en `master`. Fusionar
-`claude/compassionate-ramanujan-v4wf9l` trae las otras dos** (§3, paso 2).
+**Las tres ramas `claude/` están en `master`** y se pueden borrar (§3, paso 2).
 
 **Rumbo (usuario, 23-09 y 26-09):** una app de escritorio para Windows, como la
 de Claude, y que escuadron dirija a Claude Code (más adelante Codex y Cursor)
@@ -219,30 +230,13 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    lo mismo con `ESCUADRON_SIN_VISION=1` para saber si `ver_codigo` y los errores
    tras editar ayudan. Ojo: con el banco al 15/15 (`CLAUDE.md`, Medir) solo se ven
    pasos y tokens.
-2. **Fusionar en `master`**, la persona en su PowerShell (`CLAUDE.md`, El
-   piloto: la fusión la hace ella), y después construir y la batería en su
-   Windows, que no se ha corrido con esto:
-
-   ```
-   cd C:\Users\samuel\escuadron-v2
-   ```
-   ```
-   git fetch origin
-   ```
-   ```
-   git merge --no-ff origin/claude/compassionate-ramanujan-v4wf9l -m "fusiona ver_codigo con Python, el oficio, afinar y los errores tras editar"
-   ```
-   ```
-   npm.cmd ci
-   ```
-   ```
-   npm.cmd run todo
-   ```
-
-   `npm.cmd ci` porque el 30-10 cambió `package-lock.json` (`typescript` pasó a
-   producción).
-   El push de `master`, con su sí. Y borrar las dos ramas `claude/` una vez
-   fusionadas.
+2. **Ordenar, sin prisa:** fusionar este handoff (`git merge --ff-only
+   origin/claude/compassionate-ramanujan-v4wf9l`: la rama es `master` más este
+   commit), y después borrar las tres ramas `claude/` y la copia vieja de
+   `.claude\worktrees\proyecto-harness-2-evaluacion-0ff899`. Esa copia, quitando
+   antes la unión de su `node_modules` si la tiene (`CLAUDE.md`, Otra sesión de
+   Claude): `Get-Item …\node_modules | Select-Object LinkType, Target`, y si es
+   `Junction`, `cmd /c rmdir …\node_modules` antes de `git worktree remove`.
 3. **Una prueba corta con el modelo de verdad** de `ver_codigo` con Python
    (`CLAUDE.md`: una tarea mínima con NVIDIA, `--pasos` bajo, salida a un
    archivo): un proyecto Python pequeño con un fallo, y mirar que la usa y que
@@ -266,9 +260,9 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    tarea del piloto, una de (a), (b) o (c) (§4), sin la frase «`echo` no está
    permitido»; la noche (van 5 tareas de día bien juzgadas; decide él);
    `git merge-base` en `PERMITIDAS`.
-6. **`CLAUDE.md` tiene 791 líneas**, casi el doble de su propia regla de 400:
-   una pasada que junte reglas o lleve la historia a `docs/porque.md`. Hoy la de
-   `ver_codigo` creció 9 líneas, en su sitio.
+6. **`CLAUDE.md` tiene 801 líneas**, el doble de su propia regla de 400: una
+   pasada que junte reglas o lleve la historia a `docs/porque.md`. El 31-10 por la
+   mañana creció 10 líneas, todas dentro de reglas que ya estaban.
 7. **`ver_codigo`, lo que queda fuera a propósito** (si se pide, y mejor con un
    banco que lo mida): `leer_archivo` con `esquema: true` en Python con el `ast`
    en vez de la regex; tipos en Python; referencias que sigan los `import`; una
@@ -303,6 +297,26 @@ tres primeros los apuntó el piloto el 28-09 leyendo el código [SUPUESTO]:
 ---
 
 ## 5. Trampas nuevas
+
+Del 31-10 por la mañana:
+- **La app de Claude deja copias enteras del repo en `.claude/worktrees/<sesión>/`**,
+  y `vitest` sin `include` las corría: en el Windows del usuario, 62 archivos en vez
+  de 31 y 1551 pruebas, 867 s, con el código de otra rama mezclado [VERIFICADO: su
+  salida]. Arreglado en `0873143`. **Esas copias las ve también el agente** al
+  listar y buscar: `.claude` no está en `CARPETAS_IGNORADAS` (§7).
+- **Tras fusionar, `npm.cmd ci`**: la batería salió con `RUN v5.0.0` porque
+  `node_modules` seguía con lo de antes aunque el `package-lock.json` ya pidiera
+  5.0.5 [VERIFICADO: su salida].
+- **El compilador de `ver_codigo` en la batería**: con cada prueba dejando el suyo
+  vivo 60 s, `bucle` + `modelo` + `caja` pasaron de ~694 MB de pico a ~1065
+  [VERIFICADO: Linux, el árbol de procesos por `/proc`], y en Windows salió un
+  plazo agotado en `puntos.test.ts`. Con `92c3075`, 779–810 MB.
+- **Las dos que dan falsos rojos en Windows salieron hoy**: el aborto
+  `3221226505` en `modelo.test.ts` (sola, 45/45) y un `Test timed out in 30000ms`
+  en `puntos.test.ts` [VERIFICADO: su salida]. La regla de `CLAUDE.md` vale: sola y
+  otra vez.
+
+De la sesión de antes:
 
 - **En una sesión en la nube, 4 pruebas fallaban igual con y sin los cambios**
   (también en `235b33e`, que en el CI salió verde) [VERIFICADO: un worktree de
@@ -376,7 +390,12 @@ Todo esto es del equipo del usuario, y no se miró hoy [MEDIDO el 29-09]:
   propio ruido tumba una de cada cuatro mejoras de verdad (la de 6 pasos sale el
   73 %; sin control, el 99,5 %) [VERIFICADO, 31-10, sorteadas]. Aflojarlo es
   cambiar la regla de que los controles no empeoren: lo decide el usuario.]
-- [DESCONOCIDO: ¿se fusionan las dos ramas `claude/` en `master`?]
+- [DESCONOCIDO: ¿se añade `.claude` a `CARPETAS_IGNORADAS` (`src/lectura.ts`)?
+  Sin eso, el agente que trabaje en una carpeta donde Claude Code dejó copias ve
+  el código repetido al listar, buscar y en `ver_codigo`. Cambia lo que ve el
+  agente: lo decide el usuario.]
+- [DESCONOCIDO: ¿cómo le va al modelo con los errores tras editar? ¿Los usa, o
+  los repite sin arreglarlos? Solo lo dice la prueba corta (§3, paso 3).]
 - [DESCONOCIDO: ¿hace falta más en Python (tipos, `import`, el esquema de
   `leer_archivo`)? Mejor decidirlo con una tarea de Python en el banco.]
 - [DESCONOCIDO: ¿un oficio adoptado se ve en la ventana? Hoy se avisa en el hilo
@@ -398,18 +417,20 @@ Todo esto es del equipo del usuario, y no se miró hoy [MEDIDO el 29-09]:
 
    ```
    cd C:\Users\samuel\escuadron-v2
-   git fetch; git status -sb; git log --oneline -5 origin/claude/happy-bell-4iwk0m
+   git fetch; git status -sb; git log --oneline -3 origin/master
    ```
 
-   Tienen que salir este handoff, `2152c6c`, `6c8ae49`, `4bd1260`, `54ffd96` y
-   `235b33e`. El CI #46 (sobre `6c8ae49`) salió verde en los tres, Windows
-   incluido; el de los dos últimos commits, mírese en la pestaña Actions.
-2. **Preguntarle qué va ahora**: la medida de `afinar` (§3, 1), fusionar (§3, 2)
-   o lo del 29-09 (§3, 5).
-3. Fusionado, y con su sí, la prueba corta de Python con NVIDIA (§3, 3) y la
-   ventana (§3, 4).
+   `origin/master` en `182505e` (o lo que el usuario haya subido después), y el
+   CI #52 en verde en la pestaña Actions. Si el código no cambió desde
+   `92c3075`, no hace falta batería: la del usuario dio 784 + 4 sobre esto.
+2. **Preguntarle qué va ahora**: la prueba corta con NVIDIA (§3, 3: es la que
+   dice si los errores tras editar le sirven al modelo), la medida de `afinar`
+   (§3, 1; gasta cupo) o las decisiones de §7 (el control de `decidir`,
+   `.claude` en lo que ignora el agente).
+3. Lo del 29-09 que sigue (§3, 5).
 
 ---
 
-*31 de octubre de 2026. Último commit con código: **`2152c6c`**; este handoff,
-en el commit siguiente.*
+*31 de octubre de 2026, 11:20. Último commit con código: **`92c3075`**; en
+`master` por la fusión del usuario, `182505e`. Este handoff, en el commit
+siguiente, en `claude/compassionate-ramanujan-v4wf9l`.*
