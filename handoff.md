@@ -17,7 +17,7 @@ con lo que queda**.
 |---|---|---|---|
 | `master` | `182c0a1` (29-09) | sí | #44 verde |
 | `claude/proyecto-harness-2-evaluacion-0ff899` | `235b33e` (30-10 00:52): `ver_codigo` TS/JS, el oficio y `afinar` | sí | #45 verde (Linux 22.13 y 24, Windows 24) |
-| `claude/happy-bell-4iwk0m` (esta) | `235b33e` + `54ffd96` + `4bd1260` + este handoff | al cerrar | el suyo, tras el push |
+| `claude/happy-bell-4iwk0m` (esta) | `235b33e` + `54ffd96` + `4bd1260` + `6c8ae49` (handoff) + `2152c6c` (ventana) + este handoff | hasta `6c8ae49` | #46 verde sobre `6c8ae49` |
 
 **Ninguna de las dos ramas `claude/` está en `master`. Fusionar
 `claude/happy-bell-4iwk0m` trae también `235b33e`** (§3, paso 2).
@@ -86,15 +86,27 @@ log`; el porqué de cada cambio, en su commit y en los comentarios del código.
 - **El agente sigue siendo el de fábrica**: ningún oficio adoptado. La medida
   que decide si lo aprendido se queda (`afinar` con N=5) no se ha corrido
   [MEDIDO el 30-10: con N<5 no se adopta nada, a propósito] (§3, paso 1).
-- **`ver_codigo` con Python, nunca con un modelo de verdad**: en la nube no hay
-  clave (0 variables `OPENAI*` o `NVIDIA*` en el entorno [VERIFICADO]) ni el
-  `..\escuadron\.env`.
-- **`ver_codigo` con Python en Windows**: sin probar aquí [SUPUESTO: funciona;
-  el CI de Windows lo dirá, con `setup-python` 3.12]. [SUPUESTO] Si `python`
-  es el atajo de la tienda de Windows, contesta «no contestó (código 9009)» con
-  lo que diga el atajo, y manda a `buscar`.
-- **`ver_codigo` en la ventana**: sin mirar, ni con TS ni con Python (el verbo
-  «Ver codigo» está en `VERBOS` desde el 30-10).
+- **`ver_codigo` con Python, nunca con un modelo de verdad**: desde la nube no
+  se puede. No hay clave (0 variables `OPENAI*` o `NVIDIA*` [VERIFICADO]) y la
+  red del entorno no deja llegar a NVIDIA: `integrate.api.nvidia.com` da «CONNECT
+  tunnel failed, response 403» en el proxy [VERIFICADO: `curl` a `/v1/models`,
+  que no gasta nada]. Se hace en el equipo del usuario (§3, paso 3), o en una
+  sesión en la nube con ese dominio permitido y la clave como secreto del entorno.
+- **`ver_codigo` con Python en Windows: funciona en el CI** [VERIFICADO: CI #46,
+  `windows-latest`, Node 24 y Python 3.12: «python: el ast del interprete, no
+  las letras (11)» pasan, 772 + 4 saltadas]. En el equipo del usuario, no.
+  [SUPUESTO] Si `python` es el atajo de la tienda de Windows, contesta «no
+  contestó (código 9009)» con lo que diga el atajo, y manda a `buscar`.
+- **`ver_codigo` en la ventana: mirado** [VERIFICADO: la app con `--sin-ventana`
+  contra un proveedor de mentira que pide tres `ver_codigo` (referencias,
+  errores, definicion) sobre un proyecto con Python y TS, y Chromium por
+  Playwright]. Salían «Ver codigo» partido en dos líneas y `errores` sin pista;
+  arreglado en `2152c6c` («Analizar referencias Carrito.total»). Las tres con ✓,
+  su salida al abrirlas, sin errores en la consola, sin desbordar a 390 px, igual
+  al reabrir la conversación desde el lateral; y al «modelo» le llegaron las tres
+  respuestas, el esquema con Python y `modulo.nombre`, y la línea del sistema.
+  No mirado: con Edge en Windows (el contenedor no tiene Edge) ni el cajón
+  estrecho con el dedo.
 - **Lo que Python no ve, a propósito**: tipos, y referencias que sigan los
   `import` (va por nombre). Está dicho en el esquema de la herramienta.
 - **Del 29-09, como estaban** [MEDIDO el 29-09]: el menú ⋯ en la app de verdad
@@ -110,7 +122,9 @@ log`; el porqué de cada cambio, en su commit y en los comentarios del código.
 |---|---|
 | `54ffd96` | Dos arneses de pruebas que daban rojo en la nube (§5) |
 | `4bd1260` | Python en `ver_codigo` y la separación en `src/vision/` |
-| el siguiente | este handoff |
+| `6c8ae49` | el handoff, primera versión de hoy |
+| `2152c6c` | la ventana: «Analizar» y la pista con lo que se pidió (`pistaDe`) |
+| el siguiente | este handoff, con lo verificado después |
 
 | Archivo | Qué hace ahora |
 |---|---|
@@ -208,9 +222,17 @@ Mías (reversibles; nada de esto se le planteó al usuario):
 3. **Una prueba corta con el modelo de verdad** de `ver_codigo` con Python
    (`CLAUDE.md`: una tarea mínima con NVIDIA, `--pasos` bajo, salida a un
    archivo): un proyecto Python pequeño con un fallo, y mirar que la usa y que
-   el texto le sirve. Aquí no se pudo (sin clave).
-4. **Mirar `ver_codigo` en la ventana** contra el proveedor de mentira (§6),
-   con TS y con Python.
+   el texto le sirve. Desde la nube no se pudo: sin clave y con NVIDIA vetado
+   por la red del entorno (§1.2). En su PowerShell, con NVIDIA puesto como dice
+   `CLAUDE.md` y una carpeta con un `.py` roto:
+
+   ```
+   node dist/cli.js "corre python main.py: falla. Encuentra la causa y arreglala" --dir C:\ruta\de\la\prueba --pasos 8 > prueba-python.txt 2>&1
+   ```
+
+   Lo que dice si funciona: una llamada `ver_codigo` en la salida, y que acierta.
+4. **La ventana, en el equipo del usuario**, con Edge: lo de la nube ya se miró
+   con Chromium (§1.2); falta verlo en su app, con su fondo y su escala.
 5. **Lo del 29-09 que sigue** [MEDIDO el 29-09]: preguntar al usuario por el
    menú ⋯ (§7); mirar la ventana con `podar` y `reabrir-repetido`; la siguiente
    tarea del piloto, una de (a), (b) o (c) (§4), sin la frase «`echo` no está
@@ -347,9 +369,9 @@ Todo esto es del equipo del usuario, y no se miró hoy [MEDIDO el 29-09]:
    git fetch; git status -sb; git log --oneline -5 origin/claude/happy-bell-4iwk0m
    ```
 
-   Tienen que salir este handoff, `4bd1260`, `54ffd96` y `235b33e`. Mira el CI
-   de esa rama en la pestaña Actions (el de Windows es el que prueba Python
-   allí). Si sale rojo en Windows, eso va antes que nada.
+   Tienen que salir este handoff, `2152c6c`, `6c8ae49`, `4bd1260`, `54ffd96` y
+   `235b33e`. El CI #46 (sobre `6c8ae49`) salió verde en los tres, Windows
+   incluido; el de los dos últimos commits, mírese en la pestaña Actions.
 2. **Preguntarle qué va ahora**: la medida de `afinar` (§3, 1), fusionar (§3, 2)
    o lo del 29-09 (§3, 5).
 3. Fusionado, y con su sí, la prueba corta de Python con NVIDIA (§3, 3) y la
@@ -357,5 +379,5 @@ Todo esto es del equipo del usuario, y no se miró hoy [MEDIDO el 29-09]:
 
 ---
 
-*31 de octubre de 2026. Último commit con código: **`4bd1260`**; este handoff,
+*31 de octubre de 2026. Último commit con código: **`2152c6c`**; este handoff,
 en el commit siguiente.*
