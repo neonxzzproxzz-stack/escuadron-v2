@@ -350,13 +350,37 @@ function textoDelOficio(oficio: Oficio | null): string {
   return caracteres(de) ? JSON.stringify(de, null, 2) : "(vacio: el agente de fabrica)";
 }
 
+/**
+ * Como acabo un intento, sin el juez: si se quedo o no, y nada de sus cuentas. Que
+ * un oficio se quedo ya se ve en "el oficio de ahora"; las cuentas (aciertos,
+ * medianas) son las que le ensenarian a contentar al juez de una vez para otra.
+ * "ensayo" va como cualquier otro que no se quedo: decir que "parecia mejor" es
+ * otra forma de dar el veredicto.
+ */
+const COMO_ACABO: Record<Decision, string> = {
+  adoptado: "se quedo",
+  rechazado: "no se quedo",
+  ensayo: "no se quedo",
+  sin_concluir: "no se pudo medir",
+  sin_cambios: "no cambio nada",
+};
+
+const TOPE_NOTAS_EN_MEMORIA = 400;
+
+/**
+ * Lo ya intentado: que se probo (las notas de quien lo escribio, que no vio al juez)
+ * y como acabo. El `motivo` sigue en disco para la persona (`afinar.js --ver`), pero
+ * no vuelve aqui: lleva las cuentas del juez.
+ */
 function memoria(intentos: Intento[]): string {
   if (!intentos.length) return "";
   const lineas = intentos.map((i) => {
+    const notas = i.notas.length > TOPE_NOTAS_EN_MEMORIA ? `${i.notas.slice(0, TOPE_NOTAS_EN_MEMORIA)} [...]` : i.notas;
+    const queSeProbo = notas.trim() ? ` Lo que se probo: ${notas.trim()}` : "";
     const leccion = i.leccion ? ` Leccion: cuando ${i.leccion.cuando}, ${i.leccion.leccion}` : "";
-    return `- ${i.tarea}: ${i.decision}. ${i.motivo}${leccion}`;
+    return `- ${i.tarea}: ${COMO_ACABO[i.decision]}.${queSeProbo}${leccion}`;
   });
-  return `\n\n# Lo que ya se intento (no repitas lo que se rechazo)\n\n${lineas.join("\n")}`;
+  return `\n\n# Lo que ya se intento (no repitas lo que no se quedo)\n\n${lineas.join("\n")}`;
 }
 
 function recortarTraza(traza: string): string {

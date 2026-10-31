@@ -582,7 +582,9 @@ Lo que el agente aprende trabajando, por modelo, y el ciclo con el que lo aprend
   adoptaba el 28 % de las veces, con N=5 y con N=10 [medido, 31-10]. Con N=5 solo
   pasan mejoras grandes; para afinar fino, más N.
 - **El que escribe no ve el veredicto** (prueba: sus prompts salen idénticos diga lo
-  que diga el juez): si no, aprendería a contentar al juez. **Y no puede nombrar los
+  que diga el juez): si no, aprendería a contentar al juez. Tampoco el de intentos
+  anteriores: de ellos, qué se probó y si se quedó, sin el `motivo` (llevaba los
+  aciertos y las medianas, `memoria`) [medido, prueba en rojo, 31-10]. **Y no puede nombrar los
   archivos de la tarea** (`prohibidasDe`): es memorizar la respuesta, y en el juez
   saldría como una mejora.
 - **Vive con los datos de la persona** (`LOCALAPPDATA\escuadron\oficio`), no en el

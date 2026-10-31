@@ -16,6 +16,7 @@ import {
   decidir,
   leerJsonDeRespuesta,
   mediana,
+  misionDeComponer,
   misionDeProponer,
   N_PARA_ADOPTAR,
   probabilidadDeSuerte,
@@ -26,7 +27,7 @@ import {
   type TareaParaAfinar,
 } from "../src/oficio/afinar.js";
 import { correrEnCopia, paraAfinar, prohibidasDe, trazaDe } from "../src/oficio/corrida.js";
-import type { Oficio } from "../src/oficio/oficio.js";
+import type { Decision, Intento, Oficio } from "../src/oficio/oficio.js";
 import { TAREAS } from "../banco/tareas.mjs";
 import { contesta, llamada } from "./banco.js";
 
@@ -338,6 +339,34 @@ describe("afinar: el ciclo", () => {
 });
 
 describe("lo que no puede salir del juez", () => {
+  it("de lo intentado antes, el que propone ve que se probo y si se quedo, nunca las cuentas del juez", () => {
+    const intento = (decision: Decision, motivo: string): Intento => ({
+      id: "20261031-120000-abcd",
+      fecha: "2026-10-31T12:00:00.000Z",
+      modelo: "m",
+      tarea: "lectura",
+      decision,
+      motivo,
+      oficio: { sistema: "Lee el mapa antes de abrir nada.", guias: {}, lecciones: [] },
+      notas: "en el paso 3 leyo tres archivos que no hacian falta",
+      leccion: null,
+    });
+    // Los dos acabaron sin quedarse; solo se distinguen en lo que dijo el juez.
+    const uno = [intento("rechazado", "no mejora: antes 5/5 aciertan, mediana 12 pasos y 70000 tokens; ahora 5/5 aciertan, mediana 12 pasos y 69000 tokens.")];
+    const otro = [intento("ensayo", "gasta menos pasos sin gastar mas tokens, pero con N=1 no es una medida: antes 1/1 aciertan, mediana 12 pasos; ahora 1/1 aciertan, mediana 9 pasos.")];
+    const base = corrida(true, 10);
+    const misiones = [
+      (i: Intento[]) => misionDeProponer("general", TAREA, base, null, i),
+      (i: Intento[]) => misionDeComponer(TAREA, base, [], null, i),
+    ];
+    for (const mision of misiones) {
+      expect(mision(uno)).toEqual(mision(otro));
+      const texto = JSON.stringify(mision(uno));
+      expect(texto).toContain("leyo tres archivos que no hacian falta");
+      expect(texto).not.toMatch(/aciertan|mediana|5\/5|tokens;/);
+    }
+  });
+
   it("la traza dice lo que hizo el agente, y ningun evento queda sin decidir", () => {
     const eventos: Evento[] = [
       { tipo: "herramienta", paso: 1, nombre: "buscar", pista: "total" },
