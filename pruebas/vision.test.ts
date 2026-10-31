@@ -649,6 +649,33 @@ describe("los errores tras editar, sin pedirlos: como un servidor de lenguaje", 
     expect(esquemaParaElModelo(8192).map((h) => h.function.name)).toContain("ver_codigo");
     expect(esquemaParaElModelo(8192).find((h) => h.function.name === "editar_archivo")!.function.description).toContain("antes no tenia");
   }, LENTO);
+
+  it("ESCUADRON_SIN_AVISO=1 apaga solo los errores tras editar: `ver_codigo` sigue, para medir el aviso por separado", async () => {
+    const antes = process.env["ESCUADRON_SIN_AVISO"];
+    process.env["ESCUADRON_SIN_AVISO"] = "1";
+    try {
+      const esquema = esquemaParaElModelo(8192);
+      expect(esquema.map((h) => h.function.name)).toContain("ver_codigo");
+      // Si el esquema siguiera prometiendolo, el modelo se fiaria de un silencio que no dice nada.
+      expect(esquema.find((h) => h.function.name === "editar_archivo")!.function.description).not.toContain("antes no tenia");
+      expect(esquema.find((h) => h.function.name === "escribir_archivo")!.function.description).not.toContain("antes no tenia");
+
+      const { caja } = proyecto({ "a.ts": "export const n: number = 1;\n" });
+      const dicho = await editar(caja, "a.ts", "= 1;", '= "uno";');
+      expect(dicho).toMatch(/^Editado a\.ts/);
+      expect(dicho).not.toContain("TS2322");
+      // Y pedirlos sigue funcionando: es lo que queda cuando no se avisa.
+      expect(await ejecutarHerramienta(caja, "ver_codigo", { que: "errores" })).toContain("TS2322");
+      caja.cerrarVision();
+
+      const modelo = new ModeloDeMentira(contesta("Hola."));
+      await new Conversacion(caja, modelo.pedir, "(de mentira)").turno("hola", { alEvento: () => {} });
+      expect(modelo.sistema).toContain("ver_codigo");
+    } finally {
+      if (antes === undefined) delete process.env["ESCUADRON_SIN_AVISO"];
+      else process.env["ESCUADRON_SIN_AVISO"] = antes;
+    }
+  }, LENTO);
 });
 
 describe("la memoria", () => {

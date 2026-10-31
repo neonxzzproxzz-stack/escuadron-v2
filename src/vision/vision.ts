@@ -53,6 +53,14 @@ export function visionApagada(): boolean {
   return process.env["ESCUADRON_SIN_VISION"] === "1";
 }
 
+/**
+ * `ESCUADRON_SIN_AVISO=1` apaga solo los errores tras editar y deja `ver_codigo`:
+ * con `ESCUADRON_SIN_VISION` se median los dos juntos, y no se sabia cual ayudaba.
+ */
+export function avisoApagado(): boolean {
+  return visionApagada() || process.env["ESCUADRON_SIN_AVISO"] === "1";
+}
+
 const enWindows = process.platform === "win32";
 const conBarras = (f: string): string => f.split(path.sep).join("/");
 

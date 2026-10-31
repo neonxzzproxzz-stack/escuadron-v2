@@ -24,7 +24,7 @@ import { Caja, ESPERA_COMANDO, PERMITIDOS } from "./caja.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEAS_LECTURA } from "./lectura.js";
 import { enmarcarSiDaOrdenes } from "./notas.js";
 import type { Fallo } from "./vision/lenguaje.js";
-import { QUE_VER, visionApagada, type QueVer } from "./vision/vision.js";
+import { avisoApagado, QUE_VER, visionApagada, type QueVer } from "./vision/vision.js";
 
 export interface Herramienta {
   /**
@@ -93,7 +93,7 @@ function nuevos(despues: Fallo[], antes: Fallo[]): Fallo[] {
  * ya esta en el disco, y un "ERROR" lo mandaria a repetirlo.
  */
 async function conErroresNuevos(caja: Caja, ruta: string, corte: AbortSignal | undefined, editar: () => string): Promise<string> {
-  if (visionApagada()) return editar();
+  if (avisoApagado()) return editar();
   let antes: Fallo[] | null;
   try {
     antes = await caja.erroresDe(ruta, corte);
@@ -427,7 +427,7 @@ export function esquemaParaElModelo(maxTokens: number): Array<{
   type: "function";
   function: { name: string; description: string; parameters: Record<string, unknown> };
 }> {
-  const conVision = !visionApagada();
+  const conAviso = !avisoApagado();
   return nombresParaElModelo().map((nombre) => {
     const herramienta = HERRAMIENTAS[nombre] as Herramienta;
     const parametros = z.toJSONSchema(herramienta.args) as Record<string, unknown>;
@@ -437,7 +437,7 @@ export function esquemaParaElModelo(maxTokens: number): Array<{
         ? herramienta.descripcion(maxTokens)
         : herramienta.descripcion;
     const descripcion =
-      conVision && (nombre === "editar_archivo" || nombre === "escribir_archivo") ? propia + NOTA_TRAS_EDITAR : propia;
+      conAviso && (nombre === "editar_archivo" || nombre === "escribir_archivo") ? propia + NOTA_TRAS_EDITAR : propia;
     return {
       type: "function" as const,
       function: { name: nombre, description: descripcion, parameters: parametros },
