@@ -2,8 +2,22 @@
 
 > **Actualización del 31-10 por la tarde, hasta las ~16:30 −05:00** [VERIFICADO:
 > `date`], sesión de Claude Code en el equipo del usuario, con Opus 5.5. **Lo de la
-> medida está commiteado en `claude/medida-aviso-errores`, sin subir ni fusionar**
-> (sale de `1d4e974`): en `master` todavía no está.
+> medida está commiteado en `claude/medida-aviso-errores`** (`0536c5f` y `0625575`,
+> sale de `1d4e974`), **sin subir ni fusionar**: en `master` todavía no está.
+>
+> **Después, el error de `tsc`, en el commit siguiente de esa misma rama** (`src/caja.ts`,
+> `pruebas/caja.test.ts` y los documentos). `tsc` sin instalar, y `npx tsc` o `npx
+> typescript` que fallan sin compilador en el proyecto, añaden una línea que manda a
+> `ver_codigo` con `errores` (`pistaDelCompilador`), salvo con `ESCUADRON_SIN_VISION=1`.
+> 7 pruebas, 3 en rojo antes del código, y 9 roturas a propósito, una por vez, todas en
+> rojo: la de quitar «solo `npx`» salió verde y pidió un caso más [VERIFICADO].
+> `npm run todo`: 807 pasan y 4 saltadas (811), 32 archivos, 389 s [VERIFICADO]. **Con
+> NVIDIA, N=1**, sin aviso y con el encargo pidiendo `tsc`: `npx tsc` en el paso 6,
+> `ver_codigo` con `errores` en el 7, y el cambio bien, alias incluido (leído el archivo);
+> 12 pasos de 12, 90.787 tokens, PARCIAL [VERIFICADO]. La terminal corta el resultado y
+> no enseña la línea: que le llega lo dicen las pruebas. Es una anécdota: **si separa el
+> aviso de la herramienta lo diría `firma` con `ESCUADRON_SIN_AVISO=1`, N=10, contra
+> el 5/10 de hoy** (unos 9 M de tokens, ~1 h). No se corrió: el usuario no lo pidió.
 >
 > **El usuario pidió medir si el aviso de errores ayuda de verdad, con una tarea buena
 > y gastando cupo de NVIDIA. Ayuda a acertar; no ahorra pasos.** `nemotron-3-ultra`,
@@ -141,8 +155,8 @@ log`; el porqué de cada cambio, en su commit y en los comentarios del código.
 
 ### 1.1 Qué funciona
 
-- **La batería, con la medida de hoy:** 800 pasan, 4 saltadas (804), 32 archivos,
-  476 s [VERIFICADO: `npm run todo`, Windows con 4 GB].
+- **La batería, con todo lo de hoy:** 807 pasan, 4 saltadas (811), 32 archivos,
+  389 s [VERIFICADO: `npm run todo`, Windows con 4 GB].
 - **`ver_codigo` con Python (hoy)** [VERIFICADO]:
   - `definicion` y `simbolos` con el `ast` del intérprete: líneas desde–hasta con
     los decoradores, clases, métodos, constantes del módulo y de la clase, sin
@@ -344,8 +358,8 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    tarea del piloto, una de (a), (b) o (c) (§4), sin la frase «`echo` no está
    permitido»; la noche (van 5 tareas de día bien juzgadas; decide él);
    `git merge-base` en `PERMITIDAS`.
-6. **`CLAUDE.md` tiene 818 líneas**, el doble de su propia regla de 400: una
-   pasada que junte reglas o lleve la historia a `docs/porque.md`. El 31-10 creció 21
+6. **`CLAUDE.md` tiene 819 líneas**, el doble de su propia regla de 400: una
+   pasada que junte reglas o lleve la historia a `docs/porque.md`. El 31-10 creció 22
    líneas, todas dentro de reglas y comandos que ya estaban.
 7. **`ver_codigo`, lo que queda fuera a propósito** (si se pide, y mejor con un
    banco que lo mida): `leer_archivo` con `esquema: true` en Python con el `ast`
@@ -370,9 +384,8 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    los pulidos de Auto / Plan, Electron (antes, medir la RAM), las ideas de
    `notas/autocritica-del-agente.md`, y más opciones del menú ⋯ si las pide.
 11. **Lo visto en las trazas de `firma`, sin arreglar** [VERIFICADO, salvo lo marcado]:
-   - `npx tsc` y `tsc` fallan y el error no dice que `ver_codigo` con `errores` lo hace
-     sin instalar nada (`CLAUDE.md`: un error es un paso perdido). Es lo más barato, y
-     medirlo sin aviso separaría cuánto vale cada cosa (§7).
+   - El error de `tsc` ya manda a `ver_codigo` con `errores` (arriba).
+     Falta medirlo sin aviso, que separaría cuánto vale cada cosa (§7).
    - `buscar` corta en 6 por archivo sin decir cómo ver el resto, y el modelo repite
      la búsqueda.
    - Nemotron va a una edición por paso, releyendo antes: de ahí sale casi todo el coste.
@@ -544,8 +557,9 @@ Todo esto es del equipo del usuario, y no se miró hoy [MEDIDO el 29-09]:
   73 %; sin control, el 99,5 %) [VERIFICADO, 31-10, sorteadas]. Aflojarlo es
   cambiar la regla de que los controles no empeoren: lo decide el usuario.]
 - [DESCONOCIDO: ¿lo que ayuda es el aviso, o que enseñe que `errores` existe? Lo
-  separaría `firma` sin aviso y con un error de `tsc` que mande a `ver_codigo` (§3,
-  paso 11). ¿Y cuando el error cae en otro archivo, que el aviso no mira?]
+  separaría `firma` con `ESCUADRON_SIN_AVISO=1`, ahora que el error de `tsc` manda a
+  `ver_codigo`, contra el 5/10 de hoy (§3, paso 11). ¿Y cuando el error cae en otro
+  archivo, que el aviso no mira?]
 - [DESCONOCIDO: ¿hace falta más en Python (tipos, `import`, el esquema de
   `leer_archivo`)? Mejor decidirlo con una tarea de Python en el banco.]
 - [DESCONOCIDO: ¿un oficio adoptado se ve en la ventana? Hoy se avisa en el hilo
@@ -572,12 +586,12 @@ Todo esto es del equipo del usuario, y no se miró hoy [MEDIDO el 29-09]:
 
    `origin/master` en `1d4e974` mientras `claude/medida-aviso-errores` no esté
    fusionada; fusionada, ese commit, con el CI en verde en la pestaña Actions.
-2. **Preguntarle qué va ahora**: el error de `tsc` y lo que separa el aviso de la
-   herramienta (§3, 11), la prueba corta de `ver_codigo` con Python (§3, 3), la medida
+2. **Preguntarle qué va ahora**: medir el error de `tsc` sin aviso (§3, 11), la
+   prueba corta de `ver_codigo` con Python (§3, 3), la medida
    de `afinar` (§3, 1; gasta cupo) o la decisión de §7 (el control de `decidir`).
 3. Lo del 29-09 que sigue (§3, 5).
 
 ---
 
-*31 de octubre de 2026, ~16:30. `master` sigue en **`1d4e974`**; lo de hoy, en
-`claude/medida-aviso-errores`, sin subir.*
+*31 de octubre de 2026, ~16:50. `master` sigue en **`1d4e974`**; la medida y el error
+de `tsc`, en `claude/medida-aviso-errores`, sin subir ni fusionar.*
