@@ -59,6 +59,14 @@ export const CARPETAS_IGNORADAS = new Set([
   "dist", "build", "out", "target", ".next", ".nuxt", ".output",
   ".idea", ".vscode", ".gradle",
   "coverage", ".nyc_output",
+  // La configuracion de Claude Code y las copias enteras del repo que deja su app
+  // en `.claude/worktrees/`. [medido, 31-10, con un `git worktree` de verdad]
+  // `buscar` ensenaba primero el archivo de la copia y `ver_codigo` encontraba
+  // cada funcion dos veces: el agente podia editar la copia en vez del archivo.
+  // Como `.vscode`, solo no se recorre: por su ruta se lee y se edita. Los puntos
+  // de retorno no la necesitan: git ve cada copia como otro repositorio y no la
+  // toca [medido, el mismo dia: volver a un punto la dejo intacta].
+  ".claude",
 ]);
 
 export const EXTENSIONES_BINARIAS = new Set([

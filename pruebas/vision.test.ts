@@ -202,6 +202,41 @@ describe("errores: de verdad, sin inventarse los que vienen de no leer node_modu
   }, 180_000);
 });
 
+describe("las copias de .claude/worktrees no son del proyecto", () => {
+  // La app de Claude deja copias enteras del repo ahi. [medido, 31-10, con un
+  // `git worktree` de verdad] `buscar` ensenaba PRIMERO el archivo de la copia
+  // (".claude" va antes que "carrito" al ordenar), y `ver_codigo` encontraba cada
+  // funcion dos veces: el agente podia editar la copia en vez del archivo.
+  const conCopia = (): ReturnType<typeof proyecto> =>
+    proyecto({
+      "carrito.ts": "export function total(): number {\n  return 1;\n}\n",
+      ".claude/worktrees/otra/carrito.ts": "export function total(): number {\n  return 1;\n}\n",
+      ".claude/settings.json": '{ "permissions": {} }\n',
+    });
+
+  it("listar y buscar no la ven", async () => {
+    const { caja } = conCopia();
+    const lista = await ejecutarHerramienta(caja, "listar", {});
+    expect(lista).toContain("carrito.ts");
+    expect(lista).not.toContain(".claude");
+    const hallado = await ejecutarHerramienta(caja, "buscar", { patron: "total" });
+    expect(hallado).toContain("carrito.ts");
+    expect(hallado).not.toContain(".claude");
+  });
+
+  it("ver_codigo ve una declaracion, no dos", async () => {
+    const { caja } = conCopia();
+    const dicho = await caja.verCodigo({ que: "definicion", simbolo: "total" });
+    expect(dicho).toContain("1 declaracion(es)");
+    expect(dicho).not.toContain(".claude");
+  }, LENTO);
+
+  it("lo de .claude se sigue leyendo por su ruta: no se ve al recorrer, como .vscode", async () => {
+    const { caja } = conCopia();
+    expect(await ejecutarHerramienta(caja, "leer_archivo", { ruta: ".claude/settings.json" })).toContain("permissions");
+  });
+});
+
 describe("la caja, tambien aqui", () => {
   it("una ruta de fuera no llega al analizador", () => {
     const { caja } = proyecto({ "a.ts": "export const a = 1;\n" });
