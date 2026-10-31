@@ -29,6 +29,12 @@
 > [VERIFICADO: la API de Actions]. 22 roturas a propósito, una por vez, todas en
 > rojo. **Sin probar con un modelo de verdad**: desde la nube no hay clave y NVIDIA
 > da 403 en el proxy [VERIFICADO: `curl`] (§3, paso 3).
+>
+> **El handoff de la sesión del 30-10 nunca se commiteó**: vivía sin commitear en su
+> copia de `.claude\worktrees\`. El usuario lo commiteó y lo subió para borrarla
+> (`0970ded`, en `claude/proyecto-harness-2-evaluacion-0ff899`; `git show
+> 0970ded:handoff.md`). Lo que traía y no estaba aquí va en §1.1, §1.2, §3, §5, §6 y
+> §7, como [MEDIDO el 30-10].
 
 **Sin compactación de contexto en esta sesión.** Sesión del 31-10-2026 (−05:00),
 hasta pasadas las 01:54 [VERIFICADO: `date`], con Opus 5.5 y **en la nube**
@@ -98,10 +104,17 @@ log`; el porqué de cada cambio, en su commit y en los comentarios del código.
     las DOS capas a la vez (`-I` y la carpeta propia): con una sola, la otra
     aguanta.
 - **`ver_codigo` con TS y JS, el oficio y `afinar` (30-10)** [MEDIDO el 30-10,
-  según el commit `235b33e`]: 760 pasan y 4 saltadas, y 25 roturas
-  en rojo; un ensayo de `afinar` con Nemotron, N=1, de 8 a 7 pasos («no es una
-  medida»), y el agente usó `ver_codigo` sin pedírselo. El CI de Linux, que el
-  commit daba por pendiente, salió verde (#45) [VERIFICADO].
+  según el commit `235b33e` y su handoff (`0970ded`)]: 760 pasan y 4 saltadas, y
+  25 roturas en rojo. El CI de Linux, que el commit daba por pendiente, salió verde
+  (#45) [VERIFICADO]. Con un modelo de verdad (`nemotron-3-ultra`):
+  - **Prueba corta de `ver_codigo`, en modo Plan y 4 pasos:** la usó sin que se lo
+    dijeran, 81 referencias en 13 archivos, y `turno` en `src/bucle.ts:905`, que era
+    correcto; 34.642 tokens.
+  - **Ensayo de `afinar`, `node afinar.js lectura --n 1`:** partida 8 pasos y
+    54.605 tokens, nuevo 7 y 51.465; salió `ENSAYO` y no se adoptó. Unos 60 s por
+    corrida. Con el `decidir` de hoy, eso tampoco se adoptaría con N=5.
+  - **La memoria del hilo de TS en este repo:** 169 MB abierto; al cerrarlo, 145 MB
+    a los 1–5 s y 44 MB a los ~20 s (lo que suelta `92c3075` al acabar cada turno).
 - **`ver_codigo` con TS después de separarlo:** las 25 pruebas de antes pasan sin
   tocarlas, salvo la de «otro lenguaje», que ahora usa un `.go` [VERIFICADO].
 - **Lo del 29-09** [MEDIDO el 29-09]: el botón del lateral, los chips solo antes
@@ -112,6 +125,15 @@ log`; el porqué de cada cambio, en su commit y en los comentarios del código.
   182c0a1:handoff.md`, §1.1.
 
 ### 1.2 Qué no funciona, o está sin comprobar
+
+- **Del 30-10, escrito pero sin prueba** [SUPUESTO: funciona como el código dice]:
+  los alias de `tsconfig` en `ver_codigo` (`paths`, la función `alias`); el mensaje
+  de memoria agotada del hilo (`ERR_WORKER_OUT_OF_MEMORY`); retomar un hilo con
+  oficio.
+- **La app con lo nuevo, en manos del usuario:** el 31-10 abrió 3 conversaciones en
+  `trabajo`, con `nemotron-3-ultra` y `mistralai/mistral-large-4-1t-a52b`, y en
+  ninguna hubo herramientas [MEDIDO el 31-10 de madrugada: los hilos]. Nadie ha
+  visto en su app «Ver codigo», el aviso del oficio ni los errores tras editar.
 
 - **El agente sigue siendo el de fábrica**: ningún oficio adoptado. La medida
   que decide si lo aprendido se queda (`afinar` con N=5) no se ha corrido
@@ -268,8 +290,21 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    banco que lo mida): `leer_archivo` con `esquema: true` en Python con el `ast`
    en vez de la regex; tipos en Python; referencias que sigan los `import`; una
    caché de Python para proyectos grandes.
-8. **De antes, como estaban:** un banco que hoy falle (10–15 tareas; ninguna es
-   de Python, y una lo sería para medir esto), la shell y los «ojos», la Fase 5,
+8. **`medir.js` tiene un modelo por defecto que ya no existe:** `nemotron-3-super`
+   daba 404 el 30-10 [MEDIDO el 30-10] y sigue en `medir.js:163` [VERIFICADO]. Es
+   una línea, la de `afinar.js` (`nemotron-3-ultra`). Hasta entonces, `medir.js`
+   con `ESCUADRON_MODELO` puesta, como dice `CLAUDE.md`.
+9. **Un banco que hoy falle**, con la idea del 30-10 sin probar: las 5 tareas de
+   `piloto/tareas/`, sobre el commit de antes de su arreglo, ya tienen solución y
+   juez; correrlas con el agente de NVIDIA, sin gastar el plan de Claude [SUPUESTO:
+   costarán: Claude gastó de 45 a 126 turnos, y aquí el tope son 24 pasos]. Si
+   valen, el agente puede ser el segundo del piloto (lo atado a Claude es cómo se
+   lanza y se lee su salida, `src/piloto/piloto.ts:37`). Otra vía para comparar con
+   el mismo modelo: OpenCode 2.1.4, ya instalado en el equipo del usuario
+   (`%LOCALAPPDATA%\Programs\@opencodedesktop\resources\opencode-cli.exe`, `run
+   --format json --auto --model`), aunque `--auto` aprueba lo que no esté negado.
+10. **De antes, como estaban:** el banco necesita una tarea de Python para medir
+   `ver_codigo` con Python; la shell y los «ojos», la Fase 5,
    los pulidos de Auto / Plan, Electron (antes, medir la RAM), las ideas de
    `notas/autocritica-del-agente.md`, y más opciones del menú ⋯ si las pide.
 
@@ -298,6 +333,20 @@ tres primeros los apuntó el piloto el 28-09 leyendo el código [SUPUESTO]:
 ---
 
 ## 5. Trampas nuevas
+
+Del 30-10 [MEDIDO el 30-10, del handoff rescatado]:
+- **Los modelos de NVIDIA se van sin avisar**, con una petición mínima:
+  `nemotron-3-ultra-550b-a55b`, 200 en 28,3 s para un «di hola»;
+  `nemotron-3-super-120b-a12b`, 404; `z-ai/glm-5.3`, 410.
+- **`afinar.js` y `medir.js` buscan la clave en `..\escuadron\.env` desde donde se
+  lanzan**: desde una copia en `.claude\worktrees\` no la encuentran, y hay que
+  poner `OPENAI_API_KEY` a mano.
+- **Una copia en `.claude\worktrees\` no necesita unión a `node_modules`:** Node y
+  vitest suben hasta el del repo. Lo que sale ahí es una carpeta normal (con `.vite`
+  y `.package-lock.json`), no un enlace; así se vio al borrarla el 31-10 [VERIFICADO:
+  `LinkType` vacío en el equipo del usuario].
+- **El panel del navegador tiene la sesión de GitHub a ratos:** si el repo da 404,
+  es la sesión, no el repo.
 
 Del 31-10 por la mañana:
 - **La app de Claude deja copias enteras del repo en `.claude/worktrees/<sesión>/`**,
@@ -360,7 +409,8 @@ Todo esto es del equipo del usuario, y no se miró hoy [MEDIDO el 29-09]:
 - **Datos de la app**, en `%LOCALAPPDATA%\escuadron\`: `hilos\`,
   `registro.log`, `recuerdo.json`, `ventana\` (el perfil de Edge),
   `piloto\corridas\`, y desde el 30-10 `oficio\` (el oficio por modelo y sus
-  intentos) [VERIFICADO: la ruta en `src/oficio/oficio.ts`; en disco no se miró].
+  intentos): sin oficio adoptado, y un intento, el ensayo del 30-10
+  (`oficio\ad7decc9ae94df12\intentos\20261031-053846-a6dd.json`) [MEDIDO el 30-10].
 - **El plan del usuario:** Pro. El 28-09, la ventana de 5 h al 58 % y la semana
   al 15 %. [DESCONOCIDO: cómo va hoy.]
 - **Máquina:** 4 GB; entre 366 y 475 MB libres con la app y Edge abiertos.
@@ -392,8 +442,12 @@ Todo esto es del equipo del usuario, y no se miró hoy [MEDIDO el 29-09]:
 
 ## 7. Preguntas abiertas
 
-- [DESCONOCIDO: ¿se corre ya la medida de `afinar` con NVIDIA? ¿Con N=5 (solo
-  ve mejoras grandes) o con `--n 10`? ¿Con `edicion` de control, o con más tareas?]
+- [DESCONOCIDO: ¿se corre ya la medida de `afinar` con NVIDIA? El 31-10 de
+  madrugada el usuario dijo «todavía no», y «commit y subir antes de medir». ¿Con
+  N=5 (solo ve mejoras grandes) o con `--n 10`? ¿Con `edicion` de control, o con
+  más tareas? Y el cupo de NVIDIA, que decide si `afinar` puede ir en automático.]
+- [DESCONOCIDO: ¿qué le pareció al usuario la app el 31-10? Probó 3
+  conversaciones, sin herramientas; no se le preguntó.]
 - [DESCONOCIDO: ¿se afloja el control de `decidir`? Con 1 paso de holgura, su
   propio ruido tumba una de cada cuatro mejoras de verdad (la de 6 pasos sale el
   73 %; sin control, el 99,5 %) [VERIFICADO, 31-10, sorteadas]. Aflojarlo es
