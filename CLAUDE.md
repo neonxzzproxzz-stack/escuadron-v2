@@ -593,7 +593,9 @@ Lo que el agente aprende trabajando, por modelo, y el ciclo con el que lo aprend
   archivos de la tarea** (`prohibidasDe`): es memorizar la respuesta, y en el juez
   saldría como una mejora.
 - **Vive con los datos de la persona** (`LOCALAPPDATA\escuadron\oficio`), no en el
-  repo, como los comandos; lo leído de disco se revisa igual que al escribirlo. Se
+  repo, como los comandos. Lanzado desde una sesión de la app de Claude, ese
+  `LOCALAPPDATA` es el virtualizado de su paquete (le pasó a un hilo [medido, 31-10]):
+  `afinar.js`, desde una PowerShell propia. Lo leído de disco se revisa igual que al escribirlo. Se
   avisa en el hilo al cargarlo. Con otro oficio es otra tabla: `medir.js` lo dice en
   la cabecera.
 

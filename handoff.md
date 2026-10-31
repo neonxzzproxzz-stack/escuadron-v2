@@ -33,9 +33,14 @@
 > el peso. Cambió `interface Producto` en la misma edición que los datos, así que
 > no hubo errores que avisar; 5 pasos de 10, 26.085 tokens (25.222 de entrada),
 > 64 s, sin errores del proveedor, y `node factura.ts` bien [MEDIDO por esa sesión,
-> 31-10, su informe pegado aquí]. **Con las herramientas nuevas el proveedor
-> contesta bien; el aviso de errores sigue sin verse con un modelo de verdad** (§3,
-> paso 3).
+> 31-10, su informe pegado aquí]. **Una segunda**, con el tipo en otro archivo
+> (`prueba-errores-2`: `tipos.ts` y `factura.ts`, el encargo nombrando solo
+> `factura.ts`): el agente abrió `tipos.ts` por su cuenta en el paso 2 y lo cambió
+> antes de tocar `factura.ts`, otra vez sin errores que avisar; 8 pasos de 10, 42.858
+> tokens (41.893 de entrada), ~40 s, sin errores del proveedor [MEDIDO, igual].
+> **Con las herramientas nuevas el proveedor contesta bien; si el aviso ayuda no se
+> ve en tareas que Nemotron no falla**: lo diría el banco con y sin
+> (`ESCUADRON_SIN_VISION=1`, N=5), que gasta cupo (§3, paso 3).
 >
 > **El handoff de la sesión del 30-10 nunca se commiteó**: vivía sin commitear en su
 > copia de `.claude\worktrees\`. El usuario lo commiteó y lo subió para borrarla
@@ -283,12 +288,14 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    ```
 
    Lo que dice si funciona: una llamada `ver_codigo` en la salida, y que acierta.
-   **Los errores tras editar, todavía sin ver con un modelo de verdad**: la
-   primera prueba (arriba, en el resumen) no los provocó, porque el modelo cambió
-   el tipo y los datos a la vez. Para provocarlos, que el tipo viva en OTRO archivo
-   (`tipos.ts`, con `import type { Producto } from "./tipos.js"` en `factura.ts`) y
-   pedir el cambio en `factura.ts`: si no abre `tipos.ts`, la edición le devuelve
-   `TS2353`. Una corrida más del cupo gratis, si el usuario la pide.
+   **Los errores tras editar, todavía sin ver con un modelo de verdad**: las dos
+   pruebas (arriba, en el resumen) no los provocaron, porque Nemotron no se
+   equivocó: en la segunda, con el tipo en `tipos.ts` (`import type { Producto }
+   from "./tipos.ts"`, que Node corre y el compilador acepta sin errores de
+   partida), abrió ese archivo antes de editar. Más corridas sueltas no lo
+   resuelven («una por cambio»): lo que dice si ayuda es `node medir.js 5` frente a
+   `ESCUADRON_SIN_VISION=1 node medir.js 5`, con el mismo modelo, cuando el usuario
+   lo pida.
 4. **La ventana, en el equipo del usuario**, con Edge: lo de la nube ya se miró
    con Chromium (§1.2); falta verlo en su app, con su fondo y su escala.
 5. **Lo del 29-09 que sigue** [MEDIDO el 29-09]: preguntar al usuario por el
@@ -360,6 +367,17 @@ Del 30-10 [MEDIDO el 30-10, del handoff rescatado]:
   `LinkType` vacío en el equipo del usuario].
 - **El panel del navegador tiene la sesión de GitHub a ratos:** si el repo da 404,
   es la sesión, no el repo.
+
+Del 31-10 por la tarde:
+- **Lo que escuadron escribe en `%LOCALAPPDATA%` va a la carpeta del paquete de la
+  app de Claude si se lanza desde una de sus sesiones**: el hilo de la segunda
+  prueba quedó en `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Local\escuadron\hilos\`,
+  no en `%LOCALAPPDATA%\escuadron\hilos` [MEDIDO por la sesión local, 31-10]. Es el
+  `AppData` virtualizado del paquete MSIX, el mismo de `CLAUDE.md` (El piloto, el
+  `claude` de la app). [SUPUESTO: pasa igual con el oficio, `recuerdo.json` y
+  `registro.log`, que salen de la misma carpeta]: un `afinar.js` lanzado desde una
+  sesión de Claude guardaría el oficio donde la app de escuadron no lo lee. Medir y
+  afinar, desde una PowerShell propia.
 
 Del 31-10 por la mañana:
 - **La app de Claude deja copias enteras del repo en `.claude/worktrees/<sesión>/`**,
@@ -466,7 +484,7 @@ Todo esto es del equipo del usuario, y no se miró hoy [MEDIDO el 29-09]:
   73 %; sin control, el 99,5 %) [VERIFICADO, 31-10, sorteadas]. Aflojarlo es
   cambiar la regla de que los controles no empeoren: lo decide el usuario.]
 - [DESCONOCIDO: ¿cómo le va al modelo con los errores tras editar? ¿Los usa, o
-  los repite sin arreglarlos? La primera prueba no los provocó (§3, paso 3).]
+  los repite sin arreglarlos? Las dos pruebas no los provocaron (§3, paso 3).]
 - [DESCONOCIDO: ¿hace falta más en Python (tipos, `import`, el esquema de
   `leer_archivo`)? Mejor decidirlo con una tarea de Python en el banco.]
 - [DESCONOCIDO: ¿un oficio adoptado se ve en la ventana? Hoy se avisa en el hilo
