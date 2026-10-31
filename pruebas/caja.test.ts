@@ -19,10 +19,22 @@ import { ejecutarHerramienta } from "../src/herramientas.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEA_LECTURA } from "../src/lectura.js";
 
 /** Si un proceso sigue vivo. `kill` con la senal 0 no mata: solo pregunta. */
+/**
+ * Un zombi esta muerto: ya solto su memoria y su puerto, solo espera a que su
+ * padre lo recoja. Sin mirarlo, donde el PID 1 no recoge a nadie (el contenedor
+ * de una sesion en la nube, con `process_api` de PID 1) el nieto matado seguia
+ * contando como vivo [medido, 31-10: 2 rojos que tambien salian en 235b33e].
+ */
 function sigueVivo(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
+  } catch {
+    return false;
+  }
+  if (process.platform !== "linux") return true;
+  try {
+    // El estado va tras el nombre entre parentesis: `123 (node) Z ...`.
+    return readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]?.[0] !== "Z";
   } catch {
     return false;
   }

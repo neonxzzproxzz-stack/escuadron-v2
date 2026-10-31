@@ -26,6 +26,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { entornoSinClaves } from "../src/caja.js";
+
 // Cada lanzamiento arranca Node, compila el fuente y carga el SDK: ~3 s con la
 // maquina en reposo [medido, 14-09-2026], y el doble con poca RAM libre. El
 // plazo de cada proceso va por debajo de este para que un cuelgue se vea como
@@ -112,8 +114,10 @@ afterEach(async () => {
  */
 function entorno(extra: Record<string, string>): NodeJS.ProcessEnv {
   const limpio: NodeJS.ProcessEnv = {};
-  for (const [nombre, valor] of Object.entries(process.env)) {
-    if (/KEY|TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE/i.test(nombre)) continue;
+  // Las claves, con el filtro de la caja: uno propio quitaba `GIT_CONFIG_KEY_0` (lleva
+  // KEY) y dejaba `GIT_CONFIG_COUNT`, y todo git fallaba con "missing config key
+  // GIT_CONFIG_KEY_0" donde el entorno trae ese grupo [medido, 31-10, la nube].
+  for (const [nombre, valor] of Object.entries(entornoSinClaves())) {
     if (/^(OPENAI_|ESCUADRON_|NODE_OPTIONS$|NO_COLOR$|FORCE_COLOR$)/i.test(nombre)) continue;
     limpio[nombre] = valor;
   }
