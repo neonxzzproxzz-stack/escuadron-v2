@@ -41,6 +41,7 @@ import path from "node:path";
 
 import * as edicion from "./edicion.js";
 import * as lectura from "./lectura.js";
+import { Vision, type OpcionesDeVision, type QueVer } from "./vision.js";
 import {
   comoLanzar, nombreDelPrograma, partirComando, recortarPorElMedio, resolverEjecutable,
 } from "./comando.js";
@@ -134,6 +135,8 @@ type Tramo = [number, number];
 export interface OpcionesDeCaja {
   /** Milisegundos antes de cortar un comando. Existe para probar el corte sin esperar dos minutos. */
   esperaComando?: number;
+  /** Lo mismo para el analizador de `ver_codigo`. */
+  vision?: OpcionesDeVision;
 }
 
 /**
@@ -189,6 +192,9 @@ export class Caja {
   /** La raiz con los enlaces resueltos, para compararla con rutas reales. */
   private readonly raizReal: string;
   readonly tocados = new Set<string>();
+  /** Se crea al primer uso: quien no mire el codigo no paga el analizador. */
+  private vision: Vision | null = null;
+  private readonly opcionesDeVision: OpcionesDeVision;
   private readonly esperaComando: number;
 
   /**
@@ -206,6 +212,7 @@ export class Caja {
     mkdirSync(this.raiz, { recursive: true });
     this.raizReal = realpathSync.native(this.raiz);
     this.esperaComando = opciones.esperaComando ?? ESPERA_COMANDO;
+    this.opcionesDeVision = opciones.vision ?? {};
   }
 
   /**
@@ -615,6 +622,30 @@ export class Caja {
     } catch (error) {
       return `ERROR: ${(error as Error).message}`;
     }
+  }
+
+  /**
+   * La vision de codigo. Como `esquema`, NO cuenta como haber leido: para editar
+   * hay que leer. La ruta pasa por `resolver` aqui, y lo que el compilador siga
+   * por su cuenta, por `permitido` dentro del hilo.
+   */
+  verCodigo(
+    peticion: { que: QueVer; simbolo?: string | undefined; ruta?: string | undefined },
+    corte?: AbortSignal,
+  ): Promise<string> {
+    const ruta = peticion.ruta === undefined ? undefined : this.resolver(peticion.ruta);
+    this.vision ??= new Vision(this.raiz, this.opcionesDeVision);
+    return this.vision.pedir({ que: peticion.que, simbolo: peticion.simbolo, ruta }, corte);
+  }
+
+  /** Suelta el analizador ya, sin esperar a que se cierre solo. */
+  cerrarVision(): void {
+    this.vision?.cerrar();
+  }
+
+  /** Si el analizador esta abierto: lo que gasta memoria. */
+  get visionAbierta(): boolean {
+    return this.vision?.abierta === true;
   }
 
   listar(carpeta = ".", patron?: string): string {

@@ -27,7 +27,7 @@ preguntarle.
 
 ```
 npm run todo          tipos + todas las comprobaciones. Antes de dar nada por bueno
-npm test              solo las comprobaciones (~95-350 s segun la RAM libre; ninguna gasta API)
+npm test              solo las comprobaciones (~95-460 s segun la RAM libre; ninguna gasta API)
 npm test -- caja      una suite suelta
 npm run construir     tsc -> dist/, la ventana (su tsconfig) -> dist/ventana/, y copia su HTML, CSS y fondo.webp
 node dist/app.js --dir Y                  la app: servidor en 127.0.0.1 + ventana de Edge en modo app
@@ -44,6 +44,10 @@ ESCUADRON_MODELO=nvidia/nemotron-3-ultra-550b-a55b node medir.js 5
 node medir.js 5 edicion                   una tarea suelta (lectura, edicion, turnos)
 ESCUADRON_SIN_INDICE=1 node medir.js 5    el mismo banco sin el indice (el A/B)
 node banco/generar-tarifas.mjs            rehace el archivo grande de la tarea edicion
+node afinar.js lectura --control edicion  el agente afina su oficio y lo adopta si mejora lo medido (N=5). SÍ gasta API y EXIGE construir
+node afinar.js lectura --n 1              un ensayo del ciclo: no adopta nada
+node afinar.js --ver                      el oficio de ese modelo y lo intentado; --olvidar vuelve al de fábrica
+ESCUADRON_SIN_OFICIO=1 node medir.js 5    el mismo banco sin oficio (el A/B)
 node dist/cli.js --dir Y                  en una terminal: modo chat (tambien --chat); --seguir retoma la ultima de ahi
 node dist/cli.js --hilos --dir Y          las conversaciones guardadas; --hilo <id> retoma una concreta
 node dist/cli.js "X" --plan --dir Y       modo plan: solo lee, no toca nada (en la ventana, el selector Auto / Plan)
@@ -164,6 +168,15 @@ lo estrecho, en el panel.
   que llegar también a ella (`Sesion.renombrar`), o su guardado siguiente lo
   pisa; y eliminar el abierto obliga a cerrarlo (`/api/eliminar`) [medido,
   prueba en rojo, 29-09].
+- **`ver_codigo` (`src/vision.ts`) ve TS y JS como el compilador, y tiene que
+  caber en 4 GB** [medido, 30-10: 427 MB con `node_modules` y `lib.dom`, 172 MB
+  sin ellos, 80 MB solo parseando]. Por eso `node_modules` no se lee (lo de fuera
+  cuenta como `any`), `definicion` y `simbolos` solo parsean, y corre en otro hilo
+  con tope de memoria que se cierra a los 60 s sin uso. **Este repo tiene que salir
+  limpio en `errores`**: un error falso por no tener esos tipos manda al modelo a
+  arreglar lo que no está roto. El hilo va como texto (`String(cuerpoDelHilo)`), así
+  que no puede usar nada de fuera de esa función. `typescript` se resuelve desde
+  `import.meta.url`: desde la carpeta de trabajo, un proyecto bajado correría el suyo.
 - **El servidor de la ventana (`src/servidor.ts`) es una puerta al agente**:
   cualquier página puede pedirle a 127.0.0.1, y un dominio que resuelva ahí
   puede hacerse pasar por nosotros. Por eso escucha solo en 127.0.0.1; toda la
@@ -501,14 +514,10 @@ persona leyendo el informe. Sus reglas:
   `claude` no tiene sesión iniciada por su cuenta** (`claude auth status`:
   `loggedIn: false`; dentro de la app va con el acceso de la app): antes de la
   primera corrida, el usuario hace `auth login`, y la sesión queda en
-  `~\.claude`, que no se virtualiza [VERIFICADO, 27-09]. [SUPUESTO, sin probar:
-  `claude install` («Install Claude Code native build») lo dejaría en el PATH.]
-- **La forma del flujo `stream-json`** [medido, 27-09, la sonda con Opus 5.5]:
-  `system/init` (modelo, modo de permisos, `mcp_servers: []`), el informe como
-  una llamada a la herramienta `StructuredOutput` (no cuenta como algo que
-  hizo), `rate_limit_event` y el `result` con `structured_output`. Se lee con
-  manga ancha: lo que no se reconoce se cuenta, y lo que falta se dice («no lo
-  dijo»), nunca un cero. Si una versión nueva lo cambia: `--sonda`.
+  `~\.claude`, que no se virtualiza [VERIFICADO, 27-09].
+- **El flujo `stream-json` se lee con manga ancha**: lo que no se reconoce se
+  cuenta, y lo que falta se dice («no lo dijo»), nunca un cero. Si una versión
+  nueva lo cambia: `--sonda`.
 - **El freno de uso** (usuario, 27-09): cada respuesta trae el uso del plan
   (`rate_limit_event`: la ventana de 5 h y la de 7 días, de 0 a 1, y cuándo se
   reinicia). Si la semana llega a su tope (`--tope-semana`, 92 por defecto) o la
@@ -518,15 +527,9 @@ persona leyendo el informe. Sus reglas:
   Claude hasta el reinicio [medido, 27-09: el plan Pro iba al 83 % de la
   semana]. El informe dice de qué % a qué % fue la corrida (una cota: incluye lo
   que la persona gaste a la vez en otra sesión).
-  - **Una tarea gasta 1–2 puntos de la semana y, de la ventana de 5 h, 7–18 en
-    `xhigh` y 28 en `max`** [medido, 27 y 28-09, cinco tareas con Opus 5.5, plan
-    Pro; cotas que incluyen la sesión que vigila]: la que aprieta es la de 5 h.
-    Con el tope al 80 %, una en `xhigh` acaba entera si empieza por debajo del
-    ~62 %, y una en `max`, del ~50 %; si no, se corta a medias.
-  - **Una sesión interactiva con Claude Code gasta del mismo plan** [medido,
-    27-09: la semana pasó de 86 % a 88 % entre dos tareas, sin tarea en
-    marcha]. [SUPUESTO] Vigilar al piloto evento a evento lo agrava: cada aviso
-    es un turno de la sesión.
+  - **Con el tope al 80 %, una tarea en `xhigh` acaba entera si empieza por
+    debajo del ~62 % de la ventana de 5 h, y una en `max`, del ~50 %**; si no, se
+    corta a medias [medido, 27 y 28-09]. Una sesión interactiva gasta del mismo plan.
 - **Una tarea cada vez, y la siguiente sale del `master` con la anterior ya
   fusionada** (usuario, 27-09: «que resuelva uno y cuando se resuelva el 1, que
   vaya por el otro, así como yo»). Dos tareas desde la misma base que tocan lo
@@ -550,6 +553,30 @@ persona leyendo el informe. Sus reglas:
   su rama.
 - Las pruebas del piloto usan un Claude y una batería de mentira (guiones de
   `node`) sobre un repo de usar y tirar: ninguna gasta uso ni toca este repo.
+
+## El oficio (`src/oficio/`)
+
+Lo que el agente aprende trabajando, por modelo, y el ciclo con el que lo aprende
+(`node afinar.js`; de dónde salió la idea, en `docs/porque.md`). Sus reglas:
+
+- **Sigue siendo escuadron** (usuario, 30-10): en la ventana, las herramientas y lo
+  que dice no aparece de dónde salió la idea. `revisarOficio` rechaza el texto que
+  diga quién es o nombre un producto; quién es lo pone el bucle, antes del oficio.
+- **Solo texto, nunca código**: sin guiones ni extensiones, que se saltarían la caja.
+  Un oficio malo hace trabajar peor, pero no puede quitar un freno. Tampoco puede
+  decir «sin correr»: gastar menos pasos es fácil si no se comprueba nada.
+- **Decide un programa** (`decidir`): acertar más, o igual con menos pasos sin más
+  tokens, o un 5 % menos de tokens. Los tokens ya cuentan lo que cuesta llevar el
+  texto en cada llamada. Las tareas de control no pueden empeorar, y con N<5 no se
+  adopta nada (`ensayo`).
+- **El que escribe no ve el veredicto** (prueba: sus prompts salen idénticos diga lo
+  que diga el juez): si no, aprendería a contentar al juez. **Y no puede nombrar los
+  archivos de la tarea** (`prohibidasDe`): es memorizar la respuesta, y en el juez
+  saldría como una mejora.
+- **Vive con los datos de la persona** (`LOCALAPPDATA\escuadron\oficio`), no en el
+  repo, como los comandos; lo leído de disco se revisa igual que al escribirlo. Se
+  avisa en el hilo al cargarlo. Con otro oficio es otra tabla: `medir.js` lo dice en
+  la cabecera.
 
 ## Estilo
 
@@ -627,17 +654,11 @@ su número, o no vale.
   [medido, 23-09]). Con un guion de roturas en marcha, al revés: el archivo que
   ves puede ser la versión rota.
 - **Un 127 no dice qué pasó.** `process.exit()` tras una llamada HTTP revienta
-  en Windows (`Assertion failed ... src\win\async.c`, 127 en vez de 1) [medido,
-  12-09, en PowerShell]: se sale con `process.exitCode`. Y el `$?` de Git Bash
-  le pone 127 a todo NTSTATUS de Windows que no conoce: el aborto de vitest
-  (`0xC0000409`) y un proceso matado desde fuera (`0xFFFFFFFF`) salen igual, y
-  por eso una tarea de fondo del Bash que paras tú (`Stop-Process`) sale "failed
-  with exit code 127"; `0xC0000005` sale 139, `0xC000013A` 130 y `0xC0000017`
-  138 [medido, 24-09]. El código de verdad: desde PowerShell, `Start-Process
-  -PassThru -RedirectStandardError`, tocar `$p.Handle` justo después (sin eso
-  PowerShell 5.1 puede dejar `ExitCode` vacío: fallo conocido de .NET, no visto
-  aquí), `--report-on-fatalerror`, y `$p.ExitCode` tras `WaitForExit()`
-  [medido, 24-09].
+  en Windows (127 en vez de 1) [medido, 12-09]: se sale con `process.exitCode`.
+  Y el `$?` de Git Bash le pone 127 a todo NTSTATUS que no conoce: el aborto de
+  vitest y un `Stop-Process` salen igual [medido, 24-09]. El código de verdad:
+  `Start-Process -PassThru`, tocar `$p.Handle` y leer `$p.ExitCode` tras
+  `WaitForExit()`; los detalles, en `docs/porque.md`.
 - **La tubería se traga el código de salida**: `comando | tee x` devuelve el de
   `tee`. Redirige a un archivo y lee `$?` en el acto.
 - **`npm install` puede fallar reportando éxito**: comprueba `node_modules`.

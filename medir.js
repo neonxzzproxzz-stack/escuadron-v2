@@ -37,6 +37,7 @@ import path from "node:path";
 import { Caja } from "./dist/caja.js";
 import { Conversacion } from "./dist/bucle.js";
 import { crearPedir } from "./dist/modelo.js";
+import { fuenteDeOficio, leerOficio } from "./dist/oficio/oficio.js";
 import { Puntos } from "./dist/puntos.js";
 import { TAREAS } from "./banco/tareas.mjs";
 
@@ -78,7 +79,7 @@ function mediana(numeros) {
   return orden[Math.floor(orden.length / 2)];
 }
 
-async function unaCorrida(tarea, pedir, almacenes) {
+async function unaCorrida(tarea, pedir, almacenes, oficio) {
   const dir = mkdtempSync(path.join(tmpdir(), `escuadron-banco-${tarea.nombre}-`));
   cpSync(tarea.carpeta, dir, { recursive: true });
   const eventos = [];
@@ -87,7 +88,7 @@ async function unaCorrida(tarea, pedir, almacenes) {
   try {
     // Con red, como la CLI: un banco que mide otra configuracion que la que
     // usa la gente mide otra cosa.
-    const conversacion = new Conversacion(new Caja(dir), pedir, "banco", new Puntos(dir, { almacenes }));
+    const conversacion = new Conversacion(new Caja(dir), pedir, "banco", new Puntos(dir, { almacenes }), oficio);
     for (const [indice, texto] of tarea.turnos.entries()) {
       const resumen = await conversacion.turno(texto, {
         maxPasos: tarea.maxPasos,
@@ -172,6 +173,12 @@ async function main() {
   const indice = process.env.ESCUADRON_SIN_INDICE === "1" ? "APAGADO (ESCUADRON_SIN_INDICE=1)" : "encendido";
   console.log(`\n  Banco: ${tareas.map((t) => t.nombre).join(", ")}, ${veces} corridas de cada una, indice ${indice}`);
   console.log(`  modelo: ${modelo}  ·  ${baseURL}`);
+  // Sale en la cabecera por lo mismo que el modelo: con otro oficio es otra tabla. El
+  // banco se presenta como "banco" al modelo, asi que la fuente se pide con el suyo.
+  const fuente = fuenteDeOficio();
+  const oficio = () => fuente(modelo);
+  const guardado = leerOficio(modelo);
+  console.log(`  oficio: ${process.env.ESCUADRON_SIN_OFICIO === "1" ? "APAGADO (ESCUADRON_SIN_OFICIO=1)" : "guardado" in guardado ? `version ${guardado.guardado.version}` : "ninguno"}`);
 
   const resumen = [];
   for (const tarea of tareas) {
@@ -184,7 +191,7 @@ async function main() {
     for (let i = 1; i <= veces; i++) {
       let r;
       try {
-        r = await unaCorrida(tarea, pedir, almacenes);
+        r = await unaCorrida(tarea, pedir, almacenes, oficio);
       } catch (error) {
         r = { acerto: false, cerro: false, pasos: tarea.maxPasos * tarea.turnos.length, toco: 0, lotes: 0,
               segundos: 0, herramientas: [], tokens: null, parcialUso: false,

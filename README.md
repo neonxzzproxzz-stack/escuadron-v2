@@ -94,6 +94,32 @@ node dist/cli.js "lo que quieras" --dir trabajo
 La clave sale de `OPENAI_API_KEY` o de un `.env` al lado. Con `--base-url`
 apunta a cualquier proveedor compatible con la API de OpenAI.
 
+## Ver el código de verdad
+
+En proyectos TypeScript y JavaScript, la herramienta `ver_codigo` le da al agente
+lo que un texto no puede: dónde se declara **ese** símbolo, quién lo usa de verdad
+y qué errores de tipos hay, sin correr nada. Corre aparte, gasta unos 170 MB y los
+suelta si nadie la usa. Lo de `node_modules` no lo mira, así que `errores` no
+sustituye a correr el código.
+
+## Afinar: el agente mejora con el trabajo
+
+El modelo no cambia; lo que cambia es su **oficio**, un texto corto con costumbres
+de trabajo que va en el prompt de sistema. Con `afinar`, el agente corre una tarea,
+propone cambios a su oficio mirando lo que hizo, los prueba, compone el mejor, y un
+programa decide si se queda:
+
+```bash
+node afinar.js lectura --control edicion   # con N=5; gasta API
+node afinar.js --ver                       # lo aprendido y lo que se intentó
+node afinar.js --olvidar                   # vuelve al agente de fábrica
+```
+
+Se queda solo si acierta más o gasta menos, sin empeorar las tareas de control.
+Solo puede cambiar **texto**: ni la caja ni los permisos, y no puede decir quién es
+el agente ni quitarle comprobaciones. Hay un oficio por modelo, vive en tu carpeta
+de datos y al arrancar se avisa de que se cargó. `ESCUADRON_SIN_OFICIO=1` lo apaga.
+
 ## Deshacer
 
 Antes del primer cambio de cada turno se guarda un **punto de retorno** en un
@@ -122,10 +148,12 @@ aunque tu `.gitignore` los ignore.
 | `src/puntos.ts` | El punto de retorno: git en la sombra |
 | `src/notas.ts` | Las notas del proyecto (`CLAUDE.md`, `AGENTS.md`) y el aviso cuando lo leído da órdenes |
 | `src/comando.ts` | Partir comandos sin shell, resolver ejecutables, recortar salidas |
+| `src/vision.ts` | `ver_codigo`: el compilador en otro hilo, con tope de memoria |
+| `src/oficio/` | Lo que el agente aprende (`oficio.ts`) y el ciclo que lo aprende (`afinar.ts`) |
 | `src/modelo.ts` | Lo único que habla con el API. Todo lo demás se prueba sin ella |
 | `src/cli.ts` | La cara de terminal. Solo pinta |
 
-Dependencias de producción: **dos** (`openai` y `zod`), y se cuentan a
+Dependencias de producción: **tres** (`openai`, `zod` y `typescript`), y se cuentan a
 propósito: en un agente que ejecuta código en la máquina de otro, cada una es
 superficie de ataque.
 

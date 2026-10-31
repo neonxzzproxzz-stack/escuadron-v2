@@ -1840,6 +1840,7 @@ const VERBOS: Record<string, string> = {
   mover: "Mover",
   borrar: "Borrar",
   buscar: "Buscar",
+  ver_codigo: "Ver codigo",
   listar: "Listar",
 };
 
