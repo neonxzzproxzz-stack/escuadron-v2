@@ -1,5 +1,22 @@
 # Handoff — escuadron v2 (TypeScript)
 
+> **Actualización del 31-10 por la mañana (otra sesión en la nube, hasta las
+> 09:23 −05:00 [VERIFICADO: `date`]), en `claude/compassionate-ramanujan-v4wf9l`,
+> que sale de `claude/happy-bell-4iwk0m` y le suma tres commits.** El usuario pidió
+> revisar si escuadron se auto mejora de verdad (el agente de NVIDIA, no el
+> piloto), compararlo con Harness² y Claude Code, y después arreglar tres cosas:
+>
+> | Commit | Qué |
+> |---|---|
+> | `54969cc` | `decidir` ya no adopta lo que cabe en la suerte (prueba de permutación, alfa 0,05). Un oficio que no cambia nada se adoptaba el 28 % de las veces; ahora el 2 %. Una mejora de 4 pasos sale el 57 % con N=5; una de 2 pasos, el 18 % con N=5 y el 51 % con N=10 [VERIFICADO: corridas sorteadas, sin API; la tabla en `docs/porque.md`, El oficio] |
+> | `38f4b7f` | El que propone ya no ve las cuentas del juez de los intentos anteriores (iban en el `motivo`): de cada uno, qué se probó y si se quedó |
+> | `7299f2e` | Tras editar o escribir un TS, JS o Python, el resultado trae los errores que el archivo no tenía antes, sin pedirlos (como el servidor de lenguaje de Claude Code). Y `ESCUADRON_SIN_VISION=1` apaga `ver_codigo` y esto, para medirlo |
+>
+> `npm run todo`: 785 pasan, 2 saltadas, 31 archivos [VERIFICADO, Linux con
+> 16 GB]; 21 roturas a propósito, una por vez, todas en rojo. **Sin probar con
+> un modelo de verdad**: desde la nube no hay clave y NVIDIA da 403 en el proxy
+> [VERIFICADO: `curl`]. Lo que esto cambia de lo de abajo: §3, pasos 1 a 3, y §7.
+
 **Sin compactación de contexto en esta sesión.** Sesión del 31-10-2026 (−05:00),
 hasta pasadas las 01:54 [VERIFICADO: `date`], con Opus 5.5 y **en la nube**
 (Claude Code en claude.ai: Linux, Node 22.23.4, Python 3.13.18), no en el equipo
@@ -17,10 +34,11 @@ con lo que queda**.
 |---|---|---|---|
 | `master` | `182c0a1` (29-09) | sí | #44 verde |
 | `claude/proyecto-harness-2-evaluacion-0ff899` | `235b33e` (30-10 00:52): `ver_codigo` TS/JS, el oficio y `afinar` | sí | #45 verde (Linux 22.13 y 24, Windows 24) |
-| `claude/happy-bell-4iwk0m` (esta) | `235b33e` + `54ffd96` + `4bd1260` + `6c8ae49` (handoff) + `2152c6c` (ventana) + este handoff | hasta `6c8ae49` | #46 verde sobre `6c8ae49` |
+| `claude/happy-bell-4iwk0m` | `235b33e` + `54ffd96` + `4bd1260` + `6c8ae49` (handoff) + `2152c6c` (ventana) + `7ba631a` (handoff) | sí | #46 verde sobre `6c8ae49`, #47 verde sobre `7ba631a` |
+| `claude/compassionate-ramanujan-v4wf9l` | `7ba631a` + `54969cc` + `38f4b7f` + `7299f2e` + este handoff | ver el CI de esta rama | — |
 
-**Ninguna de las dos ramas `claude/` está en `master`. Fusionar
-`claude/happy-bell-4iwk0m` trae también `235b33e`** (§3, paso 2).
+**Ninguna de las ramas `claude/` está en `master`. Fusionar
+`claude/compassionate-ramanujan-v4wf9l` trae las otras dos** (§3, paso 2).
 
 **Rumbo (usuario, 23-09 y 26-09):** una app de escritorio para Windows, como la
 de Claude, y que escuadron dirija a Claude Code (más adelante Codex y Cursor)
@@ -192,9 +210,15 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    Son unas 14 corridas de `lectura` (4 + 2N), 10 de `edicion` (2N) y hasta 7
    peticiones al que propone (`afinar.js`). Se adopta solo si acierta más, o
    igual con menos pasos y sin más tokens, o un 5 % menos de tokens, sin
-   empeorar `edicion` (`decidir`). Después: `node afinar.js --ver`, y para la
-   tabla, `node medir.js 5` frente a `ESCUADRON_SIN_OFICIO=1 node medir.js 5`.
-   Ojo: con el banco al 15/15 (`CLAUDE.md`, Medir) solo se ven pasos y tokens.
+   empeorar `edicion`, **y si la diferencia no cabe en la suerte** (`decidir`,
+   desde `54969cc`). Con N=5 eso solo deja pasar mejoras grandes (una de 2 pasos,
+   el 18 %): con `--n 10` son 24 corridas de `lectura` y 20 de `edicion`, y la de
+   2 pasos sale el 51 %. Un rechazo «cabe en la suerte» no dice que no mejore:
+   dice que con esa N no se distingue. Después: `node afinar.js --ver`, y para la
+   tabla, `node medir.js 5` frente a `ESCUADRON_SIN_OFICIO=1 node medir.js 5`; y
+   lo mismo con `ESCUADRON_SIN_VISION=1` para saber si `ver_codigo` y los errores
+   tras editar ayudan. Ojo: con el banco al 15/15 (`CLAUDE.md`, Medir) solo se ven
+   pasos y tokens.
 2. **Fusionar en `master`**, la persona en su PowerShell (`CLAUDE.md`, El
    piloto: la fusión la hace ella), y después construir y la batería en su
    Windows, que no se ha corrido con esto:
@@ -206,7 +230,7 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    git fetch origin
    ```
    ```
-   git merge --no-ff origin/claude/happy-bell-4iwk0m -m "fusiona ver_codigo con Python, el oficio y afinar"
+   git merge --no-ff origin/claude/compassionate-ramanujan-v4wf9l -m "fusiona ver_codigo con Python, el oficio, afinar y los errores tras editar"
    ```
    ```
    npm.cmd ci
@@ -231,6 +255,10 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    ```
 
    Lo que dice si funciona: una llamada `ver_codigo` en la salida, y que acierta.
+   Desde `7299f2e`, mirar también que tras una edición que rompe algo el
+   resultado trae «Tras este cambio, … tiene N error(es) que antes no tenía» y
+   que el modelo lo arregla en el paso siguiente; mejor con un `.ts` que se rompa
+   por tipos, que Python solo ve la sintaxis.
 4. **La ventana, en el equipo del usuario**, con Edge: lo de la nube ya se miró
    con Chromium (§1.2); falta verlo en su app, con su fondo y su escala.
 5. **Lo del 29-09 que sigue** [MEDIDO el 29-09]: preguntar al usuario por el
@@ -342,8 +370,12 @@ Todo esto es del equipo del usuario, y no se miró hoy [MEDIDO el 29-09]:
 
 ## 7. Preguntas abiertas
 
-- [DESCONOCIDO: ¿se corre ya la medida de `afinar` (N=5, NVIDIA)? ¿Con
-  `edicion` de control, o con más tareas?]
+- [DESCONOCIDO: ¿se corre ya la medida de `afinar` con NVIDIA? ¿Con N=5 (solo
+  ve mejoras grandes) o con `--n 10`? ¿Con `edicion` de control, o con más tareas?]
+- [DESCONOCIDO: ¿se afloja el control de `decidir`? Con 1 paso de holgura, su
+  propio ruido tumba una de cada cuatro mejoras de verdad (la de 6 pasos sale el
+  73 %; sin control, el 99,5 %) [VERIFICADO, 31-10, sorteadas]. Aflojarlo es
+  cambiar la regla de que los controles no empeoren: lo decide el usuario.]
 - [DESCONOCIDO: ¿se fusionan las dos ramas `claude/` en `master`?]
 - [DESCONOCIDO: ¿hace falta más en Python (tipos, `import`, el esquema de
   `leer_archivo`)? Mejor decidirlo con una tarea de Python en el banco.]
