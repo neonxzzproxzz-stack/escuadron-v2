@@ -27,8 +27,15 @@
 > [VERIFICADO: su salida pegada, 11:09]; `npm.cmd audit`, 0 [VERIFICADO: la suya]; CI
 > #48 a #51 de la rama, verdes, y el #52 de `master` en marcha al escribir esto
 > [VERIFICADO: la API de Actions]. 22 roturas a propósito, una por vez, todas en
-> rojo. **Sin probar con un modelo de verdad**: desde la nube no hay clave y NVIDIA
-> da 403 en el proxy [VERIFICADO: `curl`] (§3, paso 3).
+> rojo. **La prueba corta con NVIDIA la hizo una sesión de Claude Code en el equipo
+> del usuario** (desde la nube no hay clave y NVIDIA da 403 en el proxy
+> [VERIFICADO: `curl`]): `nemotron-3-ultra` en `prueba-errores\factura.ts`, añadir
+> el peso. Cambió `interface Producto` en la misma edición que los datos, así que
+> no hubo errores que avisar; 5 pasos de 10, 26.085 tokens (25.222 de entrada),
+> 64 s, sin errores del proveedor, y `node factura.ts` bien [MEDIDO por esa sesión,
+> 31-10, su informe pegado aquí]. **Con las herramientas nuevas el proveedor
+> contesta bien; el aviso de errores sigue sin verse con un modelo de verdad** (§3,
+> paso 3).
 >
 > **El handoff de la sesión del 30-10 nunca se commiteó**: vivía sin commitear en su
 > copia de `.claude\worktrees\`. El usuario lo commiteó y lo subió para borrarla
@@ -254,12 +261,17 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    tras editar ayudan. Ojo: con el banco al 15/15 (`CLAUDE.md`, Medir) solo se ven
    pasos y tokens.
 2. **Ordenar, sin prisa:** fusionar este handoff (`git merge --ff-only
-   origin/claude/compassionate-ramanujan-v4wf9l`: la rama es `master` más este
-   commit), y después borrar las tres ramas `claude/` y la copia vieja de
-   `.claude\worktrees\proyecto-harness-2-evaluacion-0ff899`. Esa copia, quitando
-   antes la unión de su `node_modules` si la tiene (`CLAUDE.md`, Otra sesión de
-   Claude): `Get-Item …\node_modules | Select-Object LinkType, Target`, y si es
-   `Junction`, `cmd /c rmdir …\node_modules` antes de `git worktree remove`.
+   origin/claude/compassionate-ramanujan-v4wf9l`: la rama es `master` más estos
+   commits). **La copia vieja de `.claude\worktrees\proyecto-harness-2-evaluacion-0ff899`
+   ya está vacía y sin `.git`**, y `git worktree list` no la nombra; solo queda la
+   carpeta, que retenía un PowerShell de la Terminal de la app de Claude (PID 9188,
+   con ella como carpeta actual) [MEDIDO por la sesión local, 31-10]. Cerrada esa
+   pestaña o tras reiniciar: `Remove-Item <esa ruta>`, sin `-Recurse`, para que
+   falle si algo reapareció dentro. **No borrar la rama
+   `claude/proyecto-harness-2-evaluacion-0ff899`**: el handoff del 30-10 (`0970ded`)
+   solo está ahí, local y en origin; las otras dos ramas `claude/` sí se pueden
+   borrar. Y `bateria.txt`, en la raíz del repo, sin seguimiento, es una salida de
+   la batería que se guardó para buscar un rojo: se puede borrar.
 3. **Una prueba corta con el modelo de verdad** de `ver_codigo` con Python
    (`CLAUDE.md`: una tarea mínima con NVIDIA, `--pasos` bajo, salida a un
    archivo): un proyecto Python pequeño con un fallo, y mirar que la usa y que
@@ -272,10 +284,12 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    ```
 
    Lo que dice si funciona: una llamada `ver_codigo` en la salida, y que acierta.
-   Desde `7299f2e`, mirar también que tras una edición que rompe algo el
-   resultado trae «Tras este cambio, … tiene N error(es) que antes no tenía» y
-   que el modelo lo arregla en el paso siguiente; mejor con un `.ts` que se rompa
-   por tipos, que Python solo ve la sintaxis.
+   **Los errores tras editar, todavía sin ver con un modelo de verdad**: la
+   primera prueba (arriba, en el resumen) no los provocó, porque el modelo cambió
+   el tipo y los datos a la vez. Para provocarlos, que el tipo viva en OTRO archivo
+   (`tipos.ts`, con `import type { Producto } from "./tipos.js"` en `factura.ts`) y
+   pedir el cambio en `factura.ts`: si no abre `tipos.ts`, la edición le devuelve
+   `TS2353`. Una corrida más del cupo gratis, si el usuario la pide.
 4. **La ventana, en el equipo del usuario**, con Edge: lo de la nube ya se miró
    con Chromium (§1.2); falta verlo en su app, con su fondo y su escala.
 5. **Lo del 29-09 que sigue** [MEDIDO el 29-09]: preguntar al usuario por el
@@ -453,7 +467,7 @@ Todo esto es del equipo del usuario, y no se miró hoy [MEDIDO el 29-09]:
   73 %; sin control, el 99,5 %) [VERIFICADO, 31-10, sorteadas]. Aflojarlo es
   cambiar la regla de que los controles no empeoren: lo decide el usuario.]
 - [DESCONOCIDO: ¿cómo le va al modelo con los errores tras editar? ¿Los usa, o
-  los repite sin arreglarlos? Solo lo dice la prueba corta (§3, paso 3).]
+  los repite sin arreglarlos? La primera prueba no los provocó (§3, paso 3).]
 - [DESCONOCIDO: ¿hace falta más en Python (tipos, `import`, el esquema de
   `leer_archivo`)? Mejor decidirlo con una tarea de Python en el banco.]
 - [DESCONOCIDO: ¿un oficio adoptado se ve en la ventana? Hoy se avisa en el hilo
