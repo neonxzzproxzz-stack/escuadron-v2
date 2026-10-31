@@ -203,7 +203,11 @@ export function verificaAlgo(comando: string): boolean {
 
 /** Lo que se ensena junto al nombre de una herramienta: su ruta, su comando o su patron. */
 export function pistaDe(crudos: Record<string, unknown>): string {
-  return String(crudos["simbolo"] ?? crudos["ruta"] ?? crudos["comando"] ?? crudos["patron"] ?? crudos["carpeta"] ?? crudos["origen"] ?? "");
+  const objeto = String(crudos["simbolo"] ?? crudos["ruta"] ?? crudos["comando"] ?? crudos["patron"] ?? crudos["carpeta"] ?? crudos["origen"] ?? "");
+  // `ver_codigo` hace cuatro cosas: sin el `que`, `errores` salia en blanco en la
+  // ventana y "sumar" no decia si se pidio su definicion o sus usos [visto, 31-10].
+  const que = typeof crudos["que"] === "string" ? crudos["que"] : "";
+  return [que, objeto].filter(Boolean).join(" ");
 }
 
 /** Si los argumentos de una llamada son JSON entero, con el mismo criterio que al ejecutarla. */

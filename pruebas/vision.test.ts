@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { Conversacion } from "../src/bucle.js";
+import { Conversacion, pistaDe } from "../src/bucle.js";
 import { Caja } from "../src/caja.js";
 import { resolverEjecutable } from "../src/comando.js";
 import type { Evento } from "../src/eventos.js";
@@ -454,7 +454,12 @@ describe("la herramienta, en el bucle", () => {
       alEvento: (e) => eventos.push(e),
     });
     expect(deTipo(eventos, "resultado")[0]?.texto).toContain("funcion f");
-    expect(deTipo(eventos, "herramienta")[0]?.pista).toBe("f");
+    // Hace cuatro cosas distintas: la pista dice cual, o `errores` salia en blanco en la
+    // ventana y "f" no decia si se pidio su definicion o sus usos [visto en la ventana, 31-10].
+    expect(deTipo(eventos, "herramienta")[0]?.pista).toBe("definicion f");
+    expect(pistaDe({ que: "errores" })).toBe("errores");
+    expect(pistaDe({ que: "simbolos", ruta: "a.py" })).toBe("simbolos a.py");
+    expect(pistaDe({ ruta: "a.py" })).toBe("a.py");
   }, LENTO);
 
   it("le dice al modelo que falta, sin gastar el analizador", async () => {

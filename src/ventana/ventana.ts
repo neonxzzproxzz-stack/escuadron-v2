@@ -1840,7 +1840,8 @@ const VERBOS: Record<string, string> = {
   mover: "Mover",
   borrar: "Borrar",
   buscar: "Buscar",
-  ver_codigo: "Ver codigo",
+  // Una palabra, como los demas: la columna mide 3,6rem y "Ver codigo" se partia en dos lineas.
+  ver_codigo: "Analizar",
   listar: "Listar",
 };
 
