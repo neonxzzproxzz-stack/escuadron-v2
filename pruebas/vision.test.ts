@@ -574,6 +574,20 @@ describe("los errores tras editar, sin pedirlos: como un servidor de lenguaje", 
     expect(hecho).toContain("se corto antes de mirar");
   }, LENTO);
 
+  it("al acabar el turno se suelta el analizador: no se queda parado entre un mensaje y otro", async () => {
+    const { caja } = proyecto({ "a.ts": "export const n: number = 1;\n" });
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("leer_archivo", { ruta: "a.ts" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "a.ts", ediciones: [{ viejo: "= 1", nuevo: "= 2" }] })]),
+      contesta("Hecho."),
+    );
+    const eventos: Evento[] = [];
+    await new Conversacion(caja, modelo.pedir, "(de mentira)").turno("cambia n", { alEvento: (e) => eventos.push(e) });
+    // Lo abrio la edicion, para mirar sus errores.
+    expect(deTipo(eventos, "resultado").some((r) => r.texto.startsWith("Editado a.ts"))).toBe(true);
+    expect(caja.visionAbierta).toBe(false);
+  }, LENTO);
+
   it("ESCUADRON_SIN_VISION=1 lo apaga todo, para medir con y sin: la herramienta, su linea y los errores tras editar", async () => {
     const antes = process.env["ESCUADRON_SIN_VISION"];
     process.env["ESCUADRON_SIN_VISION"] = "1";

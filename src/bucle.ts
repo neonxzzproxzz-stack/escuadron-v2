@@ -926,6 +926,14 @@ export class Conversacion {
       // el gasto del anterior como si fuera el de ahora.
       this.enCurso = null;
       this.retirarAvisoSinContestar();
+      // El analizador de `ver_codigo` se suelta al acabar, y no a los 60 s sin
+      // uso: desde que cada edicion de TS, JS o Python mira sus errores, se abre
+      // en casi todo turno que escribe codigo, y en 4 GB sus ~170 MB parados
+      // entre un mensaje y otro son los que le faltan a Edge. [medido, 31-10]
+      // Con cada prueba dejando el suyo vivo, tres suites pasaron de ~694 MB de
+      // pico a ~1065, y en el Windows del usuario la bateria dio un plazo agotado.
+      // El turno siguiente paga volver a abrirlo: segundos, frente a minutos por paso.
+      this.caja.cerrarVision();
     }
   }
 
