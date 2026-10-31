@@ -23,7 +23,7 @@ import { z } from "zod";
 import { Caja, ESPERA_COMANDO, PERMITIDOS } from "./caja.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEAS_LECTURA } from "./lectura.js";
 import { enmarcarSiDaOrdenes } from "./notas.js";
-import { QUE_VER, type QueVer } from "./vision.js";
+import { QUE_VER, type QueVer } from "./vision/vision.js";
 
 export interface Herramienta {
   /**
@@ -246,13 +246,15 @@ export const HERRAMIENTAS = {
 
   ver_codigo: {
     descripcion:
-      "Ve un proyecto TypeScript o JavaScript como lo ve el compilador, no como texto. " +
-      "Sirve para lo que `buscar` no distingue: ESE simbolo y no otro que se escriba igual.\n" +
+      "Ve un proyecto TypeScript, JavaScript o Python como lo ve su compilador, no como texto. " +
+      "Sirve para lo que `buscar` no distingue: ESE simbolo y no otro que se escriba igual, y sin comentarios ni textos.\n" +
       "- `definicion` con `simbolo`: donde se declara, de que linea a que linea.\n" +
-      "- `referencias` con `simbolo`: quien lo usa de verdad. Miralo antes de cambiar su firma.\n" +
+      "- `referencias` con `simbolo`: quien lo usa. Miralo antes de cambiar su firma. En TS y JS son las del " +
+      "compilador; en Python van por nombre (no hay tipos sin correrlo), y si otra cosa se llama igual te lo dice.\n" +
       "- `simbolos` con `ruta`: el indice de un archivo, con lo que hay dentro de cada clase.\n" +
-      "- `errores`, con `ruta` o sin ella para todo el proyecto: errores de sintaxis y de tipos, sin correr nada.\n" +
-      "`errores` no mira node_modules (lo de fuera cuenta como any), asi que NO sustituye a correr el codigo. " +
+      "- `errores`, con `ruta` o sin ella para todo el proyecto, sin correr nada. En TS y JS, de sintaxis y de " +
+      "tipos (node_modules no se mira: cuenta como any). En Python, solo de sintaxis y sangria: un nombre mal " +
+      "escrito sale al correrlo. NO sustituye a correr el codigo.\n" +
       "Nada de esto cuenta como haber leido el archivo. La primera `referencias` o `errores` tarda unos segundos.\n" +
       "Para otros lenguajes no sirve: usa `buscar` y `leer_archivo` con `esquema: true`.",
     args: z.object({
@@ -260,7 +262,7 @@ export const HERRAMIENTAS = {
       simbolo: z
         .string()
         .optional()
-        .describe('el nombre exacto: "crearPedir", o "Conversacion.turno" para el de esa clase'),
+        .describe('el nombre exacto: "crearPedir"; "Conversacion.turno" para el de esa clase; "modulo.nombre" para la suelta de ese archivo'),
       ruta: z.string().optional().describe("el archivo: obligatorio en `simbolos`, y en los demas acota la busqueda"),
     }),
     soloLee: true,

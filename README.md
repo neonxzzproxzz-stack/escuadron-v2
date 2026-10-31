@@ -96,11 +96,18 @@ apunta a cualquier proveedor compatible con la API de OpenAI.
 
 ## Ver el código de verdad
 
-En proyectos TypeScript y JavaScript, la herramienta `ver_codigo` le da al agente
-lo que un texto no puede: dónde se declara **ese** símbolo, quién lo usa de verdad
-y qué errores de tipos hay, sin correr nada. Corre aparte, gasta unos 170 MB y los
-suelta si nadie la usa. Lo de `node_modules` no lo mira, así que `errores` no
-sustituye a correr el código.
+En proyectos TypeScript, JavaScript y Python, la herramienta `ver_codigo` le da al
+agente lo que un texto no puede: dónde se declara **ese** símbolo, quién lo usa y
+qué errores hay, sin correr nada y sin confundir un comentario con código.
+
+- **TypeScript y JavaScript**: el compilador, en otro hilo. Referencias y errores de
+  tipos de verdad; gasta unos 170 MB y los suelta si nadie lo usa. Lo de
+  `node_modules` no lo mira.
+- **Python**: el `ast` de tu intérprete (3.8 o más nuevo), sin instalar nada. Como
+  Python no tiene tipos sin correrlo, las referencias van por nombre (y avisa de lo
+  que se llama igual) y los errores son los de sintaxis y sangría.
+
+En ninguno de los dos `errores` sustituye a correr el código.
 
 ## Afinar: el agente mejora con el trabajo
 
@@ -148,7 +155,7 @@ aunque tu `.gitignore` los ignore.
 | `src/puntos.ts` | El punto de retorno: git en la sombra |
 | `src/notas.ts` | Las notas del proyecto (`CLAUDE.md`, `AGENTS.md`) y el aviso cuando lo leído da órdenes |
 | `src/comando.ts` | Partir comandos sin shell, resolver ejecutables, recortar salidas |
-| `src/vision.ts` | `ver_codigo`: el compilador en otro hilo, con tope de memoria |
+| `src/vision/` | `ver_codigo`: las reglas comunes (`vision.ts`) y lo que lee cada lenguaje (`typescript.ts`, `python.ts`) |
 | `src/oficio/` | Lo que el agente aprende (`oficio.ts`) y el ciclo que lo aprende (`afinar.ts`) |
 | `src/modelo.ts` | Lo único que habla con el API. Todo lo demás se prueba sin ella |
 | `src/cli.ts` | La cara de terminal. Solo pinta |

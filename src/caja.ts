@@ -41,7 +41,7 @@ import path from "node:path";
 
 import * as edicion from "./edicion.js";
 import * as lectura from "./lectura.js";
-import { Vision, type OpcionesDeVision, type QueVer } from "./vision.js";
+import { Vision, type OpcionesDeVision, type QueVer } from "./vision/vision.js";
 import {
   comoLanzar, nombreDelPrograma, partirComando, recortarPorElMedio, resolverEjecutable,
 } from "./comando.js";

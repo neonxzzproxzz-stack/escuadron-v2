@@ -168,15 +168,24 @@ lo estrecho, en el panel.
   que llegar también a ella (`Sesion.renombrar`), o su guardado siguiente lo
   pisa; y eliminar el abierto obliga a cerrarlo (`/api/eliminar`) [medido,
   prueba en rojo, 29-09].
-- **`ver_codigo` (`src/vision.ts`) ve TS y JS como el compilador, y tiene que
-  caber en 4 GB** [medido, 30-10: 427 MB con `node_modules` y `lib.dom`, 172 MB
-  sin ellos, 80 MB solo parseando]. Por eso `node_modules` no se lee (lo de fuera
-  cuenta como `any`), `definicion` y `simbolos` solo parsean, y corre en otro hilo
-  con tope de memoria que se cierra a los 60 s sin uso. **Este repo tiene que salir
-  limpio en `errores`**: un error falso por no tener esos tipos manda al modelo a
-  arreglar lo que no está roto. El hilo va como texto (`String(cuerpoDelHilo)`), así
-  que no puede usar nada de fuera de esa función. `typescript` se resuelve desde
-  `import.meta.url`: desde la carpeta de trabajo, un proyecto bajado correría el suyo.
+- **`ver_codigo` (`src/vision/`) ve TS, JS y Python como su compilador, y tiene
+  que caber en 4 GB.** Cada lenguaje (`typescript.ts`, `python.ts`) solo devuelve
+  datos; las reglas y el texto del modelo, una vez, en `vision.ts`: un lenguaje
+  nuevo es lo que sabe leer, no otra copia de las reglas.
+  - **TS y JS**: el compilador en un hilo con tope de memoria que se cierra a los
+    60 s sin uso [medido, 30-10: 427 MB con `node_modules` y `lib.dom`, 172 MB sin
+    ellos, 80 MB solo parseando]; por eso `node_modules` no se lee (cuenta como
+    `any`). **Este repo tiene que salir limpio en `errores`**: un error falso manda
+    al modelo a arreglar lo que no está roto. El hilo va como texto
+    (`String(cuerpoDelHilo)`): nada de fuera de esa función salvo tipos.
+    `typescript` se resuelve desde `import.meta.url`, no desde la carpeta de trabajo.
+  - **Python**: el `ast` del intérprete, un proceso por llamada [medido, 31-10:
+    76 MB y 7–9 s con los 3.315 archivos de la biblioteca estándar; <1 s con 146].
+    **Va con `-I -S`, en la carpeta del módulo y sin entorno**: con `-c`, Python
+    pone la carpeta actual delante en `sys.path` y un `json.py` del proyecto se
+    importaría en vez del de verdad [medido, 31-10]. Es lo contrario de la jaula,
+    que necesita `site`. Sin tipos: `referencias` va por nombre y lo dice, con lo
+    que se llama igual; `errores`, solo lo que rechaza `compile`.
 - **El servidor de la ventana (`src/servidor.ts`) es una puerta al agente**:
   cualquier página puede pedirle a 127.0.0.1, y un dominio que resuelva ahí
   puede hacerse pasar por nosotros. Por eso escucha solo en 127.0.0.1; toda la

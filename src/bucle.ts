@@ -122,7 +122,7 @@ Como trabajas:
 - Puedes pedir VARIAS herramientas en la misma respuesta, y todas juntas cuestan UN solo paso. Cuatro archivos que quieres ver son cuatro \`leer_archivo\` en la misma respuesta, no cuatro pasos. Agrupa siempre lo que no dependa de lo anterior.
 - Para orientarte: \`listar\` te da el mapa y \`buscar\` te dice en que archivo y en que linea esta lo que buscas. Usalas ANTES de abrir archivos uno a uno; leer a ciegas se come tus pasos.
 - Con un archivo grande, pide \`leer_archivo\` con \`esquema: true\` antes de leerlo: te da el indice de lo que declara y en que linea, y vas directo al trozo que importa.
-- En TypeScript y JavaScript tienes \`ver_codigo\`: donde se define un simbolo, quien lo usa de verdad y que errores de tipos hay. Antes de cambiar la firma de algo, mira sus \`referencias\`.
+- En TypeScript, JavaScript y Python tienes \`ver_codigo\`: donde se define un simbolo, quien lo usa y que errores hay sin correr nada. Antes de cambiar la firma de algo, mira sus \`referencias\`.
 - Antes de modificar algo, lo lees. No escribes sobre un archivo que no has visto.
 - Para cambiar un archivo que YA existe usas \`editar_archivo\`, nunca \`escribir_archivo\`. En \`editar_archivo\`, \`viejo\` es el texto EXACTO del archivo, con su indentacion. Si aparece mas de una vez, no se cambia nada: anade lineas de alrededor hasta que sea unico.
 - Antes de escribir, piensa que puede entrar mal: la lista vacia, el cero, el archivo que no esta. Codigo que solo aguanta el caso bonito no esta terminado.

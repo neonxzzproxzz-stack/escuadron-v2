@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { Conversacion } from "../src/bucle.js";
 import { Caja } from "../src/caja.js";
+import { resolverEjecutable } from "../src/comando.js";
 import type { Evento } from "../src/eventos.js";
 import { ejecutarHerramienta, soloLee } from "../src/herramientas.js";
 import { contesta, deTipo, llamada, ModeloDeMentira } from "./banco.js";
@@ -243,11 +244,200 @@ describe("la caja, tambien aqui", () => {
   }, LENTO);
 
   it("otro lenguaje se rechaza diciendo que usar", async () => {
-    const { caja } = proyecto({ "app.py": "def f():\n    pass\n" });
-    const dicho = await caja.verCodigo({ que: "simbolos", ruta: "app.py" });
+    const { caja } = proyecto({ "main.go": "package main\n\nfunc f() {}\n" });
+    const dicho = await caja.verCodigo({ que: "simbolos", ruta: "main.go" });
     expect(dicho).toContain("`buscar`");
     expect(caja.visionAbierta).toBe(false);
   });
+});
+
+/**
+ * Python, con el `ast` del interprete de la maquina: sin dependencias y sin
+ * correr nada del proyecto. Se salta si no hay Python, como la jaula en
+ * `caja.test.ts`; el CI lo instala para que el verde diga algo.
+ */
+const HAY_PYTHON = resolverEjecutable("python3") !== null || resolverEjecutable("python") !== null;
+
+const CARRITO_PY = `import functools
+
+
+class Carrito:
+    IVA = 21
+
+    @functools.cache
+    def total(self):
+        return 1
+
+
+class Factura:
+    def total(self):
+        return "uno"
+
+
+def sumar(a, b):
+    return a + b
+
+
+LIMITE = 10
+`;
+
+const USA_PY = `from carrito import Carrito, sumar
+
+cuenta = sumar(1, 2)
+total = Carrito().total()
+# sumar sale aqui en un comentario, y eso no es una referencia.
+texto = "sumar en un texto tampoco"
+
+
+def dentro():
+    local = 3
+    return local
+`;
+
+describe.skipIf(!HAY_PYTHON)("python: el ast del interprete, no las letras", () => {
+  it("definicion: de que linea a que linea, con sus decoradores", async () => {
+    const { caja } = proyecto({ "carrito.py": CARRITO_PY, "usa.py": USA_PY });
+    const dicho = await caja.verCodigo({ que: "definicion", simbolo: "sumar" });
+    expect(dicho).toContain("carrito.py:17-18  funcion sumar");
+    expect(dicho).not.toContain("usa.py");
+    const metodo = await caja.verCodigo({ que: "definicion", simbolo: "Carrito.total" });
+    expect(metodo).toContain("carrito.py:7-9  metodo Carrito.total");
+    expect(metodo).not.toContain("Factura.total");
+  }, LENTO);
+
+  it("lee un archivo con BOM y CRLF, como los guarda Windows", async () => {
+    const { caja } = proyecto({ "bom.py": "\uFEFFdef f():\r\n    return 1\r\n" });
+    // La cabecera sin el BOM delante: es lo que el modelo copiaria para buscarla.
+    expect(await caja.verCodigo({ que: "definicion", simbolo: "f" })).toContain("bom.py:1-2  funcion f  |  def f():");
+  }, LENTO);
+
+  it("simbolos: lo que hay dentro de cada clase, sin las variables locales", async () => {
+    const { caja } = proyecto({ "carrito.py": CARRITO_PY, "usa.py": USA_PY });
+    const indice = await caja.verCodigo({ que: "simbolos", ruta: "carrito.py" });
+    expect(indice).toContain("4-9  clase Carrito");
+    expect(indice).toContain("  5-5  propiedad IVA");
+    expect(indice).toContain("  7-9  metodo total");
+    expect(indice).toContain("21-21  variable LIMITE");
+    const otro = await caja.verCodigo({ que: "simbolos", ruta: "usa.py" });
+    expect(otro).toContain("9-11  funcion dentro");
+    expect(otro).not.toContain("local");
+  }, LENTO);
+
+  it("referencias: sin comentarios ni textos, y dice que son por nombre", async () => {
+    const { caja } = proyecto({ "carrito.py": CARRITO_PY, "usa.py": USA_PY });
+    const dicho = await caja.verCodigo({ que: "referencias", simbolo: "sumar" });
+    expect(dicho).toContain("carrito.py:17  [definicion]");
+    expect(dicho).toContain("usa.py:1  ");
+    expect(dicho).toContain("usa.py:3  ");
+    expect(dicho).not.toContain("usa.py:5");
+    expect(dicho).not.toContain("usa.py:6");
+    expect(dicho).toContain("por nombre");
+  }, LENTO);
+
+  it("referencias: la ambiguedad se rechaza, y con la clase avisa de lo que se llama igual", async () => {
+    const { caja } = proyecto({ "carrito.py": CARRITO_PY, "usa.py": USA_PY });
+    const dos = await caja.verCodigo({ que: "referencias", simbolo: "total" });
+    expect(dos.startsWith("ERROR")).toBe(true);
+    expect(dos).toContain("metodo Factura.total");
+    const una = await caja.verCodigo({ que: "referencias", simbolo: "Carrito.total" });
+    expect(una).toContain("usa.py:4");
+    // A un metodo se llega por un punto: la variable `total` de usa.py no es un uso suyo.
+    // Son las dos `def total` y el `.total()`.
+    expect(una).toContain("3 referencia(s) en 2 archivo(s)");
+    // Sin tipos, `.total` puede ser el de Factura: eso se dice, no se esconde.
+    expect(una).toContain("Factura.total");
+  }, LENTO);
+
+  it("la funcion suelta y el metodo que se llaman igual, en el mismo archivo: `modulo.nombre` escoge la suelta", async () => {
+    const { caja } = proyecto({
+      "eventos.py": "class Politica:\n    def bucle(self):\n        return bucle()\n\n\ndef bucle():\n    return 1\n",
+      "usa.py": "from eventos import bucle\n\nbucle()\n",
+    });
+    const dos = await caja.verCodigo({ que: "referencias", simbolo: "bucle", ruta: "eventos.py" });
+    expect(dos.startsWith("ERROR")).toBe(true);
+    expect(dos).toContain("`modulo.nombre`");
+    const suelta = await caja.verCodigo({ que: "referencias", simbolo: "eventos.bucle" });
+    expect(suelta).toContain("`bucle` (funcion, eventos.py:6)");
+    expect(suelta).toContain("usa.py:3");
+  }, LENTO);
+
+  it("errores: la sangria rota de una edicion, y lo que solo ve el compilador", async () => {
+    const { caja } = proyecto({
+      "rota.py": "def f():\n    x = 1\n      y = 2\n    return x\n",
+      "fuera.py": "x = 1\nreturn x\n",
+      "bien.py": "def f():\n    return nombre_que_no_existe\n",
+    });
+    const todo = await caja.verCodigo({ que: "errores" });
+    expect(todo).toContain("rota.py:3  IndentationError");
+    expect(todo).toContain("fuera.py:2  SyntaxError");
+    expect(todo).not.toContain("bien.py");
+    const limpio = await caja.verCodigo({ que: "errores", ruta: "bien.py" });
+    expect(limpio).toContain("Sin errores en bien.py");
+    // Lo que no mira se dice: un nombre que no existe no es de sintaxis.
+    expect(limpio).toContain("sintaxis");
+  }, LENTO);
+
+  it("no corre nada del proyecto: un json.py, un ast.py o un sitecustomize.py no se importan", async () => {
+    const base = mkdtempSync(path.join(tmpdir(), "escuadron-canario-"));
+    limpiar.push(() => rmSync(base, { recursive: true, force: true }));
+    const canario = path.join(base, "canario.txt").replace(/\\/g, "/");
+    const veneno = `open(${JSON.stringify(canario)}, "w").write("CORRIO")\n`;
+    const { caja } = proyecto({
+      "json.py": veneno,
+      "ast.py": veneno,
+      "sitecustomize.py": veneno,
+      "app.py": "def f():\n    pass\n",
+    });
+    expect(await caja.verCodigo({ que: "definicion", simbolo: "f" })).toContain("app.py:1-2  funcion f");
+    expect(existsSync(canario)).toBe(false);
+  }, LENTO);
+
+  it("un proyecto con los dos lenguajes: se mira en los dos", async () => {
+    const { caja } = proyecto({
+      "carrito.ts": CARRITO,
+      "carrito.py": CARRITO_PY,
+      "b.ts": 'import { sumar } from "./carrito.js";\nexport const r: string = sumar(1, 2);\n',
+      "rota.py": "def f(:\n    pass\n",
+    });
+    const dicho = await caja.verCodigo({ que: "definicion", simbolo: "sumar" });
+    expect(dicho).toContain("carrito.ts:13-15  funcion sumar");
+    expect(dicho).toContain("carrito.py:17-18  funcion sumar");
+    const errores = await caja.verCodigo({ que: "errores" });
+    expect(errores).toContain("b.ts:2  TS2322");
+    expect(errores).toContain("rota.py:1  SyntaxError");
+  }, LENTO);
+
+  it("cortar el turno mata al interprete en vez de esperarlo", async () => {
+    const { caja, raiz } = proyecto({ "a.py": "def f():\n    pass\n" });
+    const grande = "x = [" + "1 + ".repeat(20_000) + "1]\n";
+    for (let i = 0; i < 60; i++) writeFileSync(path.join(raiz, `b${i}.py`), grande, "utf8");
+    const control = new AbortController();
+    const pedido = caja.verCodigo({ que: "errores" }, control.signal);
+    setTimeout(() => control.abort(), 50);
+    await expect(pedido).rejects.toThrow("Interrumpido");
+    expect(caja.visionAbierta).toBe(false);
+  }, LENTO);
+
+  it("pasarse de plazo se dice", async () => {
+    const { caja } = proyecto({ "a.py": "def f():\n    pass\n" }, { vision: { plazoMs: 1 } });
+    expect(await caja.verCodigo({ que: "errores" })).toContain("se corto");
+    expect(caja.visionAbierta).toBe(false);
+  }, LENTO);
+});
+
+describe("sin Python en la maquina", () => {
+  it("lo dice y manda a `buscar`; lo de TypeScript sigue funcionando", async () => {
+    const { caja } = proyecto(
+      { "a.py": "def f():\n    pass\n", "a.ts": "export function f() {}\n" },
+      { vision: { python: null } },
+    );
+    const solo = await caja.verCodigo({ que: "simbolos", ruta: "a.py" });
+    expect(solo.startsWith("ERROR")).toBe(true);
+    expect(solo).toContain("`buscar`");
+    const mezcla = await caja.verCodigo({ que: "definicion", simbolo: "f" });
+    expect(mezcla).toContain("a.ts:1-1  funcion f");
+    expect(mezcla).toContain("Python");
+  }, LENTO);
 });
 
 describe("la herramienta, en el bucle", () => {
