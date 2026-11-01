@@ -101,15 +101,25 @@
 > - **Y `wait` y `jq` (01-11):** `wait %N` da el código del trabajo (sin nada, espera a
 >   todos); el plazo y el Ctrl+C dejan de esperar sin matarlo, y el corte lo dice. El número
 >   de trabajo se reutiliza como en sh (con el contador, `X & wait %1` fallaba la segunda
->   vez). `jq`, en la lista ([SUPUESTO] no viene con Windows: diría «no está instalado»).
+>   vez). `jq`, en la lista: en este equipo no está [VERIFICADO: `where.exe jq`], y diría
+>   «no está instalado» [SUPUESTO: no se ha visto aquí].
 >   11 pruebas en rojo antes, 28 roturas en rojo, `npm run todo` 878 + 2 saltadas y lo
 >   aconsejado contra `dist/` [VERIFICADO]; sin modelo de verdad. CI de la rama, run 75
 >   (`a7957ad`), en verde: Windows 876 + 4 saltadas (las 4 de siempre: la run 69 daba
 >   865 + 4), Linux 22.13 878 + 2, sin el EPERM de la run 67 [VERIFICADO]. Una run no
->   descarta esa carrera, y no dice si `jq` está en el equipo del usuario.
+>   descarta esa carrera.
 >   **Al fusionar `master`** (que ya traía `2424254`: lo de `&` no verifica), `wait` sale
 >   de `NO_VERIFICAN`, como pedía su prueba: `X & wait %1` da el código del trabajo y tiene
 >   que contar, y un `wait %1` en otra llamada también.
+>   **Con el modelo de verdad (01-11, 16:04 −05:00; `19edcdd`, NVIDIA, Nemotron, CLI con
+>   `--pasos 8`; una corrida, no una medida):** un `lento.js` de 20 s con código 3, y el
+>   encargo de correrlo en segundo plano con la salida a un log, listar la carpeta mientras
+>   corre y decir con qué código acabó, sin decirle cómo esperar. **`wait` va bien:** tras
+>   un `jobs` usó `wait %1`, ningún `sleep`, y dijo 3, el que imprimió `wait` (no leyó
+>   `lento.js`); 5 de 8 pasos, 28.303 tokens, 39 s [VERIFICADO]. **Listar, no:** listó ANTES
+>   de lanzarlo, no volvió a listar y aun así dijo «Mientras corría, la carpeta contenía solo
+>   `lento.js`» [VERIFICADO: su salida, paso 1]. Afirma lo que no miró; no sale de `wait` ni
+>   de `jq`, y por una corrida no se ha tocado nada.
 
 > **Actualización del 31-10 por la tarde, hasta las ~18:00 −05:00** [VERIFICADO:
 > `date`], sesión de Claude Code en el equipo del usuario, con Opus 5.5. **La medida
