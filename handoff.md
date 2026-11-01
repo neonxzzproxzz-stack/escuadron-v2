@@ -47,8 +47,8 @@
 >   `bucle.test.ts` van ahora entre comillas. El arnés de «quien busca el
 >   compilador» deja solo `node` en el PATH, en una carpeta suya: en la nube la de
 >   node traía un `tsc` global (Version 6.0.2) y daba 3 rojos con el código bien.
-> - **Sin comprobar:** Windows (lo verá el CI de la rama; [DESCONOCIDO: no se ha
->   mirado]), y **un modelo de verdad**: en la nube no hay clave (0 variables
+> - **Sin comprobar:** **un modelo de verdad** (Windows ya lo pasa el CI: runs 69
+>   y 70, verdes [VERIFICADO]): en la nube no hay clave (0 variables
 >   `OPENAI*`/`NVIDIA*` [VERIFICADO]). Es la prueba corta de `CLAUDE.md`, una, en
 >   su PowerShell con NVIDIA puesto, sobre una carpeta con un `package.json` de un
 >   servidor: `node dist/cli.js "arranca el servidor en segundo plano, comprueba
@@ -75,6 +75,29 @@
 >   infinito; no, por su propio «no toques el tope»); y `**` sin comillas se
 >   rechaza (valía como `*` y se saltaba subcarpetas en silencio). 3 pruebas en rojo
 >   antes y 3 roturas en rojo; `npm run todo` 867 + 2 saltadas [VERIFICADO].
+> - **~21:20, lo de `&` ya no verifica:** `node a.js &` volvía con «codigo de
+>   salida: 0» (el de arrancarlo) y abría el freno de `terminar` con un guion que
+>   casca al arrancar; `verificaAlgo` mira ahora solo las cadenas sin `&`
+>   (`node servidor.js & node cliente.js` sigue contando). 2 pruebas en rojo antes,
+>   una rotura (anular la línea entera si lleva `&`) en rojo; `npm run todo` 869 +
+>   2 saltadas [VERIFICADO]. **`wait` no existe** en este shell: `X & wait %1` se
+>   rechaza entera; si se añade, ya cuenta como verificar. Subido (`2424254`); CI
+>   run 70: Linux 24 verde (869 + 2) y 22.13 verde, Windows verde al relanzarlo (867 + 4
+>   saltadas, como en el run 69) [VERIFICADO]. El primer intento de Windows dio 2
+>   rojos por PLAZO, no por aserción, en las dos primeras pruebas de «lo que corre
+>   el agente en PYTHON…» (`python -c` y el guion `.py`), más el `EPERM` al borrar:
+>   python lento al arrancar en esa máquina (las de python bajaron de >6 s a 3 s,
+>   0,8 s y <130 ms; en el run 69 la primera tardó 1,06 s). Si se repite, más
+>   plazo a esas pruebas.
+> - **En el equipo del usuario, tras fusionar, 2 rojos de `EPERM` al borrar** (la
+>   del corte con `&` y la nueva del freno), con las aserciones en verde: acababan
+>   con un trabajo de `&` vivo, y Windows no borra una carpeta con un proceso
+>   dentro ni con el `>` abierto (lo abre el proceso de las pruebas hasta que el
+>   trabajo acaba). En Linux, el de la nueva seguía corriendo 30-50 ms tras el
+>   turno [VERIFICADO]. Ahora el `afterEach` de `caja.test.ts` espera (hasta 10 s)
+>   a que `jobs` no diga «corriendo», y si no, dice qué quedó. En rojo sin esperar
+>   (Linux, la nueva) y con el servidor sin matar a propósito (a los 10 s, sin
+>   colgarse); `npm run todo` 869 + 2 [VERIFICADO]. En Windows, sin ver aún.
 > - **Y `wait` y `jq` (01-11):** `wait %N` da el código del trabajo (sin nada, espera a
 >   todos); el plazo y el Ctrl+C dejan de esperar sin matarlo, y el corte lo dice. El número
 >   de trabajo se reutiliza como en sh (con el contador, `X & wait %1` fallaba la segunda
@@ -84,6 +107,9 @@
 >   (`a7957ad`), en verde: Windows 876 + 4 saltadas (las 4 de siempre: la run 69 daba
 >   865 + 4), Linux 22.13 878 + 2, sin el EPERM de la run 67 [VERIFICADO]. Una run no
 >   descarta esa carrera, y no dice si `jq` está en el equipo del usuario.
+>   **Al fusionar `master`** (que ya traía `2424254`: lo de `&` no verifica), `wait` sale
+>   de `NO_VERIFICAN`, como pedía su prueba: `X & wait %1` da el código del trabajo y tiene
+>   que contar, y un `wait %1` en otra llamada también.
 
 > **Actualización del 31-10 por la tarde, hasta las ~18:00 −05:00** [VERIFICADO:
 > `date`], sesión de Claude Code en el equipo del usuario, con Opus 5.5. **La medida

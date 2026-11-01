@@ -10,12 +10,13 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { CajaDePrueba, contesta } from "./banco.js";
+import { CajaDePrueba, ModeloDeMentira, contesta, llamada } from "./banco.js";
 import { Caja, PERMITIDOS, banderasDeCaja, caracterQueWindowsNoAdmite, entornoSinClaves } from "../src/caja.js";
 import { comoLanzar, resolverEjecutable } from "../src/comando.js";
 import { banderaQueApaga } from "../src/jaula.js";
 import { Conversacion, verificaAlgo } from "../src/bucle.js";
 import { PLAZO_MAXIMO, queHacerConLoEsperado, queHacerTrasElPlazo } from "../src/ejecutor.js";
+import type { Evento } from "../src/eventos.js";
 import { HERRAMIENTAS, ejecutarHerramienta } from "../src/herramientas.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEA_LECTURA } from "../src/lectura.js";
 
@@ -51,12 +52,38 @@ async function matarYEsperar(pid: number): Promise<void> {
   for (let i = 0; i < 50 && sigueVivo(pid); i++) await esperar(100);
 }
 
+/**
+ * Lo que una prueba deja en segundo plano, acabado antes de borrar su carpeta. En
+ * Windows no se borra una carpeta con un proceso dentro ni con un archivo abierto,
+ * y el `>` de un trabajo lo tiene abierto ESTE proceso hasta que el trabajo acaba:
+ * [medido, 31-10, en el equipo del usuario] las dos pruebas que acababan con un
+ * trabajo vivo dieron EPERM al borrar, con sus aserciones en verde. En Linux el
+ * mismo trabajo seguia corriendo 30-50 ms despues del turno, y alli si se borra.
+ * "Acabado" en `jobs` es tras el `close` del proceso y el cierre de sus `>`. Si no
+ * acaba, se dice que quedo: un EPERM no dice que prueba lo dejo.
+ */
+async function nadaEnSegundoPlano(): Promise<void> {
+  let jobs = "";
+  for (let i = 0; i < 100; i++) {
+    jobs = await caja().correr("jobs");
+    if (!/^\[\d+\] corriendo:/m.test(jobs)) return;
+    await esperar(100);
+  }
+  throw new Error(`la prueba dejo algo corriendo en segundo plano:\n${jobs}`);
+}
+
 let prueba: CajaDePrueba;
 beforeEach(() => {
   prueba = new CajaDePrueba();
   writeFileSync(prueba.canario, "intacto", "utf8");
 });
-afterEach(() => prueba.cerrar());
+afterEach(async () => {
+  try {
+    await nadaEnSegundoPlano();
+  } finally {
+    prueba.cerrar();
+  }
+}, 15_000);
 
 const caja = () => prueba.caja;
 const dentro = (nombre: string) => path.join(caja().raiz, nombre);
@@ -524,11 +551,11 @@ describe("correr es un shell: tuberias, &&, cd, variables y segundo plano", () =
     expect(verificaAlgo("echo hola > a.txt; cat a.txt")).toBe(false);
     expect(verificaAlgo("jobs; sleep 1; kill %1")).toBe(false);
     expect(verificaAlgo("echo $(ls)")).toBe(false);
-    // `wait` solo da el codigo de lo que ya corria, y `jq` filtra: ninguno ejecuta el proyecto.
-    expect(verificaAlgo("wait %1; jobs")).toBe(false);
+    // `jq` filtra: no ejecuta el proyecto.
     expect(verificaAlgo("cat package.json | jq .scripts")).toBe(false);
-    // Pero el que lanza lo esperado, si.
-    expect(verificaAlgo("node a.js > a.log 2>&1 & wait %1")).toBe(true);
+    // `wait` si: lo de `&` no cuenta, y el codigo del trabajo llega con el, tambien
+    // en otra llamada (un `wait` cortado por el plazo se repite).
+    expect(verificaAlgo("wait %1")).toBe(true);
   });
 });
 
@@ -675,6 +702,40 @@ describe("wait espera a lo que va en segundo plano", () => {
       expect(texto).not.toContain("sleep 30");
     }
   });
+
+  it("lo que solo arranca en segundo plano no verifica: su 0 es el de arrancar, no el del programa", () => {
+    expect(verificaAlgo("node a.js &")).toBe(false);
+    expect(verificaAlgo("node a.js > a.log 2>&1 &")).toBe(false);
+    expect(verificaAlgo("cd web && npm test &")).toBe(false);
+    // `jobs` y `sleep` no son el programa: el 0 es suyo, aunque la salida diga que casco.
+    expect(verificaAlgo("node a.js & sleep 1 && jobs")).toBe(false);
+    // Lo de delante si cuenta: el codigo de salida es el suyo.
+    expect(verificaAlgo("node servidor.js & node cliente.js")).toBe(true);
+    // Con `wait`, el codigo es el del trabajo, y tiene que contar.
+    expect(verificaAlgo("node a.js > a.log 2>&1 & wait %1")).toBe(true);
+  });
+
+  it("un guion que casca en segundo plano no abre el freno de `terminar`", async () => {
+    // [medido, 31-10] `node a.js &` con un a.js que lanza al arrancar volvia en el
+    // acto con "codigo de salida: 0" (no habia nada delante que esperar), y el
+    // freno lo daba por comprobado.
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: "throw new Error('casca')\n" })]),
+      contesta("", [llamada("correr", { comando: "node a.js > a.log 2>&1 &" })]),
+      contesta("", [llamada("terminar", { resumen: "a.js corre." })]),
+      contesta("", [llamada("terminar", { resumen: "a.js corre." })]),
+    );
+    const eventos: Evento[] = [];
+    await new Conversacion(caja(), modelo.pedir).turno("escribe a.js", {
+      maxPasos: 8,
+      alEvento: (e) => eventos.push(e),
+    });
+
+    const corrida = eventos.find((e) => e.tipo === "resultado" && e.nombre === "correr");
+    expect(corrida).toMatchObject({ texto: expect.stringContaining("codigo de salida: 0") });
+    const frenado = eventos.find((e) => e.tipo === "resultado" && e.nombre === "terminar");
+    expect(frenado).toMatchObject({ texto: expect.stringContaining("no lo has ejecutado") });
+  }, 30_000);
 });
 
 describe("quien busca el compilador y no lo hay", () => {

@@ -67,13 +67,13 @@ const EJECUTABLES_A_MANO = new Set([".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"
  * `git` y `pip` tampoco ejecutan el codigo del proyecto: un `git status` con
  * codigo 0 no dice nada de si el guion recien escrito corre. Los filtros de una
  * tuberia (`grep`, `head`, `jq`...) y lo que hace el propio shell (`cd`, `jobs`...),
- * menos. `wait` da el codigo de lo que ya corria: verifica el que lo lanzo
- * (`node a.js > a.log 2>&1 & wait %1`), no el `wait`.
+ * menos. `wait` no esta: lo de `&` no verifica (`verificaAlgo`), y su codigo
+ * llega con el `wait` (`node a.js > a.log 2>&1 & wait %1`).
  */
 const NO_VERIFICAN = new Set([
   "echo", "ls", "dir", "cat", "type", "where", "which", "git", "pip",
   "grep", "head", "tail", "wc", "sort", "uniq", "jq",
-  "cd", "pwd", "export", "unset", "true", "false", "sleep", "jobs", "kill", "wait",
+  "cd", "pwd", "export", "unset", "true", "false", "sleep", "jobs", "kill",
 ]);
 
 export interface Respuesta {
@@ -212,10 +212,16 @@ export function esCodigo(ruta: string): boolean {
 /**
  * Si esa linea ejecuta codigo, o solo mira: basta con que UN programa de ella
  * ejecute algo (`cd web && npm test`, `ls | node a.js`).
+ *
+ * Lo que va en segundo plano no cuenta: `node a.js &` vuelve en el acto con 0,
+ * que es el de arrancarlo, y un guion que casca al arrancar pasaba por
+ * comprobado [medido, 31-10]. Lo de delante en la misma linea si cuenta
+ * (`node servidor.js & node cliente.js`): el codigo es el suyo.
  */
 export function verificaAlgo(comando: string): boolean {
   try {
-    return programasDe(analizar(comando)).some((p) => !NO_VERIFICAN.has(nombreDelPrograma(p)));
+    const delante = analizar(comando).filter((cadena) => !cadena.fondo);
+    return programasDe(delante).some((p) => !NO_VERIFICAN.has(nombreDelPrograma(p)));
   } catch (error) {
     if (error instanceof ErrorDeShell) return false;
     throw error;
