@@ -15,6 +15,7 @@ import { Caja, PERMITIDOS, banderasDeCaja, caracterQueWindowsNoAdmite, entornoSi
 import { comoLanzar, resolverEjecutable } from "../src/comando.js";
 import { banderaQueApaga } from "../src/jaula.js";
 import { Conversacion, verificaAlgo } from "../src/bucle.js";
+import { PLAZO_MAXIMO, queHacerTrasElPlazo } from "../src/ejecutor.js";
 import { ejecutarHerramienta } from "../src/herramientas.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEA_LECTURA } from "../src/lectura.js";
 
@@ -411,6 +412,24 @@ describe("correr es un shell: tuberias, &&, cd, variables y segundo plano", () =
     expect(salida).toContain("&");
     // Lo que pasa del tope no se arregla pidiendo mas plazo: en segundo plano.
     expect(salida).toContain("no tiene plazo");
+  });
+
+  it("cortado ya con el plazo mas largo, no le pide mas plazo: le manda a segundo plano", () => {
+    // Una prueba no espera 600 s: el texto se elige aparte, con el plazo que tenia.
+    expect(queHacerTrasElPlazo(1_000)).toContain("pide mas con `plazo`");
+    const conElMaximo = queHacerTrasElPlazo(PLAZO_MAXIMO * 1000);
+    expect(conElMaximo).not.toContain("pide mas con `plazo`");
+    expect(conElMaximo).toContain("no tiene plazo");
+    expect(conElMaximo).toContain("&");
+  });
+
+  it("un `plazo` fuera de 1..600 (el 0 que pide por infinito) dice que hacer, no solo que no vale", async () => {
+    for (const plazo of [0, PLAZO_MAXIMO + 1]) {
+      const salida = await ejecutarHerramienta(caja(), "correr", { comando: "sleep 0", plazo });
+      expect(salida).toMatch(/^ERROR/);
+      expect(salida).toContain("no tiene plazo");
+      expect(salida).toContain("2>&1 &");
+    }
   });
 
   it("& lo deja en segundo plano: jobs dice como va y lo que imprimio, y kill %1 lo para", async () => {

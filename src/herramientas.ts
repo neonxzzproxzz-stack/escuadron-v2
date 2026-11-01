@@ -65,6 +65,11 @@ export const NOTA_TRAS_EDITAR =
   "(de sintaxis, y en TS y JS tambien de tipos), te los dice al final del resultado, sin correr nada. " +
   "No sustituye a correrlo.";
 
+/** Lo que dice un `plazo` que no vale: que no hay infinito, y donde va lo largo. */
+const PLAZO_FUERA =
+  `entre 1 y ${PLAZO_MAXIMO} s; no hay 0 ni infinito. Lo que tarde mas, en segundo plano, que no tiene ` +
+  "plazo: `npm install > log.txt 2>&1 &`, y luego `sleep 30 && jobs` o `tail log.txt`";
+
 const TOPE_ERRORES_TRAS_EDITAR = 10;
 const TOPE_MENSAJE_TRAS_EDITAR = 300;
 
@@ -381,11 +386,13 @@ export const HERRAMIENTAS = {
         .describe(
           "donde empieza ESTE comando, relativa a la carpeta de trabajo; sin ella, donde te dejo el ultimo `cd`",
         ),
+      // El error de zod a secas ("Too small: expected number to be >=1") no dice
+      // que hacer, y el modelo pedia 0 creyendo que era infinito.
       plazo: z
         .number()
         .int()
-        .min(1)
-        .max(PLAZO_MAXIMO)
+        .min(1, { error: PLAZO_FUERA })
+        .max(PLAZO_MAXIMO, { error: PLAZO_FUERA })
         .optional()
         .describe(
           `segundos antes de cortarlo; por defecto ${ESPERA_COMANDO / 1000}, como mucho ${PLAZO_MAXIMO}, y no hay ` +

@@ -68,6 +68,13 @@
 >   borrar la carpeta de una prueba de `&` que mataba el servidor sin esperar a que
 >   muriera. Ahora espera (`matarYEsperar`) y `CajaDePrueba.cerrar` lleva
 >   `maxRetries: 3`; el rojo, solo en Windows y a veces, no se pudo ver aquí.
+>   Relanzado sin el arreglo salió verde: era una carrera [VERIFICADO, run 67].
+> - **Y tres más, pedidas tras el CI:** el corte con el plazo ya en 600 no pide más
+>   `plazo` (`queHacerTrasElPlazo`); un `plazo` fuera de 1..600 dice que no hay
+>   infinito y manda al `&`, en vez del «Too small» de zod (el usuario pidió `0` =
+>   infinito; no, por su propio «no toques el tope»); y `**` sin comillas se
+>   rechaza (valía como `*` y se saltaba subcarpetas en silencio). 3 pruebas en rojo
+>   antes y 3 roturas en rojo; `npm run todo` 867 + 2 saltadas [VERIFICADO].
 
 > **Actualización del 31-10 por la tarde, hasta las ~18:00 −05:00** [VERIFICADO:
 > `date`], sesión de Claude Code en el equipo del usuario, con Opus 5.5. **La medida
