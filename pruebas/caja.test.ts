@@ -399,6 +399,8 @@ describe("correr es un shell: tuberias, &&, cd, variables y segundo plano", () =
     expect(salida).toMatch(/^ERROR/);
     expect(salida).toContain("1s");
     expect(salida).toContain("&");
+    // Lo que pasa del tope no se arregla pidiendo mas plazo: en segundo plano.
+    expect(salida).toContain("no tiene plazo");
   });
 
   it("& lo deja en segundo plano: jobs dice como va y lo que imprimio, y kill %1 lo para", async () => {
@@ -1217,6 +1219,8 @@ describe("la salida de un comando conserva el final", () => {
     expect(salida).toContain("LA CAUSA REAL DEL FALLO");
     expect(salida).toContain("recortados del medio");
     expect(salida).toContain("linea de log 0"); // y queda algo del principio
+    // Y como verla entera, que no es pedir un tope mas alto: a un archivo.
+    expect(salida).toContain("2>&1");
     expect(salida.length).toBeLessThan(9_000);
   });
 

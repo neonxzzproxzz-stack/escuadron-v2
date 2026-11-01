@@ -60,6 +60,10 @@
 > - **Subido a la rama de la sesión, no a `master`**, como las sesiones en la nube
 >   anteriores (el contenedor se borra). `CLAUDE.md` creció 6 líneas (la regla de
 >   `correr`, reescrita en su sitio); sigue pendiente la pasada de §3, paso 6.
+> - **Después, solo texto:** `correr`, `plazo` y el corte dicen que el `&` no tiene
+>   plazo (`cmd > log.txt 2>&1 &`, luego `jobs`/`tail`), y el recorte, cómo verla
+>   entera (`> salida.txt 2>&1`); pruebas en rojo antes, `npm run todo` 864 + 2
+>   saltadas, lo aconsejado corrido contra `dist/` [VERIFICADO]; sin modelo de verdad.
 
 > **Actualización del 31-10 por la tarde, hasta las ~18:00 −05:00** [VERIFICADO:
 > `date`], sesión de Claude Code en el equipo del usuario, con Opus 5.5. **La medida

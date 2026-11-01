@@ -36,7 +36,8 @@ export function recortarPorElMedio(salida: string, tope: number): string {
   return (
     salida.slice(0, cabeza) +
     `\n... (${quitados} caracteres recortados del medio; se conservan el ` +
-    `principio y el final, que es donde cae el error) ...\n` +
+    `principio y el final, que es donde cae el error. Para verla entera, mandala a un archivo ` +
+    `(\`> salida.txt 2>&1\`) y mirala con \`grep\` o \`tail\`) ...\n` +
     salida.slice(-cola)
   );
 }

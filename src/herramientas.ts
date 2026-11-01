@@ -363,9 +363,12 @@ export const HERRAMIENTAS = {
       "el codigo de salida es el del que falla, no el del ultimo. `cd` se queda para la llamada siguiente (la " +
       "salida dice donde estas); las variables, no. No hay `$(...)`, comillas invertidas, if, for ni while: " +
       "para eso, un guion.\n" +
-      `Tiene que TERMINAR: a los ${ESPERA_COMANDO / 1000} s (o los de \`plazo\`) se corta con todo lo que arranco. ` +
-      "Un servidor o un modo watch va en segundo plano, con `&` al final (`npm run dev &`): `jobs` dice como " +
-      "va y lo que imprimio, `sleep 2` espera y `kill %1` lo para.\n" +
+      `Tiene que TERMINAR: a los ${ESPERA_COMANDO / 1000} s (o los de \`plazo\`, hasta ${PLAZO_MAXIMO}) se corta ` +
+      "con todo lo que arranco. Lo que va en segundo plano, con `&` al final, no tiene plazo: un servidor o un " +
+      `modo watch (\`npm run dev &\`), y lo que pase de ${PLAZO_MAXIMO} s (un \`npm install\` lento, un build ` +
+      "largo) con la salida a un archivo: `npm run build > build.log 2>&1 &`, y luego `sleep 30 && jobs` " +
+      "(si acabo y con que codigo) o `tail build.log`. `jobs` dice como va y lo que imprimio, y `kill %1` lo " +
+      "para.\n" +
       "Nada escribe fuera de la carpeta de trabajo, y `>` no pisa un archivo que no hayas leido entero (`>>` " +
       "anade). Las variables de entorno con claves (*KEY*, *TOKEN*, *SECRET*) no le llegan al programa.\n" +
       `Programas: ${[...PERMITIDOS].sort().join(", ")}; del propio shell: ${[...INTERNOS].join(", ")}. Si ` +
@@ -384,7 +387,10 @@ export const HERRAMIENTAS = {
         .min(1)
         .max(PLAZO_MAXIMO)
         .optional()
-        .describe(`segundos antes de cortarlo; por defecto ${ESPERA_COMANDO / 1000}, como mucho ${PLAZO_MAXIMO}`),
+        .describe(
+          `segundos antes de cortarlo; por defecto ${ESPERA_COMANDO / 1000}, como mucho ${PLAZO_MAXIMO}, y no hay ` +
+            "infinito: lo que tarde mas, en segundo plano, que no tiene plazo (`npm install > log.txt 2>&1 &`)",
+        ),
     }),
     soloLee: false,
     ejecutar: cualquiera((caja, a: { comando: string; carpeta?: string; plazo?: number }, corte) =>

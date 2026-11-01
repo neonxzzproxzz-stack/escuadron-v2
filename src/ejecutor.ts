@@ -473,7 +473,9 @@ export class Ejecutor {
       return `ERROR: ${sitio}el comando paso de ${opciones.plazo / 1000}s y se corto, con todo lo que habia ` +
         `arrancado. Si es un servidor o un modo "watch", no acaba nunca: dejalo en segundo plano con \`&\` al ` +
         `final (\`npm run dev &\`), mira lo que imprime con \`jobs\` y paralo con \`kill %1\`. Si solo tarda, ` +
-        `pide mas con \`plazo\` (hasta ${PLAZO_MAXIMO} s). Lo que alcanzo a imprimir:\n${salida || "(nada)"}${fondo}`;
+        `pide mas con \`plazo\` (hasta ${PLAZO_MAXIMO} s). Si va a pasar de ${PLAZO_MAXIMO} s, en segundo plano, ` +
+        `que no tiene plazo: \`npm install > log.txt 2>&1 &\`, y luego \`sleep 30 && jobs\` o \`tail log.txt\`. ` +
+        `Lo que alcanzo a imprimir:\n${salida || "(nada)"}${fondo}`;
     }
     if (rechazo !== null) {
       // Sin la frase del codigo de salida: el bucle la busca para dar algo por comprobado.

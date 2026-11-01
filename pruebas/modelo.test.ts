@@ -669,6 +669,11 @@ describe("el esquema que ve el modelo sale de UNA declaracion", () => {
     // Y como se deja un servidor, que antes no se podia.
     expect(texto).toContain("`jobs`");
     expect(texto).toContain("kill %1");
+    // Sin esto pedia "plazo: 0 = infinito": lo que pasa de 600 s, en segundo
+    // plano, que no tiene plazo. Y en `plazo`, que es el que lee al pedir mas.
+    expect(texto).toContain("no tiene plazo");
+    const parametros = correr.function.parameters as { properties: { plazo: { description: string } } };
+    expect(parametros.properties.plazo.description).toContain("&");
   });
 
   // [medido, 24-09-2026, proxy contra NVIDIA] Un archivo que no cabe en
