@@ -15,8 +15,8 @@ import { Caja, PERMITIDOS, banderasDeCaja, caracterQueWindowsNoAdmite, entornoSi
 import { comoLanzar, resolverEjecutable } from "../src/comando.js";
 import { banderaQueApaga } from "../src/jaula.js";
 import { Conversacion, verificaAlgo } from "../src/bucle.js";
-import { PLAZO_MAXIMO, queHacerTrasElPlazo } from "../src/ejecutor.js";
-import { ejecutarHerramienta } from "../src/herramientas.js";
+import { PLAZO_MAXIMO, queHacerConLoEsperado, queHacerTrasElPlazo } from "../src/ejecutor.js";
+import { HERRAMIENTAS, ejecutarHerramienta } from "../src/herramientas.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEA_LECTURA } from "../src/lectura.js";
 
 /** Si un proceso sigue vivo. `kill` con la senal 0 no mata: solo pregunta. */
@@ -170,6 +170,13 @@ describe("lista blanca de comandos", () => {
     const salida = await caja().correr("type package.json");
     expect(salida).toMatch(/^ERROR/);
     expect(salida).toContain("cat");     // el error le ofrece el que si vale
+  });
+
+  it("`jq` esta en la lista y en la descripcion de `correr`: el modelo escribe `| jq` por reflejo", async () => {
+    expect(HERRAMIENTAS.correr.descripcion).toMatch(/\bjq\b/);
+    // Este o no instalado en la maquina de la prueba: lo que no puede decir es que no esta permitido.
+    expect(await caja().correr("jq --version")).not.toContain("no esta permitido");
+    expect(await caja().correr(`echo "{}" | jq .`)).not.toContain("no esta permitido");
   });
 
   it("pero sigue sin contar como verificar, por si alguien lo devuelve", () => {
@@ -517,6 +524,156 @@ describe("correr es un shell: tuberias, &&, cd, variables y segundo plano", () =
     expect(verificaAlgo("echo hola > a.txt; cat a.txt")).toBe(false);
     expect(verificaAlgo("jobs; sleep 1; kill %1")).toBe(false);
     expect(verificaAlgo("echo $(ls)")).toBe(false);
+    // `wait` solo da el codigo de lo que ya corria, y `jq` filtra: ninguno ejecuta el proyecto.
+    expect(verificaAlgo("wait %1; jobs")).toBe(false);
+    expect(verificaAlgo("cat package.json | jq .scripts")).toBe(false);
+    // Pero el que lanza lo esperado, si.
+    expect(verificaAlgo("node a.js > a.log 2>&1 & wait %1")).toBe(true);
+  });
+});
+
+/**
+ * `wait` (usuario, 01-11): sin el, el agente esperaba a un trabajo de segundo
+ * plano repitiendo `sleep 30 && jobs`, un paso cada 30 s.
+ */
+describe("wait espera a lo que va en segundo plano", () => {
+  /** Un trabajo que apunta su pid, tarda `ms` y sale con `codigo`. */
+  function lento(ms: number, codigo: number): void {
+    caja().escribirArchivo(
+      "lento.js",
+      `require('fs').writeFileSync('pid.txt', String(process.pid)); setTimeout(() => process.exit(${codigo}), ${ms})`,
+    );
+  }
+  async function pidDeLento(): Promise<number> {
+    for (let i = 0; i < 100 && !existsSync(dentro("pid.txt")); i++) await esperar(100);
+    return Number(readFileSync(dentro("pid.txt"), "utf8"));
+  }
+
+  it("`wait %1` devuelve el codigo del trabajo, como sh, y ya no lo da por vivo", async () => {
+    lento(500, 3);
+    const salida = await caja().correr("node lento.js > x.log 2>&1 & wait %1");
+    expect(salida).toContain("codigo de salida: 3");
+    expect(salida).toContain("[1] acabo con codigo 3");
+    // Ya esperado: ni "para pararlo, kill %1" ni sigue en la lista.
+    expect(salida).not.toContain("para pararlo");
+    expect(await caja().correr("jobs")).toContain("no hay nada en segundo plano");
+  }, 20_000);
+
+  it("y la segunda vez tambien es `%1`: el numero se reutiliza, como en sh", async () => {
+    // Lo aconsejado es `X & wait %1` en una linea, antes de ver que numero le toco.
+    expect(await caja().correr(`node -e "process.exit(3)" > a.log 2>&1 & wait %1`)).toContain("codigo de salida: 3");
+    expect(await caja().correr(`node -e "process.exit(4)" > b.log 2>&1 & wait %1`)).toContain("codigo de salida: 4");
+  }, 20_000);
+
+  it("`wait` sin nada espera a todos los que corren, y da 0 como sh", async () => {
+    expect(await caja().correr("wait")).toContain("no hay nada en segundo plano");
+    const salida = await caja().correr(
+      `node -e "setTimeout(() => {}, 300)" > a.log 2>&1 & node -e "setTimeout(() => process.exit(2), 600)" > b.log 2>&1 & wait`,
+    );
+    expect(salida).toContain("codigo de salida: 0");
+    expect(salida).toContain("[1] acabo con codigo 0");
+    expect(salida).toContain("[2] acabo con codigo 2");
+  }, 20_000);
+
+  it("si se acaba el plazo, deja de esperar, el trabajo sigue vivo y el mensaje lo dice", async () => {
+    lento(3_000, 0);
+    const salida = await ejecutarHerramienta(caja(), "correr", { comando: "node lento.js > x.log 2>&1 & wait %1", plazo: 1 });
+    const pid = await pidDeLento();
+    try {
+      expect(salida).toMatch(/^ERROR/);
+      expect(salida).toContain("1s");
+      expect(salida).toContain("sigue en marcha");
+      // Seria falso: lo esperado es de segundo plano y no se corta.
+      expect(salida).not.toContain("con todo lo que habia arrancado");
+      expect(salida).toContain("`wait %1` otra vez");
+      expect(salida).toContain("kill %1");
+      // Una vez, en lo que hacer con lo esperado: no otra como recien lanzado.
+      expect(salida).not.toContain("en segundo plano: node lento.js");
+      // Matar no es instantaneo: sin esperar, un trabajo matado aun salia vivo.
+      await esperar(500);
+      expect(sigueVivo(pid)).toBe(true);
+    } finally {
+      await matarYEsperar(pid);
+    }
+  }, 20_000);
+
+  it("un `wait` que ya acabo no cambia lo que dice un corte de despues", async () => {
+    const salida = await ejecutarHerramienta(caja(), "correr", {
+      comando: `node -e "process.exit(0)" > a.log 2>&1 & wait %1; sleep 5`,
+      plazo: 1,
+    });
+    expect(salida).toContain("con todo lo que habia arrancado");
+    expect(salida).not.toContain("sigue en marcha");
+  }, 20_000);
+
+  it("el Ctrl+C tambien: deja de esperar y el trabajo sigue", async () => {
+    lento(5_000, 0);
+    const control = new AbortController();
+    const enCurso = caja().correr("node lento.js > x.log 2>&1 & wait %1", undefined, control.signal);
+    const pid = await pidDeLento();
+    try {
+      control.abort();
+      const salida = await enCurso;
+      expect(salida).toContain("interrumpio");
+      expect(salida).toContain("sigue en marcha");
+      expect(salida).toContain("kill %1");
+      expect(salida).not.toContain("con todo lo que habia arrancado");
+      // Si hubiera esperado a que acabara, o lo hubiera matado, ya no estaria vivo.
+      await esperar(500);
+      expect(sigueVivo(pid)).toBe(true);
+    } finally {
+      await matarYEsperar(pid);
+    }
+  }, 20_000);
+
+  it("`wait %9` sin ese trabajo es un error que dice cuales hay", async () => {
+    const sinNinguno = await caja().correr("wait %9");
+    expect(sinNinguno).toContain("codigo de salida: 127");
+    expect(sinNinguno).toContain("no hay ninguno");
+    lento(10_000, 0);
+    await caja().correr("node lento.js > x.log 2>&1 &");
+    const pid = await pidDeLento();
+    try {
+      const salida = await caja().correr("wait %9");
+      expect(salida).toContain("codigo de salida: 127");
+      expect(salida).toContain("%9");
+      expect(salida).toContain("%1 (node lento.js");
+    } finally {
+      await matarYEsperar(pid);
+    }
+  }, 20_000);
+
+  it("dentro de un trabajo de segundo plano no espera: se esperaria a si mismo para siempre", async () => {
+    await caja().correr("wait %1 &");
+    let salida = "";
+    for (let i = 0; i < 50 && !/\[1\] acabo/.test(salida); i++) {
+      await esperar(100);
+      salida = await caja().correr("jobs");
+    }
+    expect(salida).toMatch(/\[1\] acabo con codigo 1/);
+    expect(salida).toContain("wait:");
+  }, 20_000);
+
+  it("tras cortar un `wait` por el plazo, no pide mas plazo si ya era el mas largo", () => {
+    expect(queHacerConLoEsperado("%1", 1_000)).toContain("`plazo`");
+    expect(queHacerConLoEsperado("%1", PLAZO_MAXIMO * 1000)).not.toContain("plazo");
+    expect(queHacerConLoEsperado("%1", PLAZO_MAXIMO * 1000)).toContain("`wait %1` otra vez");
+    // Cortado por la persona: ni "otra vez" ni plazo.
+    expect(queHacerConLoEsperado("%1 %2")).toContain("`kill %1 %2`");
+    expect(queHacerConLoEsperado("%1")).not.toContain("plazo");
+  });
+
+  it("lo que aconseja para esperar a lo largo es `wait %1`, no `sleep 30 && jobs`", async () => {
+    const textos = [
+      HERRAMIENTAS.correr.descripcion,
+      queHacerTrasElPlazo(1_000),
+      queHacerTrasElPlazo(PLAZO_MAXIMO * 1000),
+      await ejecutarHerramienta(caja(), "correr", { comando: "sleep 0", plazo: 0 }),
+    ];
+    for (const texto of textos) {
+      expect(texto).toContain("wait %1");
+      expect(texto).not.toContain("sleep 30");
+    }
   });
 });
 

@@ -15,8 +15,8 @@
  *   - **Las variables no pasan de una llamada a otra**, y `X=1` vale como
  *     `export X=1`: lo que se queda entre llamadas es solo el `cd`, como en el
  *     Bash de Claude Code.
- *   - **`jobs` ensena tambien lo que imprimio** el trabajo desde la ultima vez:
- *     sin terminal, no hay otra forma de verlo.
+ *   - **`jobs` y `wait` ensenan tambien lo que imprimio** el trabajo desde la
+ *     ultima vez: sin terminal, no hay otra forma de verlo.
  */
 
 import { spawn, spawnSync, type ChildProcess, type StdioOptions } from "node:child_process";
@@ -58,8 +58,9 @@ const TOPE_GUARDADO = 1024 * 1024;
 export function queHacerTrasElPlazo(plazo: number): string {
   const servidor = `Si es un servidor o un modo "watch", no acaba nunca: dejalo en segundo plano con \`&\` al ` +
     `final (\`npm run dev &\`), mira lo que imprime con \`jobs\` y paralo con \`kill %1\`.`;
+  // `wait %1` y no `sleep 30 && jobs`: eso era un paso cada 30 s [usuario, 01-11].
   const fondo = "en segundo plano, que no tiene plazo: `npm install > log.txt 2>&1 &`, y luego " +
-    "`sleep 30 && jobs` o `tail log.txt`.";
+    "`wait %1` (espera a que acabe y da su codigo; si se acaba el plazo, el trabajo sigue) o `tail log.txt`.";
   if (plazo >= PLAZO_MAXIMO * 1000) {
     return `${servidor} Ya tenia el plazo mas largo (${PLAZO_MAXIMO} s): lo que tarda mas va ${fondo}`;
   }
@@ -67,8 +68,21 @@ export function queHacerTrasElPlazo(plazo: number): string {
     `${PLAZO_MAXIMO} s, ${fondo}`;
 }
 
+/**
+ * Que hacer con lo que esperaba un `wait` cortado (`%1 %2`): sigue vivo. Con
+ * `plazo`, lo corto el plazo, y se puede esperar mas; sin el, la persona.
+ */
+export function queHacerConLoEsperado(numeros: string, plazo?: number): string {
+  const otraVez = plazo === undefined ? ""
+    : plazo >= PLAZO_MAXIMO * 1000 ? " otra vez"
+    : ` otra vez, con mas \`plazo\` (hasta ${PLAZO_MAXIMO} s)`;
+  return `Para esperarlo, \`wait ${numeros}\`${otraVez}; como va, con \`jobs\`; para pararlo, \`kill ${numeros}\`.`;
+}
+
 /** Lo que hace el propio shell, sin lanzar nada. Lo demas, de la lista blanca. */
-export const INTERNOS = new Set(["cd", "pwd", "echo", "export", "unset", "true", "false", "sleep", "jobs", "kill"]);
+export const INTERNOS = new Set([
+  "cd", "pwd", "echo", "export", "unset", "true", "false", "sleep", "jobs", "kill", "wait",
+]);
 
 /** Lo que el anfitrion no deja hacer: corta la linea entera, con este mensaje. */
 export class Rechazo extends Error {}
@@ -323,6 +337,17 @@ interface Contexto {
   notas: Array<{ nota: NonNullable<Preparado["nota"]>; codigo: number | null }>;
   /** Si un `cd` de verdad (no el de una tuberia ni el de un trabajo) cambio la carpeta. */
   movioDir: boolean;
+  /** Lo que un `wait` de esta linea esta esperando: si se corta, eso sigue vivo, y se dice. */
+  esperando: Set<Trabajo>;
+  /** Si es la linea de un trabajo de segundo plano: ahi un `wait` se esperaria a si mismo. */
+  deFondo: boolean;
+}
+
+/** Lo que devuelve un interno. */
+interface Hecho {
+  codigo: number;
+  salida: string;
+  errores: string;
 }
 
 type Destino = { tipo: "salida" } | { tipo: "errores" } | { tipo: "archivo"; fd: number } | { tipo: "nada" };
@@ -350,6 +375,8 @@ interface Trabajo {
   nuevo: Tuberia;
   control: AbortController;
   procesos: Set<Proceso>;
+  /** Se cumple cuando acaba, ya con `codigo` puesto: lo que espera `wait`. */
+  fin: Promise<void>;
   codigo: number | null;
   acabado: boolean;
   parado: boolean;
@@ -378,7 +405,6 @@ export class Ejecutor {
   /** Donde dejo el ultimo `cd`. Es lo unico que pasa de una llamada a otra, con los trabajos. */
   dir: string;
   private readonly trabajos = new Map<number, Trabajo>();
-  private siguiente = 1;
 
   constructor(private readonly anfitrion: Anfitrion) {
     this.dir = anfitrion.raiz;
@@ -388,7 +414,6 @@ export class Ejecutor {
   reiniciar(): void {
     for (const trabajo of this.trabajos.values()) trabajo.control.abort();
     this.trabajos.clear();
-    this.siguiente = 1;
     this.dir = this.anfitrion.raiz;
   }
 
@@ -431,6 +456,8 @@ export class Ejecutor {
       corte: control.signal,
       notas: [],
       movioDir: false,
+      esperando: new Set(),
+      deFondo: false,
     };
     control.signal.addEventListener("abort", () => {
       for (const proceso of ctx.procesos) proceso.matar();
@@ -472,22 +499,35 @@ export class Ejecutor {
     // Donde corrio va en la salida: un comando en la carpeta equivocada da un
     // error que no se entiende sin ver el sitio.
     const sitio = ctx.dir === raiz ? "" : `en ${relativa(raiz, ctx.dir)}/ -- `;
+    // Lo que un `wait` cortado esperaba sigue vivo: el corte de la linea no
+    // llega a lo de segundo plano. Decir "con todo lo que habia arrancado" seria falso.
+    const esperados = [...ctx.esperando].filter((t) => !t.acabado);
+    // Uno ya esperado o parado en esta misma linea no esta "en segundo plano".
     const fondo = lanzados
+      .filter((t) => this.trabajos.get(t.numero) === t && !esperados.includes(t))
       .map((t) => `\n[${t.numero}] en segundo plano: ${t.texto}. Lo que imprima, con \`jobs\`; para pararlo, \`kill %${t.numero}\`.`)
       .join("");
     const acabados = this.acabadosSinAvisar(lanzados);
+    const numeros = esperados.map((t) => `%${t.numero}`).join(" ");
+    const queSeCorto = esperados.length
+      ? `se corto en el \`wait\`, pero lo que esperaba sigue en marcha en segundo plano, que no tiene plazo: ` +
+        `${esperados.map((t) => `[${t.numero}] ${t.texto}`).join("; ")}.`
+      : "se corto, con todo lo que habia arrancado.";
 
     if (interrumpido) {
       // Lo lee el modelo en el turno siguiente: tiene que saber que no fallo el
-      // programa, que lo paro la persona, y que lo que arranco ya no esta vivo.
-      return `ERROR: ${sitio}el usuario interrumpio el turno y el comando se corto, con todo lo que habia ` +
-        `arrancado. Lo que alcanzo a imprimir:\n${salida || "(nada)"}${fondo}`;
+      // programa, que lo paro la persona, y que lo que arranco delante ya no esta vivo.
+      return `ERROR: ${sitio}el usuario interrumpio el turno y el comando ${queSeCorto}` +
+        `${esperados.length ? ` ${queHacerConLoEsperado(numeros)}` : ""} Lo que alcanzo a imprimir:\n${salida || "(nada)"}${fondo}`;
     }
     if (cortado) {
       // Lo que alcanzo a imprimir va detras: "escuchando en el puerto 3000" es
       // justo lo que dice que el servidor SI arrancaba.
-      return `ERROR: ${sitio}el comando paso de ${opciones.plazo / 1000}s y se corto, con todo lo que habia ` +
-        `arrancado. ${queHacerTrasElPlazo(opciones.plazo)} Lo que alcanzo a imprimir:\n${salida || "(nada)"}${fondo}`;
+      const queHacer = esperados.length
+        ? queHacerConLoEsperado(numeros, opciones.plazo)
+        : queHacerTrasElPlazo(opciones.plazo);
+      return `ERROR: ${sitio}el comando paso de ${opciones.plazo / 1000}s y ${queSeCorto} ${queHacer} ` +
+        `Lo que alcanzo a imprimir:\n${salida || "(nada)"}${fondo}`;
     }
     if (rechazo !== null) {
       // Sin la frase del codigo de salida: el bucle la busca para dar algo por comprobado.
@@ -518,11 +558,14 @@ export class Ejecutor {
     }
     const control = new AbortController();
     const trabajo: Trabajo = {
-      numero: this.siguiente++,
+      // El mayor que haya mas uno, como sh: con la lista vacia vuelve a ser el 1, y
+      // `X & wait %1` (lo aconsejado, escrito antes de ver el numero) vale la segunda vez.
+      numero: Math.max(0, ...this.trabajos.keys()) + 1,
       texto: cadena.texto,
       nuevo: new Tuberia(),
       control,
       procesos: new Set(),
+      fin: Promise.resolve(),
       codigo: null,
       acabado: false,
       parado: false,
@@ -539,12 +582,14 @@ export class Ejecutor {
       corte: control.signal,
       notas: [],
       movioDir: false,
+      esperando: new Set(),
+      deFondo: true,
     };
     control.signal.addEventListener("abort", () => {
       for (const proceso of trabajo.procesos) proceso.matar();
     });
     this.trabajos.set(trabajo.numero, trabajo);
-    void this.cadena(cadena, suyo)
+    trabajo.fin = this.cadena(cadena, suyo)
       .catch((error: unknown) => {
         sumidero.anadir(`\nERROR: ${(error as Error).message}\n`);
         suyo.ultimo = 1;
@@ -760,9 +805,9 @@ export class Ejecutor {
   private async interno(
     etapa: Etapa,
     ctx: Contexto,
-  ): Promise<{ codigo: number; salida: string; errores: string }> {
-    const bien = (salida = ""): { codigo: number; salida: string; errores: string } => ({ codigo: 0, salida, errores: "" });
-    const mal = (errores: string): { codigo: number; salida: string; errores: string } => ({ codigo: 1, salida: "", errores: `${errores}\n` });
+  ): Promise<Hecho> {
+    const bien = (salida = ""): Hecho => ({ codigo: 0, salida, errores: "" });
+    const mal = (errores: string): Hecho => ({ codigo: 1, salida: "", errores: `${errores}\n` });
     const args = etapa.argv.slice(1);
     switch (etapa.interno) {
       case "": // solo asignaciones (y quiza redirecciones, ya abiertas)
@@ -825,6 +870,8 @@ export class Ejecutor {
         return bien(this.jobs());
       case "kill":
         return this.kill(args);
+      case "wait":
+        return this.esperar(args, ctx);
       default:
         throw new Error(`interno sin hacer: ${etapa.interno}`);
     }
@@ -832,34 +879,101 @@ export class Ejecutor {
 
   private jobs(): string {
     if (!this.trabajos.size) return "(no hay nada en segundo plano)\n";
-    let texto = "";
-    for (const trabajo of [...this.trabajos.values()]) {
-      const estado = trabajo.acabado ? `acabo con codigo ${trabajo.codigo}` : "corriendo";
-      const nuevo = trabajo.nuevo.texto.trimEnd();
-      trabajo.nuevo = new Tuberia();
-      texto += `[${trabajo.numero}] ${estado}: ${trabajo.texto}\n` +
-        `${nuevo ? recortarPorElMedio(nuevo, 2_000) : "(no ha impreso nada desde la ultima vez)"}\n`;
-      // Ya visto acabado: como en un shell, sale de la lista.
-      if (trabajo.acabado) this.trabajos.delete(trabajo.numero);
-    }
-    return texto;
+    return [...this.trabajos.values()].map((trabajo) => this.informe(trabajo)).join("");
   }
 
-  private kill(args: string[]): { codigo: number; salida: string; errores: string } {
+  /** Como va un trabajo y lo que imprimio desde la ultima vez. Visto acabado, sale de la lista, como en un shell. */
+  private informe(trabajo: Trabajo): string {
+    const estado = trabajo.acabado ? `acabo con codigo ${trabajo.codigo}` : "corriendo";
+    const nuevo = trabajo.nuevo.texto.trimEnd();
+    trabajo.nuevo = new Tuberia();
+    if (trabajo.acabado) this.trabajos.delete(trabajo.numero);
+    return `[${trabajo.numero}] ${estado}: ${trabajo.texto}\n` +
+      `${nuevo ? recortarPorElMedio(nuevo, 2_000) : "(no ha impreso nada desde la ultima vez)"}\n`;
+  }
+
+  /** `%1`, o `%%`/`%+` para el ultimo. Un PID suelto no: podria ser de cualquiera. */
+  private trabajoDe(objetivo: string): Trabajo | undefined {
+    const numero = objetivo === "%%" || objetivo === "%+"
+      ? Math.max(0, ...this.trabajos.keys())
+      : Number(/^%(\d+)$/.exec(objetivo)?.[1]);
+    return this.trabajos.get(numero);
+  }
+
+  /** Para un error: los que hay, o que no hay ninguno. */
+  private cualesHay(): string {
+    if (!this.trabajos.size) return "Ahora no hay ninguno.";
+    const lista = [...this.trabajos.values()].map(
+      (t) => `%${t.numero} (${t.texto}, ${t.acabado ? `acabo con codigo ${t.codigo}` : "corriendo"})`,
+    );
+    return `Hay: ${lista.join("; ")}.`;
+  }
+
+  /**
+   * `wait %N` espera al trabajo y da su codigo; `wait` sin nada, a todos, y da 0,
+   * como sh. Atiende el corte de la linea (el plazo, el Ctrl+C) pero NO se lo
+   * pasa al trabajo: es de segundo plano, y dejar de esperar no es pararlo (eso
+   * es `kill`). Lo que diga entonces la linea lo pone `correr`, con `esperando`.
+   */
+  private async esperar(args: string[], ctx: Contexto): Promise<Hecho> {
+    if (ctx.deFondo) {
+      return {
+        codigo: 1,
+        salida: "",
+        errores: "wait: dentro de un trabajo de segundo plano se esperaria a si mismo para siempre; `wait` va " +
+          "en su propia linea, sin `&`\n",
+      };
+    }
+    const objetivos: Trabajo[] = [];
+    // Todos antes de esperar a ninguno: con uno que no existe no se espera a medias.
+    for (const arg of args) {
+      const trabajo = this.trabajoDe(arg);
+      if (!trabajo) {
+        return {
+          codigo: 127, // el de sh para un trabajo que no hay
+          salida: "",
+          errores: `wait: ${arg} no es nada que hayas dejado en segundo plano; se espera por su numero, ` +
+            `\`wait %1\`. ${this.cualesHay()}\n`,
+        };
+      }
+      objetivos.push(trabajo);
+    }
+    if (!args.length) objetivos.push(...this.trabajos.values());
+    if (!objetivos.length) return { codigo: 0, salida: "(no hay nada en segundo plano)\n", errores: "" };
+
+    const pendientes = objetivos.filter((t) => !t.acabado);
+    for (const trabajo of pendientes) ctx.esperando.add(trabajo);
+    const acabaron = await new Promise<boolean>((listo) => {
+      // Arranca en el mismo tick que se miro `corte` (`tuberia`): no puede llegar ya cortado.
+      const alCortar = (): void => listo(false);
+      ctx.corte.addEventListener("abort", alCortar, { once: true });
+      void Promise.all(pendientes.map((t) => t.fin)).then(() => {
+        ctx.corte.removeEventListener("abort", alCortar);
+        listo(true);
+      });
+    });
+    // Cortado: lo que se ve es el mensaje del corte, que mira `esperando`.
+    if (!acabaron) return { codigo: 130, salida: "", errores: "" };
+    const salida = objetivos.map((trabajo) => this.informe(trabajo)).join("");
+    const ultimo = objetivos[objetivos.length - 1]!;
+    return { codigo: args.length ? ultimo.codigo ?? 1 : 0, salida, errores: "" };
+  }
+
+  private kill(args: string[]): Hecho {
     // Las senales no se eligen: siempre se lleva el arbol entero.
     const objetivos = args.filter((a) => !/^-/.test(a));
     if (!objetivos.length) return { codigo: 1, salida: "", errores: "kill: di cual, por su numero: `kill %1`\n" };
     let salida = "";
     let errores = "";
     for (const objetivo of objetivos) {
-      const numero = objetivo === "%%" || objetivo === "%+" ? Math.max(0, ...this.trabajos.keys()) : Number(/^%(\d+)$/.exec(objetivo)?.[1]);
-      const trabajo = this.trabajos.get(numero);
+      const trabajo = this.trabajoDe(objetivo);
       if (!trabajo) {
         // Un PID suelto podria ser de cualquiera: aqui solo se para lo arrancado aqui.
         errores += `kill: ${objetivo} no es nada que hayas dejado en segundo plano; se para por su numero, ` +
           "`kill %1` (los ves con `jobs`)\n";
         continue;
       }
+      const { numero } = trabajo;
       this.trabajos.delete(numero);
       if (trabajo.acabado) {
         salida += `[${numero}] ya habia acabado, con codigo ${trabajo.codigo}: ${trabajo.texto}\n`;

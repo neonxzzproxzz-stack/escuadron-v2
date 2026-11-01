@@ -75,6 +75,12 @@
 >   infinito; no, por su propio «no toques el tope»); y `**` sin comillas se
 >   rechaza (valía como `*` y se saltaba subcarpetas en silencio). 3 pruebas en rojo
 >   antes y 3 roturas en rojo; `npm run todo` 867 + 2 saltadas [VERIFICADO].
+> - **Y `wait` y `jq` (01-11):** `wait %N` da el código del trabajo (sin nada, espera a
+>   todos); el plazo y el Ctrl+C dejan de esperar sin matarlo, y el corte lo dice. El número
+>   de trabajo se reutiliza como en sh (con el contador, `X & wait %1` fallaba la segunda
+>   vez). `jq`, en la lista ([SUPUESTO] no viene con Windows: diría «no está instalado»).
+>   11 pruebas en rojo antes, 28 roturas en rojo, `npm run todo` 878 + 2 saltadas y lo
+>   aconsejado contra `dist/` [VERIFICADO]; sin modelo de verdad.
 
 > **Actualización del 31-10 por la tarde, hasta las ~18:00 −05:00** [VERIFICADO:
 > `date`], sesión de Claude Code en el equipo del usuario, con Opus 5.5. **La medida

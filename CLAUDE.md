@@ -119,7 +119,7 @@ lo estrecho, en el panel.
   `a:b.txt` sí), porque el error de Windows no lo decía; fuera de Windows valen.
 - **`correr` es un shell sin shell debajo** (`src/shell.ts` lee la línea como sh,
   `src/ejecutor.ts` la ejecuta, `Caja.preparar` decide): `|`, `&&`, un `cd` que se
-  queda, `$X`, `*`, `>`, `2>&1` y `&` con `jobs`. **Nunca `exec()` ni `bash -c`**:
+  queda, `$X`, `*`, `>`, `2>&1` y `&` con `jobs` y `wait`. **Nunca `exec()` ni `bash -c`**:
   un `;` o un `$(...)` se saltan la lista blanca, y la caja de node va por proceso.
   Lo que no sabe ejecutar se RECHAZA diciendo qué hacer, nunca se pasa como texto.
   La lista, para toda la línea antes de correr nada; las banderas de la caja, ya
