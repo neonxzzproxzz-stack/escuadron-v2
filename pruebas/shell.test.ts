@@ -243,4 +243,14 @@ describe("los comodines", () => {
   it("si nada casa, se queda como estaba, igual que en sh", () => {
     expect(en("ls *.nada")).toEqual(["*.nada"]);
   });
+
+  // [medido, 01-11] `ls src/**/*.ts` daba solo `src/a/dos.ts`: `**` valia como
+  // `*`, un nivel, y se saltaba `src/uno.ts` y `src/a/b/tres.ts` sin avisar.
+  it("`**` sin comillas se rechaza diciendo como buscar en todas las subcarpetas", () => {
+    expect(() => analizar("ls src/**/*.ts")).toThrow(ErrorDeShell);
+    expect(() => analizar("ls src/**/*.ts")).toThrow(/grep -rn/);
+    // Entre comillas es texto: la potencia de JS, o un patron para grep.
+    expect(() => analizar('node -e "console.log(2**3)"')).not.toThrow();
+    expect(() => analizar("grep 'a**b' x.txt")).not.toThrow();
+  });
 });

@@ -77,6 +77,10 @@ const PARENTESIS =
 const HEREDOC =
   "aqui no hay heredoc (`<<`): para darle un texto largo a un programa, escribelo antes con " +
   "escribir_archivo y pasale el archivo (`< entrada.txt` vale).";
+const GLOBSTAR =
+  "`**` no baja por subcarpetas aqui: valdria como `*`, de un solo nivel, y se saltaria lo de mas abajo " +
+  "sin avisar. Para buscar en todas: `grep -rn texto carpeta`, o la herramienta `listar` con `patron` " +
+  "(`*.ts`). Entre comillas, `**` es texto.";
 const SIN_CONTROL = (palabra: string): string =>
   `\`${palabra}\` no existe aqui: no hay if, for, while, case ni funciones. Para un bucle o una ` +
   "condicion, escribe un guion de node o python con escribir_archivo y corre el guion; para seguir solo " +
@@ -372,6 +376,11 @@ export function analizar(texto: string): Linea {
           valor: { trozos: resto, crudo: t.palabra.crudo.slice(asignacion[0].length) },
         });
       } else {
+        // [medido, 01-11] `ls src/**/*.ts` valia como `*`, un nivel, y se saltaba
+        // lo de mas abajo sin avisar: un resultado a medias no se nota, un error si.
+        if (t.palabra.trozos.some((tr) => tr.tipo === "texto" && !tr.citado && tr.valor.includes("**"))) {
+          throw new ErrorDeShell(GLOBSTAR);
+        }
         desde ??= t.inicio;
         c.palabras.push(t.palabra);
       }
