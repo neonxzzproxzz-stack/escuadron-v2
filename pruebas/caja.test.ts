@@ -52,12 +52,38 @@ async function matarYEsperar(pid: number): Promise<void> {
   for (let i = 0; i < 50 && sigueVivo(pid); i++) await esperar(100);
 }
 
+/**
+ * Lo que una prueba deja en segundo plano, acabado antes de borrar su carpeta. En
+ * Windows no se borra una carpeta con un proceso dentro ni con un archivo abierto,
+ * y el `>` de un trabajo lo tiene abierto ESTE proceso hasta que el trabajo acaba:
+ * [medido, 31-10, en el equipo del usuario] las dos pruebas que acababan con un
+ * trabajo vivo dieron EPERM al borrar, con sus aserciones en verde. En Linux el
+ * mismo trabajo seguia corriendo 30-50 ms despues del turno, y alli si se borra.
+ * "Acabado" en `jobs` es tras el `close` del proceso y el cierre de sus `>`. Si no
+ * acaba, se dice que quedo: un EPERM no dice que prueba lo dejo.
+ */
+async function nadaEnSegundoPlano(): Promise<void> {
+  let jobs = "";
+  for (let i = 0; i < 100; i++) {
+    jobs = await caja().correr("jobs");
+    if (!/^\[\d+\] corriendo:/m.test(jobs)) return;
+    await esperar(100);
+  }
+  throw new Error(`la prueba dejo algo corriendo en segundo plano:\n${jobs}`);
+}
+
 let prueba: CajaDePrueba;
 beforeEach(() => {
   prueba = new CajaDePrueba();
   writeFileSync(prueba.canario, "intacto", "utf8");
 });
-afterEach(() => prueba.cerrar());
+afterEach(async () => {
+  try {
+    await nadaEnSegundoPlano();
+  } finally {
+    prueba.cerrar();
+  }
+}, 15_000);
 
 const caja = () => prueba.caja;
 const dentro = (nombre: string) => path.join(caja().raiz, nombre);

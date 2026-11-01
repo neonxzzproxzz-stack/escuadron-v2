@@ -89,6 +89,15 @@
 >   python lento al arrancar en esa máquina (las de python bajaron de >6 s a 3 s,
 >   0,8 s y <130 ms; en el run 69 la primera tardó 1,06 s). Si se repite, más
 >   plazo a esas pruebas.
+> - **En el equipo del usuario, tras fusionar, 2 rojos de `EPERM` al borrar** (la
+>   del corte con `&` y la nueva del freno), con las aserciones en verde: acababan
+>   con un trabajo de `&` vivo, y Windows no borra una carpeta con un proceso
+>   dentro ni con el `>` abierto (lo abre el proceso de las pruebas hasta que el
+>   trabajo acaba). En Linux, el de la nueva seguía corriendo 30-50 ms tras el
+>   turno [VERIFICADO]. Ahora el `afterEach` de `caja.test.ts` espera (hasta 10 s)
+>   a que `jobs` no diga «corriendo», y si no, dice qué quedó. En rojo sin esperar
+>   (Linux, la nueva) y con el servidor sin matar a propósito (a los 10 s, sin
+>   colgarse); `npm run todo` 869 + 2 [VERIFICADO]. En Windows, sin ver aún.
 
 > **Actualización del 31-10 por la tarde, hasta las ~18:00 −05:00** [VERIFICADO:
 > `date`], sesión de Claude Code en el equipo del usuario, con Opus 5.5. **La medida
