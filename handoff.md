@@ -47,8 +47,8 @@
 >   `bucle.test.ts` van ahora entre comillas. El arnés de «quien busca el
 >   compilador» deja solo `node` en el PATH, en una carpeta suya: en la nube la de
 >   node traía un `tsc` global (Version 6.0.2) y daba 3 rojos con el código bien.
-> - **Sin comprobar:** Windows (lo verá el CI de la rama; [DESCONOCIDO: no se ha
->   mirado]), y **un modelo de verdad**: en la nube no hay clave (0 variables
+> - **Sin comprobar:** **un modelo de verdad** (Windows ya lo pasa el CI: runs 69
+>   y 70, verdes [VERIFICADO]): en la nube no hay clave (0 variables
 >   `OPENAI*`/`NVIDIA*` [VERIFICADO]). Es la prueba corta de `CLAUDE.md`, una, en
 >   su PowerShell con NVIDIA puesto, sobre una carpeta con un `package.json` de un
 >   servidor: `node dist/cli.js "arranca el servidor en segundo plano, comprueba
@@ -81,7 +81,14 @@
 >   (`node servidor.js & node cliente.js` sigue contando). 2 pruebas en rojo antes,
 >   una rotura (anular la línea entera si lleva `&`) en rojo; `npm run todo` 869 +
 >   2 saltadas [VERIFICADO]. **`wait` no existe** en este shell: `X & wait %1` se
->   rechaza entera; si se añade, ya cuenta como verificar.
+>   rechaza entera; si se añade, ya cuenta como verificar. Subido (`2424254`); CI
+>   run 70: Linux 24 verde (869 + 2) y 22.13 verde, Windows verde al relanzarlo (867 + 4
+>   saltadas, como en el run 69) [VERIFICADO]. El primer intento de Windows dio 2
+>   rojos por PLAZO, no por aserción, en las dos primeras pruebas de «lo que corre
+>   el agente en PYTHON…» (`python -c` y el guion `.py`), más el `EPERM` al borrar:
+>   python lento al arrancar en esa máquina (las de python bajaron de >6 s a 3 s,
+>   0,8 s y <130 ms; en el run 69 la primera tardó 1,06 s). Si se repite, más
+>   plazo a esas pruebas.
 
 > **Actualización del 31-10 por la tarde, hasta las ~18:00 −05:00** [VERIFICADO:
 > `date`], sesión de Claude Code en el equipo del usuario, con Opus 5.5. **La medida
