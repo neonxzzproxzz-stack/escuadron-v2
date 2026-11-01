@@ -88,9 +88,11 @@ aunque el contenido sea el mismo [medido, 22-09]: construye otra vez.
 **La batería corre en GitHub en cada push, en cualquier rama**
 (`.github/workflows/pruebas.yml`): Linux con Node 22.13 y 24, Windows con 24;
 macOS solo a mano (pestaña Actions). El remoto es privado y no hay `gh`: el CI
-se lee con el plugin de GitHub conectado a la cuenta del usuario, no con la
-sesión del navegador (usuario, 31-10): corridas, trabajos y el FINAL del registro,
-que entero no cabe (pide las últimas líneas; si va a un archivo, léelo con `jq`).
+se lee por la API de GitHub con el token de `GITHUB_PERSONAL_ACCESS_TOKEN`, sin
+imprimirlo, no con la sesión del navegador (usuario, 31-10): `actions/runs`,
+`actions/runs/<id>/jobs` y el FINAL de `actions/jobs/<id>/logs`, que entero no
+cabe; el JSON, con `node`, porque `jq` no está en este equipo. El plugin de GitHub
+conecta con esa variable, pero no trae herramientas de Actions [medido, 01-11].
 
 **Las pruebas no cubren la ventana** (solo `marcado.ts` y `espera.ts`, puros):
 se mira abriéndola (`--sin-ventana` y el panel del navegador; si el panel no se
