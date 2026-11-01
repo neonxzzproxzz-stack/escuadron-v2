@@ -40,6 +40,16 @@ function sigueVivo(pid: number): boolean {
   }
 }
 
+/**
+ * Lo mata Y espera a que muera. En Windows matar no es instantaneo, y mientras
+ * muere tiene tomada su carpeta de trabajo: el `rmSync` del `afterEach` llegaba
+ * antes y daba EPERM con las aserciones en verde [medido, CI run 67, 01-11].
+ */
+async function matarYEsperar(pid: number): Promise<void> {
+  if (sigueVivo(pid)) process.kill(pid);
+  for (let i = 0; i < 50 && sigueVivo(pid); i++) await esperar(100);
+}
+
 let prueba: CajaDePrueba;
 beforeEach(() => {
   prueba = new CajaDePrueba();
@@ -423,7 +433,7 @@ describe("correr es un shell: tuberias, &&, cd, variables y segundo plano", () =
       await esperar(1_000);
       expect(sigueVivo(pid)).toBe(false);
     } finally {
-      if (sigueVivo(pid)) process.kill(pid);
+      await matarYEsperar(pid);
     }
   }, 30_000);
 
@@ -457,7 +467,7 @@ describe("correr es un shell: tuberias, &&, cd, variables y segundo plano", () =
       await esperar(500);
       expect(sigueVivo(pid)).toBe(true);
     } finally {
-      if (sigueVivo(pid)) process.kill(pid);
+      await matarYEsperar(pid);
     }
   }, 30_000);
 
@@ -477,7 +487,7 @@ describe("correr es un shell: tuberias, &&, cd, variables y segundo plano", () =
       expect(await caja().correr("pwd")).not.toContain("en web/");
       expect(await caja().correr("jobs")).not.toContain("servidor");
     } finally {
-      if (sigueVivo(pid)) process.kill(pid);
+      await matarYEsperar(pid);
     }
   }, 30_000);
 

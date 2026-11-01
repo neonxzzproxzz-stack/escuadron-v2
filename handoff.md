@@ -64,6 +64,10 @@
 >   plazo (`cmd > log.txt 2>&1 &`, luego `jobs`/`tail`), y el recorte, cómo verla
 >   entera (`> salida.txt 2>&1`); pruebas en rojo antes, `npm run todo` 864 + 2
 >   saltadas, lo aconsejado corrido contra `dist/` [VERIFICADO]; sin modelo de verdad.
+>   El CI de Windows (run 67) dio un rojo de limpieza, no de aserción: `EPERM` al
+>   borrar la carpeta de una prueba de `&` que mataba el servidor sin esperar a que
+>   muriera. Ahora espera (`matarYEsperar`) y `CajaDePrueba.cerrar` lleva
+>   `maxRetries: 3`; el rojo, solo en Windows y a veces, no se pudo ver aquí.
 
 > **Actualización del 31-10 por la tarde, hasta las ~18:00 −05:00** [VERIFICADO:
 > `date`], sesión de Claude Code en el equipo del usuario, con Opus 5.5. **La medida
