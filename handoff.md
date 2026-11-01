@@ -75,6 +75,13 @@
 >   infinito; no, por su propio «no toques el tope»); y `**` sin comillas se
 >   rechaza (valía como `*` y se saltaba subcarpetas en silencio). 3 pruebas en rojo
 >   antes y 3 roturas en rojo; `npm run todo` 867 + 2 saltadas [VERIFICADO].
+> - **~21:20, lo de `&` ya no verifica:** `node a.js &` volvía con «codigo de
+>   salida: 0» (el de arrancarlo) y abría el freno de `terminar` con un guion que
+>   casca al arrancar; `verificaAlgo` mira ahora solo las cadenas sin `&`
+>   (`node servidor.js & node cliente.js` sigue contando). 2 pruebas en rojo antes,
+>   una rotura (anular la línea entera si lleva `&`) en rojo; `npm run todo` 869 +
+>   2 saltadas [VERIFICADO]. **`wait` no existe** en este shell: `X & wait %1` se
+>   rechaza entera; si se añade, ya cuenta como verificar.
 
 > **Actualización del 31-10 por la tarde, hasta las ~18:00 −05:00** [VERIFICADO:
 > `date`], sesión de Claude Code en el equipo del usuario, con Opus 5.5. **La medida

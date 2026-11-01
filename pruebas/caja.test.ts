@@ -10,12 +10,13 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { CajaDePrueba, contesta } from "./banco.js";
+import { CajaDePrueba, ModeloDeMentira, contesta, llamada } from "./banco.js";
 import { Caja, PERMITIDOS, banderasDeCaja, caracterQueWindowsNoAdmite, entornoSinClaves } from "../src/caja.js";
 import { comoLanzar, resolverEjecutable } from "../src/comando.js";
 import { banderaQueApaga } from "../src/jaula.js";
 import { Conversacion, verificaAlgo } from "../src/bucle.js";
 import { PLAZO_MAXIMO, queHacerTrasElPlazo } from "../src/ejecutor.js";
+import type { Evento } from "../src/eventos.js";
 import { ejecutarHerramienta } from "../src/herramientas.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEA_LECTURA } from "../src/lectura.js";
 
@@ -518,6 +519,41 @@ describe("correr es un shell: tuberias, &&, cd, variables y segundo plano", () =
     expect(verificaAlgo("jobs; sleep 1; kill %1")).toBe(false);
     expect(verificaAlgo("echo $(ls)")).toBe(false);
   });
+
+  it("lo que solo arranca en segundo plano no verifica: su 0 es el de arrancar, no el del programa", () => {
+    expect(verificaAlgo("node a.js &")).toBe(false);
+    expect(verificaAlgo("node a.js > a.log 2>&1 &")).toBe(false);
+    expect(verificaAlgo("cd web && npm test &")).toBe(false);
+    // `jobs` y `sleep` no son el programa: el 0 es suyo, aunque la salida diga que casco.
+    expect(verificaAlgo("node a.js & sleep 1 && jobs")).toBe(false);
+    // Lo de delante si cuenta: el codigo de salida es el suyo.
+    expect(verificaAlgo("node servidor.js & node cliente.js")).toBe(true);
+    // `wait` aun no existe y la linea se rechaza entera, sin codigo de salida; si
+    // se anade, su codigo es el del trabajo, y tiene que contar.
+    expect(verificaAlgo("node a.js > a.log 2>&1 & wait %1")).toBe(true);
+  });
+
+  it("un guion que casca en segundo plano no abre el freno de `terminar`", async () => {
+    // [medido, 31-10] `node a.js &` con un a.js que lanza al arrancar volvia en el
+    // acto con "codigo de salida: 0" (no habia nada delante que esperar), y el
+    // freno lo daba por comprobado.
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: "throw new Error('casca')\n" })]),
+      contesta("", [llamada("correr", { comando: "node a.js > a.log 2>&1 &" })]),
+      contesta("", [llamada("terminar", { resumen: "a.js corre." })]),
+      contesta("", [llamada("terminar", { resumen: "a.js corre." })]),
+    );
+    const eventos: Evento[] = [];
+    await new Conversacion(caja(), modelo.pedir).turno("escribe a.js", {
+      maxPasos: 8,
+      alEvento: (e) => eventos.push(e),
+    });
+
+    const corrida = eventos.find((e) => e.tipo === "resultado" && e.nombre === "correr");
+    expect(corrida).toMatchObject({ texto: expect.stringContaining("codigo de salida: 0") });
+    const frenado = eventos.find((e) => e.tipo === "resultado" && e.nombre === "terminar");
+    expect(frenado).toMatchObject({ texto: expect.stringContaining("no lo has ejecutado") });
+  }, 30_000);
 });
 
 describe("quien busca el compilador y no lo hay", () => {
