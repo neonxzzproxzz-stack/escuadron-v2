@@ -87,10 +87,10 @@ aunque el contenido sea el mismo [medido, 22-09]: construye otra vez.
 
 **La batería corre en GitHub en cada push, en cualquier rama**
 (`.github/workflows/pruebas.yml`): Linux con Node 22.13 y 24, Windows con 24;
-macOS solo a mano (pestaña Actions). El remoto es privado y no hay `gh`: el
-registro en bruto está en `github.com/<dueño>/escuadron-v2/commit/<sha>/checks/<id
-del trabajo>/logs`, con la sesión de GitHub que el usuario inicia en el panel
-del navegador. En la lista de Actions, si pasó va en los `aria-label`, no en el texto.
+macOS solo a mano (pestaña Actions). El remoto es privado y no hay `gh`: el CI
+se lee con el plugin de GitHub conectado a la cuenta del usuario, no con la
+sesión del navegador (usuario, 31-10): corridas, trabajos y el FINAL del registro,
+que entero no cabe (pide las últimas líneas; si va a un archivo, léelo con `jq`).
 
 **Las pruebas no cubren la ventana** (solo `marcado.ts` y `espera.ts`, puros):
 se mira abriéndola (`--sin-ventana` y el panel del navegador; si el panel no se
