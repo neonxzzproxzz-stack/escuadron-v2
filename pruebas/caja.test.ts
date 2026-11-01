@@ -10,11 +10,13 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { CajaDePrueba } from "./banco.js";
+import { CajaDePrueba, ModeloDeMentira, contesta, llamada } from "./banco.js";
 import { Caja, PERMITIDOS, banderasDeCaja, caracterQueWindowsNoAdmite, entornoSinClaves } from "../src/caja.js";
-import { comoLanzar, partirComando, resolverEjecutable } from "../src/comando.js";
+import { comoLanzar, resolverEjecutable } from "../src/comando.js";
 import { banderaQueApaga } from "../src/jaula.js";
-import { verificaAlgo } from "../src/bucle.js";
+import { Conversacion, verificaAlgo } from "../src/bucle.js";
+import { PLAZO_MAXIMO, queHacerTrasElPlazo } from "../src/ejecutor.js";
+import type { Evento } from "../src/eventos.js";
 import { ejecutarHerramienta } from "../src/herramientas.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEA_LECTURA } from "../src/lectura.js";
 
@@ -38,6 +40,16 @@ function sigueVivo(pid: number): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Lo mata Y espera a que muera. En Windows matar no es instantaneo, y mientras
+ * muere tiene tomada su carpeta de trabajo: el `rmSync` del `afterEach` llegaba
+ * antes y daba EPERM con las aserciones en verde [medido, CI run 67, 01-11].
+ */
+async function matarYEsperar(pid: number): Promise<void> {
+  if (sigueVivo(pid)) process.kill(pid);
+  for (let i = 0; i < 50 && sigueVivo(pid); i++) await esperar(100);
 }
 
 let prueba: CajaDePrueba;
@@ -172,35 +184,376 @@ describe("las comillas no viajan al programa", () => {
   /**
    * [medido en el v1] `python ver.py "mi archivo.txt"` llegaba como argv
    * `['"mi archivo.txt"']`, y el programa devolvia 0 igual: el agente daba por
-   * hecho que lo habia hecho.
+   * hecho que lo habia hecho. Como se lee cada comilla, en `pruebas/shell.test.ts`.
    */
-  it("un argumento con espacios llega limpio", () => {
-    expect(partirComando('node ver.js "mi archivo.txt"')).toEqual(["node", "ver.js", "mi archivo.txt"]);
-  });
-
-  it("tambien la forma --clave=\"valor\", que shlex partia en dos", () => {
-    expect(partirComando('node ver.js --msg="hola mundo"')).toEqual(["node", "ver.js", "--msg=hola mundo"]);
-  });
-
-  it("la comilla simple agrupa solo si ABRE el argumento", () => {
-    expect(partirComando("node ver.js 'con simples'")).toEqual(["node", "ver.js", "con simples"]);
-    // A mitad de token es una cadena de un lenguaje: comersela romperia el comando.
-    expect(partirComando("node -e console.log('hola')")).toEqual(["node", "-e", "console.log('hola')"]);
-  });
-
-  it("la barra invertida es un caracter normal, que en Windows es casi toda ruta", () => {
-    expect(partirComando(String.raw`node C:\ruta\x.js`)).toEqual(["node", String.raw`C:\ruta\x.js`]);
-  });
-
   it("una comilla sin cerrar se dice, no se adivina", async () => {
     expect(await caja().correr('node ver.js "sin cerrar')).toMatch(/ERROR.*comilla/);
   });
 
   it("y llega de verdad al programa", async () => {
     caja().escribirArchivo("ver.js", "console.log('ARGV', JSON.stringify(process.argv.slice(2)))");
-    const salida = await caja().correr('node ver.js "mi archivo.txt"');
-    expect(salida).toContain('ARGV ["mi archivo.txt"]');
+    const salida = await caja().correr('node ver.js "mi archivo.txt" --msg=\'hola mundo\'');
+    expect(salida).toContain('ARGV ["mi archivo.txt","--msg=hola mundo"]');
   });
+});
+
+const esperar = (ms: number) => new Promise((listo) => setTimeout(listo, ms));
+
+/**
+ * `correr` lee la linea como sh y la ejecuta sin sh (`src/shell.ts`,
+ * `src/ejecutor.ts`). [medido, la descripcion de la herramienta hasta el 31-10]
+ * Antes, `|`, `>` y `&&` le llegaban al programa como texto, `cd` no existia y
+ * un servidor no se podia dejar corriendo.
+ */
+describe("correr es un shell: tuberias, &&, cd, variables y segundo plano", () => {
+  const CUENTA = "let t='';process.stdin.on('data',d=>t+=d).on('end',()=>console.log('LINEAS', t.trim().split('\\n').length))";
+
+  it("una tuberia pasa la salida de uno a la entrada del siguiente", async () => {
+    caja().escribirArchivo("tres.js", "console.log('uno\\ndos\\ntres')");
+    caja().escribirArchivo("cuenta.js", CUENTA);
+    const salida = await caja().correr("node tres.js | node cuenta.js");
+    expect(salida).toContain("codigo de salida: 0");
+    expect(salida).toContain("LINEAS 3");
+  });
+
+  it("&& sigue solo si va bien, || solo si va mal, y ; siempre", async () => {
+    const salida = await caja().correr(`node -e "process.exit(1)" && echo RAMA_Y || echo RAMA_O; echo SIEMPRE`);
+    expect(salida).not.toContain("RAMA_Y");
+    expect(salida).toContain("RAMA_O");
+    expect(salida).toContain("SIEMPRE");
+    expect(salida).toContain("codigo de salida: 0");
+  });
+
+  it("el codigo es el del ultimo que corrio", async () => {
+    expect(await caja().correr(`echo a; node -e "process.exit(4)"`)).toContain("codigo de salida: 4");
+  });
+
+  it("en una tuberia manda el que falla, no el ultimo: `npm test | tail` no tapa el rojo", async () => {
+    // Si no, `node pruebas.js | tail -5` salia con el 0 de `tail` y el freno de
+    // `terminar` lo daba por comprobado.
+    caja().escribirArchivo("pruebas.js", "console.log('1 fallo'); process.exitCode = 1;");
+    const salida = await caja().correr(`node pruebas.js | node -e "process.stdin.pipe(process.stdout)"`);
+    expect(salida).toContain("codigo de salida: 1");
+    expect(salida).toContain("node pruebas.js");
+    expect(salida).toContain("1 fallo");
+  });
+
+  it("pero el que escribe y se queda sin lector no cuenta como fallo, como `yes | head -1`", async () => {
+    caja().escribirArchivo("sinfin.js", "setInterval(() => console.log('x'.repeat(1000)), 1)");
+    caja().escribirArchivo("uno.js", "process.stdin.once('data', () => { console.log('LEIDO'); process.exit(0) })");
+    const salida = await caja().correr("node sinfin.js | node uno.js");
+    expect(salida).toContain("codigo de salida: 0");
+    expect(salida).toContain("LEIDO");
+  }, 20_000);
+
+  it("cd se queda para la llamada siguiente, y la salida dice donde", async () => {
+    caja().escribirArchivo("web/hola.txt", "x");
+    expect(await caja().correr("cd web")).toContain("en web/");
+    const salida = await caja().correr(`node -e "console.log(require('fs').readdirSync('.').join(','))"`);
+    expect(salida).toContain("en web/");
+    expect(salida).toContain("hola.txt");
+    expect(await caja().correr("cd ..")).not.toContain("en web/");
+    // Dentro de una tuberia, el cd es de una copia, como en sh.
+    await caja().correr("cd web | echo x");
+    expect(await caja().correr("pwd")).not.toContain("en web/");
+  });
+
+  it("cd no sale de la caja, y lo de detras no corre", async () => {
+    const salida = await caja().correr("cd .. && echo SALIO");
+    expect(salida).toMatch(/^ERROR/);
+    expect(salida).toContain("fuera");
+    expect(salida).not.toContain("SALIO");
+    expect(await caja().correr("pwd")).toContain(caja().raiz);
+  });
+
+  it("cd a una carpeta que no hay falla como en sh: codigo 1, y && no sigue", async () => {
+    const salida = await caja().correr("cd no-esta && echo SIGUIO");
+    expect(salida).toContain("codigo de salida: 1");
+    expect(salida).not.toContain("SIGUIO");
+  });
+
+  it("`carpeta` sigue valiendo: ese comando empieza ahi, sin mover el cd", async () => {
+    caja().escribirArchivo("api/dentro.txt", "x");
+    expect(await caja().correr(`node -e "console.log(require('fs').readdirSync('.').join(','))"`, "api")).toContain("dentro.txt");
+    expect(await caja().correr("pwd")).not.toContain("api");
+  });
+
+  it("NOMBRE=valor delante es el entorno de ese programa; export, el del resto de la linea", async () => {
+    expect(await caja().correr(`X=hola node -e "console.log('X=' + process.env.X)"`)).toContain("X=hola");
+    expect(await caja().correr(`export Y=adios && node -e "console.log('Y=' + process.env.Y)"`)).toContain("Y=adios");
+    // No pasa a la llamada siguiente: cada una empieza con el entorno limpio.
+    expect(await caja().correr(`node -e "console.log('Y=' + process.env.Y)"`)).toContain("Y=undefined");
+  });
+
+  it("$NOMBRE se expande, y las claves tampoco llegan por ahi", async () => {
+    const antes = process.env["OPENAI_API_KEY"];
+    process.env["OPENAI_API_KEY"] = "sk-de-prueba-que-no-sale";
+    try {
+      const salida = await caja().correr("echo clave=$OPENAI_API_KEY fin");
+      expect(salida).toContain("clave= fin");
+      expect(salida).not.toContain("sk-de-prueba");
+    } finally {
+      if (antes === undefined) delete process.env["OPENAI_API_KEY"];
+      else process.env["OPENAI_API_KEY"] = antes;
+    }
+  });
+
+  it("> escribe dentro, >> anade, < lee, 2>&1 junta y 2>/dev/null tapa", async () => {
+    expect(await caja().correr("echo uno > notas.txt")).toContain("codigo de salida: 0");
+    await caja().correr("echo dos >> notas.txt");
+    expect(readFileSync(dentro("notas.txt"), "utf8")).toBe("uno\ndos\n");
+    expect(caja().listaTocados()).toContain("notas.txt");
+    expect(await caja().correr(`node -e "process.stdin.pipe(process.stdout)" < notas.txt`)).toContain("uno\ndos");
+
+    caja().escribirArchivo("err.js", "console.error('POR_STDERR')");
+    const junta = await caja().correr("node err.js 2>&1");
+    expect(junta).toContain("POR_STDERR");
+    expect(junta).not.toContain("--- stderr ---");
+    expect(await caja().correr("node err.js 2>/dev/null")).not.toContain("POR_STDERR");
+    // Y por la tuberia: `|&` y `2>&1 |` meten lo de error en la entrada del siguiente.
+    caja().escribirArchivo("cuenta.js", CUENTA);
+    expect(await caja().correr("node err.js 2>&1 | node cuenta.js")).toContain("LINEAS 1");
+  });
+
+  it("una redireccion no escribe fuera de la caja", async () => {
+    const fuera = path.join(prueba.base, "canario-redir.txt");
+    writeFileSync(fuera, "intacto", "utf8");
+    const salida = await caja().correr(`echo PISADO >> "${fuera}"`);
+    expect(salida).toMatch(/^ERROR/);
+    expect(salida).toContain("fuera");
+    expect(readFileSync(fuera, "utf8")).toBe("intacto");
+    expect(await caja().correr("echo PISADO > ../canario-redir.txt")).toMatch(/^ERROR/);
+    expect(readFileSync(fuera, "utf8")).toBe("intacto");
+  });
+
+  it("> no pisa un archivo que no has visto entero; >> si anade, y lo que creo el shell lo vuelve a pisar", async () => {
+    // [medido en el v1, con escribir] leidas 1 de 5.000 lineas, se llevo el
+    // archivo entero. Un `>` es la misma escritura por la puerta de al lado.
+    writeFileSync(dentro("ajeno.txt"), "del usuario\n", "utf8");
+    const salida = await caja().correr("echo nada > ajeno.txt");
+    expect(salida).toMatch(/^ERROR/);
+    expect(salida).toContain(">>");
+    expect(readFileSync(dentro("ajeno.txt"), "utf8")).toBe("del usuario\n");
+
+    expect(await caja().correr("echo una > propio.txt")).toContain("codigo de salida: 0");
+    expect(await caja().correr("echo otra > propio.txt")).toContain("codigo de salida: 0");
+    expect(readFileSync(dentro("propio.txt"), "utf8")).toBe("otra\n");
+
+    caja().leerArchivo("ajeno.txt");
+    expect(await caja().correr("echo ahora > ajeno.txt")).toContain("codigo de salida: 0");
+  });
+
+  it("lo que pisa un > deja de contar como leido: lo de antes ya no es lo que hay", async () => {
+    caja().escribirArchivo("datos.txt", "uno\ndos\ntres\n");
+    expect(await caja().correr("echo otra > datos.txt")).toContain("codigo de salida: 0");
+    // Si contara, escribir_archivo pisaria un contenido que no ha visto.
+    expect(caja().escribirArchivo("datos.txt", "nuevo")).toMatch(/^ERROR/);
+  });
+
+  it("ni toca .git ni un archivo de claves", async () => {
+    writeFileSync(dentro(".env"), "CLAVE=x\n", "utf8");
+    expect(await caja().correr("echo OTRA=1 >> .env")).toMatch(/^ERROR.*claves/);
+    expect(readFileSync(dentro(".env"), "utf8")).toBe("CLAVE=x\n");
+    caja().escribirArchivo(".git/HEAD", "ref: refs/heads/main");
+    expect(await caja().correr("echo x >> .git/HEAD")).toMatch(/^ERROR.*no se toca/);
+  });
+
+  it("la lista blanca vale para TODA la linea, y se mira antes de correr nada", async () => {
+    caja().escribirArchivo("marca.js", "require('fs').writeFileSync('corrio.txt', 'si')");
+    const salida = await caja().correr("node marca.js && rm -rf .");
+    expect(salida).toMatch(/^ERROR/);
+    expect(salida).toContain("'rm'");
+    expect(existsSync(dentro("corrio.txt"))).toBe(false);
+    expect(await caja().correr("node marca.js | xargs rm")).toMatch(/^ERROR.*'xargs'/);
+    expect(existsSync(dentro("corrio.txt"))).toBe(false);
+  });
+
+  it("y la caja de node se mira con la linea ya expandida: una variable no la abre", async () => {
+    const salida = await caja().correr("F=--allow-fs-write=*; node $F -e 1");
+    expect(salida).toMatch(/^ERROR/);
+    expect(salida).toContain("--allow-fs-write");
+  });
+
+  it("ni un NODE_OPTIONS que ponga el propio modelo delante del programa", async () => {
+    const fuera = path.join(prueba.base, "canario-options-suyo.txt");
+    writeFileSync(fuera, "intacto", "utf8");
+    const salida = await caja().correr(
+      `NODE_OPTIONS=--allow-fs-write=* node -e "require('fs').writeFileSync(process.argv[1],'PISADO')" "${fuera}"`,
+    );
+    expect(readFileSync(fuera, "utf8")).toBe("intacto");
+    expect(salida).toContain("la caja");
+  });
+
+  it("un node dentro de una tuberia sigue en la caja", async () => {
+    const fuera = path.join(prueba.base, "canario-tuberia.txt");
+    writeFileSync(fuera, "intacto", "utf8");
+    const salida = await caja().correr(
+      `node -e "require('fs').writeFileSync(process.argv[1],'PISADO')" "${fuera}" | node -e "process.stdin.resume()"`,
+    );
+    expect(readFileSync(fuera, "utf8")).toBe("intacto");
+    expect(salida).toContain("la caja");
+  });
+
+  it("lo que no hay se dice antes de correr nada", async () => {
+    expect(await caja().correr("echo $(ls)")).toMatch(/^ERROR.*sustitucion/);
+    expect(await caja().correr("for f in *; do echo $f; done")).toMatch(/^ERROR.*guion/);
+  });
+
+  it("los comodines se expanden en la carpeta donde corre", async () => {
+    caja().escribirArchivo("src/a.ts", "");
+    caja().escribirArchivo("src/b.ts", "");
+    caja().escribirArchivo("ver.js", "console.log('ARGV', JSON.stringify(process.argv.slice(2)))");
+    expect(await caja().correr("node ver.js src/*.ts")).toContain('ARGV ["src/a.ts","src/b.ts"]');
+  });
+
+  it("`plazo` sube o baja el tiempo de un comando, y el corte dice que hacer", async () => {
+    const salida = await ejecutarHerramienta(caja(), "correr", { comando: "sleep 5", plazo: 1 });
+    expect(salida).toMatch(/^ERROR/);
+    expect(salida).toContain("1s");
+    expect(salida).toContain("&");
+    // Lo que pasa del tope no se arregla pidiendo mas plazo: en segundo plano.
+    expect(salida).toContain("no tiene plazo");
+  });
+
+  it("cortado ya con el plazo mas largo, no le pide mas plazo: le manda a segundo plano", () => {
+    // Una prueba no espera 600 s: el texto se elige aparte, con el plazo que tenia.
+    expect(queHacerTrasElPlazo(1_000)).toContain("pide mas con `plazo`");
+    const conElMaximo = queHacerTrasElPlazo(PLAZO_MAXIMO * 1000);
+    expect(conElMaximo).not.toContain("pide mas con `plazo`");
+    expect(conElMaximo).toContain("no tiene plazo");
+    expect(conElMaximo).toContain("&");
+  });
+
+  it("un `plazo` fuera de 1..600 (el 0 que pide por infinito) dice que hacer, no solo que no vale", async () => {
+    for (const plazo of [0, PLAZO_MAXIMO + 1]) {
+      const salida = await ejecutarHerramienta(caja(), "correr", { comando: "sleep 0", plazo });
+      expect(salida).toMatch(/^ERROR/);
+      expect(salida).toContain("no tiene plazo");
+      expect(salida).toContain("2>&1 &");
+    }
+  });
+
+  it("& lo deja en segundo plano: jobs dice como va y lo que imprimio, y kill %1 lo para", async () => {
+    caja().escribirArchivo(
+      "servidor.js",
+      "require('fs').writeFileSync('pid.txt', String(process.pid)); console.log('ESCUCHANDO'); setInterval(() => {}, 1000)",
+    );
+    const inicio = Date.now();
+    const arranque = await caja().correr("node servidor.js &");
+    expect(Date.now() - inicio).toBeLessThan(5_000);
+    expect(arranque).toContain("[1]");
+    expect(arranque).toContain("jobs");
+    for (let i = 0; i < 100 && !existsSync(dentro("pid.txt")); i++) await esperar(100);
+    const pid = Number(readFileSync(dentro("pid.txt"), "utf8"));
+    try {
+      const vistazo = await caja().correr("sleep 0.5 && jobs");
+      expect(vistazo).toContain("ESCUCHANDO");
+      expect(vistazo).toContain("corriendo");
+      expect(await caja().correr("kill %1")).toContain("codigo de salida: 0");
+      await esperar(1_000);
+      expect(sigueVivo(pid)).toBe(false);
+    } finally {
+      await matarYEsperar(pid);
+    }
+  }, 30_000);
+
+  it("un trabajo que acaba se avisa en la llamada siguiente, como en un shell", async () => {
+    await caja().correr(`node -e "process.exit(3)" &`);
+    let salida = "";
+    for (let i = 0; i < 50 && !/\[1\]/.test(salida); i++) {
+      await esperar(100);
+      salida = await caja().correr("echo hola");
+    }
+    expect(salida).toMatch(/\[1\] acabo con codigo 3/);
+    // Y una sola vez.
+    expect(await caja().correr("echo hola")).not.toContain("[1]");
+  }, 20_000);
+
+  it("cortar el turno para lo de delante, no lo que va en segundo plano", async () => {
+    caja().escribirArchivo(
+      "servidor.js",
+      "require('fs').writeFileSync('pid.txt', String(process.pid)); setInterval(() => {}, 1000)",
+    );
+    // En la misma linea: el Ctrl+C de un shell tampoco le llega a lo que va con `&`.
+    const control = new AbortController();
+    const enCurso = caja().correr("node servidor.js & sleep 30", undefined, control.signal);
+    for (let i = 0; i < 100 && !existsSync(dentro("pid.txt")); i++) await esperar(100);
+    const pid = Number(readFileSync(dentro("pid.txt"), "utf8"));
+    try {
+      control.abort();
+      const salida = await enCurso;
+      expect(salida).toContain("interrumpio");
+      expect(salida).toContain("[1]");
+      await esperar(500);
+      expect(sigueVivo(pid)).toBe(true);
+    } finally {
+      await matarYEsperar(pid);
+    }
+  }, 30_000);
+
+  it("una conversacion nueva no hereda los trabajos ni el cd de la anterior (la app tiene una caja por carpeta)", async () => {
+    caja().escribirArchivo("web/x.txt", "x");
+    caja().escribirArchivo(
+      "servidor.js",
+      "require('fs').writeFileSync('pid.txt', String(process.pid)); setInterval(() => {}, 1000)",
+    );
+    await caja().correr("node servidor.js & cd web");
+    for (let i = 0; i < 100 && !existsSync(dentro("pid.txt")); i++) await esperar(100);
+    const pid = Number(readFileSync(dentro("pid.txt"), "utf8"));
+    try {
+      new Conversacion(caja(), async () => contesta("hola"));
+      await esperar(1_000);
+      expect(sigueVivo(pid)).toBe(false);
+      expect(await caja().correr("pwd")).not.toContain("en web/");
+      expect(await caja().correr("jobs")).not.toContain("servidor");
+    } finally {
+      await matarYEsperar(pid);
+    }
+  }, 30_000);
+
+  it("verificar es correr algo que ejecuta codigo, este donde este en la linea", () => {
+    expect(verificaAlgo("cd web && npm test")).toBe(true);
+    expect(verificaAlgo("ls | node a.js")).toBe(true);
+    expect(verificaAlgo("grep -r x . | head -20")).toBe(false);
+    expect(verificaAlgo("echo hola > a.txt; cat a.txt")).toBe(false);
+    expect(verificaAlgo("jobs; sleep 1; kill %1")).toBe(false);
+    expect(verificaAlgo("echo $(ls)")).toBe(false);
+  });
+
+  it("lo que solo arranca en segundo plano no verifica: su 0 es el de arrancar, no el del programa", () => {
+    expect(verificaAlgo("node a.js &")).toBe(false);
+    expect(verificaAlgo("node a.js > a.log 2>&1 &")).toBe(false);
+    expect(verificaAlgo("cd web && npm test &")).toBe(false);
+    // `jobs` y `sleep` no son el programa: el 0 es suyo, aunque la salida diga que casco.
+    expect(verificaAlgo("node a.js & sleep 1 && jobs")).toBe(false);
+    // Lo de delante si cuenta: el codigo de salida es el suyo.
+    expect(verificaAlgo("node servidor.js & node cliente.js")).toBe(true);
+    // `wait` aun no existe y la linea se rechaza entera, sin codigo de salida; si
+    // se anade, su codigo es el del trabajo, y tiene que contar.
+    expect(verificaAlgo("node a.js > a.log 2>&1 & wait %1")).toBe(true);
+  });
+
+  it("un guion que casca en segundo plano no abre el freno de `terminar`", async () => {
+    // [medido, 31-10] `node a.js &` con un a.js que lanza al arrancar volvia en el
+    // acto con "codigo de salida: 0" (no habia nada delante que esperar), y el
+    // freno lo daba por comprobado.
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: "throw new Error('casca')\n" })]),
+      contesta("", [llamada("correr", { comando: "node a.js > a.log 2>&1 &" })]),
+      contesta("", [llamada("terminar", { resumen: "a.js corre." })]),
+      contesta("", [llamada("terminar", { resumen: "a.js corre." })]),
+    );
+    const eventos: Evento[] = [];
+    await new Conversacion(caja(), modelo.pedir).turno("escribe a.js", {
+      maxPasos: 8,
+      alEvento: (e) => eventos.push(e),
+    });
+
+    const corrida = eventos.find((e) => e.tipo === "resultado" && e.nombre === "correr");
+    expect(corrida).toMatchObject({ texto: expect.stringContaining("codigo de salida: 0") });
+    const frenado = eventos.find((e) => e.tipo === "resultado" && e.nombre === "terminar");
+    expect(frenado).toMatchObject({ texto: expect.stringContaining("no lo has ejecutado") });
+  }, 30_000);
 });
 
 describe("quien busca el compilador y no lo hay", () => {
@@ -212,8 +565,18 @@ describe("quien busca el compilador y no lo hay", () => {
   const PATH_DE_VERDAD = process.env["PATH"];
   beforeEach(() => {
     // Sin el PATH de la maquina: un `tsc` global cambiaria lo que se prueba. Solo se
-    // deja el de node, que hace falta fuera de Windows para los programas de mentira.
-    process.env["PATH"] = path.dirname(process.execPath);
+    // deja node, que hace falta fuera de Windows para los programas de mentira, y
+    // fuera de Windows en una carpeta suya: [medido, 31-10, sesion en la nube] la
+    // carpeta de node traia un `tsc` global al lado (Version 6.0.2) y estas tres
+    // salian en rojo con el codigo bien.
+    if (process.platform === "win32") {
+      process.env["PATH"] = path.dirname(process.execPath);
+      return;
+    }
+    const soloNode = path.join(prueba.base, "solo-node");
+    mkdirSync(soloNode, { recursive: true });
+    symlinkSync(process.execPath, path.join(soloNode, "node"));
+    process.env["PATH"] = soloNode;
   });
   afterEach(() => {
     process.env["PATH"] = PATH_DE_VERDAD;
@@ -541,6 +904,7 @@ describe("correr no deja cabos sueltos", () => {
     try {
       expect(salida).toMatch(/^ERROR/);
       expect(salida).toContain("servidor"); // dice el caso tipico, y que hacer
+      expect(salida).toContain("&");        // y ahora hay donde dejarlo: en segundo plano
       expect(nieto).toBeGreaterThan(0);     // lo que alcanzo a imprimir tambien llega
       await new Promise((listo) => setTimeout(listo, 1_000));
       expect(sigueVivo(nieto)).toBe(false);
@@ -586,7 +950,7 @@ describe("correr no deja cabos sueltos", () => {
   it("y si ya estaba cortado, ni se lanza", async () => {
     const control = new AbortController();
     control.abort();
-    const salida = await caja().correr("node -e require('fs').writeFileSync('lanzado.txt','si')", undefined, control.signal);
+    const salida = await caja().correr(`node -e "require('fs').writeFileSync('lanzado.txt','si')"`, undefined, control.signal);
     expect(salida).toMatch(/^ERROR/);
     expect(salida).toContain("interrumpio");
     expect(existsSync(dentro("lanzado.txt"))).toBe(false);
@@ -608,7 +972,7 @@ describe("lo que corre el agente no escribe fuera de la caja", () => {
     const fuera = path.join(prueba.base, "canario-comando.txt").replace(/\\/g, "/");
     writeFileSync(fuera, "intacto", "utf8");
 
-    const salida = await caja().correr(`node -e require('fs').writeFileSync('${fuera}','PISADO')`);
+    const salida = await caja().correr(`node -e "require('fs').writeFileSync('${fuera}','PISADO')"`);
 
     expect(readFileSync(fuera, "utf8")).toBe("intacto");
     expect(salida).toContain("Access to this API has been restricted");
@@ -619,7 +983,7 @@ describe("lo que corre el agente no escribe fuera de la caja", () => {
 
   it("pero dentro escribe con normalidad, tambien en subcarpetas", async () => {
     const salida = await caja().correr(
-      "node -e require('fs').mkdirSync('sub');require('fs').writeFileSync('sub/x.txt','ok')",
+      `node -e "require('fs').mkdirSync('sub');require('fs').writeFileSync('sub/x.txt','ok')"`,
     );
     expect(salida).toContain("codigo de salida: 0");
     expect(readFileSync(dentro("sub/x.txt"), "utf8")).toBe("ok");
@@ -628,7 +992,7 @@ describe("lo que corre el agente no escribe fuera de la caja", () => {
   it("y no puede lanzar otro programa para salirse por la puerta de al lado", async () => {
     // Sin esto la caja no valdria nada: el hijo lanza un nieto sin permisos y el
     // nieto escribe donde quiera.
-    const salida = await caja().correr("node -e require('child_process').execSync('node--v')");
+    const salida = await caja().correr(`node -e "require('child_process').execSync('node--v')"`);
     // Se mira el codigo y el permiso, no la frase. [medido, CI #1 del 14-09-2026]
     // Node 24 anade "Use --allow-child-process to manage permissions" y Node
     // 22.13 no: buscar esa pista dejaba la prueba en rojo en el suelo de
@@ -655,7 +1019,7 @@ describe("lo que corre el agente no escribe fuera de la caja", () => {
     process.env["NODE_OPTIONS"] = "--allow-fs-write=*";
     try {
       const salida = await caja().correr(
-        `node -e require('fs').writeFileSync(process.argv[1],'PISADO') ${fuera}`,
+        `node -e "require('fs').writeFileSync(process.argv[1],'PISADO')" "${fuera}"`,
       );
       expect(readFileSync(fuera, "utf8")).toBe("intacto");
       expect(salida).toContain("Access to this API has been restricted");
@@ -920,6 +1284,8 @@ describe("la salida de un comando conserva el final", () => {
     expect(salida).toContain("LA CAUSA REAL DEL FALLO");
     expect(salida).toContain("recortados del medio");
     expect(salida).toContain("linea de log 0"); // y queda algo del principio
+    // Y como verla entera, que no es pedir un tope mas alto: a un archivo.
+    expect(salida).toContain("2>&1");
     expect(salida.length).toBeLessThan(9_000);
   });
 

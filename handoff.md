@@ -1,5 +1,95 @@
 # Handoff — escuadron v2 (TypeScript)
 
+> **Actualización del 31-10 por la noche, hasta las ~19:10 −05:00** [VERIFICADO:
+> `date`], sesión en la nube (Linux, Node 22.23.4), con Opus 5.5, en
+> `claude/sweet-newton-4xz8ci` (sale de `f91e92b`, el `master` de entonces). **El
+> usuario pidió «un muy buen shell, como Claude Code, sin sobreingeniería»** para
+> `correr`: tuberías, `&&`, `cd`, variables y segundo plano. Hecho, **sin un sh
+> debajo**: `src/shell.ts` lee la línea como sh y `src/ejecutor.ts` la ejecuta,
+> un programa cada vez por `spawn`, pasando cada uno por la caja (`Caja.preparar`).
+> Así la lista blanca y la caja de node siguen valiendo (con `bash -c`, un `;` o un
+> `$(...)` las saltaba) y en Windows no hace falta Git Bash.
+>
+> - **Lo que entiende:** `|`, `|&`, `&&`, `||`, `;`, salto de línea, comillas de sh
+>   (la barra de `C:\ruta` se queda), `NOMBRE=x prog`, `export`, `unset`, `$X`,
+>   `${X}`, `$?`, comodines `* ? [..]`, `>`, `>>`, `<`, `2>`, `2>&1`, `&>`,
+>   `/dev/null`, y `&` con `jobs` (estado y lo que imprimió desde la última vez) y
+>   `kill %N`. Internos: `cd pwd echo export unset true false sleep jobs kill`.
+>   Programas nuevos en la lista: `grep head tail wc sort uniq` (en Windows, de
+>   `Git\usr\bin`; [SUPUESTO] está en el PATH del usuario, porque `cat`, `ls` y
+>   `dir` le funcionaban el 13-09 y solo existen ahí).
+> - **Lo que rechaza diciendo qué hacer:** `$(...)`, comillas invertidas, `if`/
+>   `for`/`while`, heredoc, y un `(` sin comillas (`node -e console.log('hola')`,
+>   que el partidor viejo dejaba pasar: ahora pide `node -e "..."`).
+> - **Lo que se aparta de sh, a propósito** (`src/ejecutor.ts`, cabecera): en una
+>   tubería manda el que falla (`npm test | tail` ya no da 0 con las pruebas en
+>   rojo), salvo el que se quedó sin lector; las variables no pasan de una llamada
+>   a otra y el `cd` sí; un `>` no pisa lo que no se ha visto entero, ni escribe en
+>   `.git`, en un `.env` o fuera de la carpeta.
+> - **Enganchado:** `plazo` (s, hasta 600) en la herramienta; las reglas `deny` del
+>   proyecto miran cada comando (`correr(npm *)` ya no se salta con `cd x &&`);
+>   `verificaAlgo` mira todos los programas de la línea; una `Conversacion` nueva
+>   mata lo de segundo plano y vuelve a la raíz (la app tiene una caja por carpeta).
+>   `partirComando` ya no existe.
+> - **Verificado:** `npm run todo`, 864 pasan y 2 saltadas (866), 33 archivos, 32 s
+>   [VERIFICADO]. 30 pruebas nuevas del lector (`pruebas/shell.test.ts`) y 28 del
+>   shell en `pruebas/caja.test.ts`, más una de reglas en `bucle.test.ts`: con el
+>   `src/` de `f91e92b` (`git stash push -- src`), 23 de las de la caja y la de
+>   reglas en rojo; las 3 que pasaban, las añadidas después y todas las del
+>   lector, vistas en rojo con 38 roturas a propósito, una por vez, con el fuente
+>   restaurado igual (`cmp`) [VERIFICADO]. Dos roturas salieron verdes y pidieron
+>   prueba: el corte del turno en la MISMA línea del `&`, y que un `>` olvide lo
+>   leído; otra quitó una guarda que no se podía alcanzar. A mano contra `dist/`: `grep -rn x src | head -3`, `cat < f |
+>   grep`, `cd src && ls *.ts | head -2 && pwd`, `node -e "…1e6 líneas" | head -2`
+>   (1,1 s, código 0) [VERIFICADO].
+> - **Cambió una prueba vieja y un arnés:** `modelo.test.ts` pedía «NO hay shell» en
+>   el esquema; y los `node -e require('fs')…` sin comillas de `caja.test.ts` y
+>   `bucle.test.ts` van ahora entre comillas. El arnés de «quien busca el
+>   compilador» deja solo `node` en el PATH, en una carpeta suya: en la nube la de
+>   node traía un `tsc` global (Version 6.0.2) y daba 3 rojos con el código bien.
+> - **Sin comprobar:** **un modelo de verdad** (Windows ya lo pasa el CI: runs 69
+>   y 70, verdes [VERIFICADO]): en la nube no hay clave (0 variables
+>   `OPENAI*`/`NVIDIA*` [VERIFICADO]). Es la prueba corta de `CLAUDE.md`, una, en
+>   su PowerShell con NVIDIA puesto, sobre una carpeta con un `package.json` de un
+>   servidor: `node dist/cli.js "arranca el servidor en segundo plano, comprueba
+>   que contesta y paralo" --dir C:\ruta --pasos 8 > prueba-shell.txt 2>&1`. Lo que
+>   dice si va: un `&`, un `jobs` y un `kill %1` en la salida.
+> - **Igual que bash, y sin arreglar:** un escritor en bucle síncrono
+>   (`node -e "for(;;) console.log(1)" | head -1`) no se entera de que el lector se
+>   fue y agota el plazo; `bash -c` hace lo mismo [VERIFICADO: `timeout 5`, 124].
+> - **Subido a la rama de la sesión, no a `master`**, como las sesiones en la nube
+>   anteriores (el contenedor se borra). `CLAUDE.md` creció 6 líneas (la regla de
+>   `correr`, reescrita en su sitio); sigue pendiente la pasada de §3, paso 6.
+> - **Después, solo texto:** `correr`, `plazo` y el corte dicen que el `&` no tiene
+>   plazo (`cmd > log.txt 2>&1 &`, luego `jobs`/`tail`), y el recorte, cómo verla
+>   entera (`> salida.txt 2>&1`); pruebas en rojo antes, `npm run todo` 864 + 2
+>   saltadas, lo aconsejado corrido contra `dist/` [VERIFICADO]; sin modelo de verdad.
+>   El CI de Windows (run 67) dio un rojo de limpieza, no de aserción: `EPERM` al
+>   borrar la carpeta de una prueba de `&` que mataba el servidor sin esperar a que
+>   muriera. Ahora espera (`matarYEsperar`) y `CajaDePrueba.cerrar` lleva
+>   `maxRetries: 3`; el rojo, solo en Windows y a veces, no se pudo ver aquí.
+>   Relanzado sin el arreglo salió verde: era una carrera [VERIFICADO, run 67].
+> - **Y tres más, pedidas tras el CI:** el corte con el plazo ya en 600 no pide más
+>   `plazo` (`queHacerTrasElPlazo`); un `plazo` fuera de 1..600 dice que no hay
+>   infinito y manda al `&`, en vez del «Too small» de zod (el usuario pidió `0` =
+>   infinito; no, por su propio «no toques el tope»); y `**` sin comillas se
+>   rechaza (valía como `*` y se saltaba subcarpetas en silencio). 3 pruebas en rojo
+>   antes y 3 roturas en rojo; `npm run todo` 867 + 2 saltadas [VERIFICADO].
+> - **~21:20, lo de `&` ya no verifica:** `node a.js &` volvía con «codigo de
+>   salida: 0» (el de arrancarlo) y abría el freno de `terminar` con un guion que
+>   casca al arrancar; `verificaAlgo` mira ahora solo las cadenas sin `&`
+>   (`node servidor.js & node cliente.js` sigue contando). 2 pruebas en rojo antes,
+>   una rotura (anular la línea entera si lleva `&`) en rojo; `npm run todo` 869 +
+>   2 saltadas [VERIFICADO]. **`wait` no existe** en este shell: `X & wait %1` se
+>   rechaza entera; si se añade, ya cuenta como verificar. Subido (`2424254`); CI
+>   run 70: Linux 24 verde (869 + 2) y 22.13 verde, Windows verde al relanzarlo (867 + 4
+>   saltadas, como en el run 69) [VERIFICADO]. El primer intento de Windows dio 2
+>   rojos por PLAZO, no por aserción, en las dos primeras pruebas de «lo que corre
+>   el agente en PYTHON…» (`python -c` y el guion `.py`), más el `EPERM` al borrar:
+>   python lento al arrancar en esa máquina (las de python bajaron de >6 s a 3 s,
+>   0,8 s y <130 ms; en el run 69 la primera tardó 1,06 s). Si se repite, más
+>   plazo a esas pruebas.
+
 > **Actualización del 31-10 por la tarde, hasta las ~18:00 −05:00** [VERIFICADO:
 > `date`], sesión de Claude Code en el equipo del usuario, con Opus 5.5. **La medida
 > y el error de `tsc` están en `claude/medida-aviso-errores`** (`0536c5f`, `0625575` y

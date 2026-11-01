@@ -159,7 +159,9 @@ aunque tu `.gitignore` los ignore.
 | `src/herramientas.ts` | Una declaración por herramienta (Zod), no dos |
 | `src/puntos.ts` | El punto de retorno: git en la sombra |
 | `src/notas.ts` | Las notas del proyecto (`CLAUDE.md`, `AGENTS.md`) y el aviso cuando lo leído da órdenes |
-| `src/comando.ts` | Partir comandos sin shell, resolver ejecutables, recortar salidas |
+| `src/shell.ts` | Leer una línea de `correr` como sh: tuberías, `&&`, comillas, variables, comodines, redirecciones |
+| `src/ejecutor.ts` | Ejecutarla sin un sh debajo: cada programa por `spawn`, el `cd` que se queda, `&` con `jobs` y `kill` |
+| `src/comando.ts` | Resolver ejecutables sin shell, recortar salidas |
 | `src/vision/` | `ver_codigo`: las reglas comunes (`vision.ts`) y lo que lee cada lenguaje (`typescript.ts`, `python.ts`) |
 | `src/oficio/` | Lo que el agente aprende (`oficio.ts`) y el ciclo que lo aprende (`afinar.ts`) |
 | `src/modelo.ts` | Lo único que habla con el API. Todo lo demás se prueba sin ella |
@@ -185,8 +187,10 @@ ocho agujeros. Cada una tiene su porqué escrito al lado del código:
 - **Todo lo que entra al contexto lleva tope en tres ejes**: líneas, caracteres
   y largo de línea.
 - **No se edita lo que no se ha leído**, y se guarda *qué parte* se leyó.
-- **Lista blanca de ejecutables, y sin shell.** `exec()` pasaría por un shell y
-  la lista blanca se saltaría con un `&&`.
+- **Lista blanca de ejecutables, y un shell sin shell debajo.** `correr` entiende
+  `grep -rn x src | head -20`, `cd web && npm test` y `npm run dev &`, pero no
+  los pasa a `exec()` ni a `bash -c`: ahí la lista blanca se saltaría con un `;`
+  o un `$(...)`. Cada programa se lanza por separado y pasa antes por la caja.
 - **Un punto de retorno antes del primer cambio**, y borrar pregunta si hay
   alguien delante.
 

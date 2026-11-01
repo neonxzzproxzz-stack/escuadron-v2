@@ -135,6 +135,8 @@ export class CajaDePrueba {
   }
 
   cerrar(): void {
-    rmSync(this.base, { recursive: true, force: true });
+    // `maxRetries`, como las otras suites: en Windows un hijo que acaba de morir
+    // puede tener la carpeta tomada unos milisegundos (EPERM) [medido, CI run 67].
+    rmSync(this.base, { recursive: true, force: true, maxRetries: 3 });
   }
 }

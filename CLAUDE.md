@@ -117,11 +117,17 @@ lo estrecho, en el panel.
   rechaza un nombre con `< > : " | ? *` o un carácter de control diciendo CUÁL
   (`caracterQueWindowsNoAdmite`; los dos puntos de `C:\` no cuentan, los de
   `a:b.txt` sí), porque el error de Windows no lo decía; fuera de Windows valen.
-- **`correr` NUNCA usa shell**: con `exec()`, un `&&` se salta la lista blanca.
-  Un `.cmd` se lanza por su `.js` con `node`, y si no aparece se rechaza
-  diciéndolo. **Es asíncrono y al cortar se lleva el ÁRBOL**: con `spawnSync` el
-  nieto (el servidor de `npm start`) quedaba vivo; no vuelvas a él. El programa
-  no recibe las variables de entorno con claves (`entornoSinClaves`).
+- **`correr` es un shell sin shell debajo** (`src/shell.ts` lee la línea como sh,
+  `src/ejecutor.ts` la ejecuta, `Caja.preparar` decide): `|`, `&&`, un `cd` que se
+  queda, `$X`, `*`, `>`, `2>&1` y `&` con `jobs`. **Nunca `exec()` ni `bash -c`**:
+  un `;` o un `$(...)` se saltan la lista blanca, y la caja de node va por proceso.
+  Lo que no sabe ejecutar se RECHAZA diciendo qué hacer, nunca se pasa como texto.
+  La lista, para toda la línea antes de correr nada; las banderas de la caja, ya
+  expandida; un `>`, con las reglas de escribir. Un `.cmd` va por su `.js` con
+  `node`. **Es asíncrono y al cortar se lleva el ÁRBOL** (con `spawnSync` el nieto
+  de `npm start` quedaba vivo); lo de `&`, no: muere con la `Conversacion`. Sin las
+  variables con claves (`entornoSinClaves`). El porqué de cada desvío de sh, en
+  `src/ejecutor.ts` y `docs/porque.md`.
 - **Lo que escribe el modelo corre METIDO en la caja**: `node` con `--permission
   --allow-fs-read=* --allow-fs-write=<raiz>` (`banderasDeCaja`), sujeto por el
   runtime. No se le dejan pasar `--allow-*` (se sumarían), y al hijo se le

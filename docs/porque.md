@@ -37,6 +37,27 @@ está en un commit, va citado: `git show <hash>` lo trae entero.
 - **`resolver` y los nombres que Windows no admite** [medido, 25-09]: con `"`
   salía un ENOENT sobre el temporal `….escribiendo`, y con `a:b.txt`, «queda
   fuera» (`cd49c40`).
+- **`correr` como shell (31-10)**: la descripción de la herramienta decía «NO hay
+  shell: `|`, `>` y `&&` NO funcionan -- se le pasan al programa como texto y el
+  comando parece ir bien sin hacer nada», y así era: `node a.js | head` le daba
+  `|` y `head` al guion, que salía con 0; `cd web && npm test` daba «'cd' no está
+  permitido»; un servidor no se podía dejar corriendo. El usuario lo pidió «como
+  Claude Code, sin sobreingeniería». **Por qué no `bash -c`**: la lista blanca se
+  saltaría con un `;` o un `$(...)`; la caja de node se pone por proceso y bash
+  lanzaría `node` sin ella; en Windows haría falta Git Bash; y validar la línea y
+  dársela a bash son dos lecturas, con un agujero donde difieran. **Lo que se
+  aparta de sh, a propósito**: en una tubería manda el que falla (`npm test | tail
+  -5` salía con el 0 de `tail` y el freno de `terminar` lo daba por comprobado),
+  salvo el que se quedó sin lector; las variables no pasan de una llamada a otra
+  (el `cd` sí, como en el Bash de Claude Code); `jobs` enseña lo que imprimió; la
+  barra invertida solo escapa delante de lo que sh trata aparte, para que
+  `C:\ruta\x.js` siga entero (el fallo del v1). **Lo que cambió para quien lo
+  escribía sin shell**: un `(` sin comillas (`node -e console.log('hola')`), que el
+  partidor viejo dejaba pasar, ahora se rechaza diciendo `node -e "..."`; en sh es
+  un error de sintaxis, y pasarlo con las comillas quitadas daba otro programa. Un
+  `>` no pisa lo que no se ha visto entero (la regla de `escribir_archivo`, por la
+  puerta de al lado). Pruebas: `pruebas/shell.test.ts` y «correr es un shell» en
+  `pruebas/caja.test.ts`.
 - **Los nombres de un comando guardado no se limpian** [medido, prueba en rojo]:
   sin la lista blanca, `/../secreto` devolvía un archivo de fuera de la carpeta,
   porque `path.join` se come el `..` (`405da7f`).

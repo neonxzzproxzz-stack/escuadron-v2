@@ -1,69 +1,11 @@
 /**
- * Partir un comando en argumentos, y recortar su salida.
- *
- * Los dos tienen la misma historia detras: parecen detalles y cada uno costo
- * un bug real en el v1.
+ * Resolver un programa sin shell, y recortar su salida. La linea la lee
+ * `src/shell.ts`, que heredo de aqui lo que costo el v1: las comillas no viajan
+ * pegadas al argumento y la barra de una ruta de Windows no se come.
  */
 
 import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
-
-/**
- * Parte el comando en argumentos como lo hace Windows, no como POSIX.
- *
- * Ninguna libreria estandar vale tal cual, y las dos formas habituales fallan
- * de un modo distinto:
- *
- *   - Al estilo POSIX se come las barras invertidas, y en Windows esas son
- *     casi todas las rutas: `python C:\x\y.py` llega como `C:xy.py`.
- *   - Al estilo "no tocar nada" las comillas viajan PEGADAS al argumento.
- *     [medido en el v1] `python ver.py "mi archivo.txt"` llegaba como argv
- *     `['"mi archivo.txt"']`, y `git commit -m "arreglo el bug"` dejaba el
- *     mensaje entrecomillado. Lo peor: el programa devuelve 0 muchas veces
- *     igual, asi que el agente da por hecho que lo hizo.
- *
- * Asi que se parte a mano, con la barra invertida como caracter normal --que
- * es lo que es en una ruta-- y una regla distinta para cada comilla:
- *
- *   - La DOBLE agrupa este donde este. Es la unica que Windows entiende, y
- *     `--msg="hola mundo"` es media linea de banderas del mundo real.
- *   - La SIMPLE solo agrupa si ABRE el argumento. A mitad de token casi
- *     siempre es una cadena de un lenguaje (`node -e console.log('hola')`), y
- *     comersela ahi convierte un comando que funcionaba en un error.
- */
-export function partirComando(comando: string): string[] {
-  const partes: string[] = [];
-  let actual = "";
-  let empezado = false;
-  let comilla = "";
-
-  for (const caracter of comando) {
-    if (comilla) {
-      if (caracter === comilla) comilla = "";
-      else actual += caracter;
-      continue;
-    }
-    if (caracter === '"' || (caracter === "'" && !empezado)) {
-      comilla = caracter;
-      empezado = true;
-      continue;
-    }
-    if (/\s/.test(caracter)) {
-      if (empezado) {
-        partes.push(actual);
-        actual = "";
-        empezado = false;
-      }
-      continue;
-    }
-    actual += caracter;
-    empezado = true;
-  }
-
-  if (comilla) throw new Error(`falta cerrar la comilla ${comilla}`);
-  if (empezado) partes.push(actual);
-  return partes;
-}
 
 /** `"C:/x/Python.exe"` -> `python`. La cuenta se hace en un solo sitio. */
 export function nombreDelPrograma(primeraParte: string): string {
@@ -94,7 +36,8 @@ export function recortarPorElMedio(salida: string, tope: number): string {
   return (
     salida.slice(0, cabeza) +
     `\n... (${quitados} caracteres recortados del medio; se conservan el ` +
-    `principio y el final, que es donde cae el error) ...\n` +
+    `principio y el final, que es donde cae el error. Para verla entera, mandala a un archivo ` +
+    `(\`> salida.txt 2>&1\`) y mirala con \`grep\` o \`tail\`) ...\n` +
     salida.slice(-cola)
   );
 }
@@ -102,8 +45,8 @@ export function recortarPorElMedio(salida: string, tope: number): string {
 /**
  * Donde esta ese ejecutable de verdad, o null.
  *
- * Hace falta porque `correr` NUNCA usa shell (ver `Caja.correr`), y sin shell
- * hay que resolver el PATH a mano. En Windows ademas hay que probar las
+ * Hace falta porque `correr` NUNCA usa un shell de verdad (ver `Caja.correr`),
+ * y sin el hay que resolver el PATH a mano. En Windows ademas hay que probar las
  * extensiones de PATHEXT: `python` en disco es `python.exe`.
  */
 export function resolverEjecutable(

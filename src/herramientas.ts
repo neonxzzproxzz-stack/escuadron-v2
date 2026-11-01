@@ -20,7 +20,8 @@
 
 import { z } from "zod";
 
-import { Caja, ESPERA_COMANDO, PERMITIDOS } from "./caja.js";
+import { Caja, ESPERA_COMANDO, PERMITIDOS, PLAZO_MAXIMO } from "./caja.js";
+import { INTERNOS } from "./ejecutor.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEAS_LECTURA } from "./lectura.js";
 import { enmarcarSiDaOrdenes } from "./notas.js";
 import type { Fallo } from "./vision/lenguaje.js";
@@ -63,6 +64,11 @@ export const NOTA_TRAS_EDITAR =
   "\nEn TypeScript, JavaScript y Python, si el cambio deja en ese archivo errores que antes no tenia " +
   "(de sintaxis, y en TS y JS tambien de tipos), te los dice al final del resultado, sin correr nada. " +
   "No sustituye a correrlo.";
+
+/** Lo que dice un `plazo` que no vale: que no hay infinito, y donde va lo largo. */
+const PLAZO_FUERA =
+  `entre 1 y ${PLAZO_MAXIMO} s; no hay 0 ni infinito. Lo que tarde mas, en segundo plano, que no tiene ` +
+  "plazo: `npm install > log.txt 2>&1 &`, y luego `sleep 30 && jobs` o `tail log.txt`";
 
 const TOPE_ERRORES_TRAS_EDITAR = 10;
 const TOPE_MENSAJE_TRAS_EDITAR = 300;
@@ -355,30 +361,47 @@ export const HERRAMIENTAS = {
 
   correr: {
     descripcion:
-      "Ejecuta UN programa y devuelve su salida y su codigo de salida. Usalo para probar " +
-      "el codigo que escribes.\n" +
-      "NO hay shell: `|`, `>` y `&&` NO funcionan -- se le pasan al programa como texto " +
-      "y el comando parece ir bien sin hacer nada. Encadena llamando dos veces; y como " +
-      "tampoco hay `cd`, para otra carpeta usa `carpeta`.\n" +
-      `Tiene que TERMINAR: a los ${ESPERA_COMANDO / 1000} s se corta con todo lo que arranco, ` +
-      "asi que un servidor o un modo watch no se deja corriendo; para probarlo, un guion " +
-      "que lo arranque, lo compruebe y salga. Las variables de entorno con claves " +
-      "(*KEY*, *TOKEN*, *SECRET*) no le llegan al programa.\n" +
-      `Solo estos programas: ${[...PERMITIDOS].sort().join(", ")}. Si necesitas otro, no ` +
-      "lo intentes: diselo al usuario.",
+      "Ejecuta una linea de shell, como en sh o bash, y devuelve su salida y su codigo de salida. Usalo " +
+      "para probar el codigo que escribes.\n" +
+      "Vale: tuberias (`grep -rn TODO src | head -20`), `&&`, `||`, `;`, `NOMBRE=valor programa`, `export`, " +
+      "`$NOMBRE`, comodines (`*.ts`), comillas, y `>`, `>>`, `<`, `2>&1`, `2>/dev/null`, `&>`. En una tuberia " +
+      "el codigo de salida es el del que falla, no el del ultimo. `cd` se queda para la llamada siguiente (la " +
+      "salida dice donde estas); las variables, no. No hay `$(...)`, comillas invertidas, if, for ni while: " +
+      "para eso, un guion.\n" +
+      `Tiene que TERMINAR: a los ${ESPERA_COMANDO / 1000} s (o los de \`plazo\`, hasta ${PLAZO_MAXIMO}) se corta ` +
+      "con todo lo que arranco. Lo que va en segundo plano, con `&` al final, no tiene plazo: un servidor o un " +
+      `modo watch (\`npm run dev &\`), y lo que pase de ${PLAZO_MAXIMO} s (un \`npm install\` lento, un build ` +
+      "largo) con la salida a un archivo: `npm run build > build.log 2>&1 &`, y luego `sleep 30 && jobs` " +
+      "(si acabo y con que codigo) o `tail build.log`. `jobs` dice como va y lo que imprimio, y `kill %1` lo " +
+      "para.\n" +
+      "Nada escribe fuera de la carpeta de trabajo, y `>` no pisa un archivo que no hayas leido entero (`>>` " +
+      "anade). Las variables de entorno con claves (*KEY*, *TOKEN*, *SECRET*) no le llegan al programa.\n" +
+      `Programas: ${[...PERMITIDOS].sort().join(", ")}; del propio shell: ${[...INTERNOS].join(", ")}. Si ` +
+      "necesitas otro, no lo intentes: diselo al usuario. Mover y borrar son las herramientas `mover` y `borrar`.",
     args: z.object({
-      comando: z.string().describe("ej: node guion.js"),
+      comando: z.string().describe("ej: npm test 2>&1 | tail -20"),
       carpeta: z
         .string()
         .optional()
         .describe(
-          "subcarpeta donde ejecutarlo, relativa a la carpeta de trabajo. Es la unica " +
-          "forma de correr algo dentro de una subcarpeta",
+          "donde empieza ESTE comando, relativa a la carpeta de trabajo; sin ella, donde te dejo el ultimo `cd`",
+        ),
+      // El error de zod a secas ("Too small: expected number to be >=1") no dice
+      // que hacer, y el modelo pedia 0 creyendo que era infinito.
+      plazo: z
+        .number()
+        .int()
+        .min(1, { error: PLAZO_FUERA })
+        .max(PLAZO_MAXIMO, { error: PLAZO_FUERA })
+        .optional()
+        .describe(
+          `segundos antes de cortarlo; por defecto ${ESPERA_COMANDO / 1000}, como mucho ${PLAZO_MAXIMO}, y no hay ` +
+            "infinito: lo que tarde mas, en segundo plano, que no tiene plazo (`npm install > log.txt 2>&1 &`)",
         ),
     }),
     soloLee: false,
-    ejecutar: cualquiera((caja, a: { comando: string; carpeta?: string }, corte) =>
-      caja.correr(a.comando, a.carpeta, corte),
+    ejecutar: cualquiera((caja, a: { comando: string; carpeta?: string; plazo?: number }, corte) =>
+      caja.correr(a.comando, a.carpeta, corte, a.plazo),
     ),
   },
 
