@@ -92,13 +92,16 @@ export function entornoSinClaves(entorno: NodeJS.ProcessEnv = process.env): Node
  *
  * `grep`, `head`, `tail`, `wc`, `sort` y `uniq` entraron con las tuberias: son
  * lo que va detras de un `|`. En Windows vienen con Git (`usr\bin`), igual que
- * `cat` y `ls`.
+ * `cat` y `ls`. `jq`, porque el modelo escribe `| jq` por reflejo y le salia
+ * "no esta permitido" [usuario, 01-11]: no lanza programas ni escribe archivos
+ * (lo que redirija con `>` pasa por la caja). En Windows no viene con nada
+ * [SUPUESTO]: si falta, sale "no esta instalado".
  */
 export const PERMITIDOS = new Set([
   "node", "npm", "npx", "tsc", "vitest",
   "python", "python3", "py", "pytest", "pip",
   "git", "ls", "dir", "cat", "where", "which",
-  "grep", "head", "tail", "wc", "sort", "uniq",
+  "grep", "head", "tail", "wc", "sort", "uniq", "jq",
 ]);
 // `type` estuvo aqui y se quito. [medido] Al probar los 17 nombres uno a uno
 // era el unico que fallaba por NO EXISTIR en disco, no por no estar instalado:

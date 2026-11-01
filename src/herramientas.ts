@@ -68,7 +68,7 @@ export const NOTA_TRAS_EDITAR =
 /** Lo que dice un `plazo` que no vale: que no hay infinito, y donde va lo largo. */
 const PLAZO_FUERA =
   `entre 1 y ${PLAZO_MAXIMO} s; no hay 0 ni infinito. Lo que tarde mas, en segundo plano, que no tiene ` +
-  "plazo: `npm install > log.txt 2>&1 &`, y luego `sleep 30 && jobs` o `tail log.txt`";
+  "plazo: `npm install > log.txt 2>&1 &`, y luego `wait %1` o `tail log.txt`";
 
 const TOPE_ERRORES_TRAS_EDITAR = 10;
 const TOPE_MENSAJE_TRAS_EDITAR = 300;
@@ -371,9 +371,9 @@ export const HERRAMIENTAS = {
       `Tiene que TERMINAR: a los ${ESPERA_COMANDO / 1000} s (o los de \`plazo\`, hasta ${PLAZO_MAXIMO}) se corta ` +
       "con todo lo que arranco. Lo que va en segundo plano, con `&` al final, no tiene plazo: un servidor o un " +
       `modo watch (\`npm run dev &\`), y lo que pase de ${PLAZO_MAXIMO} s (un \`npm install\` lento, un build ` +
-      "largo) con la salida a un archivo: `npm run build > build.log 2>&1 &`, y luego `sleep 30 && jobs` " +
-      "(si acabo y con que codigo) o `tail build.log`. `jobs` dice como va y lo que imprimio, y `kill %1` lo " +
-      "para.\n" +
+      "largo) con la salida a un archivo: `npm run build > build.log 2>&1 &`, y luego `wait %1` (espera a " +
+      "que acabe y da su codigo; si se acaba el plazo, deja de esperar y el trabajo sigue) o `tail build.log`. " +
+      "`jobs` dice como va y lo que imprimio, y `kill %1` lo para.\n" +
       "Nada escribe fuera de la carpeta de trabajo, y `>` no pisa un archivo que no hayas leido entero (`>>` " +
       "anade). Las variables de entorno con claves (*KEY*, *TOKEN*, *SECRET*) no le llegan al programa.\n" +
       `Programas: ${[...PERMITIDOS].sort().join(", ")}; del propio shell: ${[...INTERNOS].join(", ")}. Si ` +
