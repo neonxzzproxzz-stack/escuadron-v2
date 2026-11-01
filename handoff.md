@@ -1,5 +1,7 @@
 # Handoff — escuadron v2 (TypeScript)
 
+> **01-11, nube, rama `claude/rg-fd-correr` (sale de `c7990e0`):** `rg` y `fd` en `PERMITIDOS` y en `NO_VERIFICAN`, sin las banderas que lanzan programas (`src/buscadores.ts`: `rg --pre`/`-z`/`--hostname-bin`, `fd -x`/`-X`/`-l`, mirando letras juntas, valores y `--`), y a `rg` siempre `--no-config` delante; 35 pruebas nuevas en `caja.test.ts`, vistas en rojo antes del código y con 24 roturas a propósito, `npm run todo` 915 + 2 saltadas [VERIFICADO]. Las banderas de `fd` salen de su manual y `cli.rs` de la v10.2.0, no de su `--help`: no estaba instalado [SUPUESTO]. Sin modelo de verdad (no hay clave en la nube). Sin subir.
+
 > **Actualización del 31-10 por la noche, hasta las ~19:10 −05:00** [VERIFICADO:
 > `date`], sesión en la nube (Linux, Node 22.23.4), con Opus 5.5, en
 > `claude/sweet-newton-4xz8ci` (sale de `f91e92b`, el `master` de entonces). **El

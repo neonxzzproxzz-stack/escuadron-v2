@@ -66,13 +66,14 @@ const EJECUTABLES_A_MANO = new Set([".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"
  *
  * `git` y `pip` tampoco ejecutan el codigo del proyecto: un `git status` con
  * codigo 0 no dice nada de si el guion recien escrito corre. Los filtros de una
- * tuberia (`grep`, `head`, `jq`...) y lo que hace el propio shell (`cd`, `jobs`...),
- * menos. `wait` no esta: lo de `&` no verifica (`verificaAlgo`), y su codigo
- * llega con el `wait` (`node a.js > a.log 2>&1 & wait %1`).
+ * tuberia (`grep`, `head`, `jq`...), los que buscan (`rg`, `fd`) y lo que hace el
+ * propio shell (`cd`, `jobs`...), menos. `wait` no esta: lo de `&` no verifica
+ * (`verificaAlgo`), y su codigo llega con el `wait` (`node a.js > a.log 2>&1 &
+ * wait %1`).
  */
 const NO_VERIFICAN = new Set([
   "echo", "ls", "dir", "cat", "type", "where", "which", "git", "pip",
-  "grep", "head", "tail", "wc", "sort", "uniq", "jq",
+  "grep", "head", "tail", "wc", "sort", "uniq", "jq", "rg", "fd",
   "cd", "pwd", "export", "unset", "true", "false", "sleep", "jobs", "kill",
 ]);
 

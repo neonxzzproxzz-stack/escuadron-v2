@@ -44,6 +44,7 @@ import { Vision, visionApagada, type OpcionesDeVision, type QueVer } from "./vis
 import { comoLanzar, nombreDelPrograma, resolverEjecutable } from "./comando.js";
 import { Ejecutor, INTERNOS, PLAZO_MAXIMO, Rechazo, type Preparado } from "./ejecutor.js";
 import { MARCA, banderaQueApaga, entornoDeJaula } from "./jaula.js";
+import { banderaQueLanza, banderasFijas } from "./buscadores.js";
 
 export { TOPE_SALIDA_COMANDO, PLAZO_MAXIMO, Tuberia, matarArbol } from "./ejecutor.js";
 export const ESPERA_COMANDO = 120_000; // ms
@@ -95,13 +96,15 @@ export function entornoSinClaves(entorno: NodeJS.ProcessEnv = process.env): Node
  * `cat` y `ls`. `jq`, porque el modelo escribe `| jq` por reflejo y le salia
  * "no esta permitido" [usuario, 01-11]: no lanza programas ni escribe archivos
  * (lo que redirija con `>` pasa por la caja). En Windows no viene con nada
- * [SUPUESTO]: si falta, sale "no esta instalado".
+ * [SUPUESTO]: si falta, sale "no esta instalado". `rg` y `fd`, por lo mismo
+ * [usuario, 01-11], sin las banderas con las que lanzan otros programas
+ * (`src/buscadores.ts`); tampoco vienen con Windows ni con Git [SUPUESTO].
  */
 export const PERMITIDOS = new Set([
   "node", "npm", "npx", "tsc", "vitest",
   "python", "python3", "py", "pytest", "pip",
   "git", "ls", "dir", "cat", "where", "which",
-  "grep", "head", "tail", "wc", "sort", "uniq", "jq",
+  "grep", "head", "tail", "wc", "sort", "uniq", "jq", "rg", "fd",
 ]);
 // `type` estuvo aqui y se quito. [medido] Al probar los 17 nombres uno a uno
 // era el unico que fallaba por NO EXISTIR en disco, no por no estar instalado:
@@ -811,6 +814,9 @@ export class Caja {
     const ejecutable = nombreDelPrograma(argv[0]!);
     const porque = this.noPermitido(argv[0]!);
     if (porque) throw new Rechazo(porque);
+    // Antes de buscarlo: la bandera es el error aunque no este instalado.
+    const lanza = banderaQueLanza(ejecutable, argv.slice(1));
+    if (lanza) throw new Rechazo(lanza);
 
     const bines = this.binesDelProyecto(donde);
     const resuelto = resolverEjecutable(argv[0]!, bines, donde);
@@ -880,7 +886,7 @@ export class Caja {
 
     return {
       programa: lanzamiento.programa,
-      args: enCaja ? [...banderas, ...argumentos] : [...lanzamiento.previos, ...argumentos],
+      args: enCaja ? [...banderas, ...argumentos] : [...lanzamiento.previos, ...banderasFijas(ejecutable), ...argumentos],
       entorno,
       // Un error es un paso perdido: Node dice "use --allow-fs-write" y el guard
       // de python lanza un PermissionError, pero el modelo no puede pasar

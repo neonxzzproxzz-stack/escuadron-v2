@@ -6,7 +6,7 @@
  * auditarlo. Las medidas que se citan son de esa auditoria.
  */
 
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -738,6 +738,22 @@ describe("wait espera a lo que va en segundo plano", () => {
   }, 30_000);
 });
 
+/** Un programa de mentira en `node_modules/.bin`, con la forma que tiene en cada sistema. */
+function ponerPrograma(nombre: string, codigo: string): void {
+  const bin = dentro(path.join("node_modules", ".bin"));
+  mkdirSync(bin, { recursive: true });
+  if (process.platform !== "win32") {
+    writeFileSync(path.join(bin, nombre), `#!/usr/bin/env node\n${codigo}\n`, { encoding: "utf8", mode: 0o755 });
+    return;
+  }
+  const paquete = dentro(path.join("node_modules", `falso-${nombre}`));
+  mkdirSync(paquete, { recursive: true });
+  writeFileSync(path.join(paquete, "package.json"),
+    JSON.stringify({ name: `falso-${nombre}`, bin: { [nombre]: "./corre.js" } }), "utf8");
+  writeFileSync(path.join(paquete, "corre.js"), `${codigo}\n`, "utf8");
+  writeFileSync(path.join(bin, `${nombre}.cmd`), "@ECHO off\r\n", "utf8");
+}
+
 describe("quien busca el compilador y no lo hay", () => {
   /**
    * [medido, 31-10, `firma`, N=10, sin los errores tras editar] 8 de 10 corridas
@@ -764,22 +780,6 @@ describe("quien busca el compilador y no lo hay", () => {
     process.env["PATH"] = PATH_DE_VERDAD;
     delete process.env["ESCUADRON_SIN_VISION"];
   });
-
-  /** Un programa de mentira en `node_modules/.bin`, con la forma que tiene en cada sistema. */
-  function ponerPrograma(nombre: string, codigo: string): void {
-    const bin = dentro(path.join("node_modules", ".bin"));
-    mkdirSync(bin, { recursive: true });
-    if (process.platform !== "win32") {
-      writeFileSync(path.join(bin, nombre), `#!/usr/bin/env node\n${codigo}\n`, { encoding: "utf8", mode: 0o755 });
-      return;
-    }
-    const paquete = dentro(path.join("node_modules", `falso-${nombre}`));
-    mkdirSync(paquete, { recursive: true });
-    writeFileSync(path.join(paquete, "package.json"),
-      JSON.stringify({ name: `falso-${nombre}`, bin: { [nombre]: "./corre.js" } }), "utf8");
-    writeFileSync(path.join(paquete, "corre.js"), `${codigo}\n`, "utf8");
-    writeFileSync(path.join(bin, `${nombre}.cmd`), "@ECHO off\r\n", "utf8");
-  }
 
   const FALLA_COMO_EL_PAQUETE = "console.log('This is not the tsc command'); process.exitCode = 1;";
 
@@ -830,6 +830,101 @@ describe("quien busca el compilador y no lo hay", () => {
     expect(await caja().correr("tsc --noEmit")).not.toContain("ver_codigo");
     ponerPrograma("npx", FALLA_COMO_EL_PAQUETE);
     expect(await caja().correr("npx tsc --noEmit")).not.toContain("ver_codigo");
+  });
+});
+
+describe("`rg` y `fd`, sin las banderas que lanzan otros programas", () => {
+  /**
+   * El modelo los escribe por reflejo, como `jq` [usuario, 01-11]. Lo que lanzan
+   * ellos no pasa por la caja: `fd -x rm` es `rm` con otro nombre. Las pruebas no
+   * dependen de que esten instalados: un `rg` y un `fd` de mentira que dicen que
+   * argumentos les llegaron.
+   */
+  const ECO = "console.log('ARGS ' + JSON.stringify(process.argv.slice(2)));";
+  const argsDe = (salida: string): string[] | null => {
+    const linea = /^ARGS (.*)$/m.exec(salida);
+    return linea ? JSON.parse(linea[1]!) as string[] : null;
+  };
+  beforeEach(() => {
+    ponerPrograma("rg", ECO);
+    ponerPrograma("fd", ECO);
+  });
+
+  it("estan en la descripcion de `correr`, y buscar no es verificar", () => {
+    expect(HERRAMIENTAS.correr.descripcion).toMatch(/\brg\b/);
+    expect(HERRAMIENTAS.correr.descripcion).toMatch(/\bfd\b/);
+    expect(verificaAlgo("rg x src")).toBe(false);
+    expect(verificaAlgo("fd -e ts | head")).toBe(false);
+  });
+
+  it("corren, y a `rg` le llega `--no-config` delante: su configuracion meteria un `--pre`", async () => {
+    expect(argsDe(await caja().correr("rg hola src"))).toEqual(["--no-config", "hola", "src"]);
+    expect(argsDe(await caja().correr("RIPGREP_CONFIG_PATH=rg.conf rg -i hola"))).toEqual(["--no-config", "-i", "hola"]);
+    expect(argsDe(await caja().correr("fd -e ts"))).toEqual(["-e", "ts"]);
+  });
+
+  it.each([
+    ["rg --pre cat x", "--pre", "Busca sin el"],
+    ["rg --pre=cat x", "--pre", "Busca sin el"],
+    ["rg x --pre cat", "--pre", "Busca sin el"],
+    ["rg -z x", "-z / --search-zip", "gzip"],
+    ["rg --search-zip x", "-z / --search-zip", "gzip"],
+    ["rg -iz x", "-z / --search-zip", "`-iz` la lleva"],
+    ["rg -nwz x", "-z / --search-zip", "`-nwz` la lleva"],
+    ["rg --hostname-bin=hostname x", "--hostname-bin", "quitala"],
+    ["rg --hostname-bin hostname x", "--hostname-bin", "quitala"],
+    ["fd -x rm", "-x / --exec", "leer_archivo, mover, borrar"],
+    ["fd --exec rm", "-x / --exec", "leer_archivo, mover, borrar"],
+    ["fd --exec=rm", "-x / --exec", "leer_archivo, mover, borrar"],
+    ["fd -Hx rm", "-x / --exec", "`-Hx` la lleva"],
+    ["fd ts -X rm", "-X / --exec-batch", "leer_archivo, mover, borrar"],
+    ["fd --exec-batch rm", "-X / --exec-batch", "leer_archivo, mover, borrar"],
+    ["fd -l", "-l / --list-details", "ls -l <ruta>"],
+    ["fd --list-details", "-l / --list-details", "ls -l <ruta>"],
+    ["fd -Hl ts", "-l / --list-details", "`-Hl` la lleva"],
+    ["ls | rg -z x", "-z / --search-zip", "gzip"],
+  ])("`%s` se rechaza diciendo que usar", async (linea, bandera, pista) => {
+    const salida = await caja().correr(linea);
+    expect(salida).toContain(`${bandera} no se puede pasar`);
+    expect(salida).toContain(pista);
+    expect(argsDe(salida)).toBeNull();
+  });
+
+  it.each([
+    // La letra con valor se come el resto: `-ez` es el patron «z».
+    ["rg -ez x", ["-ez", "x"]],
+    // ...o el argumento siguiente, si es la ultima: `-e -z` busca «-z».
+    ["rg -e -z x", ["-e", "-z", "x"]],
+    ["rg --regexp -z x", ["--regexp", "-z", "x"]],
+    // Detras de `--`, todo es texto.
+    ["rg -- --pre x", ["--", "--pre", "x"]],
+    ["rg -- -z x", ["--", "-z", "x"]],
+    // Vacio o con `--no-pre`, `--pre` apaga, no lanza.
+    ["rg --pre= x", ["--pre=", "x"]],
+    ["rg --no-pre x", ["--no-pre", "x"]],
+    ["rg --hostname-bin= x", ["--hostname-bin=", "x"]],
+    ["rg --no-search-zip x", ["--no-search-zip", "x"]],
+    ["rg -l x", ["-l", "x"]],
+    ["fd -ex", ["-ex"]],
+    ["fd -e x", ["-e", "x"]],
+    ["fd -- -x", ["--", "-x"]],
+  ])("`%s` no se rechaza", async (linea, esperados) => {
+    const salida = await caja().correr(linea);
+    expect(salida).not.toContain("no se puede pasar");
+    const fijas = linea.startsWith("rg") ? ["--no-config"] : [];
+    expect(argsDe(salida)).toEqual([...fijas, ...esperados]);
+  });
+
+  // Con el `rg` de verdad, que el `--no-config` de verdad cierra esa puerta.
+  const rgDeVerdad = process.platform === "win32" ? null : resolverEjecutable("rg");
+  it.skipIf(!rgDeVerdad)("con el `rg` instalado, un `--pre` de su configuracion no corre", async () => {
+    writeFileSync(dentro("texto.txt"), "nada que ver\n", "utf8");
+    writeFileSync(dentro("pre.sh"), "#!/bin/sh\necho INYECTADO\n", { encoding: "utf8", mode: 0o755 });
+    writeFileSync(dentro("rg.conf"), `--pre=${dentro("pre.sh")}\n`, "utf8");
+    rmSync(dentro(path.join("node_modules", ".bin", "rg")));
+    const salida = await caja().correr(`RIPGREP_CONFIG_PATH=${dentro("rg.conf")} rg INYECTADO texto.txt`);
+    expect(salida).not.toContain("INYECTADO\n");
+    expect(salida).toContain("codigo de salida: 1");
   });
 });
 
