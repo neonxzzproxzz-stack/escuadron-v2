@@ -738,6 +738,28 @@ describe("wait espera a lo que va en segundo plano", () => {
   }, 30_000);
 });
 
+/**
+ * Deja en el PATH solo node, que hace falta fuera de Windows para los programas de
+ * mentira, y fuera de Windows en una carpeta suya: [medido, 31-10, sesion en la nube]
+ * la carpeta de node traia un `tsc` global al lado (Version 6.0.2) y las pruebas del
+ * compilador salian en rojo con el codigo bien. Quien lo llama devuelve el PATH.
+ */
+function dejarSoloNode(): void {
+  if (process.platform === "win32") {
+    process.env["PATH"] = path.dirname(process.execPath);
+    return;
+  }
+  const soloNode = path.join(prueba.base, "solo-node");
+  mkdirSync(soloNode, { recursive: true });
+  symlinkSync(process.execPath, path.join(soloNode, "node"));
+  process.env["PATH"] = soloNode;
+}
+
+/** Quita uno de `ponerPrograma`: sin su `.cmd`, en Windows ya no se encuentra. */
+function quitarPrograma(nombre: string): void {
+  rmSync(dentro(path.join("node_modules", ".bin", process.platform === "win32" ? `${nombre}.cmd` : nombre)));
+}
+
 /** Un programa de mentira en `node_modules/.bin`, con la forma que tiene en cada sistema. */
 function ponerPrograma(nombre: string, codigo: string): void {
   const bin = dentro(path.join("node_modules", ".bin"));
@@ -761,21 +783,8 @@ describe("quien busca el compilador y no lo hay", () => {
    * sin mirar los tipos teniendo `ver_codigo` delante: ninguna lo pidio.
    */
   const PATH_DE_VERDAD = process.env["PATH"];
-  beforeEach(() => {
-    // Sin el PATH de la maquina: un `tsc` global cambiaria lo que se prueba. Solo se
-    // deja node, que hace falta fuera de Windows para los programas de mentira, y
-    // fuera de Windows en una carpeta suya: [medido, 31-10, sesion en la nube] la
-    // carpeta de node traia un `tsc` global al lado (Version 6.0.2) y estas tres
-    // salian en rojo con el codigo bien.
-    if (process.platform === "win32") {
-      process.env["PATH"] = path.dirname(process.execPath);
-      return;
-    }
-    const soloNode = path.join(prueba.base, "solo-node");
-    mkdirSync(soloNode, { recursive: true });
-    symlinkSync(process.execPath, path.join(soloNode, "node"));
-    process.env["PATH"] = soloNode;
-  });
+  // Sin el PATH de la maquina: un `tsc` global cambiaria lo que se prueba.
+  beforeEach(dejarSoloNode);
   afterEach(() => {
     process.env["PATH"] = PATH_DE_VERDAD;
     delete process.env["ESCUADRON_SIN_VISION"];
@@ -915,13 +924,57 @@ describe("`rg` y `fd`, sin las banderas que lanzan otros programas", () => {
     expect(argsDe(salida)).toEqual([...fijas, ...esperados]);
   });
 
+  describe("en Debian y Ubuntu `fd` se llama `fdfind`, y el modelo escribe `fd`", () => {
+    const PATH_DE_VERDAD = process.env["PATH"];
+    // Sin el PATH de la maquina: un `fd` o un `fdfind` de verdad contestarian por el de mentira.
+    beforeEach(dejarSoloNode);
+    afterEach(() => {
+      process.env["PATH"] = PATH_DE_VERDAD;
+    });
+
+    it("sin `fd`, corre `fdfind`, con las mismas reglas", async () => {
+      quitarPrograma("fd");
+      ponerPrograma("fdfind", ECO);
+      expect(argsDe(await caja().correr("fd -e ts src"))).toEqual(["-e", "ts", "src"]);
+      expect(await caja().correr("fd -Hx rm")).toContain("-x / --exec no se puede pasar");
+    });
+
+    it("con los dos, gana `fd`", async () => {
+      ponerPrograma("fdfind", "console.log('SOY FDFIND');");
+      const salida = await caja().correr("fd -e ts");
+      expect(argsDe(salida)).toEqual(["-e", "ts"]);
+      expect(salida).not.toContain("SOY FDFIND");
+    });
+
+    it("sin ninguno, el aviso habla de `fd`, que es lo que escribio", async () => {
+      quitarPrograma("fd");
+      expect(await caja().correr("fd -e ts")).toContain("'fd' esta permitido pero no esta instalado");
+    });
+
+    it("una ruta escrita a mano no se cambia por `fdfind`", async () => {
+      quitarPrograma("fd");
+      ponerPrograma("fdfind", ECO);
+      expect(await caja().correr("./fd -e ts")).toContain("no esta instalado");
+    });
+  });
+
+  // Con el `fdfind` de verdad (sin un `fd` que gane), que `fd` encuentra.
+  const soloFdfind = process.platform !== "win32" && resolverEjecutable("fdfind") && !resolverEjecutable("fd");
+  it.skipIf(!soloFdfind)("con el `fdfind` de Debian instalado, `fd` busca", async () => {
+    quitarPrograma("fd");
+    writeFileSync(dentro("hallado.ts"), "", "utf8");
+    const salida = await caja().correr("fd -e ts hallado");
+    expect(salida).toContain("codigo de salida: 0");
+    expect(salida).toContain("hallado.ts");
+  });
+
   // Con el `rg` de verdad, que el `--no-config` de verdad cierra esa puerta.
   const rgDeVerdad = process.platform === "win32" ? null : resolverEjecutable("rg");
   it.skipIf(!rgDeVerdad)("con el `rg` instalado, un `--pre` de su configuracion no corre", async () => {
     writeFileSync(dentro("texto.txt"), "nada que ver\n", "utf8");
     writeFileSync(dentro("pre.sh"), "#!/bin/sh\necho INYECTADO\n", { encoding: "utf8", mode: 0o755 });
     writeFileSync(dentro("rg.conf"), `--pre=${dentro("pre.sh")}\n`, "utf8");
-    rmSync(dentro(path.join("node_modules", ".bin", "rg")));
+    quitarPrograma("rg");
     const salida = await caja().correr(`RIPGREP_CONFIG_PATH=${dentro("rg.conf")} rg INYECTADO texto.txt`);
     expect(salida).not.toContain("INYECTADO\n");
     expect(salida).toContain("codigo de salida: 1");

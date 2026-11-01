@@ -98,7 +98,8 @@ export function entornoSinClaves(entorno: NodeJS.ProcessEnv = process.env): Node
  * (lo que redirija con `>` pasa por la caja). En Windows no viene con nada
  * [SUPUESTO]: si falta, sale "no esta instalado". `rg` y `fd`, por lo mismo
  * [usuario, 01-11], sin las banderas con las que lanzan otros programas
- * (`src/buscadores.ts`); tampoco vienen con Windows ni con Git [SUPUESTO].
+ * (`src/buscadores.ts`); tampoco vienen con Windows ni con Git [SUPUESTO]. Sin
+ * `fd`, corre `fdfind`, su nombre en Debian y Ubuntu (ver `preparar`).
  */
 export const PERMITIDOS = new Set([
   "node", "npm", "npx", "tsc", "vitest",
@@ -819,7 +820,12 @@ export class Caja {
     if (lanza) throw new Rechazo(lanza);
 
     const bines = this.binesDelProyecto(donde);
-    const resuelto = resolverEjecutable(argv[0]!, bines, donde);
+    // En Debian y Ubuntu `fd` se instala como `fdfind` (el nombre ya lo tenia otro
+    // paquete), y el modelo escribe `fd` [VERIFICADO, 01-11, Ubuntu 24.04: `fd-find`
+    // 9.0.0 deja solo `/usr/bin/fdfind`]. Mismas reglas, que se miraron arriba por `fd`.
+    // Una ruta escrita a mano es ESE archivo, y no se cambia por otro.
+    const resuelto = resolverEjecutable(argv[0]!, bines, donde) ??
+      (ejecutable === "fd" && !/[\\/]/.test(argv[0]!) ? resolverEjecutable("fdfind", bines, donde) : null);
     if (!resuelto) {
       const pista = ejecutable === "tsc" ? pistaDelCompilador() : "";
       throw new Rechazo(`'${ejecutable}' esta permitido pero no esta instalado en esta maquina.${pista}`);

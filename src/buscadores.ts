@@ -16,13 +16,16 @@
  *   configuracion (`RIPGREP_CONFIG_PATH`, que el modelo puede poner con
  *   `NOMBRE=x rg`) mete banderas sin que se vean aqui: por eso la caja le pone
  *   SIEMPRE `--no-config` delante, como a `node` sus banderas.
- * - `fd` [10.2.0, su `doc/fd.1` y `src/cli.rs` leidos en GitHub; en el contenedor
- *   NO estaba instalado, asi que no se vio su `--help`]: `-x`/`--exec`,
+ * - `fd` [10.2.0, su `doc/fd.1` y `src/cli.rs` leidos en GitHub; y 9.0.0, el
+ *   `fdfind` de Ubuntu 24.04, con su `--help` y a mano]: `-x`/`--exec`,
  *   `-X`/`--exec-batch` y `-l`/`--list-details` (por dentro, `--exec-batch ls -l`).
- *   No lee banderas de ningun archivo: su configuracion es solo `fd/ignore`.
+ *   [medido, 9.0.0] `fd -Hx echo E` imprime `E ./a.ts`, `-l` lanza `ls`, `-ex`
+ *   busca la extension «x» y `-- -x` el patron «-x». No lee banderas de ningun
+ *   archivo: su configuracion es solo `fd/ignore`.
  *
  * Ninguno de los dos admite abreviar una bandera larga: `rg --pr=cat` es
- * "unrecognized flag" [medido, 14.1.0], y `fd` usa clap sin `infer_long_args`.
+ * "unrecognized flag" [medido, 14.1.0], y `fd --exe` "unexpected argument"
+ * [medido, 9.0.0; en `cli.rs` de la 10.2.0, clap sin `infer_long_args`].
  *
  * **Las letras juntas se miran una a una**, como las de python (`banderaQueApaga`):
  * `-iz` lleva `-z` y `-Hx` lleva `-x`. Pero la letra que lleva valor se come el
