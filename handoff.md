@@ -80,7 +80,10 @@
 >   de trabajo se reutiliza como en sh (con el contador, `X & wait %1` fallaba la segunda
 >   vez). `jq`, en la lista ([SUPUESTO] no viene con Windows: diría «no está instalado»).
 >   11 pruebas en rojo antes, 28 roturas en rojo, `npm run todo` 878 + 2 saltadas y lo
->   aconsejado contra `dist/` [VERIFICADO]; sin modelo de verdad.
+>   aconsejado contra `dist/` [VERIFICADO]; sin modelo de verdad. CI de la rama, run 75
+>   (`a7957ad`), en verde: Windows 876 + 4 saltadas (las 4 de siempre: la run 69 daba
+>   865 + 4), Linux 22.13 878 + 2, sin el EPERM de la run 67 [VERIFICADO]. Una run no
+>   descarta esa carrera, y no dice si `jq` está en el equipo del usuario.
 
 > **Actualización del 31-10 por la tarde, hasta las ~18:00 −05:00** [VERIFICADO:
 > `date`], sesión de Claude Code en el equipo del usuario, con Opus 5.5. **La medida
