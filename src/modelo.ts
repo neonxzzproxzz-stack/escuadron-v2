@@ -300,13 +300,16 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
     timeout: silencioMax,
   });
   const maxTokens = opciones.maxTokens ?? MAX_TOKENS;
-  const herramientas = esquemaParaElModelo(maxTokens);
+  // Dos, porque `correr` no promete lo mismo si hay quien conteste (`herramientas.ts`).
+  const herramientasConPermiso = esquemaParaElModelo(maxTokens, true);
+  const herramientasSinNadie = esquemaParaElModelo(maxTokens, false);
   // Se apaga sola si el proveedor no acepta `stream_options`, y se queda
   // apagada para el resto del proceso: volver a pedirlo en cada paso seria un
   // 400 por paso.
   let pedirUso = true;
 
-  return async (mensajes, { paso, alEvento, senal: corte }) => {
+  return async (mensajes, { paso, alEvento, senal: corte, conPermiso }) => {
+    const herramientas = conPermiso ? herramientasConPermiso : herramientasSinNadie;
     let intentos = 0;
     /** Lo esperado entre reintentos en ESTE paso. Ver `ESPERA_MAX_POR_PASO`. */
     let esperado = 0;
