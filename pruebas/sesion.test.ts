@@ -12,7 +12,7 @@
  * - el hilo se guarda al ACABAR el turno, y si no se puede se dice una vez.
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -443,6 +443,108 @@ describe("«si, y no preguntes mas por docker en esta carpeta»", () => {
     expect(sinContestar).toEqual([false, false]);
     expect(existsSync(path.join(banco.carpeta, "basura.txt"))).toBe(true);
     expect(existsSync(archivo)).toBe(false);
+  });
+});
+
+describe("fuera de la carpeta de trabajo: «si, y no volver a preguntar por esta carpeta»", () => {
+  /**
+   * [usuario, 02-11] Como el «Yes, and don't ask again» de Claude Code para archivos:
+   * dura lo que la conversacion, no se guarda en disco. La pregunta dice la ruta real,
+   * para que, y que alli no hay deshacer.
+   */
+  let fuera: string;
+  beforeEach(() => {
+    fuera = realpathSync.native(mkdtempSync(path.join(tmpdir(), "escuadron-fuera-")));
+    writeFileSync(path.join(fuera, "a.txt"), "de fuera\n");
+  });
+  afterEach(() => rmSync(fuera, { recursive: true, force: true }));
+
+  const escribeFuera = (...nombres: string[]): ModeloDeMentira =>
+    new ModeloDeMentira(
+      ...nombres.flatMap((nombre) => [
+        contesta("", [llamada("escribir_archivo", { ruta: path.join(fuera, nombre), contenido: "hola" })]),
+        contesta("", [llamada("terminar", { resumen: "Listo." })]),
+      ]),
+    );
+  const preguntas = () => eventos.filter((e) => e.tipo === "permiso");
+
+  it("la pregunta lleva la ruta real, si es para escribir, la carpeta y que no hay deshacer", async () => {
+    let s!: Sesion;
+    s = sesion(escribeFuera("n.md").pedir, {
+      alEvento: (e) => {
+        eventos.push(e);
+        if (e.tipo === "permiso") setImmediate(() => s.responder(true));
+      },
+    });
+    await s.turno("escribe fuera");
+
+    expect(preguntas()).toHaveLength(1);
+    expect(preguntas()[0]).toMatchObject({
+      tipo: "permiso",
+      detalle: expect.stringContaining(path.join(fuera, "n.md")),
+      fuera: {
+        herramienta: "escribir_archivo",
+        rutas: [{ ruta: path.join(fuera, "n.md"), acceso: "escribir" }],
+        carpetas: [fuera],
+        guardable: true,
+        aviso: expect.stringContaining("no hay deshacer"),
+      },
+    });
+    expect(existsSync(path.join(fuera, "n.md"))).toBe(true);
+  });
+
+  for (const como of ["la ventana", "la terminal"] as const) {
+    it(`desde ${como}: «siempre» vale para esa carpeta en esta conversacion, y no se guarda en disco`, async () => {
+      const archivo = path.join(comandos, "permisos.json");
+      let s!: Sesion;
+      s = sesion(escribeFuera("uno.md", "dos.md").pedir, {
+        permisosGuardados: archivo,
+        alEvento: (e) => {
+          eventos.push(e);
+          if (e.tipo === "permiso") setImmediate(() => (como === "la ventana" ? s.responder("siempre") : s.recibir("siempre")));
+        },
+      });
+      await s.turno("uno");
+      await s.turno("dos: ya no pregunta");
+
+      expect(preguntas()).toHaveLength(1);
+      expect(existsSync(path.join(fuera, "uno.md"))).toBe(true);
+      expect(existsSync(path.join(fuera, "dos.md"))).toBe(true);
+      expect(existsSync(archivo)).toBe(false);
+    });
+  }
+
+  it("sin nadie que conteste no se pregunta y no se toca nada", async () => {
+    const s = sesion(escribeFuera("n.md").pedir, { preguntar: false });
+    await s.turno("escribe fuera");
+
+    expect(preguntas()).toHaveLength(0);
+    expect(existsSync(path.join(fuera, "n.md"))).toBe(false);
+  });
+
+  it("una raiz de disco no se aprueba para siempre: `siempre` no la contesta", async () => {
+    const raiz = path.parse(fuera).root;
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("listar", { carpeta: raiz })]),
+      contesta("", [llamada("terminar", { resumen: "Listo." })]),
+    );
+    const contestadas: boolean[] = [];
+    let s!: Sesion;
+    s = sesion(modelo.pedir, {
+      alEvento: (e) => {
+        eventos.push(e);
+        if (e.tipo === "permiso") {
+          setImmediate(() => {
+            contestadas.push(s.responder("siempre"));
+            s.responder(false);
+          });
+        }
+      },
+    });
+    await s.turno("lista el disco");
+
+    expect(preguntas()[0]).toMatchObject({ fuera: { guardable: false } });
+    expect(contestadas).toEqual([false]);
   });
 });
 

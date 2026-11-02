@@ -28,7 +28,7 @@ import { parseArgs } from "node:util";
 
 import { Conversacion, MAX_PASOS } from "./bucle.js";
 import type { Pedir } from "./bucle.js";
-import { Caja } from "./caja.js";
+import { Caja, faltaEnAnadidas } from "./caja.js";
 import { resolverEjecutable } from "./comando.js";
 import { crearPedir } from "./modelo.js";
 import { fuenteDeOficio } from "./oficio/oficio.js";
@@ -80,6 +80,8 @@ async function main(): Promise<number> {
     options: {
       // Sin valor por defecto: sin `--dir` manda la carpeta de la ultima vez.
       dir: { type: "string" },
+      // Como el `--add-dir` de Claude Code: valen para toda carpeta de trabajo que se abra.
+      "add-dir": { type: "string", multiple: true },
       pasos: { type: "string" },
       modelo: { type: "string" },
       "base-url": { type: "string" },
@@ -88,6 +90,12 @@ async function main(): Promise<number> {
       navegador: { type: "string" },
     },
   });
+  const anadidas = values["add-dir"] ?? [];
+  const falta = faltaEnAnadidas(anadidas);
+  if (falta) {
+    console.error(`\n  ${falta}\n`);
+    return 2;
+  }
   const maxPasos = values.pasos === undefined ? MAX_PASOS : Number(values.pasos);
   if (!Number.isInteger(maxPasos) || maxPasos < 1) {
     console.error(`\n  --pasos tiene que ser un entero mayor que 0 (llego '${values.pasos}').\n`);
@@ -146,7 +154,7 @@ async function main(): Promise<number> {
   const cajaDe = (donde: string): Caja => {
     let caja = cajas.get(donde);
     if (!caja) {
-      caja = new Caja(donde);
+      caja = new Caja(donde, { anadidas });
       cajas.set(donde, caja);
     }
     return caja;

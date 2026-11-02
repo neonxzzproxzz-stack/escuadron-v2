@@ -698,6 +698,35 @@ describe("el esquema que ve el modelo sale de UNA declaracion", () => {
     expect(parametros.properties.plazo.description).toContain("&");
   });
 
+  describe("fuera de la carpeta de trabajo: lo sabe por el esquema, y solo si hay quien conteste", () => {
+    // [usuario, 02-11] Quiso un `.md` en sus Descargas y el agente no pudo. Con el
+    // permiso de `correr` funciono decirle que escuadron pregunta por el: lo llama.
+    const CON_RUTAS = ["leer_archivo", "escribir_archivo", "editar_archivo", "mover", "borrar", "buscar", "ver_codigo", "listar", "correr"];
+    const descripcion = (nombre: string, conPermiso?: boolean): string =>
+      esquemaParaElModelo(MAX_TOKENS, conPermiso).find((h) => h.function.name === nombre)!.function.description;
+
+    it("con alguien, cada herramienta con rutas dice que escuadron pregunta y que la llame directamente", () => {
+      for (const nombre of CON_RUTAS) {
+        const texto = descripcion(nombre, true);
+        expect(texto, nombre).toContain("escuadron le pregunta a la persona por ti");
+        expect(texto, nombre).toContain("directamente");
+        expect(texto, nombre).toContain("`~`");
+        expect(texto, nombre).toContain("no hay deshacer");
+      }
+      expect(descripcion("buscar", true)).toContain("`en`");
+      // Lo de antes («`>` no escribe fuera») seria mentira con alguien delante.
+      expect(descripcion("correr", true)).not.toContain("no escribe fuera de la carpeta de trabajo");
+    });
+
+    it("sin nadie, ni una palabra de salir: el esquema del banco no cambia", () => {
+      for (const nombre of CON_RUTAS) {
+        expect(descripcion(nombre, false), nombre).not.toContain("escuadron le pregunta a la persona");
+        expect(descripcion(nombre, false), nombre).not.toContain("`~`");
+      }
+      expect(descripcion("correr", false)).toContain("`>` no escribe fuera de la carpeta de trabajo");
+    });
+  });
+
   describe("lo que `correr` promete depende de si hay quien conteste", () => {
     const deCorrer = (conPermiso?: boolean): string =>
       esquemaParaElModelo(MAX_TOKENS, conPermiso).find((h) => h.function.name === "correr")!.function.description;

@@ -21,7 +21,7 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 
-import { Caja } from "./caja.js";
+import { Caja, faltaEnAnadidas } from "./caja.js";
 import { resolverEjecutable } from "./comando.js";
 import { expandir, leerComando, noExiste, nombreInvocado } from "./comandos.js";
 import { Conversacion, MAX_PASOS } from "./bucle.js";
@@ -237,7 +237,9 @@ function pintarSesion(evento: EventoDeSesion): void {
       process.stdout.write(
         evento.correr
           ? preguntaDeCorrer(evento.detalle, evento.correr.programas, evento.correr.guardable, evento.correr.aviso)
-          : `\n   ? ¿Borrar ${evento.detalle}? [s/N] `,
+          : evento.fuera
+            ? preguntaDeFuera(evento.detalle, evento.fuera.carpetas, evento.fuera.guardable, evento.fuera.aviso, evento.fuera.comando)
+            : `\n   ? ¿Borrar ${evento.detalle}? [s/N] `,
       );
       break;
     // La terminal no deshace asi (lo hace `--deshacer`, en otra ejecucion), pero
@@ -300,6 +302,17 @@ function salirPorCtrlC(): never {
  * La pregunta de una linea de `correr` con programas de fuera de la lista: la linea
  * entera, tal cual, y que va fuera de la caja. `siempre` solo si se puede guardar.
  */
+/**
+ * La pregunta antes de salir de la carpeta de trabajo (usuario, 02-11): que se hace y
+ * con que ruta real, el aviso, y «siempre» para no volver a preguntar por esa carpeta
+ * en esta conversacion.
+ */
+function preguntaDeFuera(detalle: string, carpetas: string[], guardable: boolean, aviso: string, comando?: string): string {
+  const linea = comando === undefined ? "" : `\n     $ ${comando}`;
+  const siempre = guardable ? `, siempre = y no volver a preguntar por ${carpetas.join(", ")} en esta conversacion` : "";
+  return `\n   ? ${aviso}${linea}\n     ¿Dejarle ${detalle}? [s/N${siempre}] `;
+}
+
 function preguntaDeCorrer(linea: string, programas: string[], guardable: boolean, aviso: string): string {
   const siempre = guardable ? `, siempre = y no volver a preguntar por ${programas.join(", ")} aqui` : "";
   return `\n   ? ${aviso}\n     $ ${linea}\n     ¿Ejecutar? [s/N${siempre}] `;
@@ -325,6 +338,12 @@ async function preguntarEnTerminal(peticion: PeticionDePermiso): Promise<Contest
     if (peticion.herramienta === "correr") {
       const respuesta = (await lector.question(
         preguntaDeCorrer(peticion.comando, peticion.programas, peticion.guardable, peticion.aviso),
+      )).trim();
+      return peticion.guardable && SIEMPRE.test(respuesta) ? "siempre" : SI.test(respuesta);
+    }
+    if (peticion.herramienta === "fuera") {
+      const respuesta = (await lector.question(
+        preguntaDeFuera(peticion.detalle, peticion.carpetas, peticion.guardable, peticion.aviso, peticion.comando),
       )).trim();
       return peticion.guardable && SIEMPRE.test(respuesta) ? "siempre" : SI.test(respuesta);
     }
@@ -422,6 +441,7 @@ async function main(): Promise<number> {
     allowPositionals: true,
     options: {
       dir: { type: "string", default: "trabajo" },
+      "add-dir": { type: "string", multiple: true },
       pasos: { type: "string" },
       modelo: { type: "string" },
       "base-url": { type: "string" },
@@ -516,8 +536,9 @@ async function main(): Promise<number> {
       `  ${LLAMADA} --deshacer <punto> [--dir carpeta]\n` +
       `  ${LLAMADA} --seguir [--dir carpeta]              retoma la ultima conversacion de esa carpeta\n` +
       `  ${LLAMADA} --hilos [--dir carpeta]               las guardadas; --hilo <id> retoma una\n\n` +
-      `  El modelo pide herramientas y esta maquina las ejecuta, dentro de --dir\n` +
-      `  y solo ahi. La clave sale de OPENAI_API_KEY (o de un .env al lado).\n\n` +
+      `  El modelo pide herramientas y esta maquina las ejecuta, dentro de --dir.\n` +
+      `  Fuera de ella, te pregunta antes; --add-dir <carpeta> (las veces que quieras)\n` +
+      `  la deja como la de trabajo. La clave sale de OPENAI_API_KEY (o de un .env al lado).\n\n` +
       `  Con --plan solo puede leer, buscar y listar: no escribe, no borra y no\n` +
       `  ejecuta programas. Para ver que haria antes de dejarle tocar el proyecto.\n\n` +
       `  En el chat, Ctrl+C corta lo que este haciendo y vuelves a escribir; /salir,\n` +
@@ -579,7 +600,14 @@ async function main(): Promise<number> {
     return 1;
   }
 
-  const caja = new Caja(carpeta);
+  // Como el `--add-dir` de Claude Code: dentro de ellas, como en la de trabajo.
+  const anadidas = values["add-dir"] ?? [];
+  const falta = faltaEnAnadidas(anadidas);
+  if (falta) {
+    console.error(rojo(`\n  ${falta}\n`));
+    return 2;
+  }
+  const caja = new Caja(carpeta, { anadidas });
   const modelo = values.modelo ?? process.env["ESCUADRON_MODELO"] ?? "gpt-4o-mini";
   const baseURL = values["base-url"] ?? process.env["OPENAI_BASE_URL"];
   const pedir = crearPedir({ apiKey, modelo, ...(baseURL ? { baseURL } : {}) });

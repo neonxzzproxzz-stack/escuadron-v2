@@ -13,7 +13,7 @@
  * contesta la pregunta de borrar).
  */
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
@@ -409,6 +409,49 @@ describe("la conversacion por la ventana", () => {
     expect(JSON.parse(sin.cuerpo)).toEqual({ contestada: true });
     expect(JSON.parse(otra.cuerpo)).toEqual({ contestada: false });
     expect(existsSync(path.join(banco.carpeta, "basura.txt"))).toBe(true);
+  });
+
+  it("la pregunta de fuera llega con su ruta real y su carpeta, y «siempre» vale hasta otra conversacion", async () => {
+    // [usuario, 02-11] «Si, y no volver a preguntar por esta carpeta», como Claude Code:
+    // dura la conversacion. `/api/nueva` empieza otra, que vuelve a preguntar.
+    const fuera = realpathSync.native(base);
+    const escribe = (nombre: string) => contesta("", [llamada("escribir_archivo", { ruta: path.join(fuera, nombre), contenido: "x" })]);
+    modelo = new ModeloDeMentira(
+      escribe("uno.md"),
+      escribe("dos.md"),
+      contesta("", [llamada("terminar", { resumen: "Listo." })]),
+      escribe("tres.md"),
+      contesta("", [llamada("terminar", { resumen: "Listo." })]),
+    );
+    await arrancar();
+    let escucha = await escuchar();
+    await api("/api/mensaje", { texto: "escribe en la carpeta de al lado" });
+    await escucha.hasta((e) => e.tipo === "permiso");
+    const pregunta = escucha.eventos.find((e) => e.tipo === "permiso");
+    const siempre = await api("/api/permiso", { si: "siempre" });
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+
+    expect(pregunta).toMatchObject({
+      fuera: {
+        herramienta: "escribir_archivo",
+        rutas: [{ ruta: path.join(fuera, "uno.md"), acceso: "escribir" }],
+        carpetas: [fuera],
+        guardable: true,
+      },
+    });
+    expect(JSON.parse(siempre.cuerpo)).toEqual({ contestada: true });
+    expect(escucha.eventos.filter((e) => e.tipo === "permiso")).toHaveLength(1);
+    expect(existsSync(path.join(fuera, "dos.md"))).toBe(true);
+
+    await api("/api/nueva", {});
+    escucha = await escuchar();
+    await api("/api/mensaje", { texto: "y otro" });
+    await escucha.hasta((e) => e.tipo === "permiso");
+    await api("/api/permiso", { si: false });
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+    expect(existsSync(path.join(fuera, "tres.md"))).toBe(false);
   });
 
   it("la pregunta de correr admite «siempre» por /api/permiso, y nada que no sea si, no o eso", async () => {
