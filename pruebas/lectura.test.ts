@@ -288,3 +288,49 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     expect(existsSync(canario)).toBe(false);
   });
 });
+
+/**
+ * `recorrer` se para en `TOPE_ARCHIVOS`, y `buscar` lo apuntaba
+ * (`arbolRecortado`) sin decirlo: "no aparece en 4000 archivos" de una palabra
+ * que estaba en el 4.001 [visto, 02-11-2026, al medir el `.gitignore`].
+ */
+describe("buscar dice que se paro en el tope de archivos", () => {
+  /** Un archivo mas que el tope: `a.txt` el primero, `zz.txt` el que se queda fuera. */
+  const llenar = (): void => {
+    writeFileSync(dentro("a.txt"), "PRIMERO\n", "utf8");
+    mkdirSync(dentro("m"));
+    for (let i = 0; i < TOPE_ARCHIVOS - 1; i++) writeFileSync(dentro(`m/f${i}.txt`), "x\n", "utf8");
+    writeFileSync(dentro("zz.txt"), "AGUJA\n", "utf8");
+  };
+
+  it("sin coincidencias no dice 'no aparece en 4000 archivos': dice que es parcial y como acotar", async () => {
+    llenar();
+    for (const opciones of [{}, { regex: true }]) {
+      const texto = await prueba.caja.buscar("AGUJA", opciones);
+      expect(texto).not.toMatch(/no aparece en \d+ archivos\./);
+      expect(texto).toContain(`${TOPE_ARCHIVOS} archivos`);
+      expect(texto).toContain("PARCIAL");
+      expect(texto).toContain("`en`");
+      expect(texto).not.toContain("se llame de otra forma");
+    }
+  }, 60_000);
+
+  it("con coincidencias tambien lo dice: lo encontrado no es todo", async () => {
+    llenar();
+    for (const opciones of [{}, { regex: true }]) {
+      const texto = await prueba.caja.buscar("PRIMERO", opciones);
+      expect(texto).toContain("a.txt");
+      expect(texto).toContain("PARCIAL");
+      expect(texto).toContain(`${TOPE_ARCHIVOS} archivos`);
+    }
+  }, 60_000);
+
+  it("por debajo del tope no dice nada de el", async () => {
+    writeFileSync(dentro("a.txt"), "PRIMERO\n", "utf8");
+    writeFileSync(dentro("b.txt"), "x\n", "utf8");
+    expect(await prueba.caja.buscar("PRIMERO")).not.toMatch(/PARCIAL|tope/);
+    const nada = await prueba.caja.buscar("AGUJA");
+    expect(nada).toMatch(/no aparece en 2 archivos\./);
+    expect(nada).toContain("se llame de otra forma");
+  });
+});
