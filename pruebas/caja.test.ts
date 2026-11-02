@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { CajaDePrueba, ModeloDeMentira, contesta, llamada } from "./banco.js";
 import { Caja, PERMITIDOS, banderasDeCaja, caracterQueWindowsNoAdmite, entornoSinClaves } from "../src/caja.js";
-import { comoLanzar, resolverEjecutable } from "../src/comando.js";
+import { carpetasDeProgramasDeUnix, comoLanzar, resolverEjecutable } from "../src/comando.js";
 import { banderaQueApaga } from "../src/jaula.js";
 import { Conversacion, verificaAlgo } from "../src/bucle.js";
 import { PLAZO_MAXIMO, queHacerConLoEsperado, queHacerTrasElPlazo } from "../src/ejecutor.js";
@@ -978,6 +978,64 @@ describe("el agente alcanza las herramientas del proyecto", () => {
     if (process.platform === "win32") {
       expect(resolverEjecutable(".venv/Scripts/python", [], base)).toBe(python);
     }
+  });
+
+  describe("los programas de Unix, en Windows", () => {
+    const pathDeAntes = process.env["PATH"];
+    afterEach(() => {
+      process.env["PATH"] = pathDeAntes;
+    });
+
+    // El PATH de la app lanzada desde PowerShell [medido, 01-11, en el equipo del
+    // usuario]: la carpeta de `git`, sin `usr\bin`, y `System32` con SU `sort`. Desde
+    // Git Bash y en el CI de Windows `usr\bin` si esta en el PATH: ahi no se veia.
+    it.runIf(process.platform === "win32")(
+      "`grep`, `wc` y `sort` salen de Git aunque `usr\\bin` no este en el PATH",
+      async () => {
+        const git = resolverEjecutable("git");
+        expect(git).not.toBeNull();
+        const base = path.join(prueba.base, "con-unix");
+        mkdirSync(base, { recursive: true });
+        writeFileSync(path.join(base, "a.txt"), "ERROR\n10\n9\n");
+        writeFileSync(path.join(base, "b.txt"), "bien\n");
+        process.env["PATH"] = [path.dirname(git!), path.join(process.env["SystemRoot"]!, "System32")].join(path.delimiter);
+
+        const suyo = new Caja(base);
+        const cuenta = await suyo.correr("grep -l ERROR *.txt | wc -l");
+        expect(cuenta).toContain("codigo de salida: 0");
+        expect(cuenta).toMatch(/^1\s*$/m);
+        // El `sort` de `System32` no entiende `-n`: tiene que ganar el de Git.
+        const orden = await suyo.correr("grep -v ERROR a.txt | sort -n");
+        expect(orden).toContain("codigo de salida: 0");
+        expect(orden).toMatch(/^9\s*\n10\s*$/m);
+      },
+    );
+
+    it.runIf(process.platform === "win32")("se buscan junto a `git`, y solo los de la lista", () => {
+      for (const tramo of ["cmd", "bin", path.join("mingw64", "bin")]) {
+        const raiz = path.join(prueba.base, `git-en-${path.basename(path.dirname(tramo))}-${path.basename(tramo)}`);
+        const bin = path.join(raiz, tramo);
+        const usr = path.join(raiz, "usr", "bin");
+        mkdirSync(bin, { recursive: true });
+        mkdirSync(usr, { recursive: true });
+        writeFileSync(path.join(bin, "git.exe"), "");
+        writeFileSync(path.join(usr, "grep.exe"), "");
+        writeFileSync(path.join(usr, "python.exe"), "");
+        process.env["PATH"] = bin;
+
+        expect(carpetasDeProgramasDeUnix("grep")).toEqual([usr]);
+        // Un `python` en `usr\bin` no es el del proyecto ni el de la persona.
+        expect(carpetasDeProgramasDeUnix("python")).toEqual([]);
+        // De la lista, pero esa instalacion no lo trae: sigue por el PATH.
+        expect(carpetasDeProgramasDeUnix("wc")).toEqual([]);
+      }
+      process.env["PATH"] = path.join(prueba.base, "sin-git");
+      expect(carpetasDeProgramasDeUnix("grep")).toEqual([]);
+    });
+
+    it.skipIf(process.platform === "win32")("fuera de Windows no cambia nada: los busca el PATH", () => {
+      expect(carpetasDeProgramasDeUnix("grep")).toEqual([]);
+    });
   });
 });
 

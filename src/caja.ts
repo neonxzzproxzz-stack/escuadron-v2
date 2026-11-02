@@ -41,7 +41,7 @@ import * as edicion from "./edicion.js";
 import * as lectura from "./lectura.js";
 import type { Fallo } from "./vision/lenguaje.js";
 import { Vision, visionApagada, type OpcionesDeVision, type QueVer } from "./vision/vision.js";
-import { comoLanzar, nombreDelPrograma, resolverEjecutable } from "./comando.js";
+import { carpetasDeProgramasDeUnix, comoLanzar, nombreDelPrograma, resolverEjecutable } from "./comando.js";
 import { Ejecutor, INTERNOS, PLAZO_MAXIMO, Rechazo, type Preparado } from "./ejecutor.js";
 import { MARCA, banderaQueApaga, entornoDeJaula } from "./jaula.js";
 
@@ -92,10 +92,11 @@ export function entornoSinClaves(entorno: NodeJS.ProcessEnv = process.env): Node
  *
  * `grep`, `head`, `tail`, `wc`, `sort` y `uniq` entraron con las tuberias: son
  * lo que va detras de un `|`. En Windows vienen con Git (`usr\bin`), igual que
- * `cat` y `ls`. `jq`, porque el modelo escribe `| jq` por reflejo y le salia
+ * `cat` y `ls`, aunque esa carpeta no este en el PATH (`carpetasDeProgramasDeUnix`).
+ * `jq`, porque el modelo escribe `| jq` por reflejo y le salia
  * "no esta permitido" [usuario, 01-11]: no lanza programas ni escribe archivos
- * (lo que redirija con `>` pasa por la caja). En Windows no viene con nada
- * [SUPUESTO]: si falta, sale "no esta instalado".
+ * (lo que redirija con `>` pasa por la caja). En Windows no viene con nada, ni con
+ * Git [medido, 01-11]: sale "no esta instalado".
  */
 export const PERMITIDOS = new Set([
   "node", "npm", "npx", "tsc", "vitest",
@@ -813,7 +814,7 @@ export class Caja {
     if (porque) throw new Rechazo(porque);
 
     const bines = this.binesDelProyecto(donde);
-    const resuelto = resolverEjecutable(argv[0]!, bines, donde);
+    const resuelto = resolverEjecutable(argv[0]!, [...bines, ...carpetasDeProgramasDeUnix(ejecutable)], donde);
     if (!resuelto) {
       const pista = ejecutable === "tsc" ? pistaDelCompilador() : "";
       throw new Rechazo(`'${ejecutable}' esta permitido pero no esta instalado en esta maquina.${pista}`);
