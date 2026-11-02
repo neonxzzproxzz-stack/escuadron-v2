@@ -1,5 +1,17 @@
 # Handoff — escuadron v2 (TypeScript)
 
+> **01-11 por la noche, en el equipo del usuario: enseñarle su shell a Nemotron, medido. Rama `claude/tarea-shell-del-banco`, sale de `217aaae`.** No se adoptó nada: lo que más le ha servido hasta ahora es arreglar su entorno (abajo, «`correr` y los programas de Git»), no una lección.
+>
+> - **La tarea `shell`** (`banco/shell/`, `banco/tareas.mjs`, pruebas en `tareas.test.ts`): un lote en segundo plano, con su código de salida, y un servidor al que pedirle una respuesta y apagar. El juez mira el código real, la respuesta (depende del puerto), que el listado sea de mientras corría (con `lote.log`, sin `lote.fin`) y que el servidor no siga encendido. En el banco no hay quien conteste, así que `curl` se rechaza.
+> - **El lote dura 90 s, no 40:** con NVIDIA a 52-65 s por paso (774 y 907 s la corrida; lo normal, 2-4 minutos), el lote acababa antes de poder listar, y el juez suspendió 2 corridas; en una, el modelo listó justo después de lanzarlo [VERIFICADO: trazas]. **Una tarea con tiempo real también mide al proveedor:** antes de contar un suspenso, mirar los segundos por paso.
+> - **`medir.js` y `afinar.js` caían con `EPERM`** al borrar la copia si el agente dejaba algo en segundo plano: en Windows no se borra una carpeta con un proceso dentro o con su `>` abierto, y `rmSync` no suelta el hilo para que llegue el cierre. Ahora `caja.reiniciarShell()` y `await rm(...)` con reintentos; una copia que no se deja borrar se queda en el temporal. Prueba en `afinar.test.ts`, vista en rojo [VERIFICADO].
+> - **`afinar.js shell --control edicion --n 5`, sobre `2da8151` con el lote de 40 s: RECHAZADO** [VERIFICADO: `--ver`, intento `20261102-014609-6b7f`]. `shell`: 5/5 → 5/5, mediana 16 → 15 pasos, 130.677 → 139.922 tokens. `edicion`: 5/5 → 5/5, 11 → 10 pasos, 129.244 → 122.714. El oficio propuesto (1.256 caracteres) acertaba en lo que decía, pero se paga en cada paso y ahorra uno.
+> - **Una línea en el esquema de `correr`, probada y retirada** (lote de 40 s): «No hay `curl`: para HTTP, `node -e` con `fetch`». `curl`, contando solo las corridas que llegaron a pedir por HTTP: sin ella 6/6, con ella 3/9; cabe en la suerte menos del 2 % de las veces (exacta de Fisher, a una cola) [VERIFICADO: trazas]. En pasos y tokens, 16 → 14 y 130.677 → 116.311, cabe en la suerte (23 % y 53 %, N=5, `probabilidadDeSuerte`). El resto de la N=10 prevista no se corrió, y NVIDIA tumbó 8 corridas por el camino (`Service temporarily overloaded`, `Connection error`, un plazo), que no cuentan. **Se quita porque desde `1a88340` la frase es falsa:** con alguien delante, `curl` corre con permiso. Lo que queda: una línea corta sí mueve un reflejo donde una lección larga no se paga. Si se quiere que evite la pregunta, otra frase, medida otra vez.
+> - **Cómo aprende y qué no** (un examen, no una medida): acierta las preguntas sobre su shell (abajo, el examen) y aun así escribe `curl` por reflejo. **Sigue afirmando lo que no miró:** en las 2 corridas suspendidas dijo que listó «mientras corría», y en una hasta nombró `lote.fin` en el listado. Es lo que más estorba para dejarlo solo de noche.
+> - **Dos huecos de código, sin arreglar:** (1) el esquema dice «para eso, un guion» y no avisa de que un guion de `node` no puede lanzar programas: una corrida escribió `orquestador.js`, chocó con `--allow-child-process` y gastó 192.082 tokens. (2) «esta permitido pero no esta instalado» no le pide contárselo a la persona, y da la vuelta callado (`jq`, 4/6). Y el esquema nombra `jq`, `rg` y `fd` estén o no instalados (`jq`, aquí, no): la misma familia que el fallo de `grep`.
+> - **Verificado sobre `217aaae`:** `npm run todo` 963 + 8 saltadas (971), 454 s, con la app abierta [VERIFICADO]. La primera vez, también con la app abierta, 957 + 6 fallos en `bucle` y `puntos`, en 931 s: plazos de 5 y 30 s, y lo que arrastran (un `docker` de mentira cuya carpeta ya se había borrado); solas, 177/177 en 174 s. Que sea por la carga es SUPUESTO, como en la entrada de `2da8151`: no se midió la memoria durante esa corrida. `node medir.js 1 shell` con el lote de 90 s: acierta, 16 pasos, 132.118 tokens, 315 s, y otra vez prueba `curl`.
+> - **Sin medir:** N=5 de `shell` con el lote de 90 s y el esquema de `1a88340`. Las cifras de arriba son de antes de los dos cambios: no se comparan con lo que salga.
+
 > **02-11, nube: `correr` con permiso, y su tarjeta. EN `master` (`da9e1f6`, la fusión la hizo y la subió el usuario desde su PowerShell).** CI en verde en las runs 85 a 88 de la rama; en la 85, Linux 22.13 y 24 y Windows 24 dieron 949 + 7 saltadas (956), frente a 918 + 7 (925) de `master` en la 84: las 31 nuevas pasan en Windows, incluida la del `.cmd` del PATH [VERIFICADO: API de Actions]. En el equipo del usuario, tras fusionar: 949 + 7 (956), 420 s [VERIFICADO: su salida de `npm.cmd run todo`].
 >
 > - **Lo pedido** [usuario, 02-11: «como Claude Code», para `docker`, `psql`, `sqlite3`, `curl`]: lo de `PERMITIDOS` y los internos, igual y sin preguntar; otro programa de la línea (`Caja.queHayQuePedir`) se pregunta en el bucle tras el modo plan y el `deny` de `escuadron.json`, enseñando la línea entera y que «corre FUERA de la caja: puede tocar cualquier archivo del equipo y la red». El sí vale solo para esos programas y esa línea (`OpcionesDeLinea.aprobados`; también para lo que esa línea deja en `&`). Un no: nada de la línea corre, y el error dice que no insista y que se lo pida.
@@ -162,8 +174,8 @@
 >   corridas: prueba `curl` 6/6 antes de irse a `node`, `$(...)` 3/6, no avisa de que
 >   cambió el `jq` que le pidieron 4/6, y no lista mientras corre 3/6 (en la corrida de
 >   arriba, además, afirmó que sí). Lo de `curl` y `$(...)` ya está en su esquema: más texto
->   no es seguro que ayude. Para enseñárselo con `afinar.js` falta una tarea de shell en el
->   banco.
+>   no es seguro que ayude. Lo que salió al enseñárselo con `afinar.js`, en la entrada de
+>   arriba del todo.
 
 > **Actualización del 31-10 por la tarde, hasta las ~18:00 −05:00** [VERIFICADO:
 > `date`], sesión de Claude Code en el equipo del usuario, con Opus 5.5. **La medida
@@ -659,7 +671,8 @@ Del 31-10 por la tarde:
   `claude` de la app). [SUPUESTO: pasa igual con el oficio, `recuerdo.json` y
   `registro.log`, que salen de la misma carpeta]: un `afinar.js` lanzado desde una
   sesión de Claude guardaría el oficio donde la app de escuadron no lo lee. Medir y
-  afinar, desde una PowerShell propia.
+  afinar, desde una PowerShell propia o desde la pestaña de terminal del panel de la
+  app: esa escribe en la carpeta real, y desde la sesión también se ve [MEDIDO, 01-11].
 
 Del 31-10 por la mañana:
 - **La app de Claude deja copias enteras del repo en `.claude/worktrees/<sesión>/`**,
