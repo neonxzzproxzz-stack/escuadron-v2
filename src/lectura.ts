@@ -717,12 +717,13 @@ async function porQueNoHayNada(
  * copiar una ruta tal cual y pasarsela a `leer`. Un arbol con sangrias le
  * obliga a reconstruir la ruta juntando trozos, y ahi se equivoca.
  */
-export function arbol(raiz: string, carpeta: string, patron?: string): string {
+export function arbol(raiz: string, carpeta: string, patron?: string, absolutas = false): string {
   const archivos = recorrer(carpeta, patron);
   if (!archivos.length) {
     return patron ? `Ningun archivo casa con "${patron}".` : "(vacia, o solo tiene carpetas ignoradas)";
   }
-  const rutas = archivos.map((a) => path.relative(raiz, a).split(path.sep).join("/"));
+  // `absolutas`, para una carpeta de fuera de la de trabajo: relativas saldrian con `../..`.
+  const rutas = archivos.map((a) => (absolutas ? a : path.relative(raiz, a)).split(path.sep).join("/"));
   // En el tope, "4000 archivos" se lee como que son todos: puede haber mas.
   const recortado = archivos.length >= TOPE_ARCHIVOS;
   let cabecera = recortado ? `Al menos ${TOPE_ARCHIVOS} archivos` : plural(rutas.length, "archivo", "archivos");

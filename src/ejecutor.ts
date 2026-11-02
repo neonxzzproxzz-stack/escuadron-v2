@@ -436,7 +436,12 @@ interface Trabajo {
   finEn: number | null;
 }
 
-const relativa = (raiz: string, ruta: string): string => path.relative(raiz, ruta).split(path.sep).join("/");
+/** Desde la raiz; una carpeta de fuera (un `cd` con permiso), entera: `../../Downloads` no dice donde esta. */
+const relativa = (raiz: string, ruta: string): string => {
+  const desde = path.relative(raiz, ruta);
+  const fuera = path.isAbsolute(desde) || desde === ".." || desde.startsWith(`..${path.sep}`);
+  return (fuera ? ruta : desde).split(path.sep).join("/");
+};
 
 function codigoDe(final: Final): number {
   if (final.codigo !== null) return final.codigo;
