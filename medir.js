@@ -31,6 +31,7 @@
  */
 
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -85,10 +86,11 @@ async function unaCorrida(tarea, pedir, almacenes, oficio) {
   const eventos = [];
   const arranque = Date.now();
   let cerro = true;
+  const caja = new Caja(dir);
   try {
     // Con red, como la CLI: un banco que mide otra configuracion que la que
     // usa la gente mide otra cosa.
-    const conversacion = new Conversacion(new Caja(dir), pedir, "banco", new Puntos(dir, { almacenes }), oficio);
+    const conversacion = new Conversacion(caja, pedir, "banco", new Puntos(dir, { almacenes }), oficio);
     for (const [indice, texto] of tarea.turnos.entries()) {
       const resumen = await conversacion.turno(texto, {
         maxPasos: tarea.maxPasos,
@@ -140,7 +142,9 @@ async function unaCorrida(tarea, pedir, almacenes, oficio) {
       motivo: falloDelApi ? falloDelApi.texto.slice(0, 90) : veredicto.motivo.slice(0, 90),
     };
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    // Como en `correrEnCopia` (`src/oficio/corrida.ts`): lo de `&` no deja borrar en Windows.
+    caja.reiniciarShell();
+    await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).catch(() => {});
   }
 }
 

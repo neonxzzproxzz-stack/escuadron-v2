@@ -1110,6 +1110,24 @@ describe("un programa fuera de la lista corre con permiso, fuera de la caja", ()
     return { peticiones, conversacion, resultados };
   };
 
+  it("le dice al modelo si hay quien conteste, en cada paso", async () => {
+    const vistos: Array<boolean | undefined> = [];
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("listar", { carpeta: "." })]),
+      contesta("", [llamada("terminar", { resumen: "Listo." })]),
+      contesta("", [llamada("terminar", { resumen: "Listo." })]),
+    );
+    const pedir: Pedir = (mensajes, contexto) => {
+      vistos.push(contexto.conPermiso);
+      return modelo.pedir(mensajes, contexto);
+    };
+    const conversacion = new Conversacion(banco.caja, pedir, "(de mentira)");
+    await conversacion.turno("mira", { maxPasos: 5, alEvento: () => {}, permiso: async () => true });
+    expect(vistos).toEqual([true, true]);
+    await conversacion.turno("otra vez", { maxPasos: 5, alEvento: () => {} });
+    expect(vistos).toEqual([true, true, false]);
+  });
+
   it("pregunta ensenando la linea entera, dice que va fuera de la caja, y con un si corre", async () => {
     const linea = "docker ps -a | head -1";
     const { peticiones, resultados, conversacion } = await turnoQueCorre([linea], [true]);

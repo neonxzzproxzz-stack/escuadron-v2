@@ -424,6 +424,17 @@ describe("correrEnCopia, con una tarea de verdad y sin API", () => {
     expect(vistos[0]).toContain("Mira primero el mapa.");
   }, 60_000);
 
+  it("lo que el agente deja en segundo plano no tumba la corrida al borrar la copia", async () => {
+    const guion = [
+      contesta("", [llamada("correr", { comando: "node -e \"setInterval(() => {}, 1000)\" > vivo.log 2>&1 &" })]),
+      contesta("", [llamada("terminar", { resumen: "hecho" })]),
+    ];
+    const pedir: Pedir = async () => guion.shift()!;
+    const hecho = await correrEnCopia(tarea(), { pedir, modelo: "m", oficio: null, etiqueta: "e", almacenes: tmp() });
+    expect(hecho.acerto).toBe(true);
+    expect(hecho.falloDelProveedor).toBeNull();
+  }, 60_000);
+
   it("una caida del proveedor se apunta como tal, no como un fallo del agente", async () => {
     const pedir: Pedir = async () => {
       throw new Error("503 saturado");
