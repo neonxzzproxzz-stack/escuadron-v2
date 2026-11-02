@@ -105,6 +105,11 @@ export async function correrEnCopia(tarea: TareaDelBanco, o: OpcionesDeCorrida):
       if (indice < tarea.turnos.length - 1) lineaDeTurno(eventos, indice + 2);
       if (resumen === null) break;
     }
+    // Antes del juez: lo que dejo con `&` seguiria cambiando lo que juzga, y su CPU
+    // contaria en los segundos de la corrida siguiente. Si ni muerto acaba, la
+    // corrida no vale como medida: al `catch`, que no la cuenta.
+    const vivos = await caja.pararSegundoPlano();
+    if (vivos.length) throw new Error(`quedo en marcha en segundo plano tras pararlo: ${vivos.join("; ")}`);
     const cierres = eventos.flatMap((e) => (e.tipo === "fin" || e.tipo === "error" ? [e] : []));
     const falloDelApi = cierres.find((e) => e.tipo === "error" && !e.texto.startsWith("Se agotaron"));
     const conUso = cierres.filter((e) => e.uso);
@@ -131,6 +136,8 @@ export async function correrEnCopia(tarea: TareaDelBanco, o: OpcionesDeCorrida):
       falloDelProveedor: (error as Error).message,
     };
   } finally {
+    // Tambien si acabo por un error: no se borra una carpeta con un proceso dentro.
+    await caja.pararSegundoPlano();
     caja.cerrarVision();
     rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   }

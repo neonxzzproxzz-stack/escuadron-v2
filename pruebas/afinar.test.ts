@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { Pedir } from "../src/bucle.js";
+import type { Pedir, Respuesta } from "../src/bucle.js";
 import type { Evento } from "../src/eventos.js";
 import type { Mensaje } from "../src/historial.js";
 import {
@@ -432,6 +432,85 @@ describe("correrEnCopia, con una tarea de verdad y sin API", () => {
     expect(hecho.falloDelProveedor).toContain("503");
     expect(hecho.tokens).toBeNull();
   }, 60_000);
+
+  /**
+   * Lo que el agente deja con `&` no puede seguir vivo cuando juzga el juez, ni
+   * durante la corrida siguiente: el juez veria un archivo que el trabajo sigue
+   * cambiando, su CPU falsearia los segundos de las otras, y en Windows borrar la
+   * carpeta con el proceso dentro da EPERM. El trabajo dice su pid con `jobs`.
+   */
+  describe("lo que dejo en segundo plano", () => {
+    const pids: number[] = [];
+    const vivo = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    afterEach(() => {
+      // Contra el codigo viejo, el trabajo seguiria vivo: que no se quede corriendo.
+      for (const pid of pids.splice(0)) if (vivo(pid)) process.kill(pid, "SIGKILL");
+    });
+
+    const lanza = contesta("", [
+      llamada("correr", {
+        comando: `node -e "console.log('pid=' + process.pid); setInterval(() => {}, 1000)" & sleep 1 && jobs`,
+      }),
+    ]);
+    /** El pid que imprimio el trabajo, del resultado de `correr` que ve el modelo. */
+    const pidDe = (mensajes: Mensaje[]): number => {
+      const texto = mensajes.map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
+      const hallado = /pid=(\d+)/.exec(texto);
+      if (!hallado) throw new Error(`el trabajo no dijo su pid:\n${texto.slice(-2000)}`);
+      const pid = Number(hallado[1]);
+      pids.push(pid);
+      return pid;
+    };
+
+    it("se para, y se espera a que muera, antes del juez", async () => {
+      const t = tarea();
+      let pid = 0;
+      const guion = [lanza, contesta("", [llamada("terminar", { resumen: "hecho" })])];
+      const pedir: Pedir = async (mensajes) => {
+        if (guion.length === 1) pid = pidDe(mensajes);
+        return guion.shift()!;
+      };
+      let vivoAlJuzgar: boolean | null = null;
+      t.juez = () => {
+        vivoAlJuzgar = vivo(pid);
+        return { acerto: true, motivo: "" };
+      };
+      const hecho = await correrEnCopia(t, { pedir, modelo: "m", oficio: null, etiqueta: "e", almacenes: tmp() });
+      expect(hecho.falloDelProveedor).toBeNull();
+      expect(pid).toBeGreaterThan(0);
+      expect(vivoAlJuzgar).toBe(false);
+    }, 60_000);
+
+    it("tambien si la corrida acaba en un error, antes de borrar la copia", async () => {
+      // Un proveedor caido lo recoge el turno y llega al juez. Lo que acaba en el
+      // `catch`, sin pasar por el juez, es una respuesta que el bucle no sabe leer.
+      let pid = 0;
+      let llamadas = 0;
+      const pedir: Pedir = async (mensajes) => {
+        if (llamadas++ === 0) return lanza;
+        pid = pidDe(mensajes);
+        return { texto: "" } as unknown as Respuesta;
+      };
+      let juzgado = false;
+      const t = tarea();
+      t.juez = () => {
+        juzgado = true;
+        return { acerto: true, motivo: "" };
+      };
+      const hecho = await correrEnCopia(t, { pedir, modelo: "m", oficio: null, etiqueta: "e", almacenes: tmp() });
+      expect(hecho.falloDelProveedor).not.toBeNull();
+      expect(juzgado).toBe(false);
+      expect(pid).toBeGreaterThan(0);
+      expect(vivo(pid)).toBe(false);
+    }, 60_000);
+  });
 
   it("lo que un oficio no puede nombrar sale de los archivos de la tarea", () => {
     const carpeta = tmp();

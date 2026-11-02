@@ -428,6 +428,26 @@ export class Ejecutor {
     this.dir = this.anfitrion.raiz;
   }
 
+  /**
+   * Para lo de segundo plano y ESPERA a que muera, con un tope. `reiniciar` solo
+   * da la orden, y el banco juzga y borra la carpeta en cuanto acaba el turno: el
+   * juez veria un archivo que el trabajo sigue cambiando, y en Windows borrar con
+   * el proceso dentro da EPERM. Cada trabajo acaba a los 5 s de matarlo aunque algo
+   * siga con su tuberia abierta (`soltar`), asi que el tope solo salta si ni eso.
+   * Devuelve lo que siguio en marcha pasado el tope.
+   */
+  async pararSegundoPlano(topeMs = 10_000): Promise<string[]> {
+    const trabajos = [...this.trabajos.values()];
+    this.reiniciar();
+    let reloj: NodeJS.Timeout | undefined;
+    await Promise.race([
+      Promise.all(trabajos.map((t) => t.fin)),
+      new Promise((listo) => (reloj = setTimeout(listo, topeMs))),
+    ]);
+    clearTimeout(reloj);
+    return trabajos.filter((t) => !t.acabado).map((t) => `[${t.numero}] ${t.texto}`);
+  }
+
   async correr(texto: string, opciones: OpcionesDeLinea): Promise<string> {
     const { raiz } = this.anfitrion;
     let linea;

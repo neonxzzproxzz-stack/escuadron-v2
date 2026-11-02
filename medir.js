@@ -85,10 +85,11 @@ async function unaCorrida(tarea, pedir, almacenes, oficio) {
   const eventos = [];
   const arranque = Date.now();
   let cerro = true;
+  const caja = new Caja(dir);
   try {
     // Con red, como la CLI: un banco que mide otra configuracion que la que
     // usa la gente mide otra cosa.
-    const conversacion = new Conversacion(new Caja(dir), pedir, "banco", new Puntos(dir, { almacenes }), oficio);
+    const conversacion = new Conversacion(caja, pedir, "banco", new Puntos(dir, { almacenes }), oficio);
     for (const [indice, texto] of tarea.turnos.entries()) {
       const resumen = await conversacion.turno(texto, {
         maxPasos: tarea.maxPasos,
@@ -102,6 +103,10 @@ async function unaCorrida(tarea, pedir, almacenes, oficio) {
       }
     }
     const segundos = (Date.now() - arranque) / 1000;
+    // Lo que dejo con `&`, muerto ANTES del juez: si no, el juez ve un archivo que
+    // el trabajo sigue cambiando, y su CPU cuenta en los segundos de las corridas
+    // siguientes. Si ni muerto acaba, la fila lo dice: esa corrida no es limpia.
+    const vivos = await caja.pararSegundoPlano();
 
     const cierres = eventos.filter((e) => e.tipo === "fin" || e.tipo === "error");
     const herramientas = eventos.filter((e) => e.tipo === "herramienta");
@@ -137,9 +142,13 @@ async function unaCorrida(tarea, pedir, almacenes, oficio) {
       lotes: [...porRespuesta.values()].filter((n) => n >= 2).length,
       segundos,
       herramientas: herramientas.map((h) => h.nombre),
-      motivo: falloDelApi ? falloDelApi.texto.slice(0, 90) : veredicto.motivo.slice(0, 90),
+      motivo: vivos.length
+        ? `SIGUIO VIVO tras pararlo: ${vivos.join("; ")}`.slice(0, 90)
+        : falloDelApi ? falloDelApi.texto.slice(0, 90) : veredicto.motivo.slice(0, 90),
     };
   } finally {
+    // Tambien si acabo por un error: en Windows no se borra una carpeta con un proceso dentro.
+    await caja.pararSegundoPlano();
     rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   }
 }

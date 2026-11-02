@@ -273,3 +273,30 @@ describe("firma", () => {
     }
   }, LENTO);
 });
+
+/**
+ * `medir.js` no tiene pruebas (gasta API y lee `dist/`), y reescribirlo para probar
+ * `unaCorrida` seria mas que lo pedido. Lo que se vigila es el orden: lo de segundo
+ * plano se para y se espera ANTES del juez y antes de borrar la copia, con el mismo
+ * metodo que `correrEnCopia`, que si lo prueba de verdad (`afinar.test.ts`).
+ */
+describe("medir.js para lo de segundo plano de cada corrida", () => {
+  const fuente = readFileSync(path.join(import.meta.dirname, "..", "medir.js"), "utf8");
+  const corrida = fuente.slice(fuente.indexOf("async function unaCorrida"), fuente.indexOf("async function main"));
+  const despuesDel = (marca: string): string => corrida.slice(corrida.indexOf(marca));
+
+  it("antes del juez, y espera a que muera", () => {
+    expect(corrida).toContain("async function unaCorrida");
+    const parar = corrida.indexOf("await caja.pararSegundoPlano()");
+    expect(parar).toBeGreaterThan(0);
+    expect(parar).toBeLessThan(corrida.indexOf("tarea.juez(dir)"));
+    // La caja de la conversacion, no otra.
+    expect(corrida).toMatch(/new Conversacion\(caja,/);
+  });
+
+  it("y en el finally, antes de borrar la copia", () => {
+    const final = despuesDel("} finally {");
+    expect(final.indexOf("await caja.pararSegundoPlano()")).toBeGreaterThan(0);
+    expect(final.indexOf("await caja.pararSegundoPlano()")).toBeLessThan(final.indexOf("rmSync(dir"));
+  });
+});
