@@ -3,7 +3,8 @@
  * oficio puesto. Lo mismo que hace `medir.js`, mas la traza de lo que hizo el agente.
  */
 
-import { cpSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -132,7 +133,12 @@ export async function correrEnCopia(tarea: TareaDelBanco, o: OpcionesDeCorrida):
     };
   } finally {
     caja.cerrarVision();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    // Lo que dejo en segundo plano muere aqui. En Windows no se borra una carpeta con un
+    // proceso dentro ni con su `>` abierto, y `rmSync` no suelta el hilo para que llegue
+    // el cierre: la corrida entera caia con EPERM [medido, prueba en rojo, 01-11]. Una
+    // copia que no se deja borrar no vale una medida: se queda en el temporal.
+    caja.reiniciarShell();
+    await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).catch(() => {});
   }
 }
 
