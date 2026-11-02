@@ -34,6 +34,11 @@ está en un commit, va citado: `git show <hash>` lo trae entero.
 
 ### La caja y lo que llega de fuera
 
+- **`ver_codigo`, con el compilador de TypeScript y no con `web-tree-sitter`**
+  (30-10): tree-sitter da más lenguajes, pero ni referencias ni tipos de verdad
+  [SUPUESTO: sin medir]. Python llegó después con el `ast` del intérprete (31-10).
+  Rescatado del handoff de `claude/proyecto-harness-2-evaluacion-0ff899` (`0970ded`)
+  al borrar esa rama (02-11).
 - **`resolver` y los nombres que Windows no admite** [medido, 25-09]: con `"`
   salía un ENOENT sobre el temporal `….escribiendo`, y con `a:b.txt`, «queda
   fuera» (`cd49c40`).
@@ -174,7 +179,8 @@ está en un commit, va citado: `git show <hash>` lo trae entero.
   con otro modelo; aquí hay un juez que es un programa. Ellos dejan editar guiones y
   extensiones; aquí solo texto, porque un guion del modelo se saltaría la caja. Y
   su improver es un agente con hasta 120 pasos; aquí una petición por propuesta,
-  que es lo que cabe en un cupo gratis que no se sabe cuál es.
+  que es lo que cabe en un cupo gratis que no se sabe cuál es. Por lo mismo, solo
+  afina cuando se lanza (`node afinar.js`), nunca en segundo plano (30-10).
 - **Sobreajuste.** Una mejora medida solo en su tarea puede ser memorizar. Por eso
   `prohibidasDe` y las tareas de control.
 - **La suerte** [medido, 31-10, sin API: corridas sorteadas con el reparto de 8, 10,

@@ -347,6 +347,11 @@ log`; el porqué de cada cambio, en su commit y en los comentarios del código.
 
 ### 1.1 Qué funciona
 
+- **Lo de la sesión del 30-10, al subirse** [MEDIDO el 31-10; rescatado del handoff
+  de `claude/proyecto-harness-2-evaluacion-0ff899`, `0970ded`, al borrar esa rama el
+  02-11]: CI #45 (`235b33e`) en verde en 3 min 31 s, Linux 22.13 y 24 con 762 + 2,
+  Windows 24 con 760 + 4; 25 de 25 roturas a propósito en rojo, con el fuente
+  restaurado igual (`cmp`); y `npm ci --dry-run` con salida 0, con el lock editado a mano.
 - **La batería, con todo lo de hoy:** 807 pasan, 4 saltadas (811), 32 archivos,
   389 s [VERIFICADO: `npm run todo`, Windows con 4 GB].
 - **`ver_codigo` con Python (hoy)** [VERIFICADO]:
@@ -768,11 +773,14 @@ Todo esto es del equipo del usuario, y no se miró hoy [MEDIDO el 29-09]:
   al cargarlo (`aviso`); no se miró cómo sale.]
 - Del 29-09, sin respuesta: ¿eliminó el usuario esas 5 conversaciones con el
   menú, y le funcionó cambiar el nombre? ¿Vuelve lo de asomar el lateral? ¿Más
-  opciones en el menú ⋯? ¿Se pasa a la noche, cómo y con qué tope? ¿El
+  opciones en el menú ⋯ (Fijar, Archivar, Bifurcar)? ¿Se pasa a la noche, cómo y con qué tope? ¿El
   proveedor de mentira y el guion de DevTools entran al repo? ¿Cuál de (a), (b)
   y (c) va primero? ¿Por qué bajó la semana del plan antes del reinicio? ¿Qué
   parte de la orden negada al piloto en `cierre-repetido` causó la negativa
   (en `permission_denials`)?
+- Del 29 y 31-10, sin respuesta (rescatado de `0970ded` el 02-11): ¿las sesiones
+  de `claude -p` salen en la lista de sesiones de la app de escritorio? ¿Un modelo
+  guardado que da 404 se borra solo de `recuerdo.json`? ¿GLM acepta imágenes?
 
 ---
 
