@@ -641,6 +641,12 @@ export async function formatear(
  */
 function loQueNoSeMiro(resultado: Resultado): string {
   const avisos: string[] = [];
+  if (resultado.arbolRecortado) {
+    avisos.push(
+      `Se miraron solo los primeros ${TOPE_ARCHIVOS} archivos (el tope): esto es PARCIAL, ` +
+      `lo que hubiera en los demas no se miro. Acota con \`en\` (ej: "src/*").`,
+    );
+  }
   if (resultado.cortadoPorTiempo) {
     avisos.push(
       `La busqueda se paro por tiempo (${PRESUPUESTO_BUSQUEDA_MS / 1000} s) antes de mirarlo todo: ` +
@@ -676,9 +682,12 @@ async function porQueNoHayNada(
   }
 
   const donde = opciones.en ? ` (en ${opciones.en})` : "";
-  const base =
-    `"${patron}" no aparece en ${plural(resultado.archivosMirados, "archivo", "archivos")}${donde}.` +
-    (resultado.lineasSaltadas ? `\n${loQueNoSeMiro(resultado)}` : "");
+  // En el tope, "no aparece en 4000 archivos" se lee como que no esta.
+  const cuantos = resultado.arbolRecortado
+    ? `los primeros ${resultado.archivosMirados} archivos`
+    : plural(resultado.archivosMirados, "archivo", "archivos");
+  const noMirado = loQueNoSeMiro(resultado);
+  const base = `"${patron}" no aparece en ${cuantos}${donde}.` + (noMirado ? `\n${noMirado}` : "");
 
   // El fallo mas comun despues de escribirlo mal: la caja de las mayusculas.
   if (!opciones.ignorarMayusculas) {
@@ -696,6 +705,8 @@ async function porQueNoHayNada(
       return `${base}\nFuera de ese filtro si aparece: ${ejemplos}. Quita \`en\` o amplialo.`;
     }
   }
+  // Tras el tope, sugerir que se llama de otra forma lo da por buscado: falta acotar.
+  if (resultado.arbolRecortado) return base;
   return base + "\nPuede que se llame de otra forma; prueba con un trozo mas corto.";
 }
 
@@ -712,11 +723,17 @@ export function arbol(raiz: string, carpeta: string, patron?: string): string {
     return patron ? `Ningun archivo casa con "${patron}".` : "(vacia, o solo tiene carpetas ignoradas)";
   }
   const rutas = archivos.map((a) => path.relative(raiz, a).split(path.sep).join("/"));
-  let cabecera = plural(rutas.length, "archivo", "archivos");
+  // En el tope, "4000 archivos" se lee como que son todos: puede haber mas.
+  const recortado = archivos.length >= TOPE_ARCHIVOS;
+  let cabecera = recortado ? `Al menos ${TOPE_ARCHIVOS} archivos` : plural(rutas.length, "archivo", "archivos");
   if (patron) cabecera += ` que ${rutas.length === 1 ? "casa" : "casan"} con "${patron}"`;
+  if (recortado) cabecera += ` (se paro en el tope: los demas no se miraron)`;
 
   if (rutas.length > TOPE_LISTADO) {
-    const cola = `\n... y ${rutas.length - TOPE_LISTADO} mas. Acota con \`carpeta\` ` +
+    const cuantos = recortado
+      ? `${rutas.length - TOPE_LISTADO} mas, sin contar los que quedaron tras el tope`
+      : `${rutas.length - TOPE_LISTADO} mas`;
+    const cola = `\n... y ${cuantos}. Acota con \`carpeta\` ` +
       `o con \`patron\` (ej: "*.ts").`;
     return `${cabecera}:\n${rutas.slice(0, TOPE_LISTADO).join("\n")}${cola}`;
   }

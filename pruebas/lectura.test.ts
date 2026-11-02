@@ -288,3 +288,70 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     expect(existsSync(canario)).toBe(false);
   });
 });
+
+/**
+ * `recorrer` se para en `TOPE_ARCHIVOS`, y `buscar` lo apuntaba
+ * (`arbolRecortado`) sin decirlo: "no aparece en 4000 archivos" de una palabra
+ * que estaba en el 4.001 [visto, 02-11-2026, al medir el `.gitignore`].
+ */
+describe("buscar y listar dicen que se pararon en el tope de archivos", () => {
+  /** Un archivo mas que el tope: `a.txt` el primero, `zz.txt` el que se queda fuera. */
+  const llenar = (): void => {
+    writeFileSync(dentro("a.txt"), "PRIMERO\n", "utf8");
+    mkdirSync(dentro("m"));
+    for (let i = 0; i < TOPE_ARCHIVOS - 1; i++) writeFileSync(dentro(`m/f${i}.txt`), "x\n", "utf8");
+    writeFileSync(dentro("zz.txt"), "AGUJA\n", "utf8");
+  };
+
+  it("sin coincidencias no dice 'no aparece en 4000 archivos': dice que es parcial y como acotar", async () => {
+    llenar();
+    for (const opciones of [{}, { regex: true }]) {
+      const texto = await prueba.caja.buscar("AGUJA", opciones);
+      expect(texto).not.toMatch(/no aparece en \d+ archivos\./);
+      expect(texto).toContain(`${TOPE_ARCHIVOS} archivos`);
+      expect(texto).toContain("PARCIAL");
+      expect(texto).toContain("`en`");
+      expect(texto).not.toContain("se llame de otra forma");
+    }
+  }, 60_000);
+
+  it("con coincidencias tambien lo dice: lo encontrado no es todo", async () => {
+    llenar();
+    for (const opciones of [{}, { regex: true }]) {
+      const texto = await prueba.caja.buscar("PRIMERO", opciones);
+      expect(texto).toContain("a.txt");
+      expect(texto).toContain("PARCIAL");
+      expect(texto).toContain(`${TOPE_ARCHIVOS} archivos`);
+    }
+  }, 60_000);
+
+  it("listar tampoco dice '4000 archivos' como si fueran todos", () => {
+    llenar();
+    for (const patron of [undefined, "*.txt"]) {
+      const texto = prueba.caja.listar(".", patron);
+      expect(texto).not.toMatch(/^4000 archivos/);
+      expect(texto).toMatch(new RegExp(`^Al menos ${TOPE_ARCHIVOS} archivos`));
+      expect(texto.split("\n")[0]).toContain("tope");
+      expect(texto).not.toMatch(/y \d+ mas\. /);
+      expect(texto).toContain("tras el tope");
+      expect(texto).toContain("`carpeta`");
+    }
+  }, 60_000);
+
+  it("listar por debajo del tope cuenta como siempre", () => {
+    for (let i = 0; i < 300; i++) writeFileSync(dentro(`f${String(i).padStart(3, "0")}.txt`), "x\n", "utf8");
+    const texto = prueba.caja.listar();
+    expect(texto).toMatch(/^300 archivos:\n/);
+    expect(texto).toContain("... y 50 mas. Acota con `carpeta`");
+    expect(texto).not.toContain("tope");
+  });
+
+  it("por debajo del tope no dice nada de el", async () => {
+    writeFileSync(dentro("a.txt"), "PRIMERO\n", "utf8");
+    writeFileSync(dentro("b.txt"), "x\n", "utf8");
+    expect(await prueba.caja.buscar("PRIMERO")).not.toMatch(/PARCIAL|tope/);
+    const nada = await prueba.caja.buscar("AGUJA");
+    expect(nada).toMatch(/no aparece en 2 archivos\./);
+    expect(nada).toContain("se llame de otra forma");
+  });
+});
