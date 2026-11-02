@@ -1,6 +1,6 @@
 # Handoff — escuadron v2 (TypeScript)
 
-> **01-11, nube, rama `claude/rg-fd-correr` (sale de `c7990e0`):** `rg` y `fd` en `PERMITIDOS` y en `NO_VERIFICAN`, sin las banderas que lanzan programas (`src/buscadores.ts`: `rg --pre`/`-z`/`--hostname-bin`, `fd -x`/`-X`/`-l`, mirando letras juntas, valores y `--`), y a `rg` siempre `--no-config` delante; 35 pruebas nuevas en `caja.test.ts`, vistas en rojo antes del código y con 24 roturas a propósito, `npm run todo` 915 + 2 saltadas [VERIFICADO]. Las de `fd`, del manual y `cli.rs` de la 10.2.0 y vistas a mano con el `fdfind` 9.0.0 de Ubuntu (`-Hx echo` ejecuta, `-ex` y `-- -x` no) [VERIFICADO]. Sin `fd`, la caja lanza `fdfind` (su nombre en Debian y Ubuntu), con 5 pruebas y 4 roturas en rojo. Sin modelo de verdad (no hay clave en la nube). **En `master` (`70a0baa`), sin subir; CI sin ver.** En el Windows del usuario, con `rg` 15.2.0 y `fd` 10.5.0 de winget y el `dist/` de `2da8151`, por `Caja.correr`: `rg` y `fd` buscan; `rg --pre=cat`, `-z`, `-iz`, `--hostname-bin=cmd`, `fd -x`, `-Hx` y `-l`, rechazados; `rg --pr=cat` y `fd --exe`, código 2 del propio programa, no se abrevian [VERIFICADO, 01-11].
+> **01-11, nube, rama `claude/rg-fd-correr` (sale de `c7990e0`):** `rg` y `fd` en `PERMITIDOS` y en `NO_VERIFICAN`, sin las banderas que lanzan programas (`src/buscadores.ts`: `rg --pre`/`-z`/`--hostname-bin`, `fd -x`/`-X`/`-l`, mirando letras juntas, valores y `--`), y a `rg` siempre `--no-config` delante; 35 pruebas nuevas en `caja.test.ts`, vistas en rojo antes del código y con 24 roturas a propósito, `npm run todo` 915 + 2 saltadas [VERIFICADO]. Las de `fd`, del manual y `cli.rs` de la 10.2.0 y vistas a mano con el `fdfind` 9.0.0 de Ubuntu (`-Hx echo` ejecuta, `-ex` y `-- -x` no) [VERIFICADO]. Sin `fd`, la caja lanza `fdfind` (su nombre en Debian y Ubuntu), con 5 pruebas y 4 roturas en rojo. Sin modelo de verdad (no hay clave en la nube). **En `master` (`70a0baa`), subida; CI #83 verde en Linux y Windows sobre `0f6b209` [VERIFICADO: API de Actions].** En el Windows del usuario, con `rg` 15.2.0 y `fd` 10.5.0 de winget y el `dist/` de `2da8151`, por `Caja.correr`: `rg` y `fd` buscan; `rg --pre=cat`, `-z`, `-iz`, `--hostname-bin=cmd`, `fd -x`, `-Hx` y `-l`, rechazados; `rg --pr=cat` y `fd --exe`, código 2 del propio programa, no se abrevian [VERIFICADO, 01-11].
 
 > **Actualización del 31-10 por la noche, hasta las ~19:10 −05:00** [VERIFICADO:
 > `date`], sesión en la nube (Linux, Node 22.23.4), con Opus 5.5, en
@@ -131,8 +131,8 @@
 >   junto a `git`, delante del PATH. Prueba en rojo con ese PATH, 3 roturas en rojo,
 >   `npm run todo` 880 + 5 saltadas al segundo intento (el primero, un plazo en `git push`
 >   y el aborto nativo en `selector.test.ts`, con 449 MB libres; solos, en verde)
->   [VERIFICADO]. CI de Windows y Linux, sin ver.
->   **En `master` junto con `claude/rg-fd-correr` (`2da8151`), sin subir:** chocaron en
+>   [VERIFICADO].
+>   **En `master` junto con `claude/rg-fd-correr` (`2da8151`), subida; CI #83 verde:** chocaron en
 >   `src/caja.ts` (el comentario de `PERMITIDOS` y la línea de `resolverEjecutable`) y se
 >   quedan los dos cambios. `npm run todo` en el equipo del usuario, 918 + 7 saltadas al
 >   segundo intento; en el primero, `bucle.test.ts` «agotarse deja el evento de error»
