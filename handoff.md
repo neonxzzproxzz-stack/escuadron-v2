@@ -1,6 +1,18 @@
 # Handoff — escuadron v2 (TypeScript)
 
-> **02-11, nube, rama `permiso-programas` (sale de `5b1d8ff`, el `master` de entonces), subida (`1a88340`), sin fusionar; CI run 85 verde [VERIFICADO: API de Actions]: Linux 24 y 22.13, 949 + 7 saltadas (956); Windows 24, 949 + 7 (956), frente a 918 + 7 (925) de `master` en la run 84: las 31 nuevas pasan en Windows, incluida la del `.cmd` del PATH:** `correr` corre CUALQUIER programa instalado con permiso [usuario, 02-11]. Lo de `PERMITIDOS` y los internos, igual y sin preguntar; otro programa de la línea (`Caja.queHayQuePedir`) se pregunta en el bucle tras el modo plan y el `deny` de `escuadron.json`, enseñando la línea entera y que «corre FUERA de la caja: puede tocar cualquier archivo del equipo y la red»; el sí vale solo para esos programas y esa línea (`OpcionesDeLinea.aprobados`, también para lo que esa línea deja en `&`). Un no: no corre nada de la línea y le dice que no insista y que se lo pida. **Sin nadie que conteste** (banco, piloto, tubería, `--sin` TTY) no hay pregunta y la caja rechaza con el mensaje de siempre. No se pregunta, y se dice por qué: un programa que no está, un `.cmd`/`.bat` sin su `.js`, un `$P` (ya lo rechazaba `analizar`; el texto dice ahora que ni con permiso) y una línea con banderas prohibidas de la lista (`node --allow-*`, `python -S`, `rg --pre`, `fd -x`, con los comodines expandidos). **«No volver a preguntar por X aquí»**: `src/aprobados.ts`, `<datos>/escuadron/permisos.json` (junto a `comandos`), por programa y carpeta, validado con zod (nombres `^[a-z0-9][a-z0-9._+-]*$`, carpeta absoluta, 256 KB); uno roto se avisa y se ignora; solo con alguien que conteste y solo para programas escritos sin ruta. Terminal: `[s/N, siempre = …]`; ventana: «Ejecutar», «Ejecutar y no volver a preguntar por X aquí», «No ejecutar» con el foco ahí; `/api/permiso` admite `"siempre"`. Un aprobado que falla nombra las variables con claves quitadas (contraseñas primero, sin valores). **Salió de paso: `MYSQL_PWD` SÍ llegaba a los programas** (el filtro no tenía PWD): ahora `_PWD$`, y `PWD`/`OLDPWD` siguen. `NO_VERIFICAN`, `PERMITIDOS`, `mover`/`borrar`, el modo plan y los topes, sin tocar. **Pruebas:** 31 nuevas (12 `bucle`, 11 `caja` con una solo de Windows, 7 `sesion`, 1 `servidor`), todas en rojo contra el `src/` de `5b1d8ff` salvo 5 que ya describían lo de hoy (sin quien conteste, `deny`, lo de la lista sin preguntar, `node --allow-*` con `node` aprobado, lo guardado sin quien conteste), vistas en rojo con roturas; 37 roturas a propósito, una por vez, todas en rojo, con el fuente restaurado igual (`cmp`); la 34 salió verde primero y pidió la prueba de «lo guardado no vale escrito con ruta» [VERIFICADO]. `npm run todo` 950 pasan + 6 saltadas (5 de este contenedor, como antes, + la de Windows) [VERIFICADO]. Ventana mirada con Playwright contra `dist/` y un proveedor de mentira: tres botones, foco en «No ejecutar», a 390 px sin desbordar, «siempre» escribe `permisos.json` y la segunda vez no pregunta [VERIFICADO]. Terminal con `script` (pseudo-TTY): pregunta, `siempre` y `n` van; sin TTY, el rechazo de siempre [VERIFICADO]. **Para el banco y el piloto:** el piloto lanza `claude -p` y no usa este `correr`: nada. El banco rechaza igual, pero **el texto del esquema de `correr` cambió** (ahora dice que lo demás va con permiso), y eso lo ve el modelo también en el banco: una tabla de después no es del todo la misma medida; si importa, que la descripción dependa de si hay quien conteste. **La tarjeta de la ventana, con el diseño del usuario (02-11)**, sin el escudo que traía, y con los colores de ese diseño SOLO en ella («solo era ese target»: se probó la paleta en toda la ventana y se deshizo): vidrio índigo (#191b3b al 76 %) con `blur(26px)`, bordes lavanda de 1px, sombra violeta, texto #d0cff0/#9998ba, «Ejecutar» en #292750; es lo único del hilo con blur, y solo mientras está abierta. «fuera» en negrita, la línea con un botón de copiar, «▶ Ejecutar» con el acento, «No ejecutar» a la derecha con el foco, y una X que contesta «No ejecutar» y se quita al contestar. Mirada con Playwright: foco, copiar (el portapapeles trae la línea), la X no corre nada, 390 px sin desbordar [VERIFICADO]. **Y un fallo de antes, visto ahí:** con un «no», el turno acababa antes de que volviera `/api/permiso` y la tarjeta decía «Sin contestar: el turno acabó antes» habiéndola contestado; ahora guarda su frase al pulsar (`dataset.frase`) y `cerrarTurno` la usa. Le pasaba igual a la de borrar (el mismo código), arreglada igual; esa, sin mirar en la ventana. **Sin comprobar:** el modelo de verdad (no hay clave en la nube); y `LOCALAPPDATA` de verdad en el equipo del usuario (las pruebas usan un archivo suyo, no la ruta por defecto).
+> **02-11, nube: `correr` con permiso, y su tarjeta. EN `master` (`da9e1f6`, la fusión la hizo y la subió el usuario desde su PowerShell).** CI en verde en las runs 85 a 88 de la rama; en la 85, Linux 22.13 y 24 y Windows 24 dieron 949 + 7 saltadas (956), frente a 918 + 7 (925) de `master` en la 84: las 31 nuevas pasan en Windows, incluida la del `.cmd` del PATH [VERIFICADO: API de Actions]. En el equipo del usuario, tras fusionar: 949 + 7 (956), 420 s [VERIFICADO: su salida de `npm.cmd run todo`].
+>
+> - **Lo pedido** [usuario, 02-11: «como Claude Code», para `docker`, `psql`, `sqlite3`, `curl`]: lo de `PERMITIDOS` y los internos, igual y sin preguntar; otro programa de la línea (`Caja.queHayQuePedir`) se pregunta en el bucle tras el modo plan y el `deny` de `escuadron.json`, enseñando la línea entera y que «corre FUERA de la caja: puede tocar cualquier archivo del equipo y la red». El sí vale solo para esos programas y esa línea (`OpcionesDeLinea.aprobados`; también para lo que esa línea deja en `&`). Un no: nada de la línea corre, y el error dice que no insista y que se lo pida.
+> - **Sin nadie que conteste** (banco, piloto, tubería, la CLI sin TTY) no hay pregunta: la caja rechaza con el mensaje de siempre.
+> - **No se pregunta, y se dice por qué:** un programa que no está; un `.cmd`/`.bat` sin su `.js`; un `$P` (ya lo rechazaba `analizar`; el texto dice ahora que ni con permiso); y una línea con banderas prohibidas de la lista (`node --allow-*`, `python -S`, `rg --pre`, `fd -x`, con los comodines expandidos), que tras un sí se rechazaría con lo de delante ya corrido.
+> - **«No volver a preguntar por X aquí»** (`src/aprobados.ts`, `<datos>/escuadron/permisos.json`, junto a `comandos`): por programa y carpeta, validado con zod (nombres `^[a-z0-9][a-z0-9._+-]*$`, carpeta absoluta, 256 KB); uno roto se avisa y se ignora. Solo con alguien que conteste, y solo para programas escritos sin ruta (`./docker` se pregunta siempre). Terminal: `[s/N, siempre = …]`; ventana: tres botones; `/api/permiso` admite `"siempre"`.
+> - **Un aprobado que falla nombra las variables con claves quitadas** (contraseñas primero, sin valores). **Y `MYSQL_PWD` SÍ llegaba a los programas** (el filtro no tenía PWD): ahora `_PWD$`, y `PWD`/`OLDPWD` siguen llegando.
+> - **Sin tocar:** `PERMITIDOS` y sus banderas, `NO_VERIFICAN` (un aprobado con 0 abre el freno de «sin correr», como pidió), `mover`/`borrar`, el modo plan, los topes.
+> - **La tarjeta de la ventana**, con el diseño del usuario y sin el escudo que traía, y **con sus colores SOLO en ella**: vidrio índigo (#191b3b al 76 %) con `blur(26px)` mientras está abierta (lo único del hilo con blur; al contestar se le quita), bordes lavanda de 1px, sombra violeta, texto #d0cff0/#9998ba, «▶ Ejecutar» en #292750, «fuera» en negrita, la línea con un botón de copiar, «No ejecutar» a la derecha con el foco, y una X que contesta «No ejecutar». La de borrar sigue roja, como estaba.
+> - **Un fallo de antes, visto en la ventana:** con un «no», el turno acababa antes de que volviera `/api/permiso` y la tarjeta decía «Sin contestar: el turno acabó antes» habiéndola contestado. Ahora guarda su frase al pulsar (`dataset.frase`) y `cerrarTurno` la usa; igual en la de borrar, que no se miró en la ventana.
+> - **Verificado:** 31 pruebas nuevas (12 `bucle`, 11 `caja` con una solo de Windows, 7 `sesion`, 1 `servidor`), en rojo contra el `src/` de `5b1d8ff` salvo 5 que ya describían lo de hoy, vistas en rojo con roturas; 37 roturas a propósito, una por vez, todas en rojo, con el fuente restaurado igual (`cmp`); la 34 salió verde primero y pidió la prueba de «lo guardado no vale escrito con ruta». En la nube, `npm run todo` 950 + 6 saltadas. La ventana, con Playwright contra `dist/` y un proveedor de mentira (tres botones, foco, copiar, la X, 390 px, «siempre» escribe `permisos.json` y la vez siguiente no pregunta); la terminal con `script` (pseudo-TTY) [VERIFICADO].
+> - **Para el banco y el piloto:** el piloto lanza `claude -p` y no usa este `correr`: nada. El banco rechaza igual, pero **el texto del esquema de `correr` cambió** (dice que lo demás va con permiso) y el modelo lo lee también allí: una tabla de después no es del todo la misma medida. Si importa, que la descripción dependa de si hay quien conteste (no hecho).
+> - **Sin comprobar:** el modelo de verdad (en la nube no hay clave): la prueba corta, en §8. Y `LOCALAPPDATA` de verdad (las pruebas usan un archivo suyo). En su Windows, `curl.exe` viene con el sistema [SUPUESTO, no visto]; `docker`, `psql` y `sqlite3`, solo si los instaló, y `psql` suele quedar fuera del PATH. Lo que en Windows es solo un `.cmd` (`az`, `gcloud`, `mvn`) no se puede aprobar.
 
 > **01-11, nube, rama `claude/rg-fd-correr` (sale de `c7990e0`):** `rg` y `fd` en `PERMITIDOS` y en `NO_VERIFICAN`, sin las banderas que lanzan programas (`src/buscadores.ts`: `rg --pre`/`-z`/`--hostname-bin`, `fd -x`/`-X`/`-l`, mirando letras juntas, valores y `--`), y a `rg` siempre `--no-config` delante; 35 pruebas nuevas en `caja.test.ts`, vistas en rojo antes del código y con 24 roturas a propósito, `npm run todo` 915 + 2 saltadas [VERIFICADO]. Las de `fd`, del manual y `cli.rs` de la 10.2.0 y vistas a mano con el `fdfind` 9.0.0 de Ubuntu (`-Hx echo` ejecuta, `-ex` y `-- -x` no) [VERIFICADO]. Sin `fd`, la caja lanza `fdfind` (su nombre en Debian y Ubuntu), con 5 pruebas y 4 roturas en rojo. Sin modelo de verdad (no hay clave en la nube). **En `master` (`70a0baa`), subida; CI #83 verde en Linux y Windows sobre `0f6b209` [VERIFICADO: API de Actions].** En el Windows del usuario, con `rg` 15.2.0 y `fd` 10.5.0 de winget y el `dist/` de `2da8151`, por `Caja.correr`: `rg` y `fd` buscan; `rg --pre=cat`, `-z`, `-iz`, `--hostname-bin=cmd`, `fd -x`, `-Hx` y `-l`, rechazados; `rg --pr=cat` y `fd --exe`, código 2 del propio programa, no se abrevian [VERIFICADO, 01-11].
 
@@ -535,9 +547,9 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    tarea del piloto, una de (a), (b) o (c) (§4), sin la frase «`echo` no está
    permitido»; la noche (van 5 tareas de día bien juzgadas; decide él);
    `git merge-base` en `PERMITIDAS`.
-6. **`CLAUDE.md` tiene 821 líneas**, el doble de su propia regla de 400: una
+6. **`CLAUDE.md` tiene 831 líneas**, el doble de su propia regla de 400: una
    pasada que junte reglas o lleve la historia a `docs/porque.md`. El 31-10 creció 24
-   líneas, todas dentro de reglas y comandos que ya estaban.
+   líneas, todas dentro de reglas y comandos que ya estaban; el 02-11, ninguna.
 7. **`ver_codigo`, lo que queda fuera a propósito** (si se pide, y mejor con un
    banco que lo mida): `leer_archivo` con `esquema: true` en Python con el `ast`
    en vez de la regex; tipos en Python; referencias que sigan los `import`; una
@@ -593,6 +605,19 @@ tres primeros los apuntó el piloto el 28-09 leyendo el código [SUPUESTO]:
 ---
 
 ## 5. Trampas nuevas
+
+Del 02-11 [VERIFICADO el 02-11]:
+- **`ver_codigo` lee con `strict: false`**: sin `strictNullChecks`, `if (!x || "error" in x) return x` no estrecha
+  y `errores` dio 5 errores falsos en `bucle.ts` con `tsc` limpio; la prueba «este repo sale limpio» lo pilló.
+  Se escribe `x === null` y luego `"error" in x` (ya en `CLAUDE.md`).
+- **El aviso de parada del entorno pide subir cada commit**; `CLAUDE.md` manda el sí del usuario. Se le pregunta
+  (ya en `CLAUDE.md`): una vez se subió por el aviso, sin preguntar, y no debió.
+- **Un diseño suyo de una pieza es para esa pieza** («solo era ese target»): tras pegar un texto de otra IA que
+  hablaba de «TODA la interfaz», se cambió la paleta de toda la ventana y hubo que deshacerlo.
+- **Al mirar la ventana con un proveedor de mentira**: uno que cuenta las herramientas «desde el último mensaje
+  de usuario» entra en bucle, porque el bucle mete sus avisos como `user`; contar desde el último encargo de la
+  persona. Y en Playwright, `.boton-sobrio` casa también con «Ejecutar y no volver a preguntar» (lleva esa
+  clase): pinchó «siempre» sin querer y escribió `permisos.json`; los botones, por su nombre.
 
 Del 30-10 [MEDIDO el 30-10, del handoff rescatado]:
 - **Los modelos de NVIDIA se van sin avisar**, con una petición mínima:
@@ -758,14 +783,32 @@ Todo esto es del equipo del usuario, y no se miró hoy [MEDIDO el 29-09]:
    git fetch; git status -sb; git log --oneline -3 origin/master
    ```
 
-   `origin/master` en `1d4e974` mientras `claude/medida-aviso-errores` no esté
-   fusionada; fusionada, ese commit, con el CI en verde en la pestaña Actions.
-2. **Preguntarle qué va ahora**: una tarea con el error en otro archivo (§7), la
-   prueba corta de `ver_codigo` con Python (§3, 3), la medida
-   de `afinar` (§3, 1; gasta cupo) o la decisión de §7 (el control de `decidir`).
-3. Lo del 29-09 que sigue (§3, 5).
+   `origin/master` en `da9e1f6` (el permiso de `correr`, fusionado), o en el
+   commit de este handoff si ya se fusionó (`git merge --ff-only
+   origin/permiso-programas`), con el CI en verde en la pestaña Actions.
+2. **La prueba corta con el modelo de verdad del permiso** (`CLAUDE.md`,
+   Encargos: el esquema de `correr` cambió), una, en su PowerShell con NVIDIA
+   puesto, `npm.cmd run construir` antes, y SIN redirigir la salida (la
+   pregunta sale por ella, y tiene que verla para contestar):
+
+   ```
+   node dist/cli.js "comprueba con curl que example.com contesta y dime el codigo HTTP" --dir C:\ruta --pasos 4
+   ```
+
+   Lo que dice si va: la pregunta con la línea entera (`curl ...`) antes de
+   correr nada; con `s`, `codigo de salida: 0` y el código HTTP en el resumen;
+   con `n`, el error de «no insistas» y ningún rodeo (ni `node -e` con `fetch`).
+3. **Preguntarle**: si la tarjeta de borrar va con el mismo diseño que la de
+   correr (hoy sigue roja); si la descripción de `correr` debe depender de si
+   hay quien conteste, para que el banco mida lo mismo que antes; y si se borra
+   la rama `permiso-programas` del remoto (`git push origin --delete
+   permiso-programas`, con su sí).
+4. Lo de antes, como estaba: la medida de `afinar` (§3, 1; gasta cupo), la
+   prueba corta de `ver_codigo` con Python (§3, 3), una tarea con el error en
+   otro archivo y la decisión del control de `decidir` (§7), y lo del 29-09 (§3, 5).
 
 ---
 
-*31 de octubre de 2026, ~18:00. `master` sigue en **`1d4e974`**; las dos medidas y el
-error de `tsc`, en `claude/medida-aviso-errores`, subida y sin fusionar.*
+*2 de noviembre de 2026. `master` en **`da9e1f6`**: `correr` con permiso para lo
+de fuera de la lista y su tarjeta, fusionado y subido por el usuario. Este
+handoff, en `permiso-programas` (rehecha desde ese `master`).*

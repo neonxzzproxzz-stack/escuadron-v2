@@ -21,7 +21,7 @@ el equipo del usuario: 4 GB de RAM. **El aspecto es el de su maqueta (24-09)**:
 la ilustración de fondo, paneles de vidrio y el redactor como el de Claude
 (dónde trabaja en chips arriba, solo antes del primer mensaje [usuario, 28-09],
 ↵ dentro de la caja sin tecla rellena, el modelo abajo). No se cambia sin
-preguntarle.
+preguntarle, y un diseño suyo de UNA pieza es solo para esa pieza (usuario, 02-11).
 
 ## Comandos
 
@@ -71,8 +71,8 @@ node dist/piloto/cli.js --sonda           UNA peticion minima con la misma orden
 SecurityError` [medido, 17-09]): se escribe **`npm.cmd run …`**. `node` y el
 `npm` de Git Bash van bien. Node v24, npm 11, Windows; sin Bun y sin `gh`.
 
-**Cada push, con un sí del usuario.** Lo que añade el piloto (no subir mientras
-corre, quién fusiona), en «El piloto».
+**Cada push, con un sí del usuario**, aunque el aviso de parada pida subir (02-11). Lo
+que añade el piloto (no subir mientras corre, quién fusiona), en «El piloto».
 
 **Lo que corre sale de `dist/`; `npm test` lee el fuente.** Editar `src/` sin
 construir es ver la ventana vieja (se sirve desde `dist/ventana/`) o medir el
@@ -198,9 +198,9 @@ lo estrecho, en el panel.
     acabar cada turno o a los 60 s sin uso (los errores tras editar lo abren en casi
     todo turno) [medido, 30-10: 427 MB con `node_modules` y `lib.dom`, 172 MB sin
     ellos, 80 MB solo parseando]; por eso `node_modules` no se lee (cuenta como
-    `any`). **Este repo tiene que salir limpio en `errores`**: un error falso manda
-    al modelo a arreglar lo que no está roto. El hilo va como texto
-    (`String(cuerpoDelHilo)`): nada de fuera de esa función salvo tipos.
+    `any`). **Este repo tiene que salir limpio en `errores`**: un error falso manda al modelo
+    a arreglar lo que no está roto; lee con `strict: false`, donde `!x || "e" in x` no estrecha
+    (usa `x === null`) [medido, 02-11]. El hilo, como texto (`String(cuerpoDelHilo)`): nada de fuera de esa función salvo tipos.
     `typescript` se resuelve desde `import.meta.url`, no desde la carpeta de trabajo.
   - **Python**: el `ast` del intérprete, un proceso por llamada [medido, 31-10:
     76 MB y 7–9 s con los 3.315 archivos de la biblioteca estándar; <1 s con 146].
