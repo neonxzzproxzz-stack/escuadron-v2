@@ -24,6 +24,7 @@ import type { Caja } from "./caja.js";
 import { PERMITIDOS } from "./caja.js";
 import { ejecutarHerramienta, soloLee } from "./herramientas.js";
 import { nombreDelPrograma } from "./comando.js";
+import { pasoASegundoPlano } from "./ejecutor.js";
 import { ErrorDeShell, analizar, programasDe } from "./shell.js";
 import { leerNotas, paraElSistema } from "./notas.js";
 import type { FuenteDeOficio } from "./oficio/oficio.js";
@@ -1601,12 +1602,16 @@ export class Conversacion {
 
         enCurso.pudoTocar ||= !soloLee(nombre);
         const resultado = await ejecutarHerramienta(this.caja, nombre, args, opciones.senal, aprobados);
+        // Lo que paso a segundo plano por el plazo sigue corriendo: ni ha fallado ni
+        // ha demostrado nada. Lo demuestra el `wait %N` que acabe con 0 (paso B, 02-11).
+        const enSegundoPlano = nombre === "correr" && pasoASegundoPlano(resultado);
         alEvento({
           tipo: "resultado",
           paso,
           nombre,
           texto: resultado,
-          fallo: resultado.startsWith("ERROR") || (nombre === "correr" && codigoDeSalida(resultado) !== 0),
+          fallo: resultado.startsWith("ERROR") ||
+            (nombre === "correr" && !enSegundoPlano && codigoDeSalida(resultado) !== 0),
         });
 
         // La cuenta de lo que se ha demostrado que corre. Un comando de mirar
@@ -1615,7 +1620,7 @@ export class Conversacion {
         const comando = String(crudos["comando"] ?? "");
         const ruta = String(crudos["ruta"] ?? "");
         if (nombre === "correr" && verificaAlgo(comando)) {
-          if (codigoDeSalida(resultado) === 0) {
+          if (!enSegundoPlano && codigoDeSalida(resultado) === 0) {
             if (!verificado.includes(comando)) verificado.push(comando);
             sinVerificar.length = 0;
           }

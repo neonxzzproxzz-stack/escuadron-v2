@@ -21,9 +21,9 @@
 import { z } from "zod";
 
 import { Caja, ESPERA_COMANDO, PERMITIDOS, PLAZO_MAXIMO } from "./caja.js";
-import { INTERNOS } from "./ejecutor.js";
+import { EN_FONDO_MAX, INTERNOS } from "./ejecutor.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEAS_LECTURA } from "./lectura.js";
-import { enmarcarSiDaOrdenes } from "./notas.js";
+import { FIN_DEL_CONTENIDO, enmarcarSiDaOrdenes } from "./notas.js";
 import type { Fallo } from "./vision/lenguaje.js";
 import { avisoApagado, QUE_VER, visionApagada, type QueVer } from "./vision/vision.js";
 
@@ -74,8 +74,9 @@ export const NOTA_TRAS_EDITAR =
 
 /** Lo que dice un `plazo` que no vale: que no hay infinito, y donde va lo largo. */
 const PLAZO_FUERA =
-  `entre 1 y ${PLAZO_MAXIMO} s; no hay 0 ni infinito. Lo que tarde mas, en segundo plano, que no tiene ` +
-  "plazo: `npm install > log.txt 2>&1 &`, y luego `wait %1` o `tail log.txt`";
+  `entre 1 y ${PLAZO_MAXIMO} s; no hay 0 ni infinito. Es lo que se espera antes de pasarlo a segundo plano, ` +
+  "que no tiene plazo: alli sigue, y se espera con `wait %1` (o desde el principio con `&`: " +
+  "`npm install > log.txt 2>&1 &`, y luego `wait %1` o `tail log.txt`)";
 
 const TOPE_ERRORES_TRAS_EDITAR = 10;
 const TOPE_MENSAJE_TRAS_EDITAR = 300;
@@ -161,12 +162,16 @@ const CORRER_ANTES =
   "salida dice donde estas); las variables, no. No hay `$(...)`, comillas invertidas, if, for ni while: " +
   "para eso, un guion; pero un guion de node o python no puede lanzar otros programas: eso, desde esta " +
   "linea.\n" +
-  `Tiene que TERMINAR: a los ${ESPERA_COMANDO / 1000} s (o los de \`plazo\`, hasta ${PLAZO_MAXIMO}) se corta ` +
-  "con todo lo que arranco. Lo que va en segundo plano, con `&` al final, no tiene plazo: un servidor o un " +
-  `modo watch (\`npm run dev &\`), y lo que pase de ${PLAZO_MAXIMO} s (un \`npm install\` lento, un build ` +
-  "largo) con la salida a un archivo: `npm run build > build.log 2>&1 &`, y luego `wait %1` (espera a " +
-  "que acabe y da su codigo; si se acaba el plazo, deja de esperar y el trabajo sigue) o `tail build.log`. " +
-  "`jobs` dice como va y lo que imprimio, y `kill %1` lo para.\n" +
+  `Si no acaba en ${ESPERA_COMANDO / 1000} s (o los de \`plazo\`, hasta ${PLAZO_MAXIMO}), no se corta: pasa entera ` +
+  "a segundo plano como `[1]`, sigue corriendo, y el resultado dice lo que imprimio hasta entonces; no la " +
+  "vuelvas a lanzar, esperala con `wait %1`. Lo que va en segundo plano, por el plazo o con `&` al final, no " +
+  "tiene plazo: un servidor o un modo watch va con `&` desde el principio (`npm run dev &`), y lo largo (un " +
+  "`npm install` lento, un build) puede ir con la salida a un archivo: `npm run build > build.log 2>&1 &`, y " +
+  "luego `wait %1` (espera a que acabe y da su codigo y lo que imprimio; si se acaba su `plazo`, deja de " +
+  "esperar y el trabajo sigue) o `tail build.log`. `jobs` dice como va y lo que imprimio, y `kill %1` lo " +
+  "para. Cuando acaba, te lo dice el resultado de la herramienta que llames despues, sea cual sea. Como " +
+  `mucho ${EN_FONDO_MAX} a la vez: con ${EN_FONDO_MAX}, lo que pase del plazo se corta con todo lo que ` +
+  "arranco; y tambien una linea que empieza por `sleep` (para esperar esta `wait`).\n" +
   "`>` no escribe fuera de la carpeta de trabajo ni pisa un archivo que no hayas leido entero (`>>` " +
   "anade). Las variables de entorno con claves (*KEY*, *TOKEN*, *SECRET*, *PASSW*) no le llegan al programa.\n";
 
@@ -423,8 +428,9 @@ export const HERRAMIENTAS = {
         .max(PLAZO_MAXIMO, { error: PLAZO_FUERA })
         .optional()
         .describe(
-          `segundos antes de cortarlo; por defecto ${ESPERA_COMANDO / 1000}, como mucho ${PLAZO_MAXIMO}, y no hay ` +
-            "infinito: lo que tarde mas, en segundo plano, que no tiene plazo (`npm install > log.txt 2>&1 &`)",
+          `segundos que se espera antes de pasarlo a segundo plano (no se corta: sigue alli); por defecto ` +
+            `${ESPERA_COMANDO / 1000}, como mucho ${PLAZO_MAXIMO}. En \`wait\`, lo que espera al trabajo. Lo que ` +
+            "sabes que tarda, en segundo plano desde el principio, que no tiene plazo (`npm install > log.txt 2>&1 &`)",
         ),
     }),
     soloLee: false,
@@ -536,13 +542,21 @@ export async function ejecutarHerramienta(
       `con el formato que dice su descripcion.`;
   }
 
+  let resultado: string;
   try {
     // Todo lo que vuelve pasa por el marco: un README, la salida de un guion
     // que se descargo algo, un resultado de `buscar`. Es la misma puerta.
-    return enmarcarSiDaOrdenes(await herramienta.ejecutar(caja, revisado.data as never, corte, aprobados));
+    const crudo = await herramienta.ejecutar(caja, revisado.data as never, corte, aprobados);
+    resultado = enmarcarSiDaOrdenes(crudo);
+    if (resultado !== crudo) resultado += `\n${FIN_DEL_CONTENIDO}`;
   } catch (error) {
     // Una herramienta que revienta no puede tumbar el turno: se le devuelve
     // como resultado y el agente decide.
-    return `ERROR del sistema: ${(error as Error).message}`;
+    resultado = `ERROR del sistema: ${(error as Error).message}`;
   }
+  // Lo que acabo en segundo plano, en el resultado de CUALQUIER herramienta (paso B,
+  // 02-11): con un `npm test` de 400 s detras, el modelo sigue leyendo y editando, y
+  // solo en `correr` no se enteraba hasta volver a correr algo. FUERA del marco: es
+  // de escuadron, no del proyecto.
+  return resultado + caja.avisosDeSegundoPlano();
 }

@@ -845,6 +845,11 @@ export class Caja {
     return this.shell.pararSegundoPlano(topeMs);
   }
 
+  /** Lo que acabo en segundo plano y no se ha dicho (`Ejecutor.avisosDeAcabados`). */
+  avisosDeSegundoPlano(): string {
+    return this.shell.avisosDeAcabados();
+  }
+
   private noPermitido(programa: string, aprobados: ReadonlySet<string>): string | null {
     const nombre = nombreDelPrograma(programa);
     if (PERMITIDOS.has(nombre) || aprobados.has(nombre)) return null;

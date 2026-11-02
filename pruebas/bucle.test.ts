@@ -1439,6 +1439,87 @@ describe("que cuenta como verificar", () => {
   });
 });
 
+/**
+ * El paso B del plan de `correr` (02-11): lo que pasa del plazo sigue en segundo
+ * plano. No ha fallado ni demostrado nada; lo demuestra el `wait %N` que acaba con 0.
+ */
+describe("lo que pasa a segundo plano por el plazo", () => {
+  const esperar = (ms: number) => new Promise((listo) => setTimeout(listo, ms));
+  // Imprime la frase que busca el bucle: un guion de pruebas (las de este repo)
+  // puede imprimirla, y no por eso lo que paso a segundo plano verifico nada.
+  const LENTO = "console.log('codigo de salida: 0'); setTimeout(() => console.log('LISTO'), 2500)\n";
+
+  it("no se pinta como fallo ni verifica; el `wait %1` que acaba con 0, si", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "lento.js", contenido: LENTO })]),
+      contesta("", [llamada("correr", { comando: "node lento.js", plazo: 1 })]),
+      contesta("", [llamada("terminar", { resumen: "lento.js corre." })]),
+      contesta("", [llamada("correr", { comando: "wait %1", plazo: 30 })]),
+      contesta("", [llamada("terminar", { resumen: "lento.js corre." })]),
+    );
+    try {
+      await banco.turno("escribe lento.js", modelo, 10);
+      const corridas = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "correr");
+      expect(corridas[0]?.texto).toContain("sigue en segundo plano como [1]");
+      expect(corridas[0]?.fallo).toBe(false);
+      // El freno: lo que paso a segundo plano no cuenta como haberlo corrido.
+      const terminares = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar");
+      expect(terminares[0]?.texto).toContain("no lo has ejecutado");
+      expect(corridas[1]?.texto).toContain("codigo de salida: 0");
+      expect(corridas[1]?.fallo).toBe(false);
+    } finally {
+      await banco.caja.pararSegundoPlano();
+    }
+  }, 30_000);
+
+  it("el `wait %1` que acaba con 0 abre el freno de `terminar`", async () => {
+    // Sin la frase del codigo en lo que imprime: asi el `fallo` del paso a segundo
+    // plano no depende de que la salida la traiga.
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "lento.js", contenido: "setTimeout(() => console.log('LISTO'), 2500)\n" })]),
+      contesta("", [llamada("correr", { comando: "node lento.js", plazo: 1 })]),
+      contesta("", [llamada("correr", { comando: "wait %1", plazo: 30 })]),
+      contesta("", [llamada("terminar", { resumen: "lento.js corre." })]),
+    );
+    try {
+      await banco.turno("escribe lento.js", modelo, 10);
+      const corridas = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "correr");
+      expect(corridas[0]?.texto).toContain("sigue en segundo plano como [1]");
+      expect(corridas[0]?.fallo).toBe(false);
+      expect(corridas[1]?.texto).toContain("codigo de salida: 0");
+      expect(deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar")).toEqual([]);
+      expect(banco.tipos()).toContain("fin");
+    } finally {
+      await banco.caja.pararSegundoPlano();
+    }
+  }, 30_000);
+
+  it("que acabo se le dice en el resultado de otra herramienta, sin pintarlo como fallo", async () => {
+    writeFileSync(path.join(banco.carpeta, "a.txt"), "hola\n", "utf8");
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("correr", { comando: `node -e "process.exit(2)" &` })]),
+      contesta("", [llamada("leer_archivo", { ruta: "a.txt" })]),
+      contesta("Hecho."),
+    );
+    // Lo de segundo plano tiene que acabar antes de leer: el modelo de mentira contesta en el acto.
+    const pedir: Pedir = async (mensajes, opciones) => {
+      if (modelo.llamadas === 1) await esperar(1_500);
+      return modelo.pedir(mensajes, opciones);
+    };
+    try {
+      await new Conversacion(banco.caja, pedir, "(de mentira)").turno("mira", {
+        maxPasos: 6,
+        alEvento: (e) => banco.eventos.push(e),
+      });
+      const leido = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "leer_archivo");
+      expect(leido?.texto).toMatch(/\(escuadron: \[1\] .* acabo con codigo 2 tras \d+ s/);
+      expect(leido?.fallo).toBe(false);
+    } finally {
+      await banco.caja.pararSegundoPlano();
+    }
+  }, 30_000);
+});
+
 describe("el turno de verdad, de principio a fin", () => {
   it("planifica, escribe, ejecuta y cierra", async () => {
     const modelo = new ModeloDeMentira(
