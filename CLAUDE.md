@@ -317,10 +317,10 @@ lo estrecho, en el panel.
   se para el turno (`CORTADAS_SEGUIDAS_MAX`, `3b9fcc2`). El tope va en el
   esquema de `escribir_archivo` con la cifra de `MAX_TOKENS`, la misma de la
   petición: no a mano.
-- **`buscar` con regex corre en otro hilo** (`buscarEnOtroHilo`, con el código
-  como texto en `BUSCADOR`) y se corta entero al acabarse el tiempo: a una regex
-  exponencial no la para un reloj mirado entre líneas. No la devuelvas al hilo
-  principal. Tapar y recortar, al volver, en `anotar`, para las dos búsquedas.
+- **`buscar` con regex corre en otro hilo** (`buscarEnOtroHilo`, código en `BUSCADOR`)
+  que se corta entero: a una regex exponencial no la para un reloj. Tapar y recortar,
+  en `anotar`. **`recorrer` (buscar, listar, `ver_codigo`) sale de `git ls-files`** si
+  hay repo, con `core.fsmonitor=false`: el de un repo bajado se ejecutaba [medido, 02-11].
 - **El razonamiento se enseña y no vuelve**: evento `pensando`, nunca en
   `Respuesta` ni en el historial (se pagarían sus tokens en cada paso). Y no
   parte la respuesta: el que llega a medias espera a que ella cierre su párrafo
