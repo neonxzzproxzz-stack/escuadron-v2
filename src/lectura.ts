@@ -723,11 +723,17 @@ export function arbol(raiz: string, carpeta: string, patron?: string): string {
     return patron ? `Ningun archivo casa con "${patron}".` : "(vacia, o solo tiene carpetas ignoradas)";
   }
   const rutas = archivos.map((a) => path.relative(raiz, a).split(path.sep).join("/"));
-  let cabecera = plural(rutas.length, "archivo", "archivos");
+  // En el tope, "4000 archivos" se lee como que son todos: puede haber mas.
+  const recortado = archivos.length >= TOPE_ARCHIVOS;
+  let cabecera = recortado ? `Al menos ${TOPE_ARCHIVOS} archivos` : plural(rutas.length, "archivo", "archivos");
   if (patron) cabecera += ` que ${rutas.length === 1 ? "casa" : "casan"} con "${patron}"`;
+  if (recortado) cabecera += ` (se paro en el tope: los demas no se miraron)`;
 
   if (rutas.length > TOPE_LISTADO) {
-    const cola = `\n... y ${rutas.length - TOPE_LISTADO} mas. Acota con \`carpeta\` ` +
+    const cuantos = recortado
+      ? `${rutas.length - TOPE_LISTADO} mas, sin contar los que quedaron tras el tope`
+      : `${rutas.length - TOPE_LISTADO} mas`;
+    const cola = `\n... y ${cuantos}. Acota con \`carpeta\` ` +
       `o con \`patron\` (ej: "*.ts").`;
     return `${cabecera}:\n${rutas.slice(0, TOPE_LISTADO).join("\n")}${cola}`;
   }

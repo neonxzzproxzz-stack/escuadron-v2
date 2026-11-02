@@ -294,7 +294,7 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
  * (`arbolRecortado`) sin decirlo: "no aparece en 4000 archivos" de una palabra
  * que estaba en el 4.001 [visto, 02-11-2026, al medir el `.gitignore`].
  */
-describe("buscar dice que se paro en el tope de archivos", () => {
+describe("buscar y listar dicen que se pararon en el tope de archivos", () => {
   /** Un archivo mas que el tope: `a.txt` el primero, `zz.txt` el que se queda fuera. */
   const llenar = (): void => {
     writeFileSync(dentro("a.txt"), "PRIMERO\n", "utf8");
@@ -324,6 +324,27 @@ describe("buscar dice que se paro en el tope de archivos", () => {
       expect(texto).toContain(`${TOPE_ARCHIVOS} archivos`);
     }
   }, 60_000);
+
+  it("listar tampoco dice '4000 archivos' como si fueran todos", () => {
+    llenar();
+    for (const patron of [undefined, "*.txt"]) {
+      const texto = prueba.caja.listar(".", patron);
+      expect(texto).not.toMatch(/^4000 archivos/);
+      expect(texto).toMatch(new RegExp(`^Al menos ${TOPE_ARCHIVOS} archivos`));
+      expect(texto.split("\n")[0]).toContain("tope");
+      expect(texto).not.toMatch(/y \d+ mas\. /);
+      expect(texto).toContain("tras el tope");
+      expect(texto).toContain("`carpeta`");
+    }
+  }, 60_000);
+
+  it("listar por debajo del tope cuenta como siempre", () => {
+    for (let i = 0; i < 300; i++) writeFileSync(dentro(`f${String(i).padStart(3, "0")}.txt`), "x\n", "utf8");
+    const texto = prueba.caja.listar();
+    expect(texto).toMatch(/^300 archivos:\n/);
+    expect(texto).toContain("... y 50 mas. Acota con `carpeta`");
+    expect(texto).not.toContain("tope");
+  });
 
   it("por debajo del tope no dice nada de el", async () => {
     writeFileSync(dentro("a.txt"), "PRIMERO\n", "utf8");
