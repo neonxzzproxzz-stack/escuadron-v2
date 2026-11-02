@@ -104,6 +104,10 @@ async function unaCorrida(tarea, pedir, almacenes, oficio) {
       }
     }
     const segundos = (Date.now() - arranque) / 1000;
+    // Lo que dejo con `&`, muerto ANTES del juez: si no, el juez ve un archivo que
+    // el trabajo sigue cambiando, y su CPU cuenta en los segundos de las corridas
+    // siguientes. Si ni muerto acaba, la fila lo dice: esa corrida no es limpia.
+    const vivos = await caja.pararSegundoPlano();
 
     const cierres = eventos.filter((e) => e.tipo === "fin" || e.tipo === "error");
     const herramientas = eventos.filter((e) => e.tipo === "herramienta");
@@ -139,11 +143,14 @@ async function unaCorrida(tarea, pedir, almacenes, oficio) {
       lotes: [...porRespuesta.values()].filter((n) => n >= 2).length,
       segundos,
       herramientas: herramientas.map((h) => h.nombre),
-      motivo: falloDelApi ? falloDelApi.texto.slice(0, 90) : veredicto.motivo.slice(0, 90),
+      motivo: vivos.length
+        ? `SIGUIO VIVO tras pararlo: ${vivos.join("; ")}`.slice(0, 90)
+        : falloDelApi ? falloDelApi.texto.slice(0, 90) : veredicto.motivo.slice(0, 90),
     };
   } finally {
-    // Como en `correrEnCopia` (`src/oficio/corrida.ts`): lo de `&` no deja borrar en Windows.
-    caja.reiniciarShell();
+    // Tambien si acabo por un error: lo de `&` muerto y esperado, y despues el borrado con
+    // reintentos, como en `correrEnCopia`: en Windows no se borra una carpeta con un proceso dentro.
+    await caja.pararSegundoPlano();
     await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).catch(() => {});
   }
 }

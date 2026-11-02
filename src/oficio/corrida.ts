@@ -106,6 +106,11 @@ export async function correrEnCopia(tarea: TareaDelBanco, o: OpcionesDeCorrida):
       if (indice < tarea.turnos.length - 1) lineaDeTurno(eventos, indice + 2);
       if (resumen === null) break;
     }
+    // Antes del juez: lo que dejo con `&` seguiria cambiando lo que juzga, y su CPU
+    // contaria en los segundos de la corrida siguiente. Si ni muerto acaba, la
+    // corrida no vale como medida: al `catch`, que no la cuenta.
+    const vivos = await caja.pararSegundoPlano();
+    if (vivos.length) throw new Error(`quedo en marcha en segundo plano tras pararlo: ${vivos.join("; ")}`);
     const cierres = eventos.flatMap((e) => (e.tipo === "fin" || e.tipo === "error" ? [e] : []));
     const falloDelApi = cierres.find((e) => e.tipo === "error" && !e.texto.startsWith("Se agotaron"));
     const conUso = cierres.filter((e) => e.uso);
@@ -132,12 +137,12 @@ export async function correrEnCopia(tarea: TareaDelBanco, o: OpcionesDeCorrida):
       falloDelProveedor: (error as Error).message,
     };
   } finally {
+    // Tambien si acabo por un error: lo de segundo plano, muerto y esperado. En Windows no
+    // se borra una carpeta con un proceso dentro ni con su `>` abierto, y `rmSync` no suelta
+    // el hilo para que llegue el cierre: la corrida entera caia con EPERM [medido, prueba en
+    // rojo, 01-11]. Una copia que aun asi no se deja borrar se queda en el temporal.
+    await caja.pararSegundoPlano();
     caja.cerrarVision();
-    // Lo que dejo en segundo plano muere aqui. En Windows no se borra una carpeta con un
-    // proceso dentro ni con su `>` abierto, y `rmSync` no suelta el hilo para que llegue
-    // el cierre: la corrida entera caia con EPERM [medido, prueba en rojo, 01-11]. Una
-    // copia que no se deja borrar no vale una medida: se queda en el temporal.
-    caja.reiniciarShell();
     await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).catch(() => {});
   }
 }

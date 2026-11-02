@@ -836,6 +836,15 @@ export class Caja {
     this.shell.reiniciar();
   }
 
+  /**
+   * Lo de segundo plano, parado y muerto antes de juzgar una corrida del banco o de
+   * `afinar` y de borrar su copia (`Ejecutor.pararSegundoPlano`). Devuelve lo que
+   * siguio vivo pasado el tope.
+   */
+  pararSegundoPlano(topeMs?: number): Promise<string[]> {
+    return this.shell.pararSegundoPlano(topeMs);
+  }
+
   private noPermitido(programa: string, aprobados: ReadonlySet<string>): string | null {
     const nombre = nombreDelPrograma(programa);
     if (PERMITIDOS.has(nombre) || aprobados.has(nombre)) return null;
