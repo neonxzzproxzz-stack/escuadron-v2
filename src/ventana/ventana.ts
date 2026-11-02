@@ -740,7 +740,9 @@ function preguntarCorrer(linea: string, correr: { programas: string[]; guardable
   const si = el("button", "boton-ejecutar");
   si.append(icono(...ICONOS.ejecutar), el("span", undefined, "Ejecutar"));
   const nombres = correr.programas.join(", ");
-  const siempre = correr.guardable ? el("button", "boton-sobrio", `Ejecutar y no volver a preguntar por ${nombres} aquí`) : null;
+  const siempre = correr.guardable
+    ? el("button", "boton-sobrio boton-siempre", `Ejecutar y no volver a preguntar por ${nombres} aquí`)
+    : null;
   const no = el("button", "boton-sobrio boton-no", "No ejecutar");
   const todos = [si, ...(siempre ? [siempre] : []), no, cerrar];
   for (const boton of [...todos, copiar]) boton.type = "button";
