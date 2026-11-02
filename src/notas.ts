@@ -62,6 +62,13 @@ export function pareceInyeccion(texto: string): string | null {
  * no se cuela. Solo se mira lo que de verdad entra en el contexto --no el
  * archivo entero--, porque lo que no se le ensena no le puede mandar nada.
  */
+/**
+ * Lo que cierra el marco cuando detras va algo que NO es del proyecto (el aviso de
+ * que acabo algo en segundo plano, `ejecutarHerramienta`): sin cierre, el modelo lo
+ * tomaria por texto del archivo.
+ */
+export const FIN_DEL_CONTENIDO = "--- fin del contenido ---";
+
 export function enmarcarSiDaOrdenes(resultado: string): string {
   const trozo = pareceInyeccion(resultado);
   if (!trozo) return resultado;
