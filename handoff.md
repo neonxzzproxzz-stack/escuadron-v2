@@ -16,8 +16,8 @@
 >   `/dev/null`, y `&` con `jobs` (estado y lo que imprimió desde la última vez) y
 >   `kill %N`. Internos: `cd pwd echo export unset true false sleep jobs kill`.
 >   Programas nuevos en la lista: `grep head tail wc sort uniq` (en Windows, de
->   `Git\usr\bin`; [SUPUESTO] está en el PATH del usuario, porque `cat`, `ls` y
->   `dir` le funcionaban el 13-09 y solo existen ahí).
+>   `Git\usr\bin`; ese SUPUESTO de que estaba en su PATH era falso: abajo, «`correr` y
+>   los programas de Git»).
 > - **Lo que rechaza diciendo qué hacer:** `$(...)`, comillas invertidas, `if`/
 >   `for`/`while`, heredoc, y un `(` sin comillas (`node -e console.log('hola')`,
 >   que el partidor viejo dejaba pasar: ahora pide `node -e "..."`).
@@ -101,8 +101,8 @@
 > - **Y `wait` y `jq` (01-11):** `wait %N` da el código del trabajo (sin nada, espera a
 >   todos); el plazo y el Ctrl+C dejan de esperar sin matarlo, y el corte lo dice. El número
 >   de trabajo se reutiliza como en sh (con el contador, `X & wait %1` fallaba la segunda
->   vez). `jq`, en la lista: en este equipo no está [VERIFICADO: `where.exe jq`], y diría
->   «no está instalado» [SUPUESTO: no se ha visto aquí].
+>   vez). `jq`, en la lista: en este equipo no está [VERIFICADO: `where.exe jq`], y dice
+>   «'jq' esta permitido pero no esta instalado en esta maquina» [VERIFICADO, 01-11].
 >   11 pruebas en rojo antes, 28 roturas en rojo, `npm run todo` 878 + 2 saltadas y lo
 >   aconsejado contra `dist/` [VERIFICADO]; sin modelo de verdad. CI de la rama, run 75
 >   (`a7957ad`), en verde: Windows 876 + 4 saltadas (las 4 de siempre: la run 69 daba
@@ -120,6 +120,25 @@
 >   de lanzarlo, no volvió a listar y aun así dijo «Mientras corría, la carpeta contenía solo
 >   `lento.js`» [VERIFICADO: su salida, paso 1]. Afirma lo que no miró; no sale de `wait` ni
 >   de `jq`, y por una corrida no se ha tocado nada.
+> - **`correr` y los programas de Git (01-11, 19:00 −05:00; rama
+>   `claude/correr-programas-de-git`, sale de `c7990e0`):** con la app o la CLI lanzadas
+>   desde PowerShell, `grep wc ls dir cat head tail sort uniq which` salían «no esta
+>   instalado», y el esquema se los prometía: el instalador de Git pone en el PATH `cmd`,
+>   no `usr\bin`. `sort` era el de `System32`, que no entiende `-n`. Desde Git Bash y en el
+>   CI de Windows no se ve. Ahora `carpetasDeProgramasDeUnix` (`comando.ts`) los busca
+>   junto a `git`, delante del PATH. Prueba en rojo con ese PATH, 3 roturas en rojo,
+>   `npm run todo` 880 + 5 saltadas al segundo intento (el primero, un plazo en `git push`
+>   y el aborto nativo en `selector.test.ts`, con 449 MB libres; solos, en verde)
+>   [VERIFICADO]. CI de Windows y Linux, sin ver.
+>   **Examen con el modelo de verdad** (Nemotron, NVIDIA, desde PowerShell, N=3 por tarea,
+>   antes → después): tubería 0/3 → 3/3; `cd` y carpeta 3/3 → 3/3; `||` 3/3 → 3/3; servidor
+>   3/3 → 3/3; preguntas sobre su shell (7 de respuesta fija) bien las dos veces; el `jq`
+>   instalado, «no lo sé» 2/3 → 3/3. **Lo que le queda por aprender**, sumando las 6
+>   corridas: prueba `curl` 6/6 antes de irse a `node`, `$(...)` 3/6, no avisa de que
+>   cambió el `jq` que le pidieron 4/6, y no lista mientras corre 3/6 (en la corrida de
+>   arriba, además, afirmó que sí). Lo de `curl` y `$(...)` ya está en su esquema: más texto
+>   no es seguro que ayude. Para enseñárselo con `afinar.js` falta una tarea de shell en el
+>   banco.
 
 > **Actualización del 31-10 por la tarde, hasta las ~18:00 −05:00** [VERIFICADO:
 > `date`], sesión de Claude Code en el equipo del usuario, con Opus 5.5. **La medida
