@@ -25,9 +25,13 @@
  *    menos donde equivocarse.
  */
 
-import { readFileSync, readdirSync, statSync, openSync, readSync, closeSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { readFileSync, readdirSync, statSync, lstatSync, openSync, readSync, closeSync } from "node:fs";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
+
+import { entornoSinClaves } from "./caja.js";
+import { resolverEjecutable } from "./comando.js";
 
 // ── Topes ────────────────────────────────────────────────────────────────────
 
@@ -194,41 +198,138 @@ function glob(patron: string): RegExp {
  *
  * Se ordena a proposito: dos busquedas iguales tienen que devolver lo mismo en
  * el mismo orden, o el modelo cree que el proyecto cambio entre pasos.
+ *
+ * En un repositorio de git, la lista sale de git, y asi se salta lo que ignora
+ * el proyecto, como Claude Code. [medido, 02-11-2026, N=5] Con `logs/` ignorado
+ * y 20.000 archivos dentro, el recorrido llenaba `TOPE_ARCHIVOS` con logs sin
+ * llegar a `src/`: `buscar` decia "no aparece en 4000 archivos" de una palabra
+ * que estaba, y `listar` no ensenaba nada del proyecto. Encima de git siguen
+ * valiendo `CARPETAS_IGNORADAS` y los binarios. Sin git, sin repositorio, o si
+ * git falla o tarda, el recorrido del disco, sin avisar: es lo de antes.
  */
 export function recorrer(raiz: string, patronArchivo?: string): string[] {
   const encontrados: string[] = [];
-
-  const bajar = (carpeta: string): boolean => {
-    let entradas;
-    try {
-      entradas = readdirSync(carpeta, { withFileTypes: true });
-    } catch {
-      return true;
-    }
-    // Se ordenan las ENTRADAS y no sus nombres: buscar despues cada entrada por
-    // su nombre era cuadratico, y una carpeta de 10.000 archivos son cien
-    // millones de comparaciones antes de leer una linea.
-    entradas.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    for (const entrada of entradas) {
-      const nombre = entrada.name;
-      const completa = path.join(carpeta, nombre);
-      if (entrada.isDirectory()) {
-        if (CARPETAS_IGNORADAS.has(nombre) || nombre.endsWith(".egg-info")) continue;
-        if (!bajar(completa)) return false;
-        continue;
-      }
-      if (!entrada.isFile()) continue;
-      if (EXTENSIONES_BINARIAS.has(path.extname(nombre).toLowerCase())) continue;
-      const relativa = path.relative(raiz, completa).split(path.sep).join("/");
-      if (patronArchivo && !casa(relativa, patronArchivo)) continue;
-      encontrados.push(completa);
-      if (encontrados.length >= TOPE_ARCHIVOS) return false;
-    }
-    return true;
-  };
-
-  bajar(raiz);
+  const deGit = listaDeGit(raiz);
+  if (deGit) desdeLaLista(raiz, deGit, encontrados, patronArchivo);
+  else bajar(raiz, raiz, encontrados, patronArchivo);
   return encontrados;
+}
+
+function esCarpetaIgnorada(nombre: string): boolean {
+  return CARPETAS_IGNORADAS.has(nombre) || nombre.endsWith(".egg-info");
+}
+
+/** Apunta un archivo si pasa los filtros. Devuelve false al llegar al tope. */
+function apuntar(raiz: string, completa: string, encontrados: string[], patronArchivo?: string): boolean {
+  if (EXTENSIONES_BINARIAS.has(path.extname(completa).toLowerCase())) return true;
+  const relativa = path.relative(raiz, completa).split(path.sep).join("/");
+  if (patronArchivo && !casa(relativa, patronArchivo)) return true;
+  encontrados.push(completa);
+  return encontrados.length < TOPE_ARCHIVOS;
+}
+
+/** El recorrido del disco. Devuelve false al llegar al tope. */
+function bajar(raiz: string, carpeta: string, encontrados: string[], patronArchivo?: string): boolean {
+  let entradas;
+  try {
+    entradas = readdirSync(carpeta, { withFileTypes: true });
+  } catch {
+    return true;
+  }
+  // Se ordenan las ENTRADAS y no sus nombres: buscar despues cada entrada por
+  // su nombre era cuadratico, y una carpeta de 10.000 archivos son cien
+  // millones de comparaciones antes de leer una linea.
+  entradas.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const entrada of entradas) {
+    const completa = path.join(carpeta, entrada.name);
+    if (entrada.isDirectory()) {
+      if (esCarpetaIgnorada(entrada.name)) continue;
+      if (!bajar(raiz, completa, encontrados, patronArchivo)) return false;
+      continue;
+    }
+    if (!entrada.isFile()) continue;
+    if (!apuntar(raiz, completa, encontrados, patronArchivo)) return false;
+  }
+  return true;
+}
+
+/** Lo que puede tardar git en dar la lista. Pasado, se recorre el disco. */
+const PLAZO_GIT_MS = 3_000;
+
+/**
+ * Lo que git ve bajo `carpeta`, relativo a ella: lo del indice, lo nuevo sin
+ * anadir y los secretos ignorados. null si no hay git, no es un repositorio, o
+ * git falla o tarda.
+ *
+ * Desde `carpeta` y sin rutas, `ls-files` solo da lo de debajo: una caja en una
+ * subcarpeta del repositorio no ve lo de fuera. Sin shell, con plazo y sin
+ * claves en el entorno. `core.fsmonitor=false` porque [medido, 02-11-2026] un
+ * `core.fsmonitor` en el `.git/config` del proyecto, que puede ser un repo
+ * recien bajado, hace que `ls-files --others` CORRA ese programa.
+ */
+function listaDeGit(carpeta: string): string[] | null {
+  const git = resolverEjecutable("git");
+  if (!git) return null;
+  const limite = Date.now() + PLAZO_GIT_MS;
+  const pedir = (...args: string[]): string[] | null => {
+    const quedan = limite - Date.now();
+    if (quedan <= 0) return null;
+    const hecho = spawnSync(git, ["-c", "core.fsmonitor=false", "ls-files", "-z", ...args], {
+      cwd: carpeta,
+      env: entornoSinClaves(),
+      timeout: quedan,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"],
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    if (hecho.error || hecho.status !== 0) return null;
+    return hecho.stdout.toString("utf8").split("\0").filter(Boolean);
+  };
+  const vistos = pedir("--cached", "--others", "--exclude-standard");
+  if (!vistos) return null;
+  // Un `.env` ignorado sale igual, tapado como siempre: el modelo tiene que
+  // saber que existe. `--directory` da una carpeta ignorada en una linea, sin
+  // abrirla: un secreto dentro de una carpeta ignorada entera no sale.
+  const ignorados = pedir("--others", "--ignored", "--exclude-standard", "--directory");
+  if (!ignorados) return null;
+  return [...vistos, ...ignorados.filter((r) => !r.endsWith("/") && esSecreto(r))];
+}
+
+/**
+ * Los archivos de la lista de git, en el mismo orden que el recorrido del disco
+ * (por tramos, no por la ruta entera: `a-b` va antes que `a/c` en la ruta y
+ * despues en el arbol).
+ *
+ * Lo que ya no esta en el disco no sale: se mira cada uno con `lstat`, que
+ * ademas salta los enlaces como el recorrido. Una carpeta en la lista (un
+ * submodulo, o un repositorio dentro sin anadir) se recorre del disco. Un
+ * archivo del indice puede salir dos veces (un conflicto): se dejan en uno.
+ */
+function desdeLaLista(raiz: string, lista: string[], encontrados: string[], patronArchivo?: string): void {
+  const tramos = [...new Set(lista.map((r) => r.replace(/\/$/, "")))].map((r) => r.split("/"));
+  tramos.sort((a, b) => {
+    for (let i = 0; i < Math.min(a.length, b.length); i++) {
+      if (a[i] !== b[i]) return a[i]! < b[i]! ? -1 : 1;
+    }
+    return a.length - b.length;
+  });
+  for (const partes of tramos) {
+    if (partes.slice(0, -1).some(esCarpetaIgnorada)) continue;
+    const completa = path.join(raiz, ...partes);
+    let datos;
+    try {
+      datos = lstatSync(completa);
+    } catch {
+      continue;
+    }
+    if (datos.isDirectory()) {
+      if (esCarpetaIgnorada(partes.at(-1)!)) continue;
+      if (!bajar(raiz, completa, encontrados, patronArchivo)) return;
+      continue;
+    }
+    if (!datos.isFile()) continue;
+    if (!apuntar(raiz, completa, encontrados, patronArchivo)) return;
+  }
 }
 
 // ── Buscar ───────────────────────────────────────────────────────────────────
