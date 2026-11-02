@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Conversacion } from "../src/bucle.js";
+import { Caja } from "../src/caja.js";
 import type { Pedir } from "../src/bucle.js";
 import { eventosRotos } from "../src/eventos.js";
 import type { Evento, EventoDeSesion } from "../src/eventos.js";
@@ -33,6 +34,23 @@ import { Sesion } from "../src/sesion.js";
 import { Banco, ModeloDeMentira, PathDePrueba, contesta, llamada } from "./banco.js";
 
 const TOKEN = "token-de-prueba-0123456789";
+
+const esperar = (ms: number) => new Promise((listo) => setTimeout(listo, ms));
+
+/** Vivo y no zombi: donde el PID 1 no recoge a nadie, el matado seguia contando (ver `caja.test.ts`). */
+function sigueVivo(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  if (process.platform !== "linux") return true;
+  try {
+    return readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]?.[0] !== "Z";
+  } catch {
+    return false;
+  }
+}
 
 let banco: Banco;
 let base: string;
@@ -958,6 +976,34 @@ describe("elegir la carpeta desde la ventana", () => {
     expect(abierto).toBe(false);
     expect(creadas).toHaveLength(1);
   });
+
+  it("lo que la conversacion de antes dejo en segundo plano muere al cambiar de carpeta, no solo en la misma", async () => {
+    // Una caja por carpeta, como `cajaDe` en `app.ts`: el arnes de arriba usa
+    // una sola, y ahi la conversacion nueva ya lo mataba al nacer.
+    hiloDe(otra, "20260923-101010-abcd");
+    const cajas = new Map([[banco.carpeta, banco.caja], [otra, new Caja(otra)]]);
+    await arrancar({
+      crearSesion: (alEvento, m, carpeta) =>
+        new Sesion(new Conversacion(cajas.get(carpeta)!, pedir, m), { carpeta, base: { maxPasos: 8 }, preguntar: true, alEvento }),
+    });
+    banco.caja.escribirArchivo("servidor.js", "require('fs').writeFileSync('pid.txt', String(process.pid)); setInterval(() => {}, 1000)");
+    expect(await banco.caja.correr("node servidor.js &")).toContain("[1]");
+    const archivo = path.join(banco.carpeta, "pid.txt");
+    for (let i = 0; i < 100 && !existsSync(archivo); i++) await esperar(100);
+    const pid = Number(readFileSync(archivo, "utf8"));
+    try {
+      expect(sigueVivo(pid)).toBe(true);
+      expect((await api("/api/carpeta", { ruta: otra })).estado).toBe(200);
+      for (let i = 0; i < 50 && sigueVivo(pid); i++) await esperar(100);
+      expect(sigueVivo(pid)).toBe(false);
+      // Y la caja de A vuelve sin trabajos: si se vuelve a ella, `jobs` no los ve.
+      expect(await banco.caja.correr("jobs")).not.toContain("[1]");
+    } finally {
+      // Lo mata y espera: en Windows, mientras muere tiene tomada la carpeta y el `rmSync` daba EPERM.
+      if (sigueVivo(pid)) process.kill(pid);
+      for (let i = 0; i < 50 && sigueVivo(pid); i++) await esperar(100);
+    }
+  }, 30_000);
 });
 
 describe("lo que va al registro de la app", () => {
