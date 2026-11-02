@@ -42,6 +42,19 @@ está en un commit, va citado: `git show <hash>` lo trae entero.
 - **`resolver` y los nombres que Windows no admite** [medido, 25-09]: con `"`
   salía un ENOENT sobre el temporal `….escribiendo`, y con `a:b.txt`, «queda
   fuera» (`cd49c40`).
+- **Fuera de la carpeta de trabajo, con permiso (02-11)**: el usuario quiso que el
+  agente le escribiera un `.md` en Descargas y no pudo; pidió «más libre, como Claude
+  Code», y que elegir otra carpeta y abrir otra conversación «en trabajo real no es
+  bueno». Como Claude Code [VERIFICADO el 02-11, code.claude.com/docs/en/permissions]:
+  leer y escribir fuera se pregunta, «Yes, and don't ask again» dura hasta que acaba la
+  sesión, y `--add-dir` añade carpetas. **Por qué el «siempre» no se guarda en disco**
+  (como `additionalDirectories`): para eso está `--add-dir` al arrancar, y una carpeta
+  de fuera aprobada para siempre es una puerta que nadie recuerda haber abierto; se
+  decide si el uso lo pide. **Por qué lo que no existe se dice sin preguntar**: una
+  pregunta cuyo «sí» acaba en «no existe» es una pregunta de más, y `~/Descargas` en
+  Windows CREABA una carpeta nueva al lado de `Downloads` (`pistaDeCarpetaPersonal`).
+  **Por qué el banco no cambia**: sin nadie que conteste, el esquema y el sistema son
+  los de antes (la nota de fuera y la carpeta personal solo van con `conPermiso`).
 - **`correr` como shell (31-10)**: la descripción de la herramienta decía «NO hay
   shell: `|`, `>` y `&&` NO funcionan -- se le pasan al programa como texto y el
   comando parece ir bien sin hacer nada», y así era: `node a.js | head` le daba
@@ -213,6 +226,12 @@ está en un commit, va citado: `git show <hash>` lo trae entero.
   de falsas).
 
 ## Cosas que dan falsos negativos
+
+- **El banco y la suspensión** [medido, 14-09]: una corrida de 3 tareas × 5 duró 57
+  horas y 10 de las 15 murieron con `Connection error.`. [medido, 31-10] Con la
+  suspensión por inactividad en 0, cerrar la tapa o pulsar el botón cortó otra
+  (evento 42 de Kernel-Power, «Button or Lid»). Sacado de `CLAUDE.md` el 02-11 para
+  hacer sitio a la regla de fuera de la carpeta.
 
 - **El resumen de GitHub** [medido, 22-09, releyendo el CI #5]: la nota de que
   "no cuenta las saltadas" venía de mirar solo la primera línea.
