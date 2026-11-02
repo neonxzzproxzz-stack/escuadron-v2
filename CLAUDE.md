@@ -150,7 +150,8 @@ lo estrecho, en el panel.
   buscar uno por nombre, fuera de Windows se salta el que no tiene permiso de
   ejecución, como el shell (`resolverEjecutable`, `src/comando.ts`); una ruta
   directa no, que ahí un `EACCES` es la respuesta. Eso lo prueba solo el CI de
-  Linux: en Windows `X_OK` es `F_OK`.
+  Linux: en Windows `X_OK` es `F_OK`. `grep` y compañía salen de `Git\usr\bin`, que
+  no está en el PATH de PowerShell (`carpetasDeProgramasDeUnix`, `src/comando.ts`).
 - **Un `escuadron.json` del proyecto solo puede RESTRINGIR** (`src/permisos.ts`):
   su `deny` (`["correr(npm *)", "escribir_archivo(migraciones/*)"]`) se obedece;
   un `allow` o `ask` se ignora **y se avisa en el hilo**. Vive en la carpeta de
@@ -703,7 +704,8 @@ su número, o no vale.
 - **`npm install` puede fallar reportando éxito**: comprueba `node_modules`. Y tras
   fusionar, `npm test` y `npm run todo` se niegan si no es el del lock
   (`pruebas/dependencias.mjs`): sin `npm.cmd ci` corrían con el `vitest` viejo [medido, 31-10].
-- **Git Bash cambia lo que le pasas**: un argumento que empieza por `//` se
+- **Git Bash cambia lo que le pasas**: añade `usr\bin` al PATH, así que lo que corre el
+  agente se prueba lanzado desde PowerShell, como la app [medido, 01-11]; un argumento que empieza por `//` se
   vuelve ruta (MSYS) y un guion casa a mitad de línea (pásalo en un archivo, o
   con `MSYS_NO_PATHCONV=1`); su `/tmp` no es el de un `node -e` (usa rutas de
   Windows); un `node -e "…"` con comillas dobles EJECUTA lo que va entre

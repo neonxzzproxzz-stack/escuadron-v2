@@ -41,7 +41,7 @@ import * as edicion from "./edicion.js";
 import * as lectura from "./lectura.js";
 import type { Fallo } from "./vision/lenguaje.js";
 import { Vision, visionApagada, type OpcionesDeVision, type QueVer } from "./vision/vision.js";
-import { comoLanzar, nombreDelPrograma, resolverEjecutable } from "./comando.js";
+import { carpetasDeProgramasDeUnix, comoLanzar, nombreDelPrograma, resolverEjecutable } from "./comando.js";
 import { Ejecutor, INTERNOS, PLAZO_MAXIMO, Rechazo, type Preparado } from "./ejecutor.js";
 import { MARCA, banderaQueApaga, entornoDeJaula } from "./jaula.js";
 import { banderaQueLanza, banderasFijas } from "./buscadores.js";
@@ -93,10 +93,11 @@ export function entornoSinClaves(entorno: NodeJS.ProcessEnv = process.env): Node
  *
  * `grep`, `head`, `tail`, `wc`, `sort` y `uniq` entraron con las tuberias: son
  * lo que va detras de un `|`. En Windows vienen con Git (`usr\bin`), igual que
- * `cat` y `ls`. `jq`, porque el modelo escribe `| jq` por reflejo y le salia
+ * `cat` y `ls`, aunque esa carpeta no este en el PATH (`carpetasDeProgramasDeUnix`).
+ * `jq`, porque el modelo escribe `| jq` por reflejo y le salia
  * "no esta permitido" [usuario, 01-11]: no lanza programas ni escribe archivos
- * (lo que redirija con `>` pasa por la caja). En Windows no viene con nada
- * [SUPUESTO]: si falta, sale "no esta instalado". `rg` y `fd`, por lo mismo
+ * (lo que redirija con `>` pasa por la caja). En Windows no viene con nada, ni con
+ * Git [medido, 01-11]: sale "no esta instalado". `rg` y `fd`, por lo mismo
  * [usuario, 01-11], sin las banderas con las que lanzan otros programas
  * (`src/buscadores.ts`); tampoco vienen con Windows ni con Git [SUPUESTO]. Sin
  * `fd`, corre `fdfind`, su nombre en Debian y Ubuntu (ver `preparar`).
@@ -824,7 +825,7 @@ export class Caja {
     // paquete), y el modelo escribe `fd` [VERIFICADO, 01-11, Ubuntu 24.04: `fd-find`
     // 9.0.0 deja solo `/usr/bin/fdfind`]. Mismas reglas, que se miraron arriba por `fd`.
     // Una ruta escrita a mano es ESE archivo, y no se cambia por otro.
-    const resuelto = resolverEjecutable(argv[0]!, bines, donde) ??
+    const resuelto = resolverEjecutable(argv[0]!, [...bines, ...carpetasDeProgramasDeUnix(ejecutable)], donde) ??
       (ejecutable === "fd" && !/[\\/]/.test(argv[0]!) ? resolverEjecutable("fdfind", bines, donde) : null);
     if (!resuelto) {
       const pista = ejecutable === "tsc" ? pistaDelCompilador() : "";

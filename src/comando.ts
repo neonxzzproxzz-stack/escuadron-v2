@@ -113,6 +113,33 @@ export function resolverEjecutable(
   return null;
 }
 
+/** Los de `PERMITIDOS` (`caja.ts`) que en Windows no trae el sistema sino Git, en `usr\bin`. */
+const PROGRAMAS_DE_UNIX = new Set(["ls", "dir", "cat", "which", "grep", "head", "tail", "wc", "sort", "uniq"]);
+
+/**
+ * Donde buscar ese programa antes que en el PATH, para `resolverEjecutable`.
+ *
+ * El instalador de Git pone en el PATH `cmd`, no `usr\bin`. [medido, 01-11, en el
+ * equipo del usuario] Con la app lanzada desde PowerShell, `grep`, `wc` y `ls` salian
+ * "no esta instalado" y el modelo daba la vuelta con Python, mientras el esquema se
+ * los prometia. Desde Git Bash y en el CI de Windows `usr\bin` si esta en el PATH: por
+ * eso ninguna prueba lo vio. Va DELANTE del PATH por `sort`: el de `System32` gana si
+ * no, y no entiende `-n`. El `git` sale del PATH y de nada del proyecto.
+ */
+export function carpetasDeProgramasDeUnix(nombre: string): string[] {
+  if (process.platform !== "win32" || !PROGRAMAS_DE_UNIX.has(nombre)) return [];
+  const git = resolverEjecutable("git");
+  if (!git) return [];
+  // `Git\cmd\git.exe`, `Git\bin\git.exe` o `Git\mingw64\bin\git.exe`.
+  let carpeta = path.dirname(git);
+  for (let subidas = 0; subidas < 3; subidas++) {
+    const usr = path.join(carpeta, "usr", "bin");
+    if (existsSync(path.join(usr, `${nombre}.exe`))) return [usr];
+    carpeta = path.dirname(carpeta);
+  }
+  return [];
+}
+
 /** Como se lanza un ejecutable: el programa, y lo que va antes de sus argumentos. */
 export interface Lanzamiento {
   programa: string;
