@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { CajaDePrueba, ModeloDeMentira, PathDePrueba, contesta, llamada } from "./banco.js";
 import { Caja, PERMITIDOS, banderasDeCaja, caracterQueWindowsNoAdmite, entornoSinClaves } from "../src/caja.js";
-import { carpetasDeProgramasDeUnix, comoLanzar, resolverEjecutable } from "../src/comando.js";
+import { carpetasDeProgramasDeUnix, comoLanzar, nuloDeWindows, resolverEjecutable } from "../src/comando.js";
 import { banderaQueApaga } from "../src/jaula.js";
 import { Conversacion, verificaAlgo } from "../src/bucle.js";
 import { PLAZO_MAXIMO, queHacerConLoEsperado, queHacerTrasElPlazo } from "../src/ejecutor.js";
@@ -2196,6 +2196,36 @@ describe("lo de fuera de la lista, con permiso: la caja deja pasar ESOS y nada m
       if (antes === undefined) delete process.env["PGPASSWORD"];
       else process.env["PGPASSWORD"] = antes;
     }
+  });
+
+  it("`/dev/null` como argumento, en Windows, llega como `NUL`, como lo pasa Git Bash", () => {
+    // [visto, 02-11, la prueba corta en el Windows del usuario] `curl -o /dev/null` daba
+    // exit 23 («client returned ERROR on write»): la redireccion la entiende nuestro shell,
+    // pero un ARGUMENTO llegaba tal cual, y `curl.exe` lo tomaba por el archivo `\dev\null`.
+    const programa = path.join(prueba.base, "bin", "curl.exe");
+    mkdirSync(path.dirname(programa), { recursive: true });
+    writeFileSync(programa, "");
+    const args = ["-sS", "-o", "/dev/null", "--output=/dev/null", "/dev/nullx", "https://example.com"];
+    expect(nuloDeWindows(args, programa, true)).toEqual(
+      ["-sS", "-o", "NUL", "--output=/dev/null", "/dev/nullx", "https://example.com"],
+    );
+    // Fuera de Windows, `/dev/null` existe: no se toca.
+    expect(nuloDeWindows(args, programa, false)).toEqual(args);
+    // Un programa de MSYS (los de `Git\usr\bin`) entiende `/dev/null`, y Git Bash tampoco se lo cambia.
+    writeFileSync(path.join(path.dirname(programa), "msys-2.0.dll"), "");
+    expect(nuloDeWindows(args, programa, true)).toEqual(args);
+  });
+
+  it.skipIf(process.platform !== "win32")("en Windows, un aprobado recibe `NUL` donde la linea dice `/dev/null`", async () => {
+    ruta.poner("ecoargs", "console.log(JSON.stringify(process.argv.slice(2)));");
+    const salida = await caja().correr("ecoargs -o /dev/null x", undefined, undefined, undefined, new Set(["ecoargs"]));
+    expect(salida).toContain('["-o","NUL","x"]');
+  });
+
+  it.skipIf(process.platform === "win32")("fuera de Windows, un aprobado recibe `/dev/null` tal cual", async () => {
+    ruta.poner("ecoargs", "console.log(JSON.stringify(process.argv.slice(2)));");
+    const salida = await caja().correr("ecoargs -o /dev/null x", undefined, undefined, undefined, new Set(["ecoargs"]));
+    expect(salida).toContain('["-o","/dev/null","x"]');
   });
 
   it("lo aprobado tambien corre en segundo plano, y `wait` da su codigo", async () => {

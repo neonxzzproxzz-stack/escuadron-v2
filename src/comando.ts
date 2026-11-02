@@ -140,6 +140,23 @@ export function carpetasDeProgramasDeUnix(nombre: string): string[] {
   return [];
 }
 
+/**
+ * Los argumentos de un programa de Windows con `/dev/null` cambiado por `NUL`, como
+ * los pasa Git Bash. [visto, 02-11, la prueba corta en el Windows del usuario] El
+ * modelo escribe `curl -o /dev/null` por costumbre, y `curl.exe` lo tomaba por el
+ * archivo `\dev\null`: exit 23. La redireccion (`> /dev/null`) ya la entiende el
+ * shell (`src/ejecutor.ts`); esto es el ARGUMENTO.
+ *
+ * Solo el argumento entero: `--output=/dev/null` o `/dev/nullx` no se tocan (Git
+ * Bash si convierte el primero; aqui, lo justo para el caso visto). Y no a un
+ * programa de MSYS (los de `Git\usr\bin`, con `msys-2.0.dll` al lado): ese
+ * entiende `/dev/null`, y Git Bash tampoco se lo cambia.
+ */
+export function nuloDeWindows(args: string[], ejecutable: string, windows = process.platform === "win32"): string[] {
+  if (!windows || existsSync(path.join(path.dirname(ejecutable), "msys-2.0.dll"))) return args;
+  return args.map((a) => (a === "/dev/null" ? "NUL" : a));
+}
+
 /** Como se lanza un ejecutable: el programa, y lo que va antes de sus argumentos. */
 export interface Lanzamiento {
   programa: string;

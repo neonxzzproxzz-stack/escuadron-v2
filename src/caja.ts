@@ -41,7 +41,7 @@ import * as edicion from "./edicion.js";
 import * as lectura from "./lectura.js";
 import type { Fallo } from "./vision/lenguaje.js";
 import { Vision, visionApagada, type OpcionesDeVision, type QueVer } from "./vision/vision.js";
-import { carpetasDeProgramasDeUnix, comoLanzar, nombreDelPrograma, resolverEjecutable } from "./comando.js";
+import { carpetasDeProgramasDeUnix, comoLanzar, nombreDelPrograma, nuloDeWindows, resolverEjecutable } from "./comando.js";
 import { Ejecutor, INTERNOS, PLAZO_MAXIMO, Rechazo, type Preparado } from "./ejecutor.js";
 import { analizar, expandir, literal, programasDe } from "./shell.js";
 import { MARCA, banderaQueApaga, entornoDeJaula } from "./jaula.js";
@@ -1049,7 +1049,8 @@ export class Caja {
     if (!lanzamiento) throw new Rechazo(sinShell(ejecutable, resuelto));
     return {
       programa: lanzamiento.programa,
-      args: [...lanzamiento.previos, ...argv.slice(1)],
+      // Solo aqui, en lo aprobado de fuera de la lista: lo de la lista sigue igual.
+      args: [...lanzamiento.previos, ...nuloDeWindows(argv.slice(1), resuelto)],
       entorno,
       // [usuario, 02-11] `PGPASSWORD`, `MYSQL_PWD` o `AWS_SECRET_ACCESS_KEY` no le
       // llegan, y el error del programa ("password authentication failed") no dice
