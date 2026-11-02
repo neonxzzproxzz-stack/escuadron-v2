@@ -12,7 +12,7 @@
  * - el hilo se guarda al ACABAR el turno, y si no se puede se dice una vez.
  */
 
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -24,7 +24,7 @@ import type { Hilo } from "../src/hilos.js";
 import { Puntos } from "../src/puntos.js";
 import { Sesion, repasar } from "../src/sesion.js";
 import type { OpcionesDeSesion } from "../src/sesion.js";
-import { Banco, ModeloDeMentira, contesta, llamada } from "./banco.js";
+import { Banco, ModeloDeMentira, PathDePrueba, contesta, llamada } from "./banco.js";
 
 let banco: Banco;
 let comandos: string;
@@ -264,6 +264,185 @@ describe("la pregunta de borrar", () => {
     expect(existsSync(path.join(banco.carpeta, "basura.txt"))).toBe(true);
     expect(tipos()).toContain("cancelado");
     expect(textos("usuario")).toEqual(["s"]);
+  });
+});
+
+describe("«si, y no preguntes mas por docker en esta carpeta»", () => {
+  /**
+   * [usuario, 02-11] Por programa y carpeta de trabajo, en un archivo de la persona
+   * (junto a los comandos guardados), nunca en el proyecto: un repo bajado no se
+   * autoriza nada. Lo leido se valida como un hilo; uno roto se dice y se ignora.
+   */
+  let ruta: PathDePrueba;
+  let archivo: string;
+  beforeEach(() => {
+    ruta = new PathDePrueba();
+    ruta.poner("docker", "require('fs').appendFileSync('corridos.txt', 'docker\\n');");
+    ruta.poner("psql", "require('fs').appendFileSync('corridos.txt', 'psql\\n');");
+    archivo = path.join(comandos, "permisos.json");
+  });
+  afterEach(() => ruta.quitar());
+
+  const corridos = (carpeta = banco.carpeta): string[] => {
+    const f = path.join(carpeta, "corridos.txt");
+    return existsSync(f) ? readFileSync(f, "utf8").split("\n").filter(Boolean) : [];
+  };
+  /** Un turno por comando: `correr` y `terminar`. */
+  const queCorre = (...lineas: string[]): ModeloDeMentira =>
+    new ModeloDeMentira(
+      ...lineas.flatMap((comando) => [
+        contesta("", [llamada("correr", { comando })]),
+        contesta("", [llamada("terminar", { resumen: "Listo." })]),
+      ]),
+    );
+  const preguntas = (lista = eventos) => lista.filter((e) => e.tipo === "permiso");
+  /** Contesta cada pregunta con lo que diga `que`, en cuanto sale. */
+  const contestando = (s: () => Sesion, que: (e: EventoDeSesion) => boolean | "siempre", lista = eventos) =>
+    (e: EventoDeSesion): void => {
+      lista.push(e);
+      if (e.tipo === "permiso") setImmediate(() => s().responder(que(e)));
+    };
+
+  it("la pregunta de correr lleva la linea, los programas y el aviso de que va fuera de la caja", async () => {
+    let s!: Sesion;
+    s = sesion(queCorre("docker ps -a").pedir, { permisosGuardados: archivo, alEvento: contestando(() => s, () => true) });
+    await s.turno("corre docker");
+
+    expect(preguntas()).toHaveLength(1);
+    expect(preguntas()[0]).toMatchObject({
+      tipo: "permiso",
+      detalle: "docker ps -a",
+      correr: { programas: ["docker"], guardable: true, aviso: expect.stringContaining("FUERA de la caja") },
+    });
+    expect(corridos()).toEqual(["docker"]);
+    // Un si a secas no se guarda.
+    expect(existsSync(archivo)).toBe(false);
+  });
+
+  it("vale para ese programa y esa carpeta, y sobrevive a cerrar y abrir", async () => {
+    let s1!: Sesion;
+    s1 = sesion(queCorre("docker ps", "docker ps", "psql -c 1").pedir, {
+      permisosGuardados: archivo,
+      alEvento: contestando(() => s1, (e) => (e.tipo === "permiso" && e.detalle.startsWith("docker") ? "siempre" : false)),
+    });
+    await s1.turno("uno");
+    await s1.turno("dos: ya no pregunta");
+    await s1.turno("tres: psql es otro programa");
+
+    expect(preguntas().map((e) => e.tipo === "permiso" && e.detalle)).toEqual(["docker ps", "psql -c 1"]);
+    expect(corridos()).toEqual(["docker", "docker"]);
+
+    // Cerrar y abrir: otra sesion, el mismo archivo.
+    eventos.length = 0;
+    const s2 = sesion(queCorre("docker ps").pedir, { permisosGuardados: archivo });
+    await s2.turno("cuatro");
+    expect(preguntas()).toHaveLength(0);
+    expect(corridos()).toEqual(["docker", "docker", "docker"]);
+
+    // Otra carpeta de trabajo: se pregunta.
+    const otro = new Banco();
+    try {
+      const deOtra: EventoDeSesion[] = [];
+      let s3!: Sesion;
+      s3 = new Sesion(otro.conversacion(queCorre("docker ps")), {
+        carpeta: otro.carpeta,
+        base: { maxPasos: 8 },
+        preguntar: true,
+        alEvento: contestando(() => s3, () => false, deOtra),
+        guardar: () => {},
+        carpetaDeComandos: comandos,
+        permisosGuardados: archivo,
+      });
+      await s3.turno("en otra carpeta");
+      expect(preguntas(deOtra)).toHaveLength(1);
+      expect(corridos(otro.carpeta)).toEqual([]);
+    } finally {
+      otro.cerrar();
+    }
+  });
+
+  it("en la terminal se contesta escribiendo `siempre`", async () => {
+    let s!: Sesion;
+    s = sesion(queCorre("docker ps", "docker ps").pedir, {
+      permisosGuardados: archivo,
+      alEvento: (e) => {
+        eventos.push(e);
+        if (e.tipo === "permiso") setImmediate(() => s.recibir("siempre"));
+      },
+    });
+    await s.turno("uno");
+    await s.turno("dos");
+
+    expect(preguntas()).toHaveLength(1);
+    expect(corridos()).toEqual(["docker", "docker"]);
+  });
+
+  it("uno roto en disco se ignora diciendolo, y se pregunta", async () => {
+    for (const roto of [
+      "{ esto no es json",
+      JSON.stringify({ version: 1, carpetas: { [banco.carpeta]: ["../docker"] } }),
+      JSON.stringify({ version: 1, carpetas: { "relativa/sin/raiz": ["docker"] } }),
+      JSON.stringify({ version: 1, carpetas: { [banco.carpeta]: ["docker"] }, sobra: "x".repeat(300_000) }),
+    ]) {
+      writeFileSync(archivo, roto, "utf8");
+      eventos.length = 0;
+      let s!: Sesion;
+      s = sesion(queCorre("docker ps").pedir, { permisosGuardados: archivo, alEvento: contestando(() => s, () => false) });
+      await s.turno("corre docker");
+
+      expect(preguntas(), roto.slice(0, 40)).toHaveLength(1);
+      expect(textos("aviso").join("\n"), roto.slice(0, 40)).toContain(archivo);
+    }
+    expect(corridos()).toEqual([]);
+  });
+
+  it("sin nadie que conteste, lo guardado no se usa: el banco y el piloto siguen con la lista", async () => {
+    writeFileSync(archivo, JSON.stringify({ version: 1, carpetas: { [banco.carpeta]: ["docker"] } }), "utf8");
+    const s = sesion(queCorre("docker ps").pedir, { permisosGuardados: archivo, preguntar: false });
+    await s.turno("corre docker");
+
+    expect(corridos()).toEqual([]);
+  });
+
+  it("lo guardado para `docker` no vale para un `docker` escrito con su ruta: ese se pregunta", async () => {
+    writeFileSync(archivo, JSON.stringify({ version: 1, carpetas: { [banco.carpeta]: ["docker"] } }), "utf8");
+    let s!: Sesion;
+    s = sesion(queCorre(`'${path.join(ruta.carpeta, "docker")}' ps`).pedir, {
+      permisosGuardados: archivo,
+      alEvento: contestando(() => s, () => false),
+    });
+    await s.turno("corre ese docker");
+
+    expect(preguntas()).toHaveLength(1);
+    expect(corridos()).toEqual([]);
+  });
+
+  it("`siempre` no contesta la pregunta de borrar, ni la de un programa escrito con su ruta", async () => {
+    writeFileSync(path.join(banco.carpeta, "basura.txt"), "x");
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("borrar", { ruta: "basura.txt" })]),
+      contesta("", [llamada("correr", { comando: `'${path.join(ruta.carpeta, "docker")}' ps` })]),
+      contesta("", [llamada("terminar", { resumen: "Listo." })]),
+    );
+    const sinContestar: boolean[] = [];
+    let s!: Sesion;
+    s = sesion(modelo.pedir, {
+      permisosGuardados: archivo,
+      alEvento: (e) => {
+        eventos.push(e);
+        if (e.tipo === "permiso") {
+          setImmediate(() => {
+            sinContestar.push(s.responder("siempre"));
+            s.responder(false);
+          });
+        }
+      },
+    });
+    await s.turno("borra y corre");
+
+    expect(sinContestar).toEqual([false, false]);
+    expect(existsSync(path.join(banco.carpeta, "basura.txt"))).toBe(true);
+    expect(existsSync(archivo)).toBe(false);
   });
 });
 

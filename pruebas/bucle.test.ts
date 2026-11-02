@@ -6,11 +6,11 @@
  * minutos de espera y dinero, y entonces se comprueba poco.
  */
 
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { Banco, ModeloDeMentira, contesta, deTipo, llamada } from "./banco.js";
+import { Banco, ModeloDeMentira, PathDePrueba, contesta, deTipo, llamada } from "./banco.js";
 import { eventosRotos } from "../src/eventos.js";
 import { historialRoto } from "../src/historial.js";
 import {
@@ -1063,6 +1063,189 @@ describe("borrar pide permiso cuando hay a quien preguntar", () => {
 
     expect(existsSync(path.join(banco.carpeta, "vieja"))).toBe(false);
     expect(peticiones[0]?.detalle).toContain("2 archivos");
+  });
+});
+
+describe("un programa fuera de la lista corre con permiso, fuera de la caja", () => {
+  /**
+   * [usuario, 02-11] «Quiero que `correr` pueda usar CUALQUIER programa instalado,
+   * como Claude Code»: lo de la lista, sin preguntar; lo demas, preguntando antes de
+   * cada linea. Sin nadie que conteste, como antes: el banco y el piloto siguen con
+   * la lista blanca y sus medidas se comparan con las de antes.
+   */
+  let ruta: PathDePrueba;
+  beforeEach(() => {
+    ruta = new PathDePrueba();
+    // Apunta en la carpeta donde corre lo que le pasaron: si no aparece, no corrio.
+    ruta.poner("docker", "require('fs').appendFileSync('docker.txt', process.argv.slice(2).join(' ') + '\\n'); console.log('docker de mentira');");
+  });
+  afterEach(() => ruta.quitar());
+
+  const lineasDeDocker = (): string[] => {
+    const archivo = path.join(banco.carpeta, "docker.txt");
+    return existsSync(archivo) ? readFileSync(archivo, "utf8").split("\n").filter(Boolean) : [];
+  };
+
+  /** Un turno con esos `correr` y un `terminar`; `respuestas`, lo que contesta la persona, por orden. */
+  const turnoQueCorre = async (comandos: string[], respuestas: boolean[] | null) => {
+    const peticiones: PeticionDePermiso[] = [];
+    const modelo = new ModeloDeMentira(
+      ...comandos.map((comando) => contesta("", [llamada("correr", { comando })])),
+      contesta("", [llamada("terminar", { resumen: "Listo." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("corre eso", {
+      maxPasos: 10,
+      alEvento: (e) => banco.eventos.push(e),
+      ...(respuestas
+        ? {
+            permiso: async (peticion: PeticionDePermiso) => {
+              peticiones.push(peticion);
+              return respuestas[peticiones.length - 1] ?? false;
+            },
+          }
+        : {}),
+    });
+    const resultados = deTipo(banco.eventos, "resultado").filter((r) => r.nombre === "correr");
+    return { peticiones, conversacion, resultados };
+  };
+
+  it("pregunta ensenando la linea entera, dice que va fuera de la caja, y con un si corre", async () => {
+    const linea = "docker ps -a | head -1";
+    const { peticiones, resultados, conversacion } = await turnoQueCorre([linea], [true]);
+
+    expect(peticiones).toHaveLength(1);
+    expect(peticiones[0]).toMatchObject({ herramienta: "correr", comando: linea, programas: ["docker"] });
+    const aviso = peticiones[0]?.herramienta === "correr" ? peticiones[0].aviso : "";
+    expect(aviso).toContain("FUERA de la caja");
+    expect(aviso).toContain("cualquier archivo del equipo");
+    expect(aviso).toContain("la red");
+    expect(lineasDeDocker()).toEqual(["ps -a"]);
+    expect(resultados[0]?.texto).toContain("docker de mentira");
+    expect(resultados[0]?.fallo).toBe(false);
+    invariantes(conversacion);
+  });
+
+  it("con un no no corre NADA de la linea, tampoco lo de delante, y le dice que no insista", async () => {
+    const { resultados } = await turnoQueCorre(
+      [`node -e "require('fs').writeFileSync('antes.txt','x')" && docker ps`],
+      [false],
+    );
+
+    expect(archivos()).not.toContain("antes.txt");
+    expect(lineasDeDocker()).toEqual([]);
+    expect(resultados[0]?.texto).toMatch(/^ERROR/);
+    expect(resultados[0]?.texto).toContain("No insistas");
+    expect(resultados[0]?.texto).toContain("pideselo al usuario");
+  });
+
+  it("sin nadie que conteste se rechaza como antes, con el mensaje de antes", async () => {
+    const { resultados } = await turnoQueCorre(["docker ps"], null);
+
+    expect(lineasDeDocker()).toEqual([]);
+    expect(resultados[0]?.texto).toMatch(/^ERROR: 'docker' no esta permitido\. Programas: /);
+  });
+
+  it("el si de una linea no vale para la siguiente", async () => {
+    const { peticiones } = await turnoQueCorre(["docker ps", "docker run x"], [true, false]);
+
+    expect(peticiones).toHaveLength(2);
+    expect(lineasDeDocker()).toEqual(["ps"]);
+  });
+
+  it("lo que el `escuadron.json` prohibe no llega a preguntarse", async () => {
+    writeFileSync(path.join(banco.carpeta, "escuadron.json"), JSON.stringify({ permisos: { deny: ["correr(docker *)"] } }));
+    const { peticiones, resultados } = await turnoQueCorre(["docker ps"], [true]);
+
+    expect(peticiones).toHaveLength(0);
+    expect(lineasDeDocker()).toEqual([]);
+    expect(resultados[0]?.texto).toContain("escuadron.json");
+  });
+
+  it("un programa que sale de una variable no se puede aprobar: la pregunta ensenaria otra cosa", async () => {
+    const { peticiones, resultados } = await turnoQueCorre(["P=docker; $P ps"], [true]);
+
+    expect(peticiones).toHaveLength(0);
+    expect(lineasDeDocker()).toEqual([]);
+    expect(resultados[0]?.texto).toMatch(/^ERROR/);
+    expect(resultados[0]?.texto).toContain("ni con permiso");
+  });
+
+  it("un `.cmd` sin su `.js` no se puede aprobar: no se lanza sin un shell", async () => {
+    writeFileSync(path.join(banco.carpeta, "herramienta.cmd"), "@ECHO off\r\necho hola\r\n");
+    const { peticiones, resultados } = await turnoQueCorre(["./herramienta.cmd"], [true]);
+
+    expect(peticiones).toHaveLength(0);
+    expect(resultados[0]?.texto).toMatch(/^ERROR/);
+    expect(resultados[0]?.texto).toContain(".cmd");
+    expect(resultados[0]?.texto).toContain("sin un shell");
+  });
+
+  it("un programa que no esta instalado no se pregunta: se dice", async () => {
+    const { peticiones, resultados } = await turnoQueCorre(["kubectl-que-no-existe get pods"], [true]);
+
+    expect(peticiones).toHaveLength(0);
+    expect(resultados[0]?.texto).toMatch(/^ERROR/);
+    expect(resultados[0]?.texto).toContain("no esta instalado");
+  });
+
+  it("lo de la lista sigue sin preguntar", async () => {
+    const { peticiones, resultados } = await turnoQueCorre([`node -e "console.log(1+1)" && ls`], [false]);
+
+    expect(peticiones).toHaveLength(0);
+    expect(resultados[0]?.texto).toContain("2");
+    expect(resultados[0]?.fallo).toBe(false);
+  });
+
+  it("la caja de node sigue rechazando `--allow-fs-write=*` aunque se diga que si, y antes de preguntar", async () => {
+    const { peticiones, resultados } = await turnoQueCorre(
+      [`docker ps && node --allow-fs-write=* -e "require('fs').writeFileSync('fuera.txt','x')"`],
+      [true],
+    );
+
+    expect(peticiones).toHaveLength(0);
+    expect(lineasDeDocker()).toEqual([]);
+    expect(archivos()).not.toContain("fuera.txt");
+    expect(resultados[0]?.texto).toMatch(/^ERROR.*--allow-fs-write/);
+  });
+
+  it("un programa aprobado que acaba con 0 abre el freno de «sin correr», como cualquier otro", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "servidor.js", contenido: "console.log(1)" })]),
+      contesta("", [llamada("correr", { comando: "docker ps" })]),
+      contesta("", [llamada("terminar", { resumen: "Probado con docker." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("escribe y prueba", {
+      maxPasos: 8,
+      alEvento: (e) => banco.eventos.push(e),
+      permiso: async () => true,
+    });
+
+    expect(salida).toBe("Probado con docker.");
+    expect(deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar")).toHaveLength(0);
+    invariantes(conversacion);
+  });
+
+  it("un Ctrl+C con la pregunta delante corta el turno: no es un no", async () => {
+    const control = new AbortController();
+    const modelo = new ModeloDeMentira(contesta("", [llamada("correr", { comando: "docker ps" })]));
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("corre eso", {
+      maxPasos: 8,
+      alEvento: (e) => banco.eventos.push(e),
+      senal: control.signal,
+      permiso: () => {
+        setImmediate(() => control.abort());
+        return new Promise<boolean>(() => {});
+      },
+    });
+
+    expect(lineasDeDocker()).toEqual([]);
+    expect(banco.tipos()).toContain("cancelado");
+    const respuesta = conversacion.mensajes.find((m) => m.role === "tool");
+    expect(respuesta?.content).not.toContain("no ha dado permiso");
+    invariantes(conversacion);
   });
 });
 

@@ -143,8 +143,21 @@ export type EventoDeSesion =
   | { tipo: "comando"; nombre: string }
   /** Un `/comando` que no existe. No llega al modelo; `texto` dice cuales hay. */
   | { tipo: "sinComando"; texto: string }
-  /** Se pregunta antes de borrar. Se contesta con `responder`, o con una linea en la terminal. */
-  | { tipo: "permiso"; detalle: string }
+  /**
+   * Se pregunta antes de borrar, o antes de una linea de `correr` con programas de
+   * fuera de la lista (`correr`; `detalle` es entonces la linea, tal cual). Se
+   * contesta con `responder`, o con una linea en la terminal.
+   */
+  | {
+      tipo: "permiso";
+      detalle: string;
+      correr?: {
+        programas: string[];
+        /** Si vale «no volver a preguntar por estos aqui». */
+        guardable: boolean;
+        aviso: string;
+      };
+    }
   /** Acabo un turno, salga como salga. `hilo` es su id si se pudo guardar. */
   | { tipo: "listo"; hilo: string | null }
   /**

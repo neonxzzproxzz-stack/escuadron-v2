@@ -1290,7 +1290,18 @@ svg {
 
 .pregunta-botones {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
+}
+
+/* La linea que se aprueba, entera y tal cual: puede ser larga. */
+.pregunta-linea {
+  margin: 0;
+  padding: 0.5rem 0.7rem;
+  background: rgba(0, 0, 0, 0.28);
+  border-radius: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .pregunta button {

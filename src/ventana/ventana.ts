@@ -676,6 +676,51 @@ function preguntar(detalle: string): void {
   no.focus();
 }
 
+/**
+ * La pregunta de una linea de `correr` con programas de fuera de la lista
+ * [usuario, 02-11]: la linea entera, tal cual, y que va fuera de la caja. Tres
+ * botones, o dos si alguno va escrito con su ruta (no se puede guardar), y el foco
+ * en «No ejecutar», como en la de borrar.
+ */
+function preguntarCorrer(linea: string, correr: { programas: string[]; guardable: boolean; aviso: string }): void {
+  const caja = el("div", "pregunta");
+  caja.setAttribute("role", "alertdialog");
+  caja.setAttribute("aria-label", "Pregunta antes de correr fuera de la caja");
+  const rotulo = el("p", "pregunta-rotulo", "Permiso para ejecutar");
+  const aviso = el("p", undefined, correr.aviso);
+  const comando = el("pre", "pregunta-linea");
+  comando.append(el("code", undefined, linea));
+  const botones = el("div", "pregunta-botones");
+  const si = el("button", "boton-peligro", "Ejecutar");
+  const nombres = correr.programas.join(", ");
+  const siempre = correr.guardable ? el("button", "boton-sobrio", `Ejecutar y no volver a preguntar por ${nombres} aquí`) : null;
+  const no = el("button", "boton-sobrio", "No ejecutar");
+  const todos = [si, ...(siempre ? [siempre] : []), no];
+  for (const boton of todos) boton.type = "button";
+  const contestar = (valor: boolean | "siempre"): void => {
+    for (const boton of todos) boton.disabled = true;
+    llamar("/api/permiso", { si: valor }).then(
+      () =>
+        cerrarPregunta(
+          caja,
+          valor === "siempre" ? `Ejecutado; no vuelvo a preguntar por ${nombres} en esta carpeta.` : valor ? "Ejecución permitida." : "No se ejecuta.",
+        ),
+      () => {
+        for (const boton of todos) boton.disabled = false;
+      },
+    );
+  };
+  si.addEventListener("click", () => contestar(true));
+  siempre?.addEventListener("click", () => contestar("siempre"));
+  no.addEventListener("click", () => contestar(false));
+  botones.append(...todos);
+  caja.append(rotulo, aviso, comando, botones);
+  turno.pregunta = caja;
+  anadir(caja);
+  // El foco va al boton que no ejecuta: un Enter distraido no corre nada.
+  no.focus();
+}
+
 function cerrarPregunta(caja: HTMLDivElement, frase: string): void {
   if (caja.dataset["contestada"] !== undefined) return;
   caja.dataset["contestada"] = "";
@@ -897,7 +942,8 @@ function pintar(evento: EventoDeVentana): void {
       break;
     }
     case "permiso":
-      preguntar(evento.detalle);
+      if (evento.correr) preguntarCorrer(evento.detalle, evento.correr);
+      else preguntar(evento.detalle);
       break;
     case "listo":
       cerrarTurno();

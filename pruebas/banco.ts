@@ -6,7 +6,7 @@
  * costaba minutos de espera y dinero, asi que se comprobaba poco.
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -138,5 +138,47 @@ export class CajaDePrueba {
     // `maxRetries`, como las otras suites: en Windows un hijo que acaba de morir
     // puede tener la carpeta tomada unos milisegundos (EPERM) [medido, CI run 67].
     rmSync(this.base, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+/**
+ * Un programa de mentira en `carpeta`, con la forma que tiene en cada sistema: fuera
+ * de Windows, un guion de node con su `#!` y modo 0o755; en Windows, un `.cmd` con su
+ * paquete al lado (`node_modules/falso-x`, como `npm.cmd`), que es como la caja
+ * encuentra el `.js` que lanzar sin shell. Para probar `docker` sin tener `docker`.
+ */
+export function programaDeMentira(carpeta: string, nombre: string, codigo: string): void {
+  mkdirSync(carpeta, { recursive: true });
+  if (process.platform !== "win32") {
+    writeFileSync(path.join(carpeta, nombre), `#!/usr/bin/env node\n${codigo}\n`, { encoding: "utf8", mode: 0o755 });
+    return;
+  }
+  const paquete = path.join(carpeta, "node_modules", `falso-${nombre}`);
+  mkdirSync(paquete, { recursive: true });
+  writeFileSync(path.join(paquete, "package.json"),
+    JSON.stringify({ name: `falso-${nombre}`, bin: { [nombre]: "./corre.js" } }), "utf8");
+  writeFileSync(path.join(paquete, "corre.js"), `${codigo}\n`, "utf8");
+  writeFileSync(path.join(carpeta, `${nombre}.cmd`), "@ECHO off\r\n", "utf8");
+}
+
+/**
+ * Una carpeta de programas de mentira DELANTE del PATH, fuera de la de trabajo (el
+ * agente no la ve). `quitar` deja el PATH como estaba.
+ */
+export class PathDePrueba {
+  readonly carpeta = mkdtempSync(path.join(tmpdir(), "escuadron-path-"));
+  private readonly antes = process.env["PATH"];
+
+  constructor() {
+    process.env["PATH"] = [this.carpeta, this.antes].filter(Boolean).join(path.delimiter);
+  }
+
+  poner(nombre: string, codigo: string): void {
+    programaDeMentira(this.carpeta, nombre, codigo);
+  }
+
+  quitar(): void {
+    process.env["PATH"] = this.antes;
+    rmSync(this.carpeta, { recursive: true, force: true, maxRetries: 3 });
   }
 }

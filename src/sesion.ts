@@ -15,7 +15,8 @@ import {
   INICIO_DEL_CAMBIO, INICIO_DEL_DESHACER, INICIO_DEL_MODO, TRAS_UN_CORTE, loEscribioElBucle, normalizarPlan, pistaDe,
   resumenRepiteElTexto,
 } from "./bucle.js";
-import type { Conversacion, EstadoDeConversacion, OpcionesDeTurno, Permiso, Vuelta } from "./bucle.js";
+import type { Conversacion, EstadoDeConversacion, OpcionesDeTurno, Permiso, PeticionDePermiso, Vuelta } from "./bucle.js";
+import { aprobarParaSiempre, estanAprobados, leerAprobados, rutaDeAprobados } from "./aprobados.js";
 import { carpetaDeComandos, expandir, leerComando, noExiste, nombreInvocado } from "./comandos.js";
 import type { EventoDeSesion, ResumenDeCambios } from "./eventos.js";
 import { guardarHilo, idNuevo } from "./hilos.js";
@@ -24,6 +25,14 @@ import type { Mensaje } from "./historial.js";
 
 /** Lo unico que cuenta como "si" al preguntar en una linea. Lo demas, un Enter incluido, es no. */
 export const SI = /^s[ií]?$/i;
+/** «Si, y no vuelvas a preguntar por estos programas en esta carpeta», escrito en la terminal. */
+export const SIEMPRE = /^siempre$/i;
+
+/** Lo que contesta la persona: `"siempre"` solo vale para una linea de `correr` que se pueda guardar. */
+export type Contestacion = boolean | "siempre";
+
+/** Quien le pregunta a la persona. La sesion lo envuelve en el `Permiso` del bucle. */
+export type Pregunta = (peticion: PeticionDePermiso) => Promise<Contestacion>;
 
 export interface OpcionesDeSesion {
   /** La carpeta de trabajo, resuelta: el hilo es de ella. */
@@ -40,6 +49,8 @@ export interface OpcionesDeSesion {
   guardar?: (hilo: Hilo) => void;
   /** De donde salen los `/comandos`. Se cambia en las pruebas. */
   carpetaDeComandos?: string;
+  /** El archivo de lo aprobado para siempre (`aprobados.ts`). Se cambia en las pruebas. */
+  permisosGuardados?: string;
 }
 
 export class Sesion {
@@ -48,8 +59,10 @@ export class Sesion {
   private cerrada = false;
   /** Quien espera el mensaje siguiente. */
   private esperaMensaje: ((texto: string | null) => void) | null = null;
-  /** Quien espera la respuesta a la pregunta de borrar. */
-  private esperaRespuesta: ((si: boolean) => void) | null = null;
+  /** Quien espera la respuesta a la pregunta de ahora, y si admite «no volver a preguntar». */
+  private esperaRespuesta: { listo: (respuesta: Contestacion) => void; guardable: boolean } | null = null;
+  /** El archivo de lo aprobado para siempre estaba roto, y ya se dijo. */
+  private avisadoAprobados = false;
   private control: AbortController | null = null;
 
   /**
@@ -172,16 +185,23 @@ export class Sesion {
    * adelantada contestaba el permiso).
    */
   recibir(linea: string): void {
-    if (this.responder(SI.test(linea.trim()))) return;
+    const texto = linea.trim();
+    const siempre = this.esperaRespuesta?.guardable === true && SIEMPRE.test(texto);
+    if (this.responder(siempre ? "siempre" : SI.test(texto))) return;
     this.mensaje(linea);
   }
 
-  /** Contesta la pregunta de borrar. false si no habia ninguna delante. */
-  responder(si: boolean): boolean {
+  /**
+   * Contesta la pregunta de ahora. false si no habia ninguna delante, o si es
+   * `"siempre"` y la pregunta no lo admite (borrar, o un programa escrito con su
+   * ruta): entonces sigue abierta.
+   */
+  responder(respuesta: Contestacion): boolean {
     const espera = this.esperaRespuesta;
     if (!espera) return false;
+    if (respuesta === "siempre" && !espera.guardable) return false;
     this.esperaRespuesta = null;
-    espera(si);
+    espera.listo(respuesta);
     return true;
   }
 
@@ -214,10 +234,11 @@ export class Sesion {
    * cambia a quien se pregunta antes de borrar: la terminal, con un encargo
    * suelto, abre su propio lector solo para eso.
    */
-  async turno(encargo: string, permiso?: Permiso): Promise<string | null> {
+  async turno(encargo: string, permiso?: Pregunta): Promise<string | null> {
     const control = new AbortController();
     this.control = control;
-    const quien = permiso ?? (this.opciones.preguntar ? this.preguntar : undefined);
+    const pregunta = permiso ?? (this.opciones.preguntar ? this.preguntar : undefined);
+    const quien = pregunta ? this.conLoGuardado(pregunta) : undefined;
     try {
       return await this.conversacion.turno(encargo, {
         ...this.opciones.base,
@@ -287,11 +308,52 @@ export class Sesion {
    * Pregunta antes de borrar y espera a `responder`. Sin entrada no hay a quien
    * preguntar, y es un no.
    */
-  private readonly preguntar: Permiso = (peticion) => {
+  private readonly preguntar: Pregunta = (peticion) => {
     if (this.cerrada) return Promise.resolve(false);
-    this.opciones.alEvento({ tipo: "permiso", detalle: peticion.detalle });
-    return new Promise((listo) => (this.esperaRespuesta = listo));
+    const guardable = peticion.herramienta === "correr" && peticion.guardable;
+    this.opciones.alEvento(
+      peticion.herramienta === "correr"
+        ? { tipo: "permiso", detalle: peticion.comando, correr: { programas: peticion.programas, guardable, aviso: peticion.aviso } }
+        : { tipo: "permiso", detalle: peticion.detalle },
+    );
+    return new Promise((listo) => (this.esperaRespuesta = { listo, guardable }));
   };
+
+  /**
+   * La pregunta, con lo aprobado para siempre delante (`aprobados.ts`): si todos los
+   * programas de la linea lo estan en esta carpeta, no se pregunta; y un «siempre» se
+   * guarda. Solo hay esto con alguien que conteste: sin nadie no hay `Permiso`, y la
+   * caja rechaza lo de fuera de la lista como siempre (el banco y el piloto no cambian).
+   */
+  private conLoGuardado(pregunta: Pregunta): Permiso {
+    return async (peticion) => {
+      if (peticion.herramienta !== "correr") return (await pregunta(peticion)) === true;
+      const archivo = this.opciones.permisosGuardados ?? rutaDeAprobados();
+      if (peticion.guardable) {
+        const { aprobados, motivo } = leerAprobados(archivo);
+        if (motivo && !this.avisadoAprobados) {
+          this.avisadoAprobados = true;
+          this.opciones.alEvento({
+            tipo: "aviso",
+            texto: `${motivo}: no lo uso, asi que pregunto por todo. Si eliges no volver a preguntar, lo rehago.`,
+          });
+        }
+        if (estanAprobados(aprobados, this.opciones.carpeta, peticion.programas)) return true;
+      }
+      const respuesta = await pregunta(peticion);
+      if (respuesta === "siempre" && peticion.guardable) {
+        try {
+          aprobarParaSiempre(this.opciones.carpeta, peticion.programas, archivo);
+        } catch (error) {
+          this.opciones.alEvento({
+            tipo: "aviso",
+            texto: `No pude guardar que no vuelva a preguntar (${(error as Error).message}): esta vez corre, y la proxima te pregunto.`,
+          });
+        }
+      }
+      return respuesta !== false;
+    };
+  }
 
   /**
    * Guarda el hilo al ACABAR un turno: es el unico momento en que el historial

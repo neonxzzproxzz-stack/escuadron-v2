@@ -384,8 +384,12 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
       case "/api/cortar":
         return json(res, 200, { corte: sesion.cortar() });
       case "/api/permiso": {
+        // `"siempre"`: «y no vuelvas a preguntar por estos programas aqui», solo en
+        // una linea de `correr` que lo admita (si no, `responder` no la contesta).
         const si = datos["si"];
-        if (typeof si !== "boolean") return json(res, 400, { motivo: "falta `si`, y tiene que ser true o false" });
+        if (typeof si !== "boolean" && si !== "siempre") {
+          return json(res, 400, { motivo: "falta `si`, y tiene que ser true, false o \"siempre\"" });
+        }
         return json(res, 200, { contestada: sesion.responder(si) });
       }
       case "/api/nueva":
