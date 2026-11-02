@@ -99,10 +99,13 @@ export interface Respuesta {
  * `senal` es el Ctrl+C del chat: quien la reciba tiene que LANZAR al cortarse,
  * tambien durante sus esperas. Devolver una respuesta vacia se cobraria como un
  * paso sin nada.
+ *
+ * `conPermiso` dice si hay quien conteste a una peticion de permiso: lo que `correr`
+ * le promete al modelo depende de eso (`esquemaParaElModelo`).
  */
 export type Pedir = (
   mensajes: Mensaje[],
-  contexto: { paso: number; alEvento: AlEvento; senal?: AbortSignal },
+  contexto: { paso: number; alEvento: AlEvento; senal?: AbortSignal; conPermiso?: boolean },
 ) => Promise<Respuesta>;
 
 /**
@@ -1251,6 +1254,7 @@ export class Conversacion {
         respuesta = await this.pedir(this.mensajes, {
           paso,
           alEvento,
+          conPermiso: Boolean(opciones.permiso),
           ...(opciones.senal ? { senal: opciones.senal } : {}),
         });
         // `null` no es cero: es "el proveedor no lo dijo", y el contador lo

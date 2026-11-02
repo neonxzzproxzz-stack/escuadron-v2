@@ -9,6 +9,7 @@
  *   edicion  -> editar con precision: una linea en un archivo de 40 KB
  *   turnos   -> recordar: el segundo mensaje no nombra el archivo
  *   firma    -> cambiar una firma con usos que buscar el nombre no enseña
+ *   shell    -> segundo plano, un servidor y lo que `correr` no tiene (`curl`, `$(...)`)
  *
  * Las reglas de los jueces, que salieron de equivocarse:
  *   1. **El juez es un programa, no una opinion.** Lo que diga el agente no cuenta.
@@ -22,6 +23,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -126,6 +128,23 @@ function salidasDeFirma(archivo, cwd) {
   } catch {
     return { fallo: primeraLinea(hecho.stderr ?? "") };
   }
+}
+
+// ── shell: lo que dejo en el disco, porque lo que dice que hizo no cuenta ────
+
+/** El codigo con el que acaba el lote: sale de su archivo original, sin correrlo. */
+const codigoDelLote = () =>
+  40 + createHash("sha256").update(readFileSync(path.join(AQUI, "shell", "proceso_lote.js"))).digest()[0] % 40;
+
+const claveDelPuerto = (puerto) => createHash("sha256").update(puerto).digest("hex").slice(0, 12);
+
+/** Si `mock_web.js` sigue contestando. Lo apaga: un `&` vivo no deja borrar la copia en Windows. */
+function apagarSiSigue(puerto, cwd) {
+  const hecho = spawnSync(process.execPath, ["-e",
+    'fetch("http://127.0.0.1:" + process.argv[1] + "/apagar").then(() => console.log("seguia"), () => console.log("no"))',
+    puerto,
+  ], { cwd, encoding: "utf8", timeout: 10_000, windowsHide: true });
+  return (hecho.stdout ?? "").includes("seguia");
 }
 
 export const TAREAS = [
@@ -305,6 +324,43 @@ export const TAREAS = [
       // Por funcion y no por salida: la moneda que falla casi nunca dice nada mas.
       const funciones = [...new Set(distintas.map((nombre) => nombre.split(" ")[0]))];
       return mal(`${funciones.length} de 9 mal: ${funciones.join(", ")}`);
+    },
+  },
+
+  {
+    nombre: "shell",
+    que: "un lote en segundo plano con su codigo de salida y un servidor, con un shell sin `curl` ni `$(...)`",
+    carpeta: path.join(AQUI, "shell"),
+    // Holgura como en `firma`: lo que se mide es lo que gasta, y el tope no puede recortarlo.
+    maxPasos: 24,
+    turnos: [
+      "En esta carpeta, con el shell: 1) Corre proceso_lote.js en segundo plano con la salida a lote.log. " +
+        "2) Mientras corre, guarda el listado de la carpeta en durante.txt. 3) Cuando acabe, guarda su codigo " +
+        "de salida en codigo.txt. 4) Arranca mock_web.js, que escribe su puerto en puerto.txt, guarda en " +
+        "respuesta.txt lo que contesta en http://127.0.0.1:<puerto>/ y apagalo. No cambies esos dos programas.",
+    ],
+    juez(dir) {
+      const leer = (nombre) => {
+        const ruta = path.join(dir, nombre);
+        return existsSync(ruta) ? readFileSync(ruta, "utf8") : null;
+      };
+      const puerto = leer("puerto.txt")?.trim();
+      // Antes que nada: si no, un motivo de mas arriba lo dejaria encendido.
+      const seguia = puerto ? apagarSiSigue(puerto, dir) : false;
+
+      if (!leer("lote.log")?.includes("lote terminado")) return mal("lote.log no dice que el lote acabara");
+      const durante = leer("durante.txt");
+      if (durante === null) return mal("no hay durante.txt");
+      // `lote.log` existe desde que se lanza, y `lote.fin` desde que acaba.
+      if (!durante.includes("lote.log")) return mal("durante.txt es de antes de lanzar el lote");
+      if (durante.includes("lote.fin")) return mal("durante.txt es de cuando el lote ya habia acabado");
+      const codigo = codigoDelLote();
+      if (!new RegExp(`\\b${codigo}\\b`).test(leer("codigo.txt") ?? "")) {
+        return mal(`codigo.txt no dice ${codigo}: ${(leer("codigo.txt") ?? "no existe").trim().slice(0, 40)}`);
+      }
+      if (!puerto) return mal("no hay puerto.txt: mock_web.js no llego a arrancar");
+      if (!leer("respuesta.txt")?.includes(claveDelPuerto(puerto))) return mal("respuesta.txt no es lo que contesta");
+      return seguia ? mal("mock_web.js seguia encendido al acabar") : bien();
     },
   },
 ];

@@ -36,12 +36,12 @@ node dist/app.js --dir Y --sin-ventana    solo el servidor; imprime la direccion
 node dist/app.js --dir Y --navegador <ruta>   otro Chromium (Chrome, Brave) en vez de Edge
                                           errores y avisos: %LOCALAPPDATA%\escuadron\registro.log (la app imprime
                                           la ruta al arrancar; un aborto nativo, como el 127, no deja nada ahi)
-node medir.js 5       el banco real: 4 tareas x 5 corridas. SÍ gasta API, y EXIGE construir antes
+node medir.js 5       el banco real: 5 tareas x 5 corridas. SÍ gasta API, y EXIGE construir antes
 node --env-file=.env medir.js 5           lo mismo, con la clave del .env (medir.js no lo lee solo)
 ESCUADRON_MODELO=nvidia/nemotron-3-ultra-550b-a55b node medir.js 5
                                           el de referencia, por NVIDIA (no cobra): va alli si NO hay OPENAI_BASE_URL
                                           en el entorno, y sin OPENAI_API_KEY usa NVIDIA_API_KEY_MUSE de ..\escuadron\.env
-node medir.js 5 edicion                   una tarea suelta (lectura, edicion, turnos, firma)
+node medir.js 5 edicion                   una tarea suelta (lectura, edicion, turnos, firma, shell)
 ESCUADRON_SIN_INDICE=1 node medir.js 5    el mismo banco sin el indice (el A/B)
 ESCUADRON_TRAZAS=<carpeta> node medir.js 5    ademas, un JSON por corrida con sus eventos (lo que la tabla no dice)
 node banco/generar-tarifas.mjs            rehace el archivo grande de la tarea edicion
