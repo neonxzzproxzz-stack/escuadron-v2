@@ -127,8 +127,9 @@ lo estrecho, en el panel.
   La lista, para toda la línea antes de correr nada; las banderas de la caja, ya
   expandida; un `>`, con las reglas de escribir. Un `.cmd` va por su `.js` con
   `node`. **Es asíncrono y al cortar se lleva el ÁRBOL** (con `spawnSync` el nieto
-  de `npm start` quedaba vivo); lo de `&`, no: muere con la `Conversacion`. Sin las
-  variables con claves (`entornoSinClaves`). El porqué de cada desvío de sh, en
+  de `npm start` quedaba vivo); lo de `&` y lo que pasa del plazo (sigue como `[N]`,
+  salvo si empieza por `sleep`, en un `wait` o con 5 ya), no: muere con la `Conversacion`. Sin
+  las variables con claves (`entornoSinClaves`). El porqué de cada desvío de sh, en
   `src/ejecutor.ts` y `docs/porque.md`.
 - **Lo que escribe el modelo corre METIDO en la caja**: `node` con `--permission
   --allow-fs-read=* --allow-fs-write=<raiz>` (`banderasDeCaja`), sujeto por el
