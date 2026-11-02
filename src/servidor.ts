@@ -261,6 +261,13 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
     registro = [];
     sesion = nueva;
     anterior?.cerrarEntrada();
+    // Lo que la anterior dejo en segundo plano muere con ella, sea de la carpeta
+    // que sea: nadie mas lo ve, y un servidor de A seguia con su puerto cogido
+    // tras cambiar a B, hasta cerrar la app (`cajaDe`, en `app.ts`, no cierra
+    // ninguna caja). La nueva, si es de la MISMA carpeta, ya lo mato al nacer
+    // (`Conversacion`), y aun no ha corrido nada: reiniciar otra vez no le quita
+    // nada suyo. `empezar` solo llega entre turnos (409 con uno en marcha).
+    anterior?.conversacion.caja.reiniciarShell();
     for (const ventana of ventanas) enviar(ventana, saludo());
     for (const evento of repaso) anotar(evento);
     // Empezar borra lo pintado: si el de ahora es uno que la cuenta no puede
