@@ -118,6 +118,16 @@ está en un commit, va citado: `git show <hash>` lo trae entero.
 - **El cierre con texto tras trabajar** [medido, 25-09]: tras escribir
   `index.html`, «Listo…» sin `terminar` costaba una petición solo para llamarlo
   (`ed8146e`, hilo `20260925-045557-18a8`).
+- **`recorrer` con `git ls-files`** [medido, 02-11, N=5, Linux de la nube]: con
+  `logs/` ignorado y 20.000 archivos dentro, el recorrido llenaba `TOPE_ARCHIVOS`
+  (4.000) con logs antes de llegar a `src/`, y `buscar` decía «no aparece en 4000
+  archivos» de una palabra que estaba. Medianas antes → después: `buscar` texto
+  106 → 8 ms, regex 261 → 32 ms, `listar` 21 → 7 ms. Sin nada ignorado, +3 a 9 ms
+  por llamada (dos `git` lanzados). Lo que no se toma de git: un `.env` ignorado
+  (sale de una segunda llamada con `--ignored --directory`; dentro de una carpeta
+  ignorada entera, no), `CARPETAS_IGNORADAS`, los binarios y lo borrado del disco
+  (`lstat` de cada uno). `core.fsmonitor=false`: con uno en `.git/config`,
+  `ls-files --others` ejecutó ese programa [medido, 02-11, git 2.43].
 
 ### La ventana y la app
 

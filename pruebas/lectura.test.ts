@@ -8,12 +8,13 @@
  * queda colgado y ni un Ctrl+C se atiende. La misma linea en modo literal: 5 ms.
  */
 
-import { writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { CajaDePrueba } from "./banco.js";
-import { buscar, formatear } from "../src/lectura.js";
+import { TOPE_ARCHIVOS, buscar, formatear } from "../src/lectura.js";
 
 let prueba: CajaDePrueba;
 beforeEach(() => (prueba = new CajaDePrueba()));
@@ -70,5 +71,220 @@ describe("buscar con regex no cuelga el agente", () => {
 
     expect(resultado.coincidencias).toEqual([{ ruta: "app.ts", linea: 2, texto: "function saludar() {}" }]);
     expect(resultado.cortadoPorTiempo).toBe(false);
+  });
+});
+
+/**
+ * `buscar` y `listar` saltan lo que ignora el `.gitignore` del proyecto, como
+ * Claude Code.
+ *
+ * [medido, 02-11-2026, N=5] Con `logs/` ignorado y 20.000 archivos dentro, el
+ * recorrido se paraba en `TOPE_ARCHIVOS` sin llegar a `src/`: `buscar` decia
+ * "no aparece en 4000 archivos" de una palabra que estaba, y `listar` solo
+ * ensenaba logs. El tiempo, 106 ms (texto) y 261 ms (regex), importaba menos.
+ */
+describe("buscar y listar respetan el .gitignore del proyecto", () => {
+  const git = (donde: string, ...args: string[]): void => {
+    execFileSync(
+      "git",
+      ["-c", "user.name=prueba", "-c", "user.email=prueba@local", "-c", "commit.gpgsign=false", ...args],
+      { cwd: donde, stdio: "ignore" },
+    );
+  };
+  const repo = (donde: string): void => git(donde, "init", "-q");
+  const escribir = (ruta: string, texto: string): void => {
+    mkdirSync(path.dirname(ruta), { recursive: true });
+    writeFileSync(ruta, texto, "utf8");
+  };
+
+  it("lo de una carpeta ignorada no sale ni en buscar (texto y regex) ni en listar", async () => {
+    repo(prueba.caja.raiz);
+    escribir(dentro(".gitignore"), "logs/\n");
+    escribir(dentro("logs/hoy.log"), "AGUJA en el registro\n");
+    escribir(dentro("src/app.ts"), "// AGUJA en el codigo\n");
+
+    const texto = await prueba.caja.buscar("AGUJA");
+    expect(texto).toContain("src/app.ts");
+    expect(texto).not.toContain("logs/");
+    const regex = await prueba.caja.buscar("AGU.A", { regex: true });
+    expect(regex).toContain("src/app.ts");
+    expect(regex).not.toContain("logs/");
+    const listado = prueba.caja.listar();
+    expect(listado).toContain("src/app.ts");
+    expect(listado).not.toContain("logs/");
+  });
+
+  it("una carpeta ignorada llena ya no tapa el proyecto con el tope de archivos", async () => {
+    // Lo medido: `logs` va antes que `src` al ordenar, y el tope se llenaba con logs.
+    repo(prueba.caja.raiz);
+    escribir(dentro(".gitignore"), "logs/\n");
+    mkdirSync(dentro("logs"));
+    for (let i = 0; i <= TOPE_ARCHIVOS; i++) writeFileSync(dentro(`logs/l${i}.log`), "x\n", "utf8");
+    escribir(dentro("src/app.ts"), "// AGUJA\n");
+
+    expect(await prueba.caja.buscar("AGUJA")).toContain("src/app.ts");
+    expect(prueba.caja.listar()).toMatch(/^2 archivos:/);
+  }, 60_000);
+
+  it("sin repositorio, un .gitignore no cambia nada: se recorre como siempre", async () => {
+    escribir(dentro(".gitignore"), "logs/\n");
+    escribir(dentro("logs/hoy.log"), "AGUJA\n");
+
+    expect(await prueba.caja.buscar("AGUJA")).toContain("logs/hoy.log");
+    expect(prueba.caja.listar()).toContain("logs/hoy.log");
+  });
+
+  it("si git falla en esa carpeta, se recorre como siempre, sin avisar", async () => {
+    // Un `.git` que apunta a un repositorio que no existe: git sale con 128.
+    escribir(dentro(".git"), "gitdir: ./no-existe\n");
+    escribir(dentro(".gitignore"), "logs/\n");
+    escribir(dentro("logs/hoy.log"), "AGUJA\n");
+
+    // Lo mismo que el recorrido de siempre, sin una linea de mas.
+    expect(prueba.caja.listar()).toBe("3 archivos:\n.git\n.gitignore\nlogs/hoy.log");
+    expect(await prueba.caja.buscar("AGUJA")).toContain("logs/hoy.log");
+  });
+
+  it("un node_modules que el proyecto no ignora se salta igual", async () => {
+    repo(prueba.caja.raiz);
+    escribir(dentro("node_modules/lib/index.js"), "// AGUJA de la dependencia\n");
+    escribir(dentro("app.js"), "// AGUJA propia\n");
+
+    const texto = await prueba.caja.buscar("AGUJA");
+    expect(texto).toContain("app.js");
+    expect(texto).not.toContain("node_modules");
+    expect(prueba.caja.listar()).not.toContain("node_modules");
+  });
+
+  it("un binario del repositorio se salta igual", () => {
+    repo(prueba.caja.raiz);
+    escribir(dentro("logo.png"), "no es texto\n");
+    escribir(dentro("app.js"), "x\n");
+    git(prueba.caja.raiz, "add", "-A");
+
+    const listado = prueba.caja.listar();
+    expect(listado).toContain("app.js");
+    expect(listado).not.toContain("logo.png");
+  });
+
+  it("un .env ignorado sigue saliendo, tapado: el modelo tiene que saber que existe", async () => {
+    repo(prueba.caja.raiz);
+    escribir(dentro(".gitignore"), ".env\n");
+    escribir(dentro(".env"), "API_KEY=secreto-de-verdad\n");
+    escribir(dentro("config/.env"), "OTRA_KEY=otro-secreto\n");
+
+    const listado = prueba.caja.listar();
+    expect(listado).toContain(".env");
+    expect(listado).toContain("config/.env");
+    const texto = await prueba.caja.buscar("KEY");
+    expect(texto).toContain("API_KEY=<oculto");
+    expect(texto).toContain("OTRA_KEY=<oculto");
+    expect(texto).not.toContain("secreto-de-verdad");
+    expect(texto).not.toContain("otro-secreto");
+  });
+
+  it("lo que esta en el indice y ya no esta en el disco no sale", async () => {
+    repo(prueba.caja.raiz);
+    escribir(dentro("viejo.ts"), "// AGUJA\n");
+    escribir(dentro("sigue.ts"), "// AGUJA\n");
+    git(prueba.caja.raiz, "add", "-A");
+    git(prueba.caja.raiz, "commit", "-qm", "base");
+    rmSync(dentro("viejo.ts"));
+
+    const listado = prueba.caja.listar();
+    expect(listado).toContain("sigue.ts");
+    expect(listado).not.toContain("viejo.ts");
+    expect(await prueba.caja.buscar("AGUJA")).not.toContain("viejo.ts");
+  });
+
+  it("lo nuevo sin git add si sale", async () => {
+    repo(prueba.caja.raiz);
+    escribir(dentro("viejo.ts"), "x\n");
+    git(prueba.caja.raiz, "add", "-A");
+    git(prueba.caja.raiz, "commit", "-qm", "base");
+    escribir(dentro("nuevo/recien.ts"), "// AGUJA\n");
+
+    expect(prueba.caja.listar()).toContain("nuevo/recien.ts");
+    expect(await prueba.caja.buscar("AGUJA")).toContain("nuevo/recien.ts");
+  });
+
+  it("con la caja en una subcarpeta del repositorio, no sale nada de fuera de ella", async () => {
+    // `CajaDePrueba` pone la caja en `<base>/trabajo`: el repositorio, en `<base>`.
+    repo(prueba.base);
+    escribir(path.join(prueba.base, "fuera.ts"), "// AGUJA de fuera\n");
+    escribir(path.join(prueba.base, "otra/cosa.ts"), "// AGUJA de fuera\n");
+    escribir(path.join(prueba.base, ".gitignore"), "trabajo/logs/\n");
+    escribir(dentro("logs/hoy.log"), "AGUJA\n");
+    escribir(dentro("dentro.ts"), "// AGUJA de dentro\n");
+    git(prueba.base, "add", "-A");
+
+    const listado = prueba.caja.listar();
+    expect(listado).toMatch(/^1 archivo:\ndentro\.ts$/);
+    const texto = await prueba.caja.buscar("AGUJA");
+    expect(texto).toContain("dentro.ts");
+    expect(texto).not.toMatch(/fuera|cosa|logs/);
+  });
+
+  it("listar una carpeta de dentro respeta el .gitignore y da rutas desde la raiz", () => {
+    repo(prueba.caja.raiz);
+    escribir(dentro(".gitignore"), "web/cache/\n");
+    escribir(dentro("web/index.html"), "x\n");
+    escribir(dentro("web/cache/a.txt"), "x\n");
+
+    expect(prueba.caja.listar("web")).toMatch(/^1 archivo:\nweb\/index\.html$/);
+  });
+
+  it("con git, el mismo orden que el recorrido del disco", () => {
+    // Por la ruta entera, `a-b.ts` iria antes que `a/c.ts`; en el arbol, despues.
+    for (const r of ["a-b.ts", "a/c.ts", "a/b/d.ts", "B.ts", "a.ts", "a/_x.ts"]) escribir(dentro(r), "x\n");
+    const sinGit = prueba.caja.listar();
+    repo(prueba.caja.raiz);
+    git(prueba.caja.raiz, "add", "a/c.ts", "B.ts");
+
+    expect(prueba.caja.listar()).toBe(sinGit);
+  });
+
+  it("un archivo en conflicto sale una vez, aunque el indice lo tenga tres", () => {
+    repo(prueba.caja.raiz);
+    escribir(dentro("choque.ts"), "base\n");
+    git(prueba.caja.raiz, "add", "-A");
+    git(prueba.caja.raiz, "commit", "-qm", "base");
+    git(prueba.caja.raiz, "checkout", "-qb", "otra");
+    escribir(dentro("choque.ts"), "otra\n");
+    git(prueba.caja.raiz, "commit", "-qam", "otra");
+    git(prueba.caja.raiz, "checkout", "-q", "-");
+    escribir(dentro("choque.ts"), "esta\n");
+    git(prueba.caja.raiz, "commit", "-qam", "esta");
+    expect(() => git(prueba.caja.raiz, "merge", "-q", "otra")).toThrow();
+
+    expect(prueba.caja.listar()).toBe("1 archivo:\nchoque.ts");
+  });
+
+  it("un repositorio dentro, sin anadir, se recorre del disco", () => {
+    repo(prueba.caja.raiz);
+    escribir(dentro("app.ts"), "x\n");
+    mkdirSync(dentro("otro"));
+    repo(dentro("otro"));
+    escribir(dentro("otro/suyo.ts"), "x\n");
+
+    expect(prueba.caja.listar()).toBe("2 archivos:\napp.ts\notro/suyo.ts");
+  });
+
+  it("no ejecuta el core.fsmonitor de la configuracion del repositorio", () => {
+    // [medido, 02-11-2026] `git ls-files --others` en un repo con
+    // `core.fsmonitor` en `.git/config` CORRE ese programa. La carpeta puede ser
+    // un repo recien bajado: listar no puede lanzar lo que diga su configuracion.
+    repo(prueba.caja.raiz);
+    escribir(dentro("app.js"), "x\n");
+    git(prueba.caja.raiz, "add", "-A");
+    git(prueba.caja.raiz, "commit", "-qm", "base");
+    const canario = path.join(prueba.base, "canario.txt");
+    const guion = path.join(prueba.base, "monitor.js");
+    writeFileSync(guion, `require("node:fs").writeFileSync(${JSON.stringify(canario)}, "corrio");\n`, "utf8");
+    const barras = (r: string): string => r.split(path.sep).join("/");
+    git(prueba.caja.raiz, "config", "core.fsmonitor", `"${barras(process.execPath)}" "${barras(guion)}"`);
+
+    expect(prueba.caja.listar()).toContain("app.js");
+    expect(existsSync(canario)).toBe(false);
   });
 });
