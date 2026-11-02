@@ -43,6 +43,7 @@ import type { Fallo } from "./vision/lenguaje.js";
 import { Vision, visionApagada, type OpcionesDeVision, type QueVer } from "./vision/vision.js";
 import { carpetasDeProgramasDeUnix, comoLanzar, nombreDelPrograma, resolverEjecutable } from "./comando.js";
 import { Ejecutor, INTERNOS, PLAZO_MAXIMO, Rechazo, type Preparado } from "./ejecutor.js";
+import { analizar, expandir, literal, programasDe } from "./shell.js";
 import { MARCA, banderaQueApaga, entornoDeJaula } from "./jaula.js";
 import { banderaQueLanza, banderasFijas } from "./buscadores.js";
 
@@ -59,7 +60,11 @@ export const ESPERA_COMANDO = 120_000; // ms
  * claves de `lectura.ts`, y por lo mismo: adivinar por el valor falla en los
  * dos sentidos.
  */
-const VARIABLES_CON_CLAVES = /KEY|TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE/i;
+const VARIABLES_CON_CLAVES = /KEY|TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|_PWD$/i;
+// `_PWD$`: [visto, 02-11] `MYSQL_PWD` es la contrasena de `mysql` y no lleva PASSW. Con
+// la barra baja delante, para que `PWD` y `OLDPWD` (la carpeta) sigan llegando.
+/** Las que con mas seguridad son una contrasena: van primero cuando se nombran. */
+const CONTRASENAS = /PASSW|_PWD$|SECRET|CREDENTIAL|PRIVATE/i;
 /**
  * La configuracion de git por entorno va en grupo, y se va entera. [medido,
  * 27-09-2026] El filtro de arriba se llevaba `GIT_CONFIG_KEY_0` (lleva KEY) y
@@ -77,6 +82,16 @@ export function entornoSinClaves(entorno: NodeJS.ProcessEnv = process.env): Node
   return Object.fromEntries(
     Object.entries(entorno).filter(([nombre]) => !VARIABLES_CON_CLAVES.test(nombre) && !CONFIG_DE_GIT.test(nombre)),
   );
+}
+
+/**
+ * Los NOMBRES de las variables con claves que `entornoSinClaves` quita de este
+ * entorno, nunca sus valores: las contrasenas primero, que es lo que suele faltarle
+ * a un programa que falla. La configuracion de git no: no es lo que se busca.
+ */
+export function clavesQuitadas(entorno: NodeJS.ProcessEnv = process.env): string[] {
+  const quitadas = Object.keys(entorno).filter((n) => VARIABLES_CON_CLAVES.test(n) && !CONFIG_DE_GIT.test(n)).sort();
+  return [...quitadas.filter((n) => CONTRASENAS.test(n)), ...quitadas.filter((n) => !CONTRASENAS.test(n))];
 }
 
 /**
@@ -192,6 +207,13 @@ export function caracterQueWindowsNoAdmite(ruta: string): string | null {
   return /[<>:"|?*\u0000-\u001f]/.exec(sinUnidad)?.[0] ?? null;
 }
 
+/**
+ * Lo que hay que preguntar antes de correr una linea con programas de fuera de la
+ * lista (`Caja.queHayQuePedir`): cuales, y si el si se puede guardar para siempre;
+ * o, si la pregunta enganaria o no serviria de nada, por que no se pregunta.
+ */
+export type Pedido = { programas: string[]; guardable: boolean } | { error: string };
+
 export class Caja {
   readonly raiz: string;
   /** La raiz con los enlaces resueltos, para compararla con rutas reales. */
@@ -225,8 +247,8 @@ export class Caja {
     this.opcionesDeVision = opciones.vision ?? {};
     this.shell = new Ejecutor({
       raiz: this.raiz,
-      noPermitido: (programa) => this.noPermitido(programa),
-      preparar: (argv, dir, entorno) => this.preparar(argv, dir, entorno),
+      noPermitido: (programa, aprobados) => this.noPermitido(programa, aprobados),
+      preparar: (argv, dir, entorno, aprobados) => this.preparar(argv, dir, entorno, aprobados),
       carpeta: (ruta, desde) => this.carpetaDeCd(ruta, desde),
       abrir: (ruta, desde, modo) => this.abrirRedireccion(ruta, desde, modo),
       entorno: () => entornoSinClaves(),
@@ -723,7 +745,13 @@ export class Caja {
    * hasta dos minutos --ni un trozo de texto en pantalla, ni un Ctrl+C
    * atendido-- y, al cortar, solo moria el hijo.
    */
-  async correr(comando: string, carpeta?: string, senal?: AbortSignal, plazo?: number): Promise<string> {
+  async correr(
+    comando: string,
+    carpeta?: string,
+    senal?: AbortSignal,
+    plazo?: number,
+    aprobados?: ReadonlySet<string>,
+  ): Promise<string> {
     const desde = carpeta ? this.resolver(carpeta) : undefined;
     if (desde !== undefined && (!existsSync(desde) || !statSync(desde).isDirectory())) {
       return `ERROR: '${carpeta}' no es una carpeta de la caja. Usa \`listar\` para ver las que hay.`;
@@ -732,7 +760,70 @@ export class Caja {
       ...(desde !== undefined ? { desde } : {}),
       plazo: plazo === undefined ? this.esperaComando : Math.min(plazo, PLAZO_MAXIMO) * 1000,
       senal,
+      aprobados,
     });
+  }
+
+  /**
+   * Que hay que preguntarle a la persona antes de correr esta linea: los programas
+   * de fuera de la lista, por su nombre y sin repetir, o null si no hay ninguno (o
+   * si la linea no se entiende: eso lo dice `correr`). Lo mira el bucle ANTES de
+   * preguntar, para no preguntar lo que despues no correria:
+   *
+   * - una bandera de las que se rechazan (`node --allow-*`, `python -S`, `rg --pre`,
+   *   `fd -x`): se rechazaria igual tras un si, y con lo de delante ya corrido;
+   * - un programa que no esta instalado: no hay nada que aprobar;
+   * - un `.cmd`/`.bat` sin su `.js`: no se lanza sin un shell, y el shell es lo que
+   *   esta caja no tiene. Que el nombre salga de una variable (`$P`) ya lo rechaza
+   *   `analizar`: la pregunta ensenaria una cosa y correria otra.
+   *
+   * Lo escrito con una ruta (`./arranca`) se pregunta, pero no es `guardable`: un
+   * "no vuelvas a preguntar por arranca" valdria para cualquier `arranca` de
+   * cualquier subcarpeta. Y si no esta, se pregunta igual: puede ir tras un `cd`.
+   */
+  queHayQuePedir(comando: string, carpeta?: string): Pedido | null {
+    let linea;
+    let desde: string;
+    try {
+      linea = analizar(comando);
+      desde = carpeta ? this.resolver(carpeta) : this.shell.dir;
+    } catch {
+      return null;
+    }
+    const fuera = new Map<string, string>();
+    let guardable = true;
+    for (const escrito of programasDe(linea)) {
+      if (INTERNOS.has(escrito)) continue;
+      const nombre = nombreDelPrograma(escrito);
+      if (PERMITIDOS.has(nombre)) continue;
+      if (/[\\/]/.test(escrito)) guardable = false;
+      if (!fuera.has(nombre)) fuera.set(nombre, escrito);
+    }
+    if (!fuera.size) return null;
+
+    // Con los comodines expandidos, como al correr (`--allow-fs-write=*` no casa
+    // con nada y se queda como esta); lo que lleve una variable no se sabe hasta
+    // entonces, y alli lo mira `preparar`.
+    for (const comandoDeLinea of linea.flatMap((c) => c.tuberias.flatMap((t) => t.comandos))) {
+      const nombre = comandoDeLinea.palabras[0] ? nombreDelPrograma(literal(comandoDeLinea.palabras[0]) ?? "") : "";
+      if (!PERMITIDOS.has(nombre)) continue;
+      if (comandoDeLinea.palabras.some((p) => p.trozos.some((t) => t.tipo === "variable"))) continue;
+      const argumentos = comandoDeLinea.palabras.slice(1).flatMap((p) => expandir(p, () => undefined, desde));
+      const malo = banderaQueLanza(nombre, argumentos) ?? this.banderaQueAbreLaCaja(nombre, argumentos);
+      if (malo) return { error: malo };
+    }
+
+    const bines = this.binesDelProyecto(desde);
+    for (const [nombre, escrito] of fuera) {
+      const resuelto = resolverEjecutable(escrito, bines, desde);
+      if (!resuelto) {
+        if (/[\\/]/.test(escrito)) continue;
+        return { error: `'${nombre}' no esta instalado en esta maquina (no esta en el PATH), asi que no hay nada ` +
+          "que pedirle al usuario. Si el trabajo lo necesita, diselo en tu resumen." };
+      }
+      if (!comoLanzar(resuelto)) return { error: sinShell(nombre, resuelto) };
+    }
+    return { programas: [...fuera.keys()], guardable };
   }
 
   /**
@@ -745,9 +836,9 @@ export class Caja {
     this.shell.reiniciar();
   }
 
-  private noPermitido(programa: string): string | null {
+  private noPermitido(programa: string, aprobados: ReadonlySet<string>): string | null {
     const nombre = nombreDelPrograma(programa);
-    if (PERMITIDOS.has(nombre)) return null;
+    if (PERMITIDOS.has(nombre) || aprobados.has(nombre)) return null;
     return `'${nombre}' no esta permitido. Programas: ${[...PERMITIDOS].sort().join(", ")}; y del propio ` +
       `shell: ${[...INTERNOS].join(", ")}.`;
   }
@@ -812,10 +903,16 @@ export class Caja {
    * acabar. Lanza `Rechazo` con lo que no se puede. Se mira con la linea YA
    * expandida: `F=--allow-fs-write=*; node $F` no abre la caja.
    */
-  private preparar(argv: string[], donde: string, entornoDeLinea: NodeJS.ProcessEnv): Preparado {
+  private preparar(
+    argv: string[],
+    donde: string,
+    entornoDeLinea: NodeJS.ProcessEnv,
+    aprobados: ReadonlySet<string>,
+  ): Preparado {
     const ejecutable = nombreDelPrograma(argv[0]!);
-    const porque = this.noPermitido(argv[0]!);
+    const porque = this.noPermitido(argv[0]!, aprobados);
     if (porque) throw new Rechazo(porque);
+    if (!PERMITIDOS.has(ejecutable)) return this.prepararDeFuera(argv, donde, entornoDeLinea);
     // Antes de buscarlo: la bandera es el error aunque no este instalado.
     const lanza = banderaQueLanza(ejecutable, argv.slice(1));
     if (lanza) throw new Rechazo(lanza);
@@ -835,41 +932,20 @@ export class Caja {
     // abriria la puerta que `shell: false` cierra. Pero detras de esos shims
     // hay un `.js` que `node` lanza directamente: eso es lo que se hace.
     const lanzamiento = comoLanzar(resuelto);
-    if (!lanzamiento) {
-      throw new Rechazo(`'${ejecutable}' en esta maquina es un ${path.extname(resuelto)} y no ` +
-        `encuentro el .js que hay detras, asi que no puedo lanzarlo sin un shell -- y con ` +
-        `shell la lista blanca se saltaria con un \`&&\`. Prueba con \`node\` directamente.`);
-    }
+    if (!lanzamiento) throw new Rechazo(sinShell(ejecutable, resuelto));
     const argumentos = argv.slice(1);
 
     // El codigo que el modelo acaba de escribir se corre METIDO en la caja; las
     // herramientas del proyecto (`npm`, `tsc`, `vitest`... que llegan aqui como
     // un `.js` en `previos`) no. Ver `banderasDeCaja`.
     const enCaja = ejecutable === "node" && !lanzamiento.previos.length;
-    if (enCaja) {
-      // Si no, `node --allow-fs-write=* -e ...` abre la caja desde dentro: las
-      // banderas se suman a las nuestras.
-      const suyas = argumentos.filter((a) => a === "--permission" || a.startsWith("--allow-"));
-      if (suyas.length) {
-        throw new Rechazo(`${suyas.join(", ")} no se puede pasar: los permisos de node los pone la ` +
-          `caja, y escribir fuera de ${this.raiz} no esta en tu mano. Si el trabajo lo necesita, ` +
-          `diselo al usuario.`);
-      }
-    }
-
     // Python no trae jaula del runtime, asi que la suya se inyecta por el
     // entorno (`src/jaula.ts`). Misma linea que con node: se contiene el codigo
     // que el modelo acaba de escribir, no las herramientas (`pip`, `pytest`).
     const enJaula = PYTHON.has(ejecutable) && !lanzamiento.previos.length;
-    if (enJaula) {
-      // El equivalente de las `--allow-*` de node: estas banderas apagan el
-      // guard antes de que llegue a instalarse.
-      const apaga = banderaQueApaga(argumentos);
-      if (apaga) {
-        throw new Rechazo(`${apaga} no se puede pasar: apaga la caja de python --sin \`site\` no se ` +
-          `carga el guard--, y escribir fuera de ${this.raiz} no esta en tu mano. Si el trabajo ` +
-          `lo necesita, diselo al usuario.`);
-      }
+    if (enCaja || enJaula) {
+      const abre = this.banderaQueAbreLaCaja(ejecutable, argumentos);
+      if (abre) throw new Rechazo(abre);
     }
 
     const banderas = enCaja ? banderasDeCaja(this.raiz) : [];
@@ -930,6 +1006,70 @@ export class Caja {
       },
     };
   }
+
+  /**
+   * Las banderas con las que el codigo del modelo saldria de su caja, o null. Las
+   * mira `preparar` y, antes de preguntar nada, `queHayQuePedir`.
+   */
+  private banderaQueAbreLaCaja(ejecutable: string, argumentos: string[]): string | null {
+    if (ejecutable === "node") {
+      // Si no, `node --allow-fs-write=* -e ...` abre la caja desde dentro: las
+      // banderas se suman a las nuestras.
+      const suyas = argumentos.filter((a) => a === "--permission" || a.startsWith("--allow-"));
+      if (suyas.length) {
+        return `${suyas.join(", ")} no se puede pasar: los permisos de node los pone la ` +
+          `caja, y escribir fuera de ${this.raiz} no esta en tu mano. Si el trabajo lo necesita, ` +
+          `diselo al usuario.`;
+      }
+    }
+    if (PYTHON.has(ejecutable)) {
+      // El equivalente de las `--allow-*` de node: estas banderas apagan el
+      // guard antes de que llegue a instalarse.
+      const apaga = banderaQueApaga(argumentos);
+      if (apaga) {
+        return `${apaga} no se puede pasar: apaga la caja de python --sin \`site\` no se ` +
+          `carga el guard--, y escribir fuera de ${this.raiz} no esta en tu mano. Si el trabajo ` +
+          `lo necesita, diselo al usuario.`;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Uno de fuera de la lista que la persona aprobo para esta linea. Corre FUERA de
+   * la caja --sin `--permission`, sin jaula y sin las banderas de `rg`/`fd`--, que es
+   * lo que se le dijo al preguntar. Lo que sigue igual: se resuelve sin shell (un
+   * `.cmd` por su `.js`) y sin las variables con claves.
+   */
+  private prepararDeFuera(argv: string[], donde: string, entorno: NodeJS.ProcessEnv): Preparado {
+    const ejecutable = nombreDelPrograma(argv[0]!);
+    const resuelto = resolverEjecutable(argv[0]!, this.binesDelProyecto(donde), donde);
+    if (!resuelto) throw new Rechazo(`'${ejecutable}' no esta instalado en esta maquina.`);
+    const lanzamiento = comoLanzar(resuelto);
+    if (!lanzamiento) throw new Rechazo(sinShell(ejecutable, resuelto));
+    return {
+      programa: lanzamiento.programa,
+      args: [...lanzamiento.previos, ...argv.slice(1)],
+      entorno,
+      // [usuario, 02-11] `PGPASSWORD`, `MYSQL_PWD` o `AWS_SECRET_ACCESS_KEY` no le
+      // llegan, y el error del programa ("password authentication failed") no dice
+      // por que. Solo al fallar: en cada llamada seria ruido. Los nombres, no los valores.
+      nota: (codigo) => {
+        const quitadas = clavesQuitadas();
+        if (codigo === 0 || !quitadas.length) return "";
+        const vistas = quitadas.slice(0, 10).join(", ") + (quitadas.length > 10 ? ` y ${quitadas.length - 10} mas` : "");
+        return `\n(A '${ejecutable}' no le llegan las variables del entorno con claves: ${vistas}. Si ha fallado ` +
+          "por eso --una contrasena, un token--, no la escribas en la linea ni busques otra via: diselo al usuario.)";
+      },
+    };
+  }
+}
+
+/** Por que un `.cmd`/`.bat` sin su `.js` no se lanza. */
+function sinShell(ejecutable: string, resuelto: string): string {
+  return `'${ejecutable}' en esta maquina es un ${path.extname(resuelto)} y no ` +
+    `encuentro el .js que hay detras, asi que no puedo lanzarlo sin un shell -- y con ` +
+    `shell la lista blanca se saltaria con un \`&&\`. Tampoco con permiso del usuario. Prueba con \`node\` directamente.`;
 }
 
 /**

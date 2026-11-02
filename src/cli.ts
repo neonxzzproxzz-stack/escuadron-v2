@@ -32,7 +32,8 @@ import { Puntos } from "./puntos.js";
 import type { Evento, EventoDeSesion } from "./eventos.js";
 import { carpetaDeHilos, hilosDe, leerHilo, mismaCarpeta } from "./hilos.js";
 import type { Hilo } from "./hilos.js";
-import { SI, Sesion } from "./sesion.js";
+import { SI, SIEMPRE, Sesion } from "./sesion.js";
+import type { Contestacion } from "./sesion.js";
 
 const COLOR = process.stdout.isTTY && !process.env["NO_COLOR"];
 const gris = (t: string) => (COLOR ? `\x1b[90m${t}\x1b[0m` : t);
@@ -121,7 +122,9 @@ export function pintarEnTerminal(evento: Evento): void {
       console.log(
         evento.soloPlan
           ? negrita("  MODO PLAN") + gris(": solo mira. No escribe, no borra y no ejecuta nada.\n")
-          : gris(`  puede correr: ${evento.permitidos.join(", ")}\n`),
+          : gris(`  puede correr: ${evento.permitidos.join(", ")}` +
+              // Con alguien delante, lo demas se pregunta (`bucle.ts`); sin nadie, no corre.
+              `${process.stdin.isTTY ? "; lo demas, preguntandote antes" : ""}\n`),
       );
       break;
     case "paso":
@@ -231,7 +234,11 @@ function pintarSesion(evento: EventoDeSesion): void {
       console.log(rojo(`\n  ✗ ${evento.texto}\n`));
       break;
     case "permiso":
-      process.stdout.write(`\n   ? ¿Borrar ${evento.detalle}? [s/N] `);
+      process.stdout.write(
+        evento.correr
+          ? preguntaDeCorrer(evento.detalle, evento.correr.programas, evento.correr.guardable, evento.correr.aviso)
+          : `\n   ? ¿Borrar ${evento.detalle}? [s/N] `,
+      );
       break;
     // La terminal no deshace asi (lo hace `--deshacer`, en otra ejecucion), pero
     // si algun dia le llega, que lo diga.
@@ -290,13 +297,23 @@ function salirPorCtrlC(): never {
 }
 
 /**
- * Pregunta en la terminal antes de borrar.
+ * La pregunta de una linea de `correr` con programas de fuera de la lista: la linea
+ * entera, tal cual, y que va fuera de la caja. `siempre` solo si se puede guardar.
+ */
+function preguntaDeCorrer(linea: string, programas: string[], guardable: boolean, aviso: string): string {
+  const siempre = guardable ? `, siempre = y no volver a preguntar por ${programas.join(", ")} aqui` : "";
+  return `\n   ? ${aviso}\n     $ ${linea}\n     ¿Ejecutar? [s/N${siempre}] `;
+}
+
+/**
+ * Pregunta en la terminal antes de borrar, o antes de una linea con programas de
+ * fuera de la lista.
  *
  * Solo se usa con alguien delante: con la entrada redirigida --un guion, una
  * tuberia-- no hay a quien preguntar, y esperar a un teclado que no existe es
  * colgarse. Por defecto NO: un Enter distraido no borra nada.
  */
-async function preguntarEnTerminal(peticion: PeticionDePermiso): Promise<boolean> {
+async function preguntarEnTerminal(peticion: PeticionDePermiso): Promise<Contestacion> {
   const lector = createInterface({ input: process.stdin, output: process.stdout });
   // Sin esto, un Ctrl+C durante la pregunta solo pausa la entrada y el agente
   // se queda esperando para siempre.
@@ -305,6 +322,12 @@ async function preguntarEnTerminal(peticion: PeticionDePermiso): Promise<boolean
     salirPorCtrlC();
   });
   try {
+    if (peticion.herramienta === "correr") {
+      const respuesta = (await lector.question(
+        preguntaDeCorrer(peticion.comando, peticion.programas, peticion.guardable, peticion.aviso),
+      )).trim();
+      return peticion.guardable && SIEMPRE.test(respuesta) ? "siempre" : SI.test(respuesta);
+    }
     const respuesta = await lector.question(`\n   ? ¿Borrar ${peticion.detalle}? [s/N] `);
     return SI.test(respuesta.trim());
   } finally {

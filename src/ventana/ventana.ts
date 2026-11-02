@@ -333,6 +333,13 @@ const ICONOS = {
   puntos: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
   lapiz: ["M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16Z", "m13.5 6.5 4 4"],
   papelera: ["M4 7h16", "M9.5 7V4.5h5V7", "M6 7l1 13h10l1-13", "M10 11v5.5M14 11v5.5"],
+  ejecutar: ["M8 5.5v13l10.5-6.5Z"],
+  copiar: [
+    "M9.5 8.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Z",
+    "M15.5 8.5v-3a1 1 0 0 0-1-1h-9a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3",
+  ],
+  hecho: ["m5 12.5 4.5 4.5L19 7.5"],
+  cerrar: ["M6 6l12 12", "M18 6 6 18"],
 };
 
 /** Los tres encargos de ejemplo del inicio, los de la maqueta del usuario. */
@@ -658,9 +665,12 @@ function preguntar(detalle: string): void {
   const contestar = (valor: boolean): void => {
     si.disabled = true;
     no.disabled = true;
+    const frase = valor ? "Borrado permitido." : "No se borra.";
+    caja.dataset["frase"] = frase;
     llamar("/api/permiso", { si: valor }).then(
-      () => cerrarPregunta(caja, valor ? "Borrado permitido." : "No se borra."),
+      () => cerrarPregunta(caja, frase),
       () => {
+        delete caja.dataset["frase"];
         si.disabled = false;
         no.disabled = false;
       },
@@ -676,17 +686,107 @@ function preguntar(detalle: string): void {
   no.focus();
 }
 
+/**
+ * La pregunta de una linea de `correr` con programas de fuera de la lista
+ * [usuario, 02-11]: la linea entera, tal cual, y que va fuera de la caja. Tres
+ * botones, o dos si alguno va escrito con su ruta (no se puede guardar), y el foco
+ * en «No ejecutar», como en la de borrar.
+ *
+ * El diseno es el del usuario (02-11), sin el escudo que traia: un panel como el
+ * resto, sin rojo (rojo es lo que salio mal). La X contesta «No ejecutar», y el
+ * boton de la linea la copia: los dos hacen algo, si no no estarian.
+ */
+function preguntarCorrer(linea: string, correr: { programas: string[]; guardable: boolean; aviso: string }): void {
+  const caja = el("div", "pregunta pregunta-correr");
+  caja.setAttribute("role", "alertdialog");
+  caja.setAttribute("aria-label", "Pregunta antes de correr fuera de la caja");
+  const cabecera = el("div", "pregunta-cabecera");
+  const rotulo = el("p", "pregunta-rotulo", "Permiso para ejecutar");
+  const cerrar = el("button", "pregunta-icono pregunta-cerrar");
+  cerrar.setAttribute("aria-label", "No ejecutar");
+  cerrar.title = "No ejecutar";
+  cerrar.append(icono(...ICONOS.cerrar));
+  cabecera.append(rotulo, cerrar);
+
+  // «fuera», resaltado como en el diseno; el texto lo manda el motor (la terminal
+  // lo pone en mayusculas, que alli no hay negrita). Si cambia, sale tal cual.
+  const aviso = el("p", "pregunta-aviso");
+  const [antes, despues] = correr.aviso.split("FUERA", 2);
+  if (despues === undefined) aviso.textContent = correr.aviso;
+  else aviso.append(antes ?? "", el("strong", undefined, "fuera"), despues);
+
+  const comando = el("div", "pregunta-linea");
+  const codigo = el("code", undefined, linea);
+  const copiar = el("button", "pregunta-icono");
+  copiar.setAttribute("aria-label", "Copiar la línea");
+  copiar.title = "Copiar la línea";
+  copiar.append(icono(...ICONOS.copiar));
+  copiar.addEventListener("click", () => {
+    navigator.clipboard.writeText(linea).then(
+      () => {
+        copiar.replaceChildren(icono(...ICONOS.hecho));
+        copiar.title = "Copiada";
+        setTimeout(() => {
+          copiar.replaceChildren(icono(...ICONOS.copiar));
+          copiar.title = "Copiar la línea";
+        }, 1500);
+      },
+      () => (copiar.title = "No se pudo copiar"),
+    );
+  });
+  comando.append(codigo, copiar);
+
+  const botones = el("div", "pregunta-botones");
+  const si = el("button", "boton-ejecutar");
+  si.append(icono(...ICONOS.ejecutar), el("span", undefined, "Ejecutar"));
+  const nombres = correr.programas.join(", ");
+  const siempre = correr.guardable
+    ? el("button", "boton-sobrio boton-siempre", `Ejecutar y no volver a preguntar por ${nombres} aquí`)
+    : null;
+  const no = el("button", "boton-sobrio boton-no", "No ejecutar");
+  const todos = [si, ...(siempre ? [siempre] : []), no, cerrar];
+  for (const boton of [...todos, copiar]) boton.type = "button";
+  const contestar = (valor: boolean | "siempre"): void => {
+    for (const boton of todos) boton.disabled = true;
+    const frase =
+      valor === "siempre" ? `Ejecutado; no vuelvo a preguntar por ${nombres} en esta carpeta.` : valor ? "Ejecución permitida." : "No se ejecuta.";
+    caja.dataset["frase"] = frase;
+    llamar("/api/permiso", { si: valor }).then(
+      () => cerrarPregunta(caja, frase),
+      () => {
+        delete caja.dataset["frase"];
+        for (const boton of todos) boton.disabled = false;
+      },
+    );
+  };
+  si.addEventListener("click", () => contestar(true));
+  siempre?.addEventListener("click", () => contestar("siempre"));
+  no.addEventListener("click", () => contestar(false));
+  cerrar.addEventListener("click", () => contestar(false));
+  botones.append(si, ...(siempre ? [siempre] : []), no);
+  caja.append(cabecera, aviso, comando, botones);
+  turno.pregunta = caja;
+  anadir(caja);
+  // El foco va al boton que no ejecuta: un Enter distraido no corre nada.
+  no.focus();
+}
+
 function cerrarPregunta(caja: HTMLDivElement, frase: string): void {
   if (caja.dataset["contestada"] !== undefined) return;
   caja.dataset["contestada"] = "";
   caja.querySelector(".pregunta-botones")?.replaceWith(el("p", undefined, frase));
+  // La X ya no tiene nada que contestar.
+  caja.querySelector(".pregunta-cerrar")?.remove();
   if (turno.pregunta === caja) turno.pregunta = null;
 }
 
 function cerrarTurno(): void {
   cerrarPensamiento();
   cerrarProsa();
-  if (turno.pregunta) cerrarPregunta(turno.pregunta, "Sin contestar: el turno acabó antes.");
+  // [visto, 02-11, con el proveedor de mentira] Con un «no», el turno acaba antes de
+  // que vuelva la respuesta de `/api/permiso`, y salia «Sin contestar» habiendola
+  // contestado: lo contestado ya tiene su frase.
+  if (turno.pregunta) cerrarPregunta(turno.pregunta, turno.pregunta.dataset["frase"] ?? "Sin contestar: el turno acabó antes.");
   if (turno.herramienta?.dataset["estado"] === "corriendo") turno.herramienta.dataset["estado"] = "falla";
   turno = turnoNuevo();
 }
@@ -897,7 +997,8 @@ function pintar(evento: EventoDeVentana): void {
       break;
     }
     case "permiso":
-      preguntar(evento.detalle);
+      if (evento.correr) preguntarCorrer(evento.detalle, evento.correr);
+      else preguntar(evento.detalle);
       break;
     case "listo":
       cerrarTurno();

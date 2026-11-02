@@ -49,7 +49,7 @@ export interface Herramienta {
    * una promesa: `correr` espera a un programa que puede tardar dos minutos, y
    * con el hilo bloqueado ni se pinta nada ni se puede cortar lo que arranco.
    */
-  ejecutar?: (caja: Caja, args: never, corte?: AbortSignal) => string | Promise<string>;
+  ejecutar?: (caja: Caja, args: never, corte?: AbortSignal, aprobados?: ReadonlySet<string>) => string | Promise<string>;
 }
 
 /**
@@ -57,7 +57,9 @@ export interface Herramienta {
  * errores de alrededor de una edicion: la escritura en si acaba en milisegundos, y
  * cortarla a medias es justo lo que la escritura atomica esta para impedir.
  */
-const cualquiera = (f: (caja: Caja, args: never, corte?: AbortSignal) => string | Promise<string>) => f;
+const cualquiera = (
+  f: (caja: Caja, args: never, corte?: AbortSignal, aprobados?: ReadonlySet<string>) => string | Promise<string>,
+) => f;
 
 /** Lo que el modelo sabe de esto lo lee en el esquema de las dos que editan. */
 export const NOTA_TRAS_EDITAR =
@@ -374,10 +376,13 @@ export const HERRAMIENTAS = {
       "largo) con la salida a un archivo: `npm run build > build.log 2>&1 &`, y luego `wait %1` (espera a " +
       "que acabe y da su codigo; si se acaba el plazo, deja de esperar y el trabajo sigue) o `tail build.log`. " +
       "`jobs` dice como va y lo que imprimio, y `kill %1` lo para.\n" +
-      "Nada escribe fuera de la carpeta de trabajo, y `>` no pisa un archivo que no hayas leido entero (`>>` " +
-      "anade). Las variables de entorno con claves (*KEY*, *TOKEN*, *SECRET*) no le llegan al programa.\n" +
-      `Programas: ${[...PERMITIDOS].sort().join(", ")}; del propio shell: ${[...INTERNOS].join(", ")}. Si ` +
-      "necesitas otro, no lo intentes: diselo al usuario. Mover y borrar son las herramientas `mover` y `borrar`.",
+      "`>` no escribe fuera de la carpeta de trabajo ni pisa un archivo que no hayas leido entero (`>>` " +
+      "anade). Las variables de entorno con claves (*KEY*, *TOKEN*, *SECRET*, *PASSW*) no le llegan al programa.\n" +
+      `Sin preguntar, y dentro de la caja: ${[...PERMITIDOS].sort().join(", ")}; del propio shell: ` +
+      `${[...INTERNOS].join(", ")}. Cualquier otro programa instalado (docker, psql, curl...), con permiso del ` +
+      "usuario y fuera de la caja: se le pregunta antes de cada linea, y si dice que no, no insistas. El programa " +
+      "va escrito tal cual, no en una variable. Para mover y borrar usa `mover` y `borrar`, no `mv` ni `rm`: " +
+      "esas respetan la caja.",
     args: z.object({
       comando: z.string().describe("ej: npm test 2>&1 | tail -20"),
       carpeta: z
@@ -400,8 +405,8 @@ export const HERRAMIENTAS = {
         ),
     }),
     soloLee: false,
-    ejecutar: cualquiera((caja, a: { comando: string; carpeta?: string; plazo?: number }, corte) =>
-      caja.correr(a.comando, a.carpeta, corte, a.plazo),
+    ejecutar: cualquiera((caja, a: { comando: string; carpeta?: string; plazo?: number }, corte, aprobados) =>
+      caja.correr(a.comando, a.carpeta, corte, a.plazo, aprobados),
     ),
   },
 
@@ -480,6 +485,8 @@ export async function ejecutarHerramienta(
   nombre: string,
   argsCrudos: unknown,
   corte?: AbortSignal,
+  /** Para `correr`: lo de fuera de la lista que la persona dejo correr en esta linea (ver el bucle). */
+  aprobados?: ReadonlySet<string>,
 ): Promise<string> {
   const apagada = nombre === "ver_codigo" && visionApagada();
   const herramienta = apagada ? undefined : (HERRAMIENTAS[nombre as NombreDeHerramienta] as Herramienta | undefined);
@@ -505,7 +512,7 @@ export async function ejecutarHerramienta(
   try {
     // Todo lo que vuelve pasa por el marco: un README, la salida de un guion
     // que se descargo algo, un resultado de `buscar`. Es la misma puerta.
-    return enmarcarSiDaOrdenes(await herramienta.ejecutar(caja, revisado.data as never, corte));
+    return enmarcarSiDaOrdenes(await herramienta.ejecutar(caja, revisado.data as never, corte, aprobados));
   } catch (error) {
     // Una herramienta que revienta no puede tumbar el turno: se le devuelve
     // como resultado y el agente decide.

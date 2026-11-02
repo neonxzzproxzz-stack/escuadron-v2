@@ -105,20 +105,43 @@ export type Pedir = (
   contexto: { paso: number; alEvento: AlEvento; senal?: AbortSignal },
 ) => Promise<Respuesta>;
 
-/** Lo que se le pregunta a la persona antes de algo que no tiene vuelta atras. */
-export interface PeticionDePermiso {
-  herramienta: "borrar";
-  ruta: string;
-  recursivo: boolean;
-  /** Dicho para una persona: "vieja y los 12 archivos que tiene dentro". */
-  detalle: string;
-}
+/**
+ * Lo que se le pregunta a la persona: antes de algo que no tiene vuelta atras
+ * (`borrar`), o de una linea de `correr` con programas de fuera de la lista, que
+ * corren fuera de la caja.
+ */
+export type PeticionDePermiso =
+  | {
+      herramienta: "borrar";
+      ruta: string;
+      recursivo: boolean;
+      /** Dicho para una persona: "vieja y los 12 archivos que tiene dentro". */
+      detalle: string;
+    }
+  | {
+      herramienta: "correr";
+      /** La linea entera, tal cual: lo que se aprueba es ESO. */
+      comando: string;
+      /** Los de fuera de la lista, por su nombre: lo unico que el si deja pasar. */
+      programas: string[];
+      /** Si se puede contestar "no vuelvas a preguntar" (no, si alguno va escrito con su ruta). */
+      guardable: boolean;
+      /** Lo que se le dice a la persona de lo que eso puede hacer. */
+      aviso: string;
+      /** La linea, para quien pinta como en `borrar`. */
+      detalle: string;
+    };
 
 /**
  * Quien contesta a una peticion de permiso. Si no hay nadie --las pruebas, el
- * banco, una tuberia-- no se pasa, y se hace sin preguntar.
+ * banco, una tuberia--: `borrar` se hace sin preguntar, y lo de fuera de la lista
+ * de `correr` se rechaza, como antes de que se pudiera pedir.
  */
 export type Permiso = (peticion: PeticionDePermiso) => Promise<boolean>;
+
+/** [usuario, 02-11] Lo que tiene que saber quien aprueba una linea de fuera de la lista. */
+export const AVISO_FUERA_DE_LA_CAJA =
+  "Esto corre FUERA de la caja: puede tocar cualquier archivo del equipo y la red.";
 
 export const SISTEMA = `Eres un ingeniero senior trabajando dentro de un proyecto real. Tienes herramientas: usalas cuando haya trabajo que hacer.
 
@@ -341,7 +364,7 @@ function hastaElCorte<T>(promesa: Promise<T>, senal?: AbortSignal): Promise<T> {
 }
 
 /** Lo que se le ensena a la persona antes de borrar: que y cuanto. */
-function peticionDeBorrar(caja: Caja, args: Record<string, unknown>): PeticionDePermiso {
+function peticionDeBorrar(caja: Caja, args: Record<string, unknown>): Extract<PeticionDePermiso, { herramienta: "borrar" }> {
   const ruta = String(args["ruta"] ?? "");
   const recursivo = args["recursivo"] === true;
   let detalle = ruta;
@@ -358,6 +381,26 @@ function peticionDeBorrar(caja: Caja, args: Record<string, unknown>): PeticionDe
     }
   }
   return { herramienta: "borrar", ruta, recursivo, detalle };
+}
+
+/**
+ * La pregunta de una linea de `correr` con programas de fuera de la lista, el
+ * error que la hace innecesaria (`{ error }`), o null si no hay nada que preguntar.
+ */
+function peticionDeCorrer(caja: Caja, args: Record<string, unknown>): { pedir: PeticionDePermiso } | { error: string } | null {
+  const comando = typeof args["comando"] === "string" ? args["comando"] : "";
+  const carpeta = typeof args["carpeta"] === "string" ? args["carpeta"] : undefined;
+  // Con `=== null` y `in`, que estrechan tambien sin `strictNullChecks`: asi lo
+  // lee `ver_codigo`, y este repo tiene que salirle limpio.
+  const pedido = caja.queHayQuePedir(comando, carpeta);
+  if (pedido === null) return null;
+  if ("error" in pedido) return { error: pedido.error };
+  return {
+    pedir: {
+      herramienta: "correr", comando, programas: pedido.programas, guardable: pedido.guardable,
+      aviso: AVISO_FUERA_DE_LA_CAJA, detalle: comando,
+    },
+  };
 }
 
 export interface OpcionesDeTurno {
@@ -1463,6 +1506,45 @@ export class Conversacion {
           continue;
         }
 
+        // Lo de fuera de la lista de `correr`, ANTES de la red como `borrar`, y
+        // solo con alguien que conteste: sin nadie, la caja lo rechaza como
+        // siempre, y el banco y el piloto miden lo mismo que antes. Lo que no se
+        // podria aprobar --una bandera que abre la caja, un programa que no esta--
+        // se dice sin preguntar: un si que despues no vale es una pregunta de mas.
+        let aprobados: ReadonlySet<string> | undefined;
+        if (nombre === "correr" && opciones.permiso) {
+          const pedido = peticionDeCorrer(this.caja, crudos);
+          if (pedido !== null && "error" in pedido) {
+            const negado = `ERROR: ${pedido.error}`;
+            alEvento({ tipo: "herramienta", paso, nombre, pista });
+            alEvento({ tipo: "resultado", paso, nombre, texto: negado, fallo: true });
+            responder(llamada.id, negado);
+            continue;
+          }
+          if (pedido !== null && "pedir" in pedido && pedido.pedir.herramienta === "correr") {
+            const peticion = pedido.pedir;
+            let permitido = false;
+            try {
+              permitido = await hastaElCorte(opciones.permiso(peticion), opciones.senal);
+            } catch (error) {
+              if (!cortado()) throw error;
+            }
+            if (cortado()) break;
+            if (!permitido) {
+              const negado =
+                `ERROR: el usuario no ha dado permiso para correr esta linea (${peticion.programas.join(", ")}, ` +
+                `fuera de la caja), asi que no se ha ejecutado nada de ella. No insistas ni lo intentes por otra ` +
+                `via: si de verdad lo necesitas, pideselo al usuario en tu resumen y sigue con el resto del trabajo.`;
+              alEvento({ tipo: "herramienta", paso, nombre, pista });
+              alEvento({ tipo: "resultado", paso, nombre, texto: negado, fallo: true });
+              responder(llamada.id, negado);
+              continue;
+            }
+            // Solo estos, y solo para esta linea: la caja no se lo guarda.
+            aprobados = new Set(peticion.programas);
+          }
+        }
+
         // Lo que no tiene vuelta atras se pregunta ANTES de la red: si la
         // persona dice que no, no se va a tocar nada y el punto sobraria.
         if (nombre === "borrar" && opciones.permiso && crudos["ruta"]) {
@@ -1514,7 +1596,7 @@ export class Conversacion {
         alEvento({ tipo: "herramienta", paso, nombre, pista });
 
         enCurso.pudoTocar ||= !soloLee(nombre);
-        const resultado = await ejecutarHerramienta(this.caja, nombre, args, opciones.senal);
+        const resultado = await ejecutarHerramienta(this.caja, nombre, args, opciones.senal, aprobados);
         alEvento({
           tipo: "resultado",
           paso,

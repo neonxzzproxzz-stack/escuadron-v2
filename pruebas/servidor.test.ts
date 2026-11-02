@@ -30,7 +30,7 @@ import { arrancarServidor } from "../src/servidor.js";
 import type { OpcionesDeServidor, Servidor } from "../src/servidor.js";
 import { Puntos } from "../src/puntos.js";
 import { Sesion } from "../src/sesion.js";
-import { Banco, ModeloDeMentira, contesta, llamada } from "./banco.js";
+import { Banco, ModeloDeMentira, PathDePrueba, contesta, llamada } from "./banco.js";
 
 const TOKEN = "token-de-prueba-0123456789";
 
@@ -79,6 +79,8 @@ async function arrancar(extra: Partial<OpcionesDeServidor> = {}): Promise<Servid
         preguntar: true,
         alEvento,
         guardar: (hilo) => guardarHilo(hilo, hilos),
+        // Nunca el de la persona: un «siempre» de una prueba se quedaria alli.
+        permisosGuardados: path.join(hilos, "permisos.json"),
       }),
     ...extra,
   });
@@ -389,6 +391,38 @@ describe("la conversacion por la ventana", () => {
     expect(JSON.parse(sin.cuerpo)).toEqual({ contestada: true });
     expect(JSON.parse(otra.cuerpo)).toEqual({ contestada: false });
     expect(existsSync(path.join(banco.carpeta, "basura.txt"))).toBe(true);
+  });
+
+  it("la pregunta de correr admite «siempre» por /api/permiso, y nada que no sea si, no o eso", async () => {
+    const ruta = new PathDePrueba();
+    try {
+      ruta.poner("docker", "require('fs').appendFileSync('corridos.txt', 'docker\\n');");
+      modelo = new ModeloDeMentira(
+        contesta("", [llamada("correr", { comando: "docker ps" })]),
+        contesta("", [llamada("terminar", { resumen: "Listo." })]),
+      );
+      await arrancar();
+      const escucha = await escuchar();
+      await api("/api/mensaje", { texto: "corre docker" });
+      await escucha.hasta((e) => e.tipo === "permiso");
+      const pregunta = escucha.eventos.find((e) => e.tipo === "permiso");
+      const raro = await api("/api/permiso", { si: "quizas" });
+      const siempre = await api("/api/permiso", { si: "siempre" });
+      // Si no la contesto, que el turno no se quede colgado de ella.
+      if (siempre.estado !== 200) await api("/api/permiso", { si: false });
+      await escucha.hasta((e) => e.tipo === "listo");
+      escucha.cerrar();
+
+      expect(pregunta).toMatchObject({ detalle: "docker ps", correr: { programas: ["docker"], guardable: true } });
+      expect(raro.estado).toBe(400);
+      expect(JSON.parse(siempre.cuerpo)).toEqual({ contestada: true });
+      expect(readFileSync(path.join(banco.carpeta, "corridos.txt"), "utf8")).toBe("docker\n");
+      expect(JSON.parse(readFileSync(path.join(hilos, "permisos.json"), "utf8"))).toMatchObject({
+        carpetas: { [banco.carpeta]: ["docker"] },
+      });
+    } finally {
+      ruta.quitar();
+    }
   });
 
   it("cortar corta el turno en marcha, y sin turno lo dice", async () => {

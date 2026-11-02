@@ -58,6 +58,28 @@ está en un commit, va citado: `git show <hash>` lo trae entero.
   `>` no pisa lo que no se ha visto entero (la regla de `escribir_archivo`, por la
   puerta de al lado). Pruebas: `pruebas/shell.test.ts` y «correr es un shell» en
   `pruebas/caja.test.ts`.
+- **Lo de fuera de la lista, con permiso (02-11)**: el usuario lo pidió «como Claude
+  Code» para levantar contenedores, operar bases de datos, probar endpoints y
+  descargar (`docker`, `psql`, `sqlite3`, `curl`) sin ir ampliando la lista. **Por qué
+  por LÍNEA y no por programa**: lo que la persona ve y aprueba es la línea entera, y
+  un sí por programa dejaría pasar después `docker run -v /:/host` sin enseñarlo.
+  **Por qué se mira antes de preguntar** (`queHayQuePedir`): una bandera que la caja
+  rechaza (`node --allow-*`, `python -S`, `rg --pre`, `fd -x`) se rechazaría igual
+  tras el sí, con lo de delante ya corrido; un programa que no está no tiene nada
+  que aprobar; un `.cmd` sin su `.js` no se lanza sin un shell. Un `$P` como programa
+  ya lo rechazaba `analizar`: la pregunta enseñaría una cosa y correría otra. **Por
+  qué sin nadie se rechaza**: el banco y el piloto miden con la lista blanca, y sus
+  tablas se comparan con las de antes; por lo mismo, lo guardado para siempre solo
+  se mira si hay a quien preguntar. **Por qué lo guardado no vale escrito con ruta**:
+  «no preguntes más por `docker`» no es «por cualquier `./docker` de la carpeta».
+  **Por qué en un archivo de la persona**: en el proyecto sería el `allow` que
+  `escuadron.json` no admite. **Lo que no cambió**: `NO_VERIFICAN` (un `curl` al
+  servidor recién arrancado o un `psql -f migracion.sql` sí prueban lo escrito), y
+  las claves siguen sin llegar a nadie. Al hacerlo salió que `MYSQL_PWD` sí llegaba
+  (no lleva PASSW): ahora `_PWD$`, con la barra baja para que `PWD` y `OLDPWD` sigan.
+  Un programa aprobado que falla nombra las variables quitadas, contraseñas primero,
+  sin sus valores. Pruebas: «fuera de la caja» en `bucle.test.ts`, «ESOS y nada más»
+  en `caja.test.ts`, «no preguntes más» en `sesion.test.ts`.
 - **Los nombres de un comando guardado no se limpian** [medido, prueba en rojo]:
   sin la lista blanca, `/../secreto` devolvía un archivo de fuera de la carpeta,
   porque `path.join` se come el `..` (`405da7f`).

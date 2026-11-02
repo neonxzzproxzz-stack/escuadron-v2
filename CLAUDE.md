@@ -111,9 +111,9 @@ lo estrecho, en el panel.
 ### La caja y lo que llega de fuera
 
 - **La caja (`Caja`, `src/caja.ts`) contiene las RUTAS de las herramientas; lo que
-  arranca `correr`, solo en parte**: `node` por el runtime, `python` a medias y
-  el resto de ejecutables, nada. Protege de accidentes, no de un agente
-  dirigido. Todo cambio ahí, con prueba antes que código en `pruebas/caja.test.ts`.
+  arranca `correr`, solo en parte**: `node` por el runtime, `python` a medias, el
+  resto de la lista nada, y lo aprobado fuera de ella, nada A PROPÓSITO (se le dice a la
+  persona). Protege de accidentes, no de un agente dirigido. Cambios, con prueba antes en `caja.test.ts`.
 - **`resolver` mira la ruta REAL** (enlaces y uniones resueltos) y rechaza el
   primer tramo `..`, no el prefijo (`..foo.txt` es de dentro). En Windows
   rechaza un nombre con `< > : " | ? *` o un carácter de control diciendo CUÁL
@@ -144,14 +144,14 @@ lo estrecho, en el panel.
   dejan pasar `-S`, `-I` ni `-E` (apagan el hook), mirados por LETRA porque
   Python las junta. `pip` y `pytest`, fuera a propósito. Nunca lo describas como
   equivalente a la caja de Node.
-- **Lista blanca de ejecutables, no lista negra**: lo que no está, no corre.
-  Tocar archivos es una herramienta (`mover`, `borrar`), jamás una entrada de
-  la lista: un comando recibe sus rutas ya montadas y se salta `resolver`. Al
-  buscar uno por nombre, fuera de Windows se salta el que no tiene permiso de
-  ejecución, como el shell (`resolverEjecutable`, `src/comando.ts`); una ruta
-  directa no, que ahí un `EACCES` es la respuesta. Eso lo prueba solo el CI de
-  Linux: en Windows `X_OK` es `F_OK`. `grep` y compañía salen de `Git\usr\bin`, que
-  no está en el PATH de PowerShell (`carpetasDeProgramasDeUnix`, `src/comando.ts`).
+- **Lista blanca sin preguntar; lo demás, con un sí por LÍNEA** (usuario, 02-11): otro
+  programa se pregunta enseñando la línea entera (`queHayQuePedir`, en el bucle tras el
+  `deny`), el sí vale solo para ESOS de ESA línea, y sin nadie que conteste (banco, piloto,
+  tubería) se rechaza como antes. «No volver a preguntar», por programa y carpeta, en el
+  `permisos.json` de la persona (`src/aprobados.ts`). Tocar archivos es una herramienta
+  (`mover`, `borrar`), jamás una entrada de la lista: un comando se salta `resolver`. Fuera
+  de Windows `resolverEjecutable` salta lo no ejecutable (una ruta no: `EACCES`; solo el CI de
+  Linux, en Windows `X_OK` es `F_OK`); `grep` y compañía, de `Git\usr\bin` (`carpetasDeProgramasDeUnix`).
 - **Un `escuadron.json` del proyecto solo puede RESTRINGIR** (`src/permisos.ts`):
   su `deny` (`["correr(npm *)", "escribir_archivo(migraciones/*)"]`) se obedece;
   un `allow` o `ask` se ignora **y se avisa en el hilo**. Vive en la carpeta de
@@ -265,9 +265,9 @@ lo estrecho, en el panel.
   `Sesion` (`src/sesion.ts`), que emite `EventoDeSesion` (los del motor más
   `usuario`, `permiso`, `listo`…) a las dos. Algo nuevo que no sea pintar va
   ahí, con prueba en `pruebas/sesion.test.ts`.
-- **La pregunta de borrar**: en la terminal la contesta una línea llegada
-  DESPUÉS de hacerla (`recibir`); en la ventana, NUNCA un mensaje (`mensaje`),
-  solo los botones (`responder`), con el foco en "No borrar". Un segundo corte
+- **La pregunta (borrar, o correr fuera de la lista)**: en la terminal la contesta una línea
+  llegada DESPUÉS de hacerla (`recibir`); en la ventana, NUNCA un mensaje (`mensaje`), solo
+  los botones (`responder`), con el foco en "No borrar" / "No ejecutar". Un segundo corte
   mientras se corta devuelve `yaCortaba`, y la cara decide (la terminal cierra).
 - **`pedir` se inyecta**, no se importa: así se prueba el bucle entero sin
   gastar una llamada.

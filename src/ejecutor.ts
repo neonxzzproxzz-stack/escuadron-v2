@@ -99,10 +99,13 @@ export interface Preparado {
 /** Lo que el ejecutor le pregunta a la caja. Las rutas y los permisos son de ella. */
 export interface Anfitrion {
   readonly raiz: string;
-  /** null si ese programa, como va escrito, se puede correr; si no, por que no. */
-  noPermitido(programa: string): string | null;
+  /**
+   * null si ese programa, como va escrito, se puede correr; si no, por que no.
+   * `aprobados`: los de fuera de la lista que la persona dejo correr en ESTA linea.
+   */
+  noPermitido(programa: string, aprobados: ReadonlySet<string>): string | null;
   /** Lanza `Rechazo` con lo que no se puede. */
-  preparar(argv: string[], dir: string, entorno: NodeJS.ProcessEnv): Preparado;
+  preparar(argv: string[], dir: string, entorno: NodeJS.ProcessEnv, aprobados: ReadonlySet<string>): Preparado;
   /** La carpeta de un `cd`, o null si no existe. Lanza `Rechazo` si sale de la caja. */
   carpeta(ruta: string, desde: string): string | null;
   /** El descriptor de una redireccion, o null para `/dev/null`. Lanza `Rechazo`. */
@@ -117,6 +120,12 @@ export interface OpcionesDeLinea {
   /** Milisegundos antes de cortar lo que corre delante. */
   plazo: number;
   senal?: AbortSignal | undefined;
+  /**
+   * Los programas de fuera de la lista que la persona aprobo para ESTA linea (por
+   * su nombre, `nombreDelPrograma`). No pasa a la siguiente: lo que se queda entre
+   * llamadas es el `cd` y los trabajos, y un trabajo de `&` lo lleva en su copia.
+   */
+  aprobados?: ReadonlySet<string> | undefined;
 }
 
 // ── la salida, sin comerse la memoria ─────────────────────────────────────────
@@ -341,6 +350,8 @@ interface Contexto {
   esperando: Set<Trabajo>;
   /** Si es la linea de un trabajo de segundo plano: ahi un `wait` se esperaria a si mismo. */
   deFondo: boolean;
+  /** Lo de fuera de la lista que la persona dejo correr en esta linea. */
+  aprobados: ReadonlySet<string>;
 }
 
 /** Lo que devuelve un interno. */
@@ -427,10 +438,11 @@ export class Ejecutor {
       throw error;
     }
     if (!linea.length) return "ERROR: comando vacio";
+    const aprobados = opciones.aprobados ?? new Set<string>();
     // Toda la linea, antes de correr nada: `node a.js && rm -rf .` no corre a medias.
     for (const programa of programasDe(linea)) {
       if (INTERNOS.has(programa)) continue;
-      const porque = this.anfitrion.noPermitido(programa);
+      const porque = this.anfitrion.noPermitido(programa, aprobados);
       if (porque) return `ERROR: ${porque}`;
     }
 
@@ -458,6 +470,7 @@ export class Ejecutor {
       movioDir: false,
       esperando: new Set(),
       deFondo: false,
+      aprobados,
     };
     control.signal.addEventListener("abort", () => {
       for (const proceso of ctx.procesos) proceso.matar();
@@ -648,7 +661,7 @@ export class Ejecutor {
       const interno = !argv.length ? "" : INTERNOS.has(argv[0]!) ? argv[0]! : null;
       return {
         comando, argv, asignaciones, interno,
-        preparado: interno === null ? this.anfitrion.preparar(argv, ctx.dir, this.entornoPara(ctx, asignaciones)) : null,
+        preparado: interno === null ? this.anfitrion.preparar(argv, ctx.dir, this.entornoPara(ctx, asignaciones), ctx.aprobados) : null,
         entrada: k === 0 ? "nada" : "tuberia",
         uno: { tipo: "salida" },
         dos: { tipo: "errores" },

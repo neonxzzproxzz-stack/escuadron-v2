@@ -307,7 +307,8 @@ function tokenizar(texto: string): Token[] {
 const ASIGNACION = /^([A-Za-z_][A-Za-z0-9_]*)=/;
 
 /** Si la palabra va escrita tal cual: sin variables ni comodines. Su valor, o null. */
-function literal(palabra: Palabra): string | null {
+/** El texto de la palabra si no lleva nada que expandir (variables ni comodines); si no, null. */
+export function literal(palabra: Palabra): string | null {
   let valor = "";
   for (const t of palabra.trozos) {
     if (t.tipo !== "texto" || (!t.citado && /[*?[]/.test(t.valor))) return null;
@@ -393,7 +394,8 @@ export function analizar(texto: string): Linea {
       if (nombre === null) {
         throw new ErrorDeShell(
           `el programa tiene que ir escrito tal cual, no en una variable ni con comodines (\`${programa.crudo}\`): ` +
-            "si no, la lista de programas permitidos no valdria de nada.",
+            "si no, la lista de programas permitidos no valdria de nada, y ni con permiso del usuario se puede: " +
+            "la pregunta le ensenaria una cosa y correria otra.",
         );
       }
       if (RESERVADAS.has(nombre) && programa.trozos.every((t) => !t.citado)) throw new ErrorDeShell(SIN_CONTROL(nombre));

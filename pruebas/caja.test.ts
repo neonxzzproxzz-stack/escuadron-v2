@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { CajaDePrueba, ModeloDeMentira, contesta, llamada } from "./banco.js";
+import { CajaDePrueba, ModeloDeMentira, PathDePrueba, contesta, llamada } from "./banco.js";
 import { Caja, PERMITIDOS, banderasDeCaja, caracterQueWindowsNoAdmite, entornoSinClaves } from "../src/caja.js";
 import { carpetasDeProgramasDeUnix, comoLanzar, resolverEjecutable } from "../src/comando.js";
 import { banderaQueApaga } from "../src/jaula.js";
@@ -1226,6 +1226,13 @@ describe("correr no deja cabos sueltos", () => {
     }
   });
 
+  it("las de las bases de datos tampoco: `MYSQL_PWD` no lleva PASSW, y `PWD` y `OLDPWD` si llegan", () => {
+    // [visto, 02-11] Al pedir que lo de fuera de la lista corra con permiso:
+    // `PGPASSWORD` se iba por PASSW, pero `MYSQL_PWD` (la contrasena de `mysql`) llegaba.
+    const limpio = entornoSinClaves({ MYSQL_PWD: "x", PGPASSWORD: "x", PWD: "/aqui", OLDPWD: "/antes", PATH: "/usr/bin" });
+    expect(limpio).toEqual({ PWD: "/aqui", OLDPWD: "/antes", PATH: "/usr/bin" });
+  });
+
   it("la configuracion de git por entorno se va entera: a medias rompe git, y un valor puede ser un token", () => {
     // [medido, 27-09-2026, al depurar el piloto] El filtro se llevaba
     // `GIT_CONFIG_KEY_0` (lleva KEY en el nombre) y dejaba `GIT_CONFIG_COUNT` y
@@ -2082,5 +2089,108 @@ describe("mover y borrar no destruyen en silencio", () => {
     expect(caja().editarArchivo("nuevo.ts", [{ viejo: "const x = 1", nuevo: "const x = 2" }])).not.toMatch(
       /^ERROR/,
     );
+  });
+});
+
+describe("lo de fuera de la lista, con permiso: la caja deja pasar ESOS y nada mas", () => {
+  /**
+   * [usuario, 02-11] Fuera de la lista, preguntando antes de cada linea. Quien
+   * pregunta es el bucle; aqui, que la caja solo deja pasar lo aprobado PARA ESA
+   * LINEA, que lo que se rechazaba por sus banderas se sigue rechazando, y que lo
+   * que no se puede aprobar se dice antes de preguntar.
+   */
+  let ruta: PathDePrueba;
+  beforeEach(() => {
+    ruta = new PathDePrueba();
+    ruta.poner("docker", "require('fs').appendFileSync('docker.txt', 'docker ' + process.argv.slice(2).join(' ') + '\\n'); console.log('docker de mentira');");
+    ruta.poner("psql", "require('fs').appendFileSync('docker.txt', 'psql\\n'); console.log('psql de mentira');");
+  });
+  afterEach(() => ruta.quitar());
+
+  const corridos = (): string[] =>
+    existsSync(dentro("docker.txt")) ? readFileSync(dentro("docker.txt"), "utf8").split("\n").filter(Boolean) : [];
+
+  it("dice que hay que pedir, por programa y sin repetir; lo de la lista y los internos no", () => {
+    expect(caja().queHayQuePedir("docker ps | grep x && docker images && cd . && psql -c 1")).toEqual({ programas: ["docker", "psql"], guardable: true });
+    expect(caja().queHayQuePedir(`node -e "1" && ls | head -1 && echo hola`)).toBeNull();
+  });
+
+  it("escrito con una ruta se pregunta igual, pero no se puede dar para siempre", () => {
+    writeFileSync(dentro("arranca"), "#!/bin/sh\necho hola\n", { encoding: "utf8", mode: 0o755 });
+    expect(caja().queHayQuePedir("./arranca")).toEqual({ programas: ["arranca"], guardable: false });
+  });
+
+  it("con su permiso corre fuera de la lista; sin el, el mensaje de siempre", async () => {
+    const aprobado = await caja().correr("docker ps", undefined, undefined, undefined, new Set(["docker"]));
+    expect(aprobado).toContain("docker de mentira");
+    expect(aprobado).toContain("codigo de salida: 0");
+
+    const sin = await caja().correr("docker ps");
+    expect(sin).toMatch(/^ERROR: 'docker' no esta permitido\. Programas: /);
+    expect(corridos()).toEqual(["docker ps"]);
+  });
+
+  it("aprobar uno no aprueba otro de la misma linea, y entonces no corre nada de ella", async () => {
+    const salida = await caja().correr("docker ps && psql -c 1", undefined, undefined, undefined, new Set(["docker"]));
+    expect(salida).toMatch(/^ERROR: 'psql' no esta permitido/);
+    expect(corridos()).toEqual([]);
+  });
+
+  it("aprobar `node` no abre su caja: `--allow-fs-write=*` se sigue rechazando", async () => {
+    const salida = await caja().correr(
+      `node --allow-fs-write=* -e "require('fs').writeFileSync(${JSON.stringify(prueba.canario)}, 'pisado')"`,
+      undefined, undefined, undefined, new Set(["node"]),
+    );
+    expect(salida).toMatch(/^ERROR.*--allow-fs-write/);
+    expect(readFileSync(prueba.canario, "utf8")).toBe("intacto");
+  });
+
+  it("las banderas prohibidas de la lista se dicen ANTES de preguntar, aunque vayan detras de un aprobable", () => {
+    for (const linea of [
+      `docker ps && node --allow-fs-write=* -e "1"`,
+      "docker ps && python -S x.py",
+      "docker ps | rg --pre=cat hola",
+      "docker ps && fd -x echo",
+    ]) {
+      const pedido = caja().queHayQuePedir(linea);
+      expect(pedido, linea).toHaveProperty("error");
+    }
+  });
+
+  it("lo que no esta instalado, o es un `.cmd` sin su `.js`, no se pregunta: se dice por que", () => {
+    expect(caja().queHayQuePedir("kubectl-que-no-existe get pods")).toEqual({
+      error: expect.stringContaining("no esta instalado"),
+    });
+    writeFileSync(dentro("herramienta.cmd"), "@ECHO off\r\n");
+    expect(caja().queHayQuePedir("./herramienta.cmd")).toEqual({ error: expect.stringContaining("sin un shell") });
+  });
+
+  it.skipIf(process.platform !== "win32")("en Windows, uno del PATH que solo es un `.cmd` tampoco", () => {
+    writeFileSync(path.join(ruta.carpeta, "solocmd.cmd"), "@ECHO off\r\n");
+    expect(caja().queHayQuePedir("solocmd --version")).toEqual({ error: expect.stringContaining("sin un shell") });
+  });
+
+  it("un programa aprobado que falla dice que no le llegan las variables con claves, sin sus valores", async () => {
+    ruta.poner("pgfalla", "console.error('password authentication failed'); process.exitCode = 2;");
+    const antes = process.env["PGPASSWORD"];
+    process.env["PGPASSWORD"] = "secreto-que-no-sale";
+    try {
+      const salida = await caja().correr("pgfalla", undefined, undefined, undefined, new Set(["pgfalla"]));
+      expect(salida).toContain("codigo de salida: 2");
+      expect(salida).toContain("PGPASSWORD");
+      expect(salida).not.toContain("secreto-que-no-sale");
+      // Y uno que va bien no lo dice: seria ruido en cada llamada.
+      const bien = await caja().correr("docker ps", undefined, undefined, undefined, new Set(["docker"]));
+      expect(bien).not.toContain("PGPASSWORD");
+    } finally {
+      if (antes === undefined) delete process.env["PGPASSWORD"];
+      else process.env["PGPASSWORD"] = antes;
+    }
+  });
+
+  it("lo aprobado tambien corre en segundo plano, y `wait` da su codigo", async () => {
+    const salida = await caja().correr("docker run x > log.txt 2>&1 & wait %1", undefined, undefined, undefined, new Set(["docker"]));
+    expect(salida).toContain("codigo de salida: 0");
+    expect(corridos()).toEqual(["docker run x"]);
   });
 });
