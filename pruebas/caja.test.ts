@@ -2110,6 +2110,16 @@ describe("lo de fuera de la lista, con permiso: la caja deja pasar ESOS y nada m
   const corridos = (): string[] =>
     existsSync(dentro("docker.txt")) ? readFileSync(dentro("docker.txt"), "utf8").split("\n").filter(Boolean) : [];
 
+  it("la descripcion dice que la pregunta la hace escuadron: el modelo llama, no pide permiso en texto", () => {
+    // [visto, 02-11, la prueba corta con `deepseek-v4.1-flash:free`] Con «se le pregunta
+    // antes de cada linea», el modelo entendio que preguntaba EL, y penso en contestar con
+    // un texto pidiendo permiso: eso cierra el turno sin hacer nada.
+    const texto = HERRAMIENTAS.correr.descripcion as string;
+    expect(texto).toContain("escuadron se lo pregunta al usuario por ti");
+    expect(texto).toContain("sin pedir permiso en texto");
+    expect(texto).toContain("no insistas");
+  });
+
   it("dice que hay que pedir, por programa y sin repetir; lo de la lista y los internos no", () => {
     expect(caja().queHayQuePedir("docker ps | grep x && docker images && cd . && psql -c 1")).toEqual({ programas: ["docker", "psql"], guardable: true });
     expect(caja().queHayQuePedir(`node -e "1" && ls | head -1 && echo hola`)).toBeNull();

@@ -380,9 +380,9 @@ export const HERRAMIENTAS = {
       "anade). Las variables de entorno con claves (*KEY*, *TOKEN*, *SECRET*, *PASSW*) no le llegan al programa.\n" +
       `Sin preguntar, y dentro de la caja: ${[...PERMITIDOS].sort().join(", ")}; del propio shell: ` +
       `${[...INTERNOS].join(", ")}. Cualquier otro programa instalado (docker, psql, curl...), con permiso del ` +
-      "usuario y fuera de la caja: se le pregunta antes de cada linea, y si dice que no, no insistas. El programa " +
-      "va escrito tal cual, no en una variable. Para mover y borrar usa `mover` y `borrar`, no `mv` ni `rm`: " +
-      "esas respetan la caja.",
+      "usuario y fuera de la caja: escuadron se lo pregunta al usuario por ti antes de correr la linea, asi que " +
+      "llamalo directamente, sin pedir permiso en texto; si dice que no, no insistas. El programa va escrito tal " +
+      "cual, no en una variable. Para mover y borrar usa `mover` y `borrar`, no `mv` ni `rm`: esas respetan la caja.",
     args: z.object({
       comando: z.string().describe("ej: npm test 2>&1 | tail -20"),
       carpeta: z
