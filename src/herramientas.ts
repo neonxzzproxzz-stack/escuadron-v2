@@ -33,6 +33,11 @@ export interface Herramienta {
    * `escribir_archivo` depende del `max_tokens` de la peticion (`modelo.ts`).
    */
   descripcion: string | ((maxTokens: number) => string);
+  /**
+   * La descripcion cuando nadie puede contestar a una peticion de permiso, si cambia:
+   * lo que no se puede dar no se promete (ver `CORRER_SIN_NADIE`).
+   */
+  sinPermiso?: string;
   args: z.ZodType;
   /**
    * Si NO toca el disco. Es obligatorio a proposito: en el v1 esta lista se
@@ -146,6 +151,43 @@ async function conErroresNuevos(caja: Caja, ruta: string, corte: AbortSignal | u
 function caracteresQueCaben(maxTokens: number): number {
   return Math.round((maxTokens * 2.5) / 1000) * 1000;
 }
+
+const CORRER_ANTES =
+  "Ejecuta una linea de shell, como en sh o bash, y devuelve su salida y su codigo de salida. Usalo " +
+  "para probar el codigo que escribes.\n" +
+  "Vale: tuberias (`grep -rn TODO src | head -20`), `&&`, `||`, `;`, `NOMBRE=valor programa`, `export`, " +
+  "`$NOMBRE`, comodines (`*.ts`), comillas, y `>`, `>>`, `<`, `2>&1`, `2>/dev/null`, `&>`. En una tuberia " +
+  "el codigo de salida es el del que falla, no el del ultimo. `cd` se queda para la llamada siguiente (la " +
+  "salida dice donde estas); las variables, no. No hay `$(...)`, comillas invertidas, if, for ni while: " +
+  "para eso, un guion; pero un guion de node o python no puede lanzar otros programas: eso, desde esta " +
+  "linea.\n" +
+  `Tiene que TERMINAR: a los ${ESPERA_COMANDO / 1000} s (o los de \`plazo\`, hasta ${PLAZO_MAXIMO}) se corta ` +
+  "con todo lo que arranco. Lo que va en segundo plano, con `&` al final, no tiene plazo: un servidor o un " +
+  `modo watch (\`npm run dev &\`), y lo que pase de ${PLAZO_MAXIMO} s (un \`npm install\` lento, un build ` +
+  "largo) con la salida a un archivo: `npm run build > build.log 2>&1 &`, y luego `wait %1` (espera a " +
+  "que acabe y da su codigo; si se acaba el plazo, deja de esperar y el trabajo sigue) o `tail build.log`. " +
+  "`jobs` dice como va y lo que imprimio, y `kill %1` lo para.\n" +
+  "`>` no escribe fuera de la carpeta de trabajo ni pisa un archivo que no hayas leido entero (`>>` " +
+  "anade). Las variables de entorno con claves (*KEY*, *TOKEN*, *SECRET*, *PASSW*) no le llegan al programa.\n";
+
+const CORRER_CON_PERMISO =
+  `Sin preguntar, y dentro de la caja: ${[...PERMITIDOS].sort().join(", ")}; del propio shell: ` +
+  `${[...INTERNOS].join(", ")}. Cualquier otro programa instalado (docker, psql, curl...), con permiso del ` +
+  "usuario y fuera de la caja: escuadron se lo pregunta al usuario por ti antes de correr la linea, asi que " +
+  "llamalo directamente, sin pedir permiso en texto; si dice que no, no insistas.";
+
+/**
+ * Sin nadie que conteste (el banco, una tuberia, la CLI sin terminal) lo de fuera de la
+ * lista se rechaza. Decirle que lo llame directamente era un paso perdido por llamada.
+ */
+const CORRER_SIN_NADIE =
+  `Programas: ${[...PERMITIDOS].sort().join(", ")}; del propio shell: ${[...INTERNOS].join(", ")}. Ningun ` +
+  "otro programa corre: aqui nadie puede dar permiso, asi que no lo intentes; si lo necesitas, diselo al " +
+  "usuario en tu resumen.";
+
+const CORRER_DESPUES =
+  " El programa va escrito tal cual, no en una variable. Para mover y borrar usa `mover` y `borrar`, no `mv` " +
+  "ni `rm`: esas respetan la caja.";
 
 export const HERRAMIENTAS = {
   plan: {
@@ -362,27 +404,8 @@ export const HERRAMIENTAS = {
   },
 
   correr: {
-    descripcion:
-      "Ejecuta una linea de shell, como en sh o bash, y devuelve su salida y su codigo de salida. Usalo " +
-      "para probar el codigo que escribes.\n" +
-      "Vale: tuberias (`grep -rn TODO src | head -20`), `&&`, `||`, `;`, `NOMBRE=valor programa`, `export`, " +
-      "`$NOMBRE`, comodines (`*.ts`), comillas, y `>`, `>>`, `<`, `2>&1`, `2>/dev/null`, `&>`. En una tuberia " +
-      "el codigo de salida es el del que falla, no el del ultimo. `cd` se queda para la llamada siguiente (la " +
-      "salida dice donde estas); las variables, no. No hay `$(...)`, comillas invertidas, if, for ni while: " +
-      "para eso, un guion.\n" +
-      `Tiene que TERMINAR: a los ${ESPERA_COMANDO / 1000} s (o los de \`plazo\`, hasta ${PLAZO_MAXIMO}) se corta ` +
-      "con todo lo que arranco. Lo que va en segundo plano, con `&` al final, no tiene plazo: un servidor o un " +
-      `modo watch (\`npm run dev &\`), y lo que pase de ${PLAZO_MAXIMO} s (un \`npm install\` lento, un build ` +
-      "largo) con la salida a un archivo: `npm run build > build.log 2>&1 &`, y luego `wait %1` (espera a " +
-      "que acabe y da su codigo; si se acaba el plazo, deja de esperar y el trabajo sigue) o `tail build.log`. " +
-      "`jobs` dice como va y lo que imprimio, y `kill %1` lo para.\n" +
-      "`>` no escribe fuera de la carpeta de trabajo ni pisa un archivo que no hayas leido entero (`>>` " +
-      "anade). Las variables de entorno con claves (*KEY*, *TOKEN*, *SECRET*, *PASSW*) no le llegan al programa.\n" +
-      `Sin preguntar, y dentro de la caja: ${[...PERMITIDOS].sort().join(", ")}; del propio shell: ` +
-      `${[...INTERNOS].join(", ")}. Cualquier otro programa instalado (docker, psql, curl...), con permiso del ` +
-      "usuario y fuera de la caja: escuadron se lo pregunta al usuario por ti antes de correr la linea, asi que " +
-      "llamalo directamente, sin pedir permiso en texto; si dice que no, no insistas. El programa va escrito tal " +
-      "cual, no en una variable. Para mover y borrar usa `mover` y `borrar`, no `mv` ni `rm`: esas respetan la caja.",
+    descripcion: CORRER_ANTES + CORRER_CON_PERMISO + CORRER_DESPUES,
+    sinPermiso: CORRER_ANTES + CORRER_SIN_NADIE + CORRER_DESPUES,
     args: z.object({
       comando: z.string().describe("ej: npm test 2>&1 | tail -20"),
       carpeta: z
@@ -450,8 +473,10 @@ export function soloLee(nombre: string): boolean {
  * El array de `tools` que se le manda a la API, generado del objeto de arriba.
  * `maxTokens` es obligatorio a proposito: tiene que ser el mismo que va en la
  * peticion, y un valor por defecto aqui seria una segunda cifra que mantener.
+ * `conPermiso`, en cambio, sin decirlo es que no: lo que no se ha dicho que se puede
+ * dar no se promete.
  */
-export function esquemaParaElModelo(maxTokens: number): Array<{
+export function esquemaParaElModelo(maxTokens: number, conPermiso = false): Array<{
   type: "function";
   function: { name: string; description: string; parameters: Record<string, unknown> };
 }> {
@@ -461,9 +486,11 @@ export function esquemaParaElModelo(maxTokens: number): Array<{
     const parametros = z.toJSONSchema(herramienta.args) as Record<string, unknown>;
     delete parametros["$schema"]; // la API no lo quiere y ocupa en cada llamada
     const propia =
-      typeof herramienta.descripcion === "function"
-        ? herramienta.descripcion(maxTokens)
-        : herramienta.descripcion;
+      !conPermiso && herramienta.sinPermiso
+        ? herramienta.sinPermiso
+        : typeof herramienta.descripcion === "function"
+          ? herramienta.descripcion(maxTokens)
+          : herramienta.descripcion;
     const descripcion =
       conAviso && (nombre === "editar_archivo" || nombre === "escribir_archivo") ? propia + NOTA_TRAS_EDITAR : propia;
     return {

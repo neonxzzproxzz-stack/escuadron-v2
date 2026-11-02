@@ -31,6 +31,7 @@
  */
 
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -147,9 +148,10 @@ async function unaCorrida(tarea, pedir, almacenes, oficio) {
         : falloDelApi ? falloDelApi.texto.slice(0, 90) : veredicto.motivo.slice(0, 90),
     };
   } finally {
-    // Tambien si acabo por un error: en Windows no se borra una carpeta con un proceso dentro.
+    // Tambien si acabo por un error: lo de `&` muerto y esperado, y despues el borrado con
+    // reintentos, como en `correrEnCopia`: en Windows no se borra una carpeta con un proceso dentro.
     await caja.pararSegundoPlano();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).catch(() => {});
   }
 }
 

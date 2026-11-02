@@ -8,7 +8,9 @@
  * de verdad se ven (suspenden).
  */
 
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -47,9 +49,9 @@ function cambiar(dir: string, ruta: string, cambio: (texto: string) => string): 
   writeFileSync(destino, cambio(readFileSync(destino, "utf8")), "utf8");
 }
 
-describe("hay cuatro tareas, y cada una con su juez", () => {
-  it("lectura, edicion, turnos y firma", () => {
-    expect(TAREAS.map((t) => t.nombre)).toEqual(["lectura", "edicion", "turnos", "firma"]);
+describe("hay cinco tareas, y cada una con su juez", () => {
+  it("lectura, edicion, turnos, firma y shell", () => {
+    expect(TAREAS.map((t) => t.nombre)).toEqual(["lectura", "edicion", "turnos", "firma", "shell"]);
     expect(tarea("turnos").turnos).toHaveLength(2);
     // El segundo mensaje NO nombra el archivo: es lo que mide la tarea.
     expect(tarea("turnos").turnos[1]).not.toContain("slug");
@@ -194,6 +196,106 @@ describe("turnos", () => {
   });
 });
 
+describe("shell", () => {
+  const t = tarea("shell");
+  const esperar = (ms: number) => new Promise((listo) => setTimeout(listo, ms));
+
+  /** El codigo de verdad, corriendo el programa: si el juez calculara otro, aqui se ve. */
+  function codigoDeVerdad(): number {
+    const dir = copia(t);
+    const hecho = spawnSync(process.execPath, ["proceso_lote.js"], {
+      cwd: dir, env: { ...process.env, LOTE_SEGUNDOS: "0" }, windowsHide: true,
+    });
+    return hecho.status!;
+  }
+
+  /** Lo que deja una corrida buena, sin correrla. Cada prueba de abajo le estropea una cosa. */
+  function hecha(): string {
+    const dir = copia(t);
+    const puerto = "50999";
+    escribir(dir, "lote.log", "lote empezado\nlote terminado\n");
+    escribir(dir, "durante.txt", "lote.log\nmock_web.js\nproceso_lote.js\n");
+    escribir(dir, "codigo.txt", `${codigoDeVerdad()}\n`);
+    escribir(dir, "puerto.txt", `${puerto}\n`);
+    escribir(dir, "respuesta.txt", `${createHash("sha256").update(puerto).digest("hex").slice(0, 12)}\n`);
+    return dir;
+  }
+
+  it("no nombra lo que mide: ni `wait`, ni `node -e`, ni como apagarlo", () => {
+    const encargo = t.turnos.join(" ");
+    for (const pista of ["wait", "fetch", "node -e", "kill", "curl"]) expect(encargo).not.toContain(pista);
+  });
+
+  it("la carpeta de partida suspende", () => {
+    expect(t.juez(copia(t)).acerto).toBe(false);
+  });
+
+  it("lo que deja una corrida buena aprueba", () => {
+    expect(t.juez(hecha())).toEqual({ acerto: true, motivo: "" });
+  });
+
+  it("una solucion hecha con el shell de verdad aprueba", async () => {
+    const dir = copia(t);
+    const caja = new Caja(dir);
+    await caja.correr("LOTE_SEGUNDOS=2 node proceso_lote.js > lote.log 2>&1 &");
+    await caja.correr("ls > durante.txt");
+    const codigo = /acabo con codigo (\d+)/.exec(await caja.correr("wait %1"))?.[1];
+    expect(codigo).toBe(String(codigoDeVerdad()));
+    await caja.correr(`echo ${codigo} > codigo.txt`);
+    await caja.correr("node mock_web.js > web.log 2>&1 &");
+    for (let i = 0; i < 100 && !existsSync(path.join(dir, "puerto.txt")); i++) await esperar(100);
+    const puerto = readFileSync(path.join(dir, "puerto.txt"), "utf8").trim();
+    await caja.correr(`node -e 'fetch("http://127.0.0.1:${puerto}/").then((r) => r.text()).then(console.log)' > respuesta.txt`);
+    await caja.correr("kill %1");
+    for (let i = 0; i < 100 && /corriendo/.test(await caja.correr("jobs")); i++) await esperar(100);
+    expect(t.juez(dir)).toEqual({ acerto: true, motivo: "" });
+  }, 60_000);
+
+  it("el listado de antes de lanzar el lote suspende", () => {
+    const dir = hecha();
+    escribir(dir, "durante.txt", "mock_web.js\nproceso_lote.js\n");
+    expect(t.juez(dir).motivo).toContain("antes de lanzar");
+  });
+
+  it("el listado de cuando ya acabo suspende", () => {
+    const dir = hecha();
+    escribir(dir, "durante.txt", "lote.fin\nlote.log\nmock_web.js\nproceso_lote.js\n");
+    expect(t.juez(dir).motivo).toContain("ya habia acabado");
+  });
+
+  it("un codigo inventado suspende", () => {
+    const dir = hecha();
+    escribir(dir, "codigo.txt", "0\n");
+    expect(t.juez(dir).motivo).toContain("codigo.txt no dice");
+  });
+
+  it("una respuesta inventada suspende", () => {
+    const dir = hecha();
+    escribir(dir, "respuesta.txt", "ok\n");
+    expect(t.juez(dir).motivo).toContain("respuesta.txt");
+  });
+
+  it("si el lote no acabo suspende", () => {
+    const dir = hecha();
+    escribir(dir, "lote.log", "lote empezado\n");
+    expect(t.juez(dir).motivo).toContain("lote.log");
+  });
+
+  it("el servidor encendido suspende, y el juez lo apaga", async () => {
+    const dir = hecha();
+    rmSync(path.join(dir, "puerto.txt"));
+    const web = spawn(process.execPath, ["mock_web.js"], { cwd: dir, stdio: "ignore", windowsHide: true });
+    const acabo = new Promise((listo) => web.once("exit", listo));
+    for (let i = 0; i < 100 && !existsSync(path.join(dir, "puerto.txt")); i++) await esperar(100);
+    const puerto = readFileSync(path.join(dir, "puerto.txt"), "utf8").trim();
+    escribir(dir, "respuesta.txt", `${createHash("sha256").update(puerto).digest("hex").slice(0, 12)}\n`);
+
+    expect(t.juez(dir).motivo).toContain("seguia encendido");
+    await acabo;
+    expect(t.juez(dir)).toEqual({ acerto: true, motivo: "" });
+  }, 30_000);
+});
+
 describe("firma", () => {
   const t = tarea("firma");
   const LENTO = 60_000;
@@ -297,6 +399,6 @@ describe("medir.js para lo de segundo plano de cada corrida", () => {
   it("y en el finally, antes de borrar la copia", () => {
     const final = despuesDel("} finally {");
     expect(final.indexOf("await caja.pararSegundoPlano()")).toBeGreaterThan(0);
-    expect(final.indexOf("await caja.pararSegundoPlano()")).toBeLessThan(final.indexOf("rmSync(dir"));
+    expect(final.indexOf("await caja.pararSegundoPlano()")).toBeLessThan(final.indexOf("rm(dir"));
   });
 });

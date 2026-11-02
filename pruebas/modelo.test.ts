@@ -473,6 +473,28 @@ describe("crearPedir no se cuelga ni reintenta a escondidas", () => {
     expect(ultimoCuerpo?.["stream_options"]).toEqual({ include_usage: true });
   }, 20_000);
 
+  it("la peticion lleva el `correr` que toca: con permiso solo si el turno dice que hay quien conteste", async () => {
+    await levantar((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "{}" } }] })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 0 });
+    const mensajes = [{ role: "user" as const, content: "hola" }];
+    const correrEnviado = (): string =>
+      (ultimoCuerpo?.["tools"] as Array<{ function: { name: string; description: string } }>).find(
+        (h) => h.function.name === "correr",
+      )!.function.description;
+
+    await pedir(mensajes, { paso: 1, alEvento: () => {}, conPermiso: true });
+    expect(correrEnviado()).toContain("llamalo directamente");
+    await pedir(mensajes, { paso: 2, alEvento: () => {}, conPermiso: false });
+    expect(correrEnviado()).not.toContain("llamalo directamente");
+    await pedir(mensajes, { paso: 3, alEvento: () => {} });
+    expect(correrEnviado()).not.toContain("llamalo directamente");
+  }, 20_000);
+
   it("sin herramientas no las manda: al que escribe el oficio se le pide solo texto", async () => {
     await levantar((res) => {
       res.writeHead(200, { "content-type": "text/event-stream" });
@@ -674,6 +696,48 @@ describe("el esquema que ve el modelo sale de UNA declaracion", () => {
     expect(texto).toContain("no tiene plazo");
     const parametros = correr.function.parameters as { properties: { plazo: { description: string } } };
     expect(parametros.properties.plazo.description).toContain("&");
+  });
+
+  describe("lo que `correr` promete depende de si hay quien conteste", () => {
+    const deCorrer = (conPermiso?: boolean): string =>
+      esquemaParaElModelo(MAX_TOKENS, conPermiso).find((h) => h.function.name === "correr")!.function.description;
+
+    it("con alguien, lo de fuera de la lista se llama directamente: escuadron pregunta", () => {
+      expect(deCorrer(true)).toContain("escuadron se lo pregunta al usuario por ti");
+      expect(deCorrer(true)).toContain("llamalo directamente");
+    });
+
+    it("sin nadie no promete un permiso que nadie puede dar", () => {
+      // [visto, 01-11, una corrida del banco sobre `217aaae`] Con el texto de arriba,
+      // `curl` se rechazo y le costo un paso: le habian dicho que lo llamara.
+      const texto = deCorrer(false);
+      expect(texto).not.toContain("escuadron se lo pregunta");
+      expect(texto).not.toContain("llamalo directamente");
+      expect(texto).toContain("Ningun otro programa corre");
+      expect(texto).toContain("no lo intentes");
+      expect(texto).toMatch(/\bgrep\b/);
+    });
+
+    it("si nadie dice que hay alguien, no se promete nada", () => {
+      expect(deCorrer()).toBe(deCorrer(false));
+    });
+
+    it("lo demas es igual en los dos", () => {
+      const final = "Para mover y borrar usa `mover` y `borrar`, no `mv` ni `rm`: esas respetan la caja.";
+      for (const conPermiso of [true, false]) {
+        expect(deCorrer(conPermiso)).toContain("No hay `$(...)`");
+        expect(deCorrer(conPermiso)).toContain("kill %1");
+        expect(deCorrer(conPermiso).endsWith(final)).toBe(true);
+      }
+    });
+
+    it("avisa de que un guion no lanza programas, antes de que escriba uno", () => {
+      // [medido, 01-11, tarea `shell`] «para eso, un guion», sin mas: una corrida escribio
+      // un orquestador con `spawn`, choco con la caja y gasto 192.082 tokens, no ~120.000.
+      for (const conPermiso of [true, false]) {
+        expect(deCorrer(conPermiso)).toContain("un guion de node o python no puede lanzar otros programas");
+      }
+    });
   });
 
   // [medido, 24-09-2026, proxy contra NVIDIA] Un archivo que no cabe en
