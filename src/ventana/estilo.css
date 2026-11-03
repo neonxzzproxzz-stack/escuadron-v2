@@ -367,6 +367,48 @@ svg {
   line-height: 1.5;
 }
 
+/* Abajo del todo, la configuracion, como en Claude (usuario, 03-11), con un
+   filete que la separa de las conversaciones. Su menu sale hacia arriba. */
+.lateral-pie {
+  position: relative;
+  margin-top: 0.5rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.boton-ajustes {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  width: 100%;
+  min-height: 2.45rem;
+  padding: 0.35rem 0.7rem;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  color: var(--tinta-2);
+  font-size: 0.875rem;
+  text-align: left;
+  transition: background 150ms, color 150ms;
+}
+
+.boton-ajustes svg {
+  width: 17px;
+  height: 17px;
+  transition: transform 320ms var(--suave);
+}
+
+.boton-ajustes:hover,
+.boton-ajustes[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--tinta);
+}
+
+/* El engranaje gira un diente al abrir: dice que se abrio, sin moverse de sitio. */
+.boton-ajustes[aria-expanded="true"] svg {
+  transform: rotate(45deg);
+}
+
 .principal {
   position: relative;
   display: flex;
@@ -604,73 +646,6 @@ svg {
   line-height: 1.65;
 }
 
-.sugerencias {
-  display: grid;
-  gap: 0.7rem;
-  width: min(100%, 42rem);
-  margin-top: 2.2rem;
-  text-shadow: none;
-}
-
-.sugerencia {
-  display: grid;
-  grid-template-columns: 3rem minmax(0, 1fr) 1.25rem;
-  align-items: center;
-  gap: 1rem;
-  padding: 0.95rem 1.25rem 0.95rem 1rem;
-  background: var(--vidrio);
-  border: 1px solid var(--borde);
-  border-radius: 12px;
-  text-align: left;
-  backdrop-filter: blur(8px);
-  transition: background 180ms, border-color 180ms;
-}
-
-.sugerencia:hover {
-  background: rgba(30, 42, 100, 0.5);
-  border-color: var(--borde-fuerte);
-}
-
-.sugerencia-icono {
-  display: grid;
-  place-items: center;
-  width: 3rem;
-  height: 3rem;
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 12px;
-}
-
-.sugerencia-icono svg {
-  width: 26px;
-  height: 26px;
-  stroke-width: 1.7;
-}
-
-.sugerencia-texto {
-  display: grid;
-  gap: 0.1rem;
-  min-width: 0;
-}
-
-.sugerencia-titulo {
-  font-weight: 600;
-}
-
-.sugerencia-detalle {
-  color: var(--tinta-2);
-  font-size: 0.9375rem;
-}
-
-.sugerencia > svg {
-  width: 20px;
-  height: 20px;
-  transition: transform 200ms var(--suave);
-}
-
-.sugerencia:hover > svg {
-  transform: translateX(3px);
-}
-
 /* Lo que escribe la persona: a la derecha, en su burbuja. */
 .usuario {
   align-self: flex-end;
@@ -850,10 +825,14 @@ svg {
   border-bottom-right-radius: 0;
 }
 
+/* Arriba y no al centro: abierta, la linea del comando se parte en varias y
+   la marca, la salida y el pico se quedan en la primera. Cada pieza mide una
+   `--fila` (la linea de 13,5 px) para que cerrada todo quede centrado igual. */
 .herramienta summary {
+  --fila: calc(0.8438rem * 1.4);
   display: grid;
   grid-template-columns: 1rem auto minmax(0, 1fr) auto 0.6rem;
-  align-items: center;
+  align-items: start;
   gap: 0.7rem;
   padding: 0.6rem 0.85rem;
   list-style: none;
@@ -876,6 +855,8 @@ svg {
   content: "";
   width: 0.35rem;
   height: 0.35rem;
+  /* El pico mide 0,35rem mas el borde: su centro, en el de la fila. */
+  margin-top: calc(var(--fila) / 2 - 0.175rem - 0.75px);
   border-right: 1.5px solid var(--tinta-3);
   border-bottom: 1.5px solid var(--tinta-3);
   transform: rotate(-45deg);
@@ -903,14 +884,22 @@ svg {
 .herramienta-pista {
   overflow: hidden;
   color: var(--tinta);
-  font: 0.8125rem/1.4 var(--mono);
+  font: 0.8125rem / var(--fila) var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* Cerrada, una linea con sus puntos suspensivos; abierta, el comando entero:
+   es lo que se abre para mirar. */
+.herramienta[open] .herramienta-pista {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .herramienta-meta {
   color: var(--tinta-3);
   font-size: 0.78rem;
+  line-height: var(--fila);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -927,7 +916,7 @@ svg {
   display: grid;
   place-items: center;
   width: 1rem;
-  height: 1rem;
+  height: var(--fila);
   font-size: 0.8438rem;
   line-height: 1;
 }
@@ -962,6 +951,15 @@ svg {
   font: 0.78rem/1.6 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  /* Sin esto, la barra de Windows: gris claro, gruesa y con flechas, encima del vidrio. */
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+/* Al abrirla, la salida baja y se aclara en vez de saltar. Corta: se abre a
+   menudo. La animacion arranca sola cada vez que el `pre` pasa a verse. */
+.herramienta[open] .herramienta-salida {
+  animation: desplegar 200ms var(--suave);
 }
 
 .herramienta:not(:has(+ .herramienta)) .herramienta-salida {
@@ -1256,23 +1254,38 @@ svg {
   border: 0;
 }
 
+/*
+ * Las preguntas a la persona (borrar, volver atras): el vidrio de la ventana,
+ * levantado del hilo con su sombra, y sin el rojo de antes (usuario, 03-11:
+ * «Claude Code no hace esto»). Como la de ejecutar, desenfoca solo mientras
+ * espera: hay una sola abierta. Las `--pc-*` son las piezas de la de ejecutar
+ * (su X, su linea), aqui con los colores de la ventana: sirven a las dos.
+ */
 .pregunta {
+  --pc-texto: var(--tinta);
+  --pc-texto-fuerte: var(--tinta);
+  --pc-texto-2: var(--tinta-2);
+  --pc-lavanda: var(--tinta-2);
+  --pc-acento: var(--tinta-3);
+  --pc-borde: var(--borde);
   display: grid;
-  gap: 0.75rem;
-  padding: 0.9rem 1.05rem 0.95rem;
-  background: rgba(70, 16, 26, 0.62);
-  border: 1px solid rgba(255, 143, 133, 0.4);
-  border-left: 3px solid var(--falla);
-  border-radius: 12px;
+  gap: 0.85rem;
+  padding: 0.95rem 1.05rem 1.05rem;
+  background: rgba(16, 24, 66, 0.72);
+  border: 1px solid var(--borde-fuerte);
+  border-radius: 14px;
+  box-shadow:
+    0 18px 48px rgba(4, 6, 24, 0.45),
+    0 2px 8px rgba(4, 6, 24, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(22px) saturate(1.1);
 }
 
 .pregunta-rotulo {
   margin: 0;
-  color: var(--falla);
-  font-size: 0.6875rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  color: var(--tinta);
+  font-size: 0.9375rem;
+  font-weight: 600;
 }
 
 .pregunta p {
@@ -1334,11 +1347,13 @@ svg {
   gap: 0.5rem;
 }
 
+/* Su rotulo en versalitas, como en su diseno: las demas preguntas ya no lo llevan asi. */
 .pregunta-correr .pregunta-rotulo {
   color: var(--pc-texto-2);
   font-size: 0.78rem;
   font-weight: 600;
   letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 
 .pregunta-aviso {
@@ -1470,11 +1485,58 @@ svg {
   background: rgba(255, 255, 255, 0.12);
 }
 
+/* La accion de una pregunta: vidrio claro, mas peso que el «no», sin rojo. El
+   foco va al «no»: un Enter distraido no hace nada. */
+.boton-primario {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 1px 3px rgba(0, 0, 0, 0.25);
+  color: var(--tinta);
+  font-weight: 600;
+}
+
+.boton-primario svg {
+  width: 15px;
+  height: 15px;
+}
+
+.boton-primario:hover {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
+.pregunta-borrar .pregunta-botones button,
+.pregunta-volver .pregunta-botones button {
+  min-height: 2.25rem;
+  padding: 0.45rem 1.1rem;
+  transition:
+    background 150ms,
+    border-color 150ms,
+    transform 120ms var(--suave);
+}
+
+/* Se nota que se pulso: los botones de una pregunta se contestan una vez. */
+.pregunta-borrar .pregunta-botones button:active:not(:disabled),
+.pregunta-volver .pregunta-botones button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* «No borrar» a la derecha, como «No ejecutar». */
+.pregunta-borrar .boton-no {
+  margin-left: auto;
+}
+
 .pregunta[data-contestada] {
   background: var(--panel);
   border-color: var(--borde);
-  border-left-color: var(--borde-fuerte);
+  box-shadow: none;
   color: var(--tinta-3);
+  backdrop-filter: none;
 }
 
 .pregunta[data-contestada] .pregunta-rotulo {
@@ -1809,6 +1871,84 @@ svg {
   width: min(26rem, 90vw);
 }
 
+/* La configuracion: del ancho del lateral, y cada tema con su muestra, que es
+   la ventana en pequeno (su fondo y un panel de vidrio). Se ve antes de elegir. */
+.menu-ajustes {
+  left: 0;
+  width: 100%;
+  min-width: 15rem;
+}
+
+.temas {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.4rem;
+}
+
+.tema-opcion {
+  display: grid;
+  gap: 0.05rem;
+  padding: 0.4rem 0.4rem 0.55rem;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  text-align: left;
+  transition: background 120ms, border-color 120ms;
+}
+
+.tema-opcion:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.tema-opcion[aria-checked="true"] {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(165, 180, 255, 0.6);
+}
+
+.tema-muestra {
+  position: relative;
+  display: block;
+  height: 3.6rem;
+  margin-bottom: 0.4rem;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+}
+
+.tema-opcion[data-tema="escuadron"] .tema-muestra {
+  background: #0a0f2c url("/fondo.webp") center 30% / cover;
+}
+
+.tema-opcion[data-tema="oscuro"] .tema-muestra {
+  background: #141414;
+}
+
+.tema-muestra > span {
+  position: absolute;
+  inset: auto 0.5rem 0.45rem;
+  height: 1.1rem;
+  background: rgba(14, 22, 62, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 5px;
+  backdrop-filter: blur(6px);
+}
+
+.tema-opcion[data-tema="oscuro"] .tema-muestra > span {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.tema-nombre {
+  font-size: 0.8438rem;
+  font-weight: 600;
+}
+
+.tema-detalle {
+  color: var(--tinta-3);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
 .menu-rotulo {
   margin: 0.2rem 0.35rem 0.1rem;
   color: var(--tinta-3);
@@ -2089,6 +2229,13 @@ svg {
   }
 }
 
+@keyframes desplegar {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
 .columna > * {
   animation: entrar 240ms var(--suave);
 }
@@ -2183,12 +2330,108 @@ svg {
   .selector-modo {
     position: static;
   }
+}
 
-  .sugerencia {
-    grid-template-columns: minmax(0, 1fr) 1.25rem;
-  }
+/* ── Tema oscuro ─────────────────────────────────────────── */
 
-  .sugerencia-icono {
-    display: none;
+/*
+ * El otro tema (usuario, 03-11): el negro de su muestra (#141414), liso, y los
+ * grises neutros de Claude. Llevo dos brillos detras, como las esferas de sus
+ * maquetas, y no le gusto ese difuminado (usuario, 03-11): fuera, y con ellos
+ * el desenfoque del lateral, que sin nada detras no hace nada. El acento
+ * lavanda se queda: es de escuadron. La pregunta de ejecutar no cambia
+ * (`:not(.pregunta-correr)`): ese diseno es suyo y solo para esa pieza (02-11).
+ */
+:root[data-tema="oscuro"] {
+  --noche: #141414;
+  --tinta-2: rgba(255, 255, 255, 0.78);
+  --tinta-3: rgba(255, 255, 255, 0.56);
+  --borde: rgba(255, 255, 255, 0.09);
+  --borde-fuerte: rgba(255, 255, 255, 0.17);
+  --vidrio: rgba(255, 255, 255, 0.045);
+  --panel: rgba(255, 255, 255, 0.04);
+  --panel-alto: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-tema="oscuro"] body {
+  background: var(--noche);
+}
+
+/* Sin la ilustracion no hay nada que velar. */
+:root[data-tema="oscuro"] .app::before,
+:root[data-tema="oscuro"] .app::after {
+  display: none;
+}
+
+:root[data-tema="oscuro"] .lateral {
+  background: rgba(255, 255, 255, 0.025);
+  border-right-color: rgba(255, 255, 255, 0.07);
+  backdrop-filter: none;
+}
+
+:root[data-tema="oscuro"] .vacio,
+:root[data-tema="oscuro"] .prosa {
+  text-shadow: none;
+}
+
+:root[data-tema="oscuro"] .prosa pre {
+  background: rgba(0, 0, 0, 0.35);
+}
+
+:root[data-tema="oscuro"] .herramienta-salida {
+  background: rgba(0, 0, 0, 0.28);
+}
+
+:root[data-tema="oscuro"] .chip {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+:root[data-tema="oscuro"] .chip-boton:hover:not(:disabled),
+:root[data-tema="oscuro"] .chip-boton[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+:root[data-tema="oscuro"] .caja {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+:root[data-tema="oscuro"] .menu {
+  background: rgba(31, 31, 31, 0.97);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6);
+}
+
+:root[data-tema="oscuro"] .dialogo {
+  background: rgba(28, 28, 28, 0.98);
+}
+
+:root[data-tema="oscuro"] .dialogo::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}
+
+:root[data-tema="oscuro"] .pregunta:not(.pregunta-correr) {
+  background: rgba(36, 36, 36, 0.72);
+  box-shadow:
+    0 18px 48px rgba(0, 0, 0, 0.5),
+    0 2px 8px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+:root[data-tema="oscuro"] .pregunta:not(.pregunta-correr) .pregunta-linea {
+  background: rgba(0, 0, 0, 0.3);
+}
+
+:root[data-tema="oscuro"] .pregunta:not(.pregunta-correr)[data-contestada] {
+  background: var(--panel);
+  box-shadow: none;
+}
+
+:root[data-tema="oscuro"] .lateral-pie {
+  border-top-color: rgba(255, 255, 255, 0.07);
+}
+
+/* En estrecho el lateral es un cajon encima del hilo: tiene que tapar. */
+@media (max-width: 820px) {
+  :root[data-tema="oscuro"] .lateral {
+    background: rgba(26, 26, 26, 0.97);
   }
 }

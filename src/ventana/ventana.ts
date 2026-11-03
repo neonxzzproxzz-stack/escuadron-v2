@@ -12,7 +12,7 @@
  * agente.
  */
 
-import type { EventoDeVentana, PasoDelPlan, ResumenDeCambios, Saludo, UsoDelTurno } from "../eventos.js";
+import type { EventoDeVentana, PasoDelPlan, ResumenDeCambios, Saludo, Tema, UsoDelTurno } from "../eventos.js";
 import { esperaTras, textoDeEspera } from "./espera.js";
 import { bloques } from "./marcado.js";
 import type { Bloque, Parte } from "./marcado.js";
@@ -62,6 +62,9 @@ const modoBoton = $<HTMLButtonElement>("modo-boton");
 const modoNombre = $<HTMLSpanElement>("modo-nombre");
 const menuModos = $<HTMLDivElement>("menu-modos");
 const opcionesDeModo = [...menuModos.querySelectorAll<HTMLButtonElement>(".modo-opcion")];
+const ajustesBoton = $<HTMLButtonElement>("ajustes-boton");
+const menuAjustes = $<HTMLDivElement>("menu-ajustes");
+const opcionesDeTema = [...menuAjustes.querySelectorAll<HTMLButtonElement>(".tema-opcion")];
 
 /**
  * El token llega en el fragmento de la URL, que no viaja en ninguna peticion.
@@ -312,22 +315,6 @@ function icono(...trazos: string[]): SVGSVGElement {
 
 const ICONOS = {
   terminal: ["m6 8 4 4-4 4", "M12.5 17H18"],
-  carpetaFoto: [
-    "M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5Z",
-    "M12.5 11h5.5v5.5h-5.5Z",
-    "m12.5 15 1.8-1.8 1.7 1.7",
-  ],
-  calculadora: [
-    "M6.5 3.5h11A1.5 1.5 0 0 1 19 5v14a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1.5-1.5Z",
-    "M8 7h8v3H8Z",
-    "M8.5 13.5h.01M12 13.5h.01M15.5 13.5h.01M8.5 17h.01M12 17h.01M15.5 17h.01",
-  ],
-  mundo: [
-    "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z",
-    "M3 12h18",
-    "M12 3c2.4 2.6 3.6 5.6 3.6 9s-1.2 6.4-3.6 9c-2.4-2.6-3.6-5.6-3.6-9S9.6 5.6 12 3Z",
-  ],
-  flecha: ["M5 12h14", "m13 6 6 6-6 6"],
   carpeta: ["M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5Z"],
   abajo: ["m6 9 6 6 6-6"],
   puntos: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
@@ -342,22 +329,11 @@ const ICONOS = {
   cerrar: ["M6 6l12 12", "M18 6 6 18"],
 };
 
-/** Los tres encargos de ejemplo del inicio, los de la maqueta del usuario. */
-const SUGERENCIAS: { icono: keyof typeof ICONOS; titulo: string; encargo: string }[] = [
-  {
-    icono: "carpetaFoto",
-    titulo: "Renombrar fotos por fecha",
-    encargo: "Escribe un script que renombre las fotos de una carpeta por su fecha.",
-  },
-  {
-    icono: "calculadora",
-    titulo: "Calculadora de propinas",
-    encargo: "Haz una calculadora de propinas en Python y córrela con tres casos.",
-  },
-  { icono: "mundo", titulo: "Index de barbería", encargo: "Crea un index.html de una barbería y comprueba que carga." },
-];
-
-/** Sin mensajes: el inicio de la maqueta, con el fondo a la vista. */
+/**
+ * Sin mensajes: el inicio de la maqueta, con el fondo a la vista. Sin los tres
+ * encargos de ejemplo que traia la maqueta: parecian de un agente cualquiera
+ * (usuario, 03-11).
+ */
 function vacio(): void {
   hayMensajes = false;
   app.dataset["vista"] = "inicio";
@@ -367,25 +343,7 @@ function vacio(): void {
   const explicacion = saludo?.soloPlan
     ? "Modo plan: el agente lee y te propone cómo lo haría. No escribe, no borra y no corre nada."
     : "Dime qué quieres. Verás el plan que se hace y cada comando que ejecuta en tu máquina, con lo que devolvió.";
-
-  const sugerencias = el("div", "sugerencias");
-  for (const idea of SUGERENCIAS) {
-    const boton = el("button", "sugerencia");
-    boton.type = "button";
-    const dibujo = el("span", "sugerencia-icono");
-    dibujo.append(icono(...ICONOS[idea.icono]));
-    const textos = el("span", "sugerencia-texto");
-    textos.append(el("span", "sugerencia-titulo", idea.titulo), el("span", "sugerencia-detalle", idea.encargo));
-    boton.append(dibujo, textos, icono(...ICONOS.flecha));
-    boton.addEventListener("click", () => {
-      texto.value = idea.encargo;
-      autoAltura();
-      actualizarRedactor();
-      texto.focus();
-    });
-    sugerencias.append(boton);
-  }
-  caja.append(marca, el("h2", undefined, "¿Qué construimos hoy?"), el("p", "vacio-texto", explicacion), sugerencias);
+  caja.append(marca, el("h2", undefined, "¿Qué construimos hoy?"), el("p", "vacio-texto", explicacion));
   columna.replaceChildren(caja);
 }
 
@@ -617,7 +575,7 @@ async function confirmarVolver(fila: HTMLElement, boton: HTMLButtonElement, punt
           "Antes se guarda cómo está ahora, para poder rehacerlo. La conversación no cambia.",
       ),
     );
-    const si = el("button", "boton-peligro", "Volver atrás");
+    const si = el("button", "boton-primario", "Volver atrás");
     si.type = "button";
     si.addEventListener("click", () => {
       si.disabled = true;
@@ -650,21 +608,35 @@ function quitarRehaceres(): void {
   rehaceres.clear();
 }
 
+/**
+ * La pregunta de borrar, con la forma de la de ejecutar (cabecera con su X, lo
+ * que se toca en su linea, la accion a la izquierda y el «no» a la derecha) y
+ * los colores de la ventana. Sin rojo (usuario, 03-11: «Claude Code no hace
+ * esto»): rojo es lo que salio mal, y esto aun no ha pasado. Lo que borra lo
+ * dice el icono de la papelera y la palabra.
+ */
 function preguntar(detalle: string): void {
-  const caja = el("div", "pregunta");
+  const caja = el("div", "pregunta pregunta-borrar");
   caja.setAttribute("role", "alertdialog");
   caja.setAttribute("aria-label", "Pregunta antes de borrar");
+  const cabecera = el("div", "pregunta-cabecera");
   const rotulo = el("p", "pregunta-rotulo", "Permiso para borrar");
-  const p = el("p");
-  p.append("¿Borrar ", el("code", undefined, detalle), "?");
+  const cerrar = el("button", "pregunta-icono pregunta-cerrar");
+  cerrar.setAttribute("aria-label", "No borrar");
+  cerrar.title = "No borrar";
+  cerrar.append(icono(...ICONOS.cerrar));
+  cabecera.append(rotulo, cerrar);
+  const linea = el("div", "pregunta-linea");
+  linea.append(el("code", undefined, detalle));
   const botones = el("div", "pregunta-botones");
-  const si = el("button", "boton-peligro", "Borrar");
-  const no = el("button", "boton-sobrio", "No borrar");
-  si.type = "button";
-  no.type = "button";
+  const si = el("button", "boton-primario");
+  si.append(icono(...ICONOS.papelera), el("span", undefined, "Borrar"));
+  const no = el("button", "boton-sobrio boton-no", "No borrar");
+  for (const boton of [si, no, cerrar]) boton.type = "button";
   const contestar = (valor: boolean): void => {
     si.disabled = true;
     no.disabled = true;
+    cerrar.disabled = true;
     const frase = valor ? "Borrado permitido." : "No se borra.";
     caja.dataset["frase"] = frase;
     llamar("/api/permiso", { si: valor }).then(
@@ -673,13 +645,15 @@ function preguntar(detalle: string): void {
         delete caja.dataset["frase"];
         si.disabled = false;
         no.disabled = false;
+        cerrar.disabled = false;
       },
     );
   };
   si.addEventListener("click", () => contestar(true));
   no.addEventListener("click", () => contestar(false));
+  cerrar.addEventListener("click", () => contestar(false));
   botones.append(si, no);
-  caja.append(rotulo, p, botones);
+  caja.append(cabecera, linea, botones);
   turno.pregunta = caja;
   anadir(caja);
   // El foco va al boton que no destruye: un Enter distraido no borra nada.
@@ -801,6 +775,7 @@ function pintar(evento: EventoDeVentana): void {
   switch (evento.tipo) {
     case "hola":
       saludo = evento;
+      ponerTema(evento.tema);
       turno = turnoNuevo();
       enviados.length = 0;
       ultimoMensaje = null;
@@ -919,7 +894,9 @@ function pintar(evento: EventoDeVentana): void {
         meta.textContent = "falló";
         meta.dataset["salida"] = "falla";
       }
-      caja.append(el("pre", "herramienta-salida", evento.texto || "(sin salida)"));
+      const esComando = caja.querySelector(".es-comando") !== null;
+      const salida = esComando ? sinLineaDelCodigo(evento.texto) : evento.texto;
+      caja.append(el("pre", "herramienta-salida", salida || "(sin salida)"));
       turno.herramienta = null;
       break;
     }
@@ -1028,6 +1005,11 @@ function pintar(evento: EventoDeVentana): void {
       } else {
         vacio(); // la explicacion del inicio depende del modo
       }
+      break;
+    case "tema":
+      // Sin nota en el hilo: es el aspecto, no cambia nada de la conversacion.
+      if (saludo) saludo.tema = evento.tema;
+      ponerTema(evento.tema);
       break;
     default: {
       // Un evento nuevo sin pintar no compila, como en la terminal.
@@ -1708,6 +1690,75 @@ document.addEventListener("click", (e) => {
   if (!menuModos.hidden && !(e.target as HTMLElement).closest("#selector-modo")) cerrarMenuModos();
 });
 
+// ── La configuracion: el tema ──────────────────────────────────
+
+/**
+ * Abajo del lateral, como en Claude (usuario, 03-11): el de escuadron, con la
+ * ilustracion, u oscuro. La pagina ya llega con el suyo (`data-tema`, lo pone
+ * el servidor al servirla); aqui se cambia. Se pinta al elegirlo, sin esperar
+ * al servidor, y el menu se queda abierto para ver el cambio y poder volver.
+ */
+function ponerTema(tema: Tema): void {
+  document.documentElement.dataset["tema"] = tema;
+  for (const opcion of opcionesDeTema) {
+    opcion.setAttribute("aria-checked", String(opcion.dataset["tema"] === tema));
+  }
+}
+
+function abrirMenuAjustes(): void {
+  menuAjustes.hidden = false;
+  ajustesBoton.setAttribute("aria-expanded", "true");
+  (opcionesDeTema.find((o) => o.getAttribute("aria-checked") === "true") ?? opcionesDeTema[0])?.focus();
+}
+
+function cerrarMenuAjustes(devolverFoco = false): void {
+  if (menuAjustes.hidden) return;
+  menuAjustes.hidden = true;
+  ajustesBoton.setAttribute("aria-expanded", "false");
+  if (devolverFoco) ajustesBoton.focus();
+}
+
+function elegirTema(tema: Tema): void {
+  // El que se ve, no el del saludo: el evento `tema` llega despues, y elegir
+  // otro y volver antes de que llegue no haria nada.
+  const antes = document.documentElement.dataset["tema"] as Tema | undefined;
+  if (tema === antes) return;
+  ponerTema(tema);
+  llamar("/api/tema", { tema }).catch((error: Error) => {
+    if (antes) ponerTema(antes);
+    nota(`No se cambió el tema: ${error.message}`);
+  });
+}
+
+ajustesBoton.addEventListener("click", () => {
+  if (menuAjustes.hidden) abrirMenuAjustes();
+  else cerrarMenuAjustes();
+});
+
+for (const opcion of opcionesDeTema) {
+  opcion.addEventListener("click", () => elegirTema(opcion.dataset["tema"] as Tema));
+}
+
+menuAjustes.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    cerrarMenuAjustes(true);
+  } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+    // Un grupo de radios: las flechas mueven y eligen, como en el sistema.
+    e.preventDefault();
+    const i = opcionesDeTema.indexOf(document.activeElement as HTMLButtonElement);
+    const n = opcionesDeTema.length;
+    const siguiente = opcionesDeTema[(i + (e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1) + n) % n];
+    siguiente?.focus();
+    if (siguiente) elegirTema(siguiente.dataset["tema"] as Tema);
+  }
+});
+
+document.addEventListener("click", (e) => {
+  if (!menuAjustes.hidden && !(e.target as HTMLElement).closest("#selector-ajustes")) cerrarMenuAjustes();
+});
+
 // ── El menu de la carpeta ──────────────────────────────────────
 
 /**
@@ -1950,6 +2001,20 @@ const VERBOS: Record<string, string> = {
 function codigoDeSalida(resultado: string): number | null {
   const encontrado = /codigo de salida: (-?\d+)/.exec(resultado);
   return encontrado ? Number(encontrado[1]) : null;
+}
+
+/**
+ * La salida de un `correr` sin la linea de su codigo, que ya va en la cabecera
+ * (`salida 0`). Es la misma que lee `codigoDeSalida`, y solo si va sola en su
+ * linea: con algo delante o detras se deja, por no comerse lo que imprimio.
+ */
+function sinLineaDelCodigo(resultado: string): string {
+  const encontrado = /codigo de salida: -?\d+/.exec(resultado);
+  if (!encontrado) return resultado;
+  const desde = encontrado.index;
+  const hasta = desde + encontrado[0].length;
+  const sola = (desde === 0 || resultado[desde - 1] === "\n") && (hasta === resultado.length || resultado[hasta] === "\n");
+  return sola ? resultado.slice(0, desde) + resultado.slice(hasta + 1) : resultado;
 }
 
 ponerEstado("conectando", "Conectando…");

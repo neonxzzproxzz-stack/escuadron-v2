@@ -25,6 +25,7 @@ import path from "node:path";
 
 import { z } from "zod";
 
+import type { Tema } from "./eventos.js";
 import { carpetaDeHilos } from "./hilos.js";
 
 export interface Recuerdo {
@@ -33,7 +34,12 @@ export interface Recuerdo {
   carpeta?: string;
   /** El ultimo modelo de cada proveedor, por `claveDeProveedor`. */
   modelos: Record<string, string>;
+  /** El aspecto de la ventana (usuario, 03-11-2026). Sin el, el de escuadron. */
+  tema?: Tema;
 }
+
+/** Los temas que hay. Lo que llega de la ventana o del archivo se mira contra esto. */
+export const TEMAS = ["escuadron", "oscuro"] as const satisfies readonly Tema[];
 
 /** Son una carpeta y unos nombres: pasado esto, alguien lo inflo a mano. */
 const TOPE_ARCHIVO = 64 * 1024;
@@ -54,6 +60,12 @@ const RECUERDO = z.object({
     .refine((ruta) => path.isAbsolute(ruta), "no es una ruta absoluta")
     .optional(),
   modelos: z.record(z.string().max(500), MODELO),
+  // Uno que no se conoce (el de una version mas nueva, o tocado a mano) se
+  // ignora: rechazarlo tiraria tambien la carpeta y los modelos.
+  tema: z
+    .enum(TEMAS)
+    .optional()
+    .catch(() => undefined),
 });
 
 /** A donde va el cliente de OpenAI sin `baseURL`: guardar sin clave lo mezclaria con los demas. */
@@ -90,7 +102,8 @@ export function leerRecuerdo(ruta = rutaDelRecuerdo()): { recuerdo: Recuerdo | n
   }
   const leido = RECUERDO.safeParse(crudo);
   if (!leido.success) return { recuerdo: null, motivo: `${ruta} no tiene la forma que se espera` };
-  return { recuerdo: leido.data as Recuerdo };
+  const { tema, ...resto } = leido.data;
+  return { recuerdo: { ...(resto as Recuerdo), ...(tema ? { tema } : {}) } };
 }
 
 /**
@@ -106,11 +119,24 @@ export function recordar(
   ruta = rutaDelRecuerdo(),
 ): void {
   const anterior = leerRecuerdo(ruta).recuerdo;
-  const nuevo: Recuerdo = {
+  escribir(ruta, {
     version: 1,
     carpeta: path.resolve(ahora.carpeta),
     modelos: { ...anterior?.modelos, [ahora.proveedor]: ahora.modelo },
-  };
+    ...(anterior?.tema ? { tema: anterior.tema } : {}),
+  });
+}
+
+/**
+ * Guarda el tema, sin tocar lo demas. Va aparte de `recordar`: cambia desde
+ * otro sitio (la configuracion de la ventana) y en otros momentos.
+ */
+export function recordarTema(tema: Tema, ruta = rutaDelRecuerdo()): void {
+  const anterior = leerRecuerdo(ruta).recuerdo;
+  escribir(ruta, { ...(anterior ?? { version: 1, modelos: {} }), tema });
+}
+
+function escribir(ruta: string, nuevo: Recuerdo): void {
   mkdirSync(path.dirname(ruta), { recursive: true });
   const temporal = `${ruta}.${process.pid}.tmp`;
   writeFileSync(temporal, JSON.stringify(nuevo), "utf8");

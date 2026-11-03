@@ -184,6 +184,8 @@ export interface Saludo {
   carpeta: string;
   modelo: string;
   soloPlan: boolean;
+  /** El aspecto de la ventana. La pagina ya lo trae al cargar; esto es para quien sigue abierta. */
+  tema: Tema;
   /** Si al conectarse ya hay un turno en marcha. */
   ocupada: boolean;
   /**
@@ -217,8 +219,21 @@ export interface CambioDeModo {
   soloPlan: boolean;
 }
 
+/**
+ * El aspecto de la ventana (usuario, 03-11-2026): el de escuadron, con la
+ * imagen, u oscuro. La lista de verdad es `TEMAS`, en `recuerdo.ts`: la ventana
+ * solo importa tipos de aqui.
+ */
+export type Tema = "escuadron" | "oscuro";
+
+/** Se eligio otro tema en una ventana: todas lo pintan. Como `CambioDeModo`, no va al registro. */
+export interface CambioDeTema {
+  tipo: "tema";
+  tema: Tema;
+}
+
 /** Lo que viaja del servidor a la ventana, una linea JSON por evento. */
-export type EventoDeVentana = Saludo | CambioDeModelo | CambioDeModo | EventoDeSesion;
+export type EventoDeVentana = Saludo | CambioDeModelo | CambioDeModo | CambioDeTema | EventoDeSesion;
 
 /** Receptor por defecto: si nadie escucha, los eventos se tiran. */
 export const alVacio: AlEvento = () => {};
