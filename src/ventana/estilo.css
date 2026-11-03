@@ -222,6 +222,21 @@ svg {
 .atajo {
   color: var(--tinta-3);
   font: var(--t-meta)/1 var(--letra);
+  transition: opacity 150ms ease;
+}
+
+/* El atajo, solo al pasar por el boton o al llegarle el foco con el Tab, como
+   en Claude (usuario, 03-11). Con opacidad y no con `display`: su sitio esta
+   siempre y el texto no se mueve al aparecer. Sin raton (tactil), siempre. */
+@media (hover: hover) {
+  .boton-nueva .atajo {
+    opacity: 0;
+  }
+
+  .boton-nueva:hover:not(:disabled) .atajo,
+  .boton-nueva:focus-visible .atajo {
+    opacity: 1;
+  }
 }
 
 .separador {
