@@ -312,22 +312,6 @@ function icono(...trazos: string[]): SVGSVGElement {
 
 const ICONOS = {
   terminal: ["m6 8 4 4-4 4", "M12.5 17H18"],
-  carpetaFoto: [
-    "M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5Z",
-    "M12.5 11h5.5v5.5h-5.5Z",
-    "m12.5 15 1.8-1.8 1.7 1.7",
-  ],
-  calculadora: [
-    "M6.5 3.5h11A1.5 1.5 0 0 1 19 5v14a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1.5-1.5Z",
-    "M8 7h8v3H8Z",
-    "M8.5 13.5h.01M12 13.5h.01M15.5 13.5h.01M8.5 17h.01M12 17h.01M15.5 17h.01",
-  ],
-  mundo: [
-    "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z",
-    "M3 12h18",
-    "M12 3c2.4 2.6 3.6 5.6 3.6 9s-1.2 6.4-3.6 9c-2.4-2.6-3.6-5.6-3.6-9S9.6 5.6 12 3Z",
-  ],
-  flecha: ["M5 12h14", "m13 6 6 6-6 6"],
   carpeta: ["M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5Z"],
   abajo: ["m6 9 6 6 6-6"],
   puntos: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
@@ -342,22 +326,11 @@ const ICONOS = {
   cerrar: ["M6 6l12 12", "M18 6 6 18"],
 };
 
-/** Los tres encargos de ejemplo del inicio, los de la maqueta del usuario. */
-const SUGERENCIAS: { icono: keyof typeof ICONOS; titulo: string; encargo: string }[] = [
-  {
-    icono: "carpetaFoto",
-    titulo: "Renombrar fotos por fecha",
-    encargo: "Escribe un script que renombre las fotos de una carpeta por su fecha.",
-  },
-  {
-    icono: "calculadora",
-    titulo: "Calculadora de propinas",
-    encargo: "Haz una calculadora de propinas en Python y córrela con tres casos.",
-  },
-  { icono: "mundo", titulo: "Index de barbería", encargo: "Crea un index.html de una barbería y comprueba que carga." },
-];
-
-/** Sin mensajes: el inicio de la maqueta, con el fondo a la vista. */
+/**
+ * Sin mensajes: el inicio de la maqueta, con el fondo a la vista. Sin los tres
+ * encargos de ejemplo que traia la maqueta: parecian de un agente cualquiera
+ * (usuario, 03-11).
+ */
 function vacio(): void {
   hayMensajes = false;
   app.dataset["vista"] = "inicio";
@@ -367,25 +340,7 @@ function vacio(): void {
   const explicacion = saludo?.soloPlan
     ? "Modo plan: el agente lee y te propone cómo lo haría. No escribe, no borra y no corre nada."
     : "Dime qué quieres. Verás el plan que se hace y cada comando que ejecuta en tu máquina, con lo que devolvió.";
-
-  const sugerencias = el("div", "sugerencias");
-  for (const idea of SUGERENCIAS) {
-    const boton = el("button", "sugerencia");
-    boton.type = "button";
-    const dibujo = el("span", "sugerencia-icono");
-    dibujo.append(icono(...ICONOS[idea.icono]));
-    const textos = el("span", "sugerencia-texto");
-    textos.append(el("span", "sugerencia-titulo", idea.titulo), el("span", "sugerencia-detalle", idea.encargo));
-    boton.append(dibujo, textos, icono(...ICONOS.flecha));
-    boton.addEventListener("click", () => {
-      texto.value = idea.encargo;
-      autoAltura();
-      actualizarRedactor();
-      texto.focus();
-    });
-    sugerencias.append(boton);
-  }
-  caja.append(marca, el("h2", undefined, "¿Qué construimos hoy?"), el("p", "vacio-texto", explicacion), sugerencias);
+  caja.append(marca, el("h2", undefined, "¿Qué construimos hoy?"), el("p", "vacio-texto", explicacion));
   columna.replaceChildren(caja);
 }
 
@@ -919,7 +874,9 @@ function pintar(evento: EventoDeVentana): void {
         meta.textContent = "falló";
         meta.dataset["salida"] = "falla";
       }
-      caja.append(el("pre", "herramienta-salida", evento.texto || "(sin salida)"));
+      const esComando = caja.querySelector(".es-comando") !== null;
+      const salida = esComando ? sinLineaDelCodigo(evento.texto) : evento.texto;
+      caja.append(el("pre", "herramienta-salida", salida || "(sin salida)"));
       turno.herramienta = null;
       break;
     }
@@ -1950,6 +1907,20 @@ const VERBOS: Record<string, string> = {
 function codigoDeSalida(resultado: string): number | null {
   const encontrado = /codigo de salida: (-?\d+)/.exec(resultado);
   return encontrado ? Number(encontrado[1]) : null;
+}
+
+/**
+ * La salida de un `correr` sin la linea de su codigo, que ya va en la cabecera
+ * (`salida 0`). Es la misma que lee `codigoDeSalida`, y solo si va sola en su
+ * linea: con algo delante o detras se deja, por no comerse lo que imprimio.
+ */
+function sinLineaDelCodigo(resultado: string): string {
+  const encontrado = /codigo de salida: -?\d+/.exec(resultado);
+  if (!encontrado) return resultado;
+  const desde = encontrado.index;
+  const hasta = desde + encontrado[0].length;
+  const sola = (desde === 0 || resultado[desde - 1] === "\n") && (hasta === resultado.length || resultado[hasta] === "\n");
+  return sola ? resultado.slice(0, desde) + resultado.slice(hasta + 1) : resultado;
 }
 
 ponerEstado("conectando", "Conectando…");

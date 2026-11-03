@@ -604,73 +604,6 @@ svg {
   line-height: 1.65;
 }
 
-.sugerencias {
-  display: grid;
-  gap: 0.7rem;
-  width: min(100%, 42rem);
-  margin-top: 2.2rem;
-  text-shadow: none;
-}
-
-.sugerencia {
-  display: grid;
-  grid-template-columns: 3rem minmax(0, 1fr) 1.25rem;
-  align-items: center;
-  gap: 1rem;
-  padding: 0.95rem 1.25rem 0.95rem 1rem;
-  background: var(--vidrio);
-  border: 1px solid var(--borde);
-  border-radius: 12px;
-  text-align: left;
-  backdrop-filter: blur(8px);
-  transition: background 180ms, border-color 180ms;
-}
-
-.sugerencia:hover {
-  background: rgba(30, 42, 100, 0.5);
-  border-color: var(--borde-fuerte);
-}
-
-.sugerencia-icono {
-  display: grid;
-  place-items: center;
-  width: 3rem;
-  height: 3rem;
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 12px;
-}
-
-.sugerencia-icono svg {
-  width: 26px;
-  height: 26px;
-  stroke-width: 1.7;
-}
-
-.sugerencia-texto {
-  display: grid;
-  gap: 0.1rem;
-  min-width: 0;
-}
-
-.sugerencia-titulo {
-  font-weight: 600;
-}
-
-.sugerencia-detalle {
-  color: var(--tinta-2);
-  font-size: 0.9375rem;
-}
-
-.sugerencia > svg {
-  width: 20px;
-  height: 20px;
-  transition: transform 200ms var(--suave);
-}
-
-.sugerencia:hover > svg {
-  transform: translateX(3px);
-}
-
 /* Lo que escribe la persona: a la derecha, en su burbuja. */
 .usuario {
   align-self: flex-end;
@@ -850,10 +783,14 @@ svg {
   border-bottom-right-radius: 0;
 }
 
+/* Arriba y no al centro: abierta, la linea del comando se parte en varias y
+   la marca, la salida y el pico se quedan en la primera. Cada pieza mide una
+   `--fila` (la linea de 13,5 px) para que cerrada todo quede centrado igual. */
 .herramienta summary {
+  --fila: calc(0.8438rem * 1.4);
   display: grid;
   grid-template-columns: 1rem auto minmax(0, 1fr) auto 0.6rem;
-  align-items: center;
+  align-items: start;
   gap: 0.7rem;
   padding: 0.6rem 0.85rem;
   list-style: none;
@@ -876,6 +813,8 @@ svg {
   content: "";
   width: 0.35rem;
   height: 0.35rem;
+  /* El pico mide 0,35rem mas el borde: su centro, en el de la fila. */
+  margin-top: calc(var(--fila) / 2 - 0.175rem - 0.75px);
   border-right: 1.5px solid var(--tinta-3);
   border-bottom: 1.5px solid var(--tinta-3);
   transform: rotate(-45deg);
@@ -903,14 +842,22 @@ svg {
 .herramienta-pista {
   overflow: hidden;
   color: var(--tinta);
-  font: 0.8125rem/1.4 var(--mono);
+  font: 0.8125rem / var(--fila) var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* Cerrada, una linea con sus puntos suspensivos; abierta, el comando entero:
+   es lo que se abre para mirar. */
+.herramienta[open] .herramienta-pista {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .herramienta-meta {
   color: var(--tinta-3);
   font-size: 0.78rem;
+  line-height: var(--fila);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -927,7 +874,7 @@ svg {
   display: grid;
   place-items: center;
   width: 1rem;
-  height: 1rem;
+  height: var(--fila);
   font-size: 0.8438rem;
   line-height: 1;
 }
@@ -962,6 +909,15 @@ svg {
   font: 0.78rem/1.6 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  /* Sin esto, la barra de Windows: gris claro, gruesa y con flechas, encima del vidrio. */
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+/* Al abrirla, la salida baja y se aclara en vez de saltar. Corta: se abre a
+   menudo. La animacion arranca sola cada vez que el `pre` pasa a verse. */
+.herramienta[open] .herramienta-salida {
+  animation: desplegar 200ms var(--suave);
 }
 
 .herramienta:not(:has(+ .herramienta)) .herramienta-salida {
@@ -2089,6 +2045,13 @@ svg {
   }
 }
 
+@keyframes desplegar {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
 .columna > * {
   animation: entrar 240ms var(--suave);
 }
@@ -2182,13 +2145,5 @@ svg {
 
   .selector-modo {
     position: static;
-  }
-
-  .sugerencia {
-    grid-template-columns: minmax(0, 1fr) 1.25rem;
-  }
-
-  .sugerencia-icono {
-    display: none;
   }
 }
