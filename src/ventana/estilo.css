@@ -902,6 +902,17 @@ svg {
   overflow-wrap: anywhere;
 }
 
+/* Copiar y la salida, en la primera linea como la marca y el pico. */
+.herramienta-fin {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: var(--fila);
+}
+
+/* "salida 0" va en gris: el chulito ya dice que salio bien, y con los dos en
+   verde una lista de diez filas eran veinte marcas verdes. El color se queda
+   para lo que hay que mirar. */
 .herramienta-meta {
   color: var(--tinta-3);
   font-size: var(--t-meta);
@@ -910,12 +921,60 @@ svg {
   white-space: nowrap;
 }
 
-.herramienta-meta[data-salida="bien"] {
+.herramienta-meta[data-salida="falla"] {
+  color: var(--falla);
+}
+
+/* Copiar el comando, como en Claude: sale al pasar por la fila o al llegarle el
+   foco con el Tab. Su sitio esta siempre, para que nada salte al aparecer, y el
+   margen negativo no deja que engorde la fila. */
+.herramienta-copiar {
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: -0.25rem 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: var(--tinta-3);
+  transition:
+    opacity 150ms ease,
+    background 150ms ease,
+    color 150ms ease,
+    transform 120ms var(--suave);
+}
+
+.herramienta-copiar svg {
+  width: 14px;
+  height: 14px;
+}
+
+.herramienta-copiar:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--tinta);
+}
+
+.herramienta-copiar:active {
+  transform: scale(0.92);
+}
+
+.herramienta-copiar[data-copiado] {
   color: var(--bien);
 }
 
-.herramienta-meta[data-salida="falla"] {
-  color: var(--falla);
+/* Sin raton (una pantalla tactil) no hay "pasar por encima": se ve siempre. */
+@media (hover: hover) {
+  .herramienta-copiar {
+    opacity: 0;
+  }
+
+  .herramienta summary:hover .herramienta-copiar,
+  .herramienta-copiar:focus-visible,
+  .herramienta-copiar[data-copiado] {
+    opacity: 1;
+  }
 }
 
 .herramienta-marca {
@@ -923,8 +982,36 @@ svg {
   place-items: center;
   width: 1rem;
   height: var(--fila);
-  font-size: var(--t-menor);
-  line-height: 1;
+}
+
+/* Mas grueso que el resto de iconos: con 1,6 el chulito se quedaba en un pelo
+   al lado del circulo que gira. Entra creciendo un poco al acabar la
+   herramienta, que es el cambio que se esta mirando. */
+.herramienta-marca svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2;
+  animation: marca 180ms var(--suave);
+}
+
+/* Cada dibujo llena una parte distinta de su caja: igualados a ojo con el
+   circulo que gira (0,75rem). */
+.herramienta[data-estado="falla"] .herramienta-marca svg {
+  width: 14px;
+  height: 14px;
+}
+
+.herramienta[data-estado="sigue"] .herramienta-marca svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.8;
+}
+
+@keyframes marca {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
 }
 
 .herramienta[data-estado="corriendo"] .herramienta-marca::before {
@@ -943,6 +1030,11 @@ svg {
 
 .herramienta[data-estado="falla"] .herramienta-marca {
   color: var(--falla);
+}
+
+/* Lavanda, el color de lo que pasa ahora: sigue corriendo, pero ya no se le espera. */
+.herramienta[data-estado="sigue"] .herramienta-marca {
+  color: var(--acento);
 }
 
 .herramienta-salida {

@@ -327,7 +327,42 @@ const ICONOS = {
   ],
   hecho: ["m5 12.5 4.5 4.5L19 7.5"],
   cerrar: ["M6 6l12 12", "M18 6 6 18"],
+  reloj: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "M12 7.5V12l3 2"],
 };
+
+/**
+ * Un boton que copia `texto` y lo confirma con el chulito durante 1,5 s. Hace
+ * `preventDefault`: dentro del `<summary>` de una fila, el clic la abriria o la
+ * cerraria ademas de copiar.
+ */
+function botonCopiar(texto: string, rotulo: string, hecho: string, clase: string): HTMLButtonElement {
+  const boton = el("button", clase);
+  boton.type = "button";
+  const poner = (dibujo: string[], titulo: string): void => {
+    boton.replaceChildren(icono(...dibujo));
+    boton.title = titulo;
+    boton.setAttribute("aria-label", titulo);
+  };
+  poner(ICONOS.copiar, rotulo);
+  let vuelta: ReturnType<typeof setTimeout> | undefined;
+  boton.addEventListener("click", (evento) => {
+    evento.preventDefault();
+    navigator.clipboard.writeText(texto).then(
+      () => {
+        poner(ICONOS.hecho, hecho);
+        boton.dataset["copiado"] = "";
+        // Dos clics seguidos: sin esto, la vuelta del primero quitaba el chulito del segundo antes de tiempo.
+        clearTimeout(vuelta);
+        vuelta = setTimeout(() => {
+          poner(ICONOS.copiar, rotulo);
+          delete boton.dataset["copiado"];
+        }, 1500);
+      },
+      () => (boton.title = "No se pudo copiar"),
+    );
+  });
+  return boton;
+}
 
 /**
  * Sin mensajes: el inicio de la maqueta, con el fondo a la vista. Sin los tres
@@ -691,23 +726,7 @@ function preguntarCorrer(linea: string, correr: { programas: string[]; guardable
 
   const comando = el("div", "pregunta-linea");
   const codigo = el("code", undefined, linea);
-  const copiar = el("button", "pregunta-icono");
-  copiar.setAttribute("aria-label", "Copiar la línea");
-  copiar.title = "Copiar la línea";
-  copiar.append(icono(...ICONOS.copiar));
-  copiar.addEventListener("click", () => {
-    navigator.clipboard.writeText(linea).then(
-      () => {
-        copiar.replaceChildren(icono(...ICONOS.hecho));
-        copiar.title = "Copiada";
-        setTimeout(() => {
-          copiar.replaceChildren(icono(...ICONOS.copiar));
-          copiar.title = "Copiar la línea";
-        }, 1500);
-      },
-      () => (copiar.title = "No se pudo copiar"),
-    );
-  });
+  const copiar = botonCopiar(linea, "Copiar la línea", "Copiada", "pregunta-icono");
   comando.append(codigo, copiar);
 
   const botones = el("div", "pregunta-botones");
@@ -761,8 +780,29 @@ function cerrarTurno(): void {
   // que vuelva la respuesta de `/api/permiso`, y salia «Sin contestar» habiendola
   // contestado: lo contestado ya tiene su frase.
   if (turno.pregunta) cerrarPregunta(turno.pregunta, turno.pregunta.dataset["frase"] ?? "Sin contestar: el turno acabó antes.");
-  if (turno.herramienta?.dataset["estado"] === "corriendo") turno.herramienta.dataset["estado"] = "falla";
+  // Con el dibujo tambien: solo con el estado, la fila salia roja y sin marca.
+  if (turno.herramienta?.dataset["estado"] === "corriendo") marcar(turno.herramienta, "falla");
   turno = turnoNuevo();
+}
+
+/**
+ * El chulito de una fila al acabar: un dibujo de ICONOS, no un caracter de la
+ * letra (salia de otra fuente, mas fino y descentrado junto al circulo que gira).
+ * `sigue` es una linea que paso a segundo plano por el plazo: no ha acabado, y
+ * un chulito verde diria que acabo bien.
+ */
+function marcar(caja: HTMLDetailsElement, estado: "bien" | "falla" | "sigue"): void {
+  caja.dataset["estado"] = estado;
+  const marca = caja.querySelector(".herramienta-marca")!;
+  const [dibujo, nombre] =
+    estado === "bien"
+      ? [ICONOS.hecho, "Hecho"]
+      : estado === "falla"
+        ? [ICONOS.cerrar, "Falló"]
+        : [ICONOS.reloj, "Sigue en segundo plano"];
+  marca.setAttribute("role", "img");
+  marca.setAttribute("aria-label", nombre);
+  marca.replaceChildren(icono(...dibujo));
 }
 
 function pintar(evento: EventoDeVentana): void {
@@ -868,12 +908,11 @@ function pintar(evento: EventoDeVentana): void {
       // `correr` se pinta como una linea de terminal: `$ node prueba.js`.
       const nombre = el("span", "herramienta-nombre", esComando ? "$" : (VERBOS[evento.nombre] ?? evento.nombre));
       if (esComando) nombre.classList.add("es-comando");
-      resumen.append(
-        el("span", "herramienta-marca"),
-        nombre,
-        el("span", "herramienta-pista", evento.pista),
-        el("span", "herramienta-meta"),
-      );
+      // Como en Claude: el comando se copia desde su fila, con un boton que sale al pasar por encima.
+      const fin = el("span", "herramienta-fin");
+      if (esComando && evento.pista) fin.append(botonCopiar(evento.pista, "Copiar el comando", "Copiado", "herramienta-copiar"));
+      fin.append(el("span", "herramienta-meta"));
+      resumen.append(el("span", "herramienta-marca"), nombre, el("span", "herramienta-pista", evento.pista), fin);
       resumen.title = `${evento.nombre} ${evento.pista}`;
       caja.append(resumen);
       turno.herramienta = caja;
@@ -883,11 +922,13 @@ function pintar(evento: EventoDeVentana): void {
     case "resultado": {
       const caja = turno.herramienta;
       if (!caja) break; // `eventosRotos` lo impide en el motor; si pasara, no hay donde ponerlo
-      caja.dataset["estado"] = evento.fallo ? "falla" : "bien";
-      caja.querySelector(".herramienta-marca")!.textContent = evento.fallo ? "✕" : "✓";
       const meta = caja.querySelector<HTMLSpanElement>(".herramienta-meta")!;
       const codigo = codigoDeSalida(evento.texto);
-      if (codigo !== null) {
+      const sigue = evento.nombre === "correr" && !evento.fallo && pasoASegundoPlano(evento.texto);
+      marcar(caja, sigue ? "sigue" : evento.fallo ? "falla" : "bien");
+      if (sigue) {
+        meta.textContent = "en segundo plano";
+      } else if (codigo !== null) {
         meta.textContent = `salida ${codigo}`;
         meta.dataset["salida"] = codigo === 0 ? "bien" : "falla";
       } else if (evento.fallo) {
@@ -2015,6 +2056,12 @@ function sinLineaDelCodigo(resultado: string): string {
   const hasta = desde + encontrado[0].length;
   const sola = (desde === 0 || resultado[desde - 1] === "\n") && (hasta === resultado.length || resultado[hasta] === "\n");
   return sola ? resultado.slice(0, desde) + resultado.slice(hasta + 1) : resultado;
+}
+
+/** Si una linea de `correr` paso a segundo plano por el plazo. La misma lectura que `pasoASegundoPlano` de `ejecutor.ts`. */
+function pasoASegundoPlano(resultado: string): boolean {
+  const cabeza = resultado.split("\nLo que alcanzo a imprimir")[0] ?? "";
+  return /^(?:en .* -- )?no acabo en [\d.]+ s y sigue en segundo plano como \[\d+\] /m.test(cabeza);
 }
 
 ponerEstado("conectando", "Conectando…");
