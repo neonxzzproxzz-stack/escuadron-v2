@@ -9,8 +9,14 @@
  *   el inicio). Lo que pasa con el scroll del hilo lleva un fondo translucido
  *   sin `backdrop-filter`: re-desenfocar en cada fotograma del scroll es lo que
  *   mas le cuesta a un Celeron con 4 GB.
- * - **Una sola letra, la del sistema** (Segoe UI Variable), y monoespaciada
- *   para lo que es de la maquina. La CSP no deja salir a internet.
+ * - **Una sola letra, Segoe UI, y tres tamanos** (usuario, 03-11, con una
+ *   captura de referencia): 14 px lo que se lee, 13 lo de la maquina y el
+ *   armazon, 12 las pistas y las cifras, y 28 solo el saludo. La jerarquia va
+ *   con el peso (400 y 600, no hay mas) y con el gris, no con el tamano. La
+ *   Segoe UI de siempre, la de su captura: a 13 px se ve igual que la Variable
+ *   [medido, 03-11, las dos a 4x junto a la captura]; lo que no era de la
+ *   referencia era la Display de los titulos. Monoespaciada para lo que es de
+ *   la maquina. La CSP no deja salir a internet.
  * - **Un acento, lavanda**, para lo que pasa AHORA (el paso en curso, el foco).
  *   Verde y rojo solo para lo que salio bien o mal.
  */
@@ -30,9 +36,13 @@
   --falla: #ff8f85;
   --alerta: #ffc46b;
 
-  --letra: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --letra-titulo: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --letra: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
   --mono: "Cascadia Mono", Consolas, ui-monospace, "SF Mono", monospace;
+
+  --t-titulo: 1.75rem;
+  --t-cuerpo: 0.875rem;
+  --t-menor: 0.8125rem;
+  --t-meta: 0.75rem;
 
   --ancho-columna: 48rem;
   --ancho-lateral: 17rem;
@@ -55,7 +65,7 @@ body {
 body {
   background: var(--noche) url("/fondo.webp") center 30% / cover no-repeat;
   color: var(--tinta);
-  font: 15px/1.6 var(--letra);
+  font: var(--t-cuerpo)/1.6 var(--letra);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
@@ -173,8 +183,7 @@ svg {
 }
 
 .marca-nombre {
-  font: 500 1.2rem/1 var(--letra-titulo);
-  letter-spacing: -0.01em;
+  font: 600 0.9375rem/1 var(--letra);
 }
 
 .boton-nueva {
@@ -187,7 +196,6 @@ svg {
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--borde-fuerte);
   border-radius: 12px;
-  font-weight: 500;
   text-align: left;
   transition: background 150ms, border-color 150ms;
 }
@@ -213,8 +221,7 @@ svg {
 
 .atajo {
   color: var(--tinta-3);
-  font: 0.75rem/1 var(--letra);
-  letter-spacing: 0.02em;
+  font: var(--t-meta)/1 var(--letra);
 }
 
 .separador {
@@ -240,7 +247,7 @@ svg {
 .hilos-dia {
   margin: 0 0.7rem 0.45rem;
   color: var(--tinta-3);
-  font-size: 0.8125rem;
+  font-size: var(--t-meta);
 }
 
 .hilos li {
@@ -259,7 +266,7 @@ svg {
   border: 0;
   border-radius: 10px;
   color: var(--tinta-2);
-  font-size: 0.875rem;
+  font-size: var(--t-cuerpo);
   text-align: left;
   transition: background 150ms, color 150ms;
 }
@@ -340,7 +347,7 @@ svg {
   border-radius: 10px;
   color: var(--tinta);
   font: inherit;
-  font-size: 0.875rem;
+  font-size: var(--t-cuerpo);
   outline: none;
 }
 
@@ -363,7 +370,7 @@ svg {
 .hilos-vacio {
   padding: 0.3rem 0.7rem;
   color: var(--tinta-3);
-  font-size: 0.8125rem;
+  font-size: var(--t-menor);
   line-height: 1.5;
 }
 
@@ -387,7 +394,7 @@ svg {
   border: 0;
   border-radius: 10px;
   color: var(--tinta-2);
-  font-size: 0.875rem;
+  font-size: var(--t-cuerpo);
   text-align: left;
   transition: background 150ms, color 150ms;
 }
@@ -503,7 +510,7 @@ svg {
   flex: 1;
   min-width: 0;
   margin: 0;
-  font: 400 1.0625rem/1.2 var(--letra);
+  font: 600 var(--t-cuerpo)/1.2 var(--letra);
   white-space: nowrap;
 }
 
@@ -533,7 +540,7 @@ svg {
   border: 1px solid var(--borde);
   border-radius: 999px;
   color: var(--tinta-2);
-  font-size: 0.8125rem;
+  font-size: var(--t-menor);
   white-space: nowrap;
 }
 
@@ -584,7 +591,7 @@ svg {
   border: 1px solid rgba(255, 143, 133, 0.4);
   border-radius: 10px;
   color: var(--falla);
-  font-size: 0.8125rem;
+  font-size: var(--t-menor);
 }
 
 /* ── El hilo ─────────────────────────────────────────────── */
@@ -634,16 +641,15 @@ svg {
 
 .vacio h2 {
   margin: 1.6rem 0 0.7rem;
-  font: 700 clamp(1.8rem, 3.2vw, 2.25rem) / 1.15 var(--letra-titulo);
-  letter-spacing: -0.015em;
+  font: 600 var(--t-titulo) / 1.25 var(--letra);
 }
 
 .vacio-texto {
   max-width: 31rem;
   margin: 0;
   color: var(--tinta-2);
-  font-size: 1.0625rem;
-  line-height: 1.65;
+  font-size: var(--t-cuerpo);
+  line-height: 1.75;
 }
 
 /* Lo que escribe la persona: a la derecha, en su burbuja. */
@@ -662,8 +668,8 @@ svg {
 .prosa {
   overflow-wrap: anywhere;
   color: rgba(255, 255, 255, 0.92);
-  font-size: 0.9688rem;
-  line-height: 1.7;
+  font-size: var(--t-cuerpo);
+  line-height: 1.75;
   text-shadow: 0 1px 2px rgba(5, 8, 30, 0.4);
 }
 
@@ -680,7 +686,7 @@ svg {
 .prosa ol,
 .prosa pre,
 .prosa blockquote {
-  margin: 0 0 0.85em;
+  margin: 0 0 1em;
 }
 
 .prosa h3,
@@ -688,11 +694,11 @@ svg {
 .prosa h5 {
   margin: 1.3em 0 0.45em;
   color: var(--tinta);
-  font: 600 1rem/1.35 var(--letra-titulo);
+  font: 600 var(--t-cuerpo)/1.5 var(--letra);
 }
 
 .prosa h3 {
-  font-size: 1.15rem;
+  font-size: 1rem;
 }
 
 .prosa ul,
@@ -701,16 +707,16 @@ svg {
 }
 
 .prosa li + li {
-  margin-top: 0.25em;
+  margin-top: 0.35em;
 }
 
 .prosa li::marker {
-  color: var(--tinta-3);
+  color: var(--tinta-2);
 }
 
 .prosa strong {
   color: var(--tinta);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .prosa code {
@@ -727,7 +733,7 @@ svg {
   background: rgba(5, 8, 28, 0.6);
   border: 1px solid var(--borde);
   border-radius: 12px;
-  font: 0.8125rem/1.6 var(--mono);
+  font: var(--t-menor)/1.6 var(--mono);
   text-shadow: none;
 }
 
@@ -760,7 +766,7 @@ svg {
 
 .pensamiento {
   color: var(--tinta-3);
-  font-size: 0.875rem;
+  font-size: var(--t-menor);
 }
 
 .pensamiento summary {
@@ -827,9 +833,9 @@ svg {
 
 /* Arriba y no al centro: abierta, la linea del comando se parte en varias y
    la marca, la salida y el pico se quedan en la primera. Cada pieza mide una
-   `--fila` (la linea de 13,5 px) para que cerrada todo quede centrado igual. */
+   `--fila` (la linea de 13 px) para que cerrada todo quede centrado igual. */
 .herramienta summary {
-  --fila: calc(0.8438rem * 1.4);
+  --fila: calc(var(--t-menor) * 1.4);
   display: grid;
   grid-template-columns: 1rem auto minmax(0, 1fr) auto 0.6rem;
   align-items: start;
@@ -837,7 +843,7 @@ svg {
   padding: 0.6rem 0.85rem;
   list-style: none;
   cursor: pointer;
-  font-size: 0.8438rem;
+  font-size: var(--t-menor);
   line-height: 1.4;
   border-radius: inherit;
   transition: background 150ms;
@@ -884,7 +890,7 @@ svg {
 .herramienta-pista {
   overflow: hidden;
   color: var(--tinta);
-  font: 0.8125rem / var(--fila) var(--mono);
+  font: var(--t-menor) / var(--fila) var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -898,7 +904,7 @@ svg {
 
 .herramienta-meta {
   color: var(--tinta-3);
-  font-size: 0.78rem;
+  font-size: var(--t-meta);
   line-height: var(--fila);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -917,7 +923,7 @@ svg {
   place-items: center;
   width: 1rem;
   height: var(--fila);
-  font-size: 0.8438rem;
+  font-size: var(--t-menor);
   line-height: 1;
 }
 
@@ -948,7 +954,7 @@ svg {
   background: rgba(3, 6, 22, 0.45);
   border-top: 1px solid var(--borde);
   color: var(--tinta-2);
-  font: 0.78rem/1.6 var(--mono);
+  font: var(--t-meta)/1.6 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   /* Sin esto, la barra de Windows: gris claro, gruesa y con flechas, encima del vidrio. */
@@ -985,7 +991,7 @@ svg {
 .plan-cuenta {
   margin-left: auto;
   color: var(--tinta-3);
-  font-size: 0.8125rem;
+  font-size: var(--t-menor);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
@@ -1037,7 +1043,7 @@ svg {
   top: 0.32rem;
   width: 1.2rem;
   color: var(--tinta-3);
-  font-size: 0.8125rem;
+  font-size: var(--t-menor);
   line-height: 1.5rem;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -1089,12 +1095,12 @@ svg {
   align-items: baseline;
   padding-left: calc(0.85rem + 1px);
   color: var(--tinta-3);
-  font-size: 0.8438rem;
+  font-size: var(--t-menor);
 }
 
 .nota-signo {
   color: var(--alerta);
-  font-weight: 700;
+  font-weight: 600;
   text-align: center;
 }
 
@@ -1114,7 +1120,7 @@ svg {
 
 .nota code {
   color: var(--tinta-2);
-  font: 0.78rem var(--mono);
+  font: var(--t-meta) var(--mono);
 }
 
 /* El reloj de "Esperando al modelo" (`espera.ts`): late como la pildora de
@@ -1134,7 +1140,7 @@ svg {
   border: 0;
   border-radius: 4px;
   color: var(--tinta-2);
-  font-size: 0.8438rem;
+  font-size: var(--t-menor);
   text-decoration: underline;
   text-decoration-color: var(--borde-fuerte);
   text-underline-offset: 3px;
@@ -1160,7 +1166,7 @@ svg {
 }
 
 .usuario-acciones .boton-texto {
-  font-size: 0.78rem;
+  font-size: var(--t-meta);
   color: var(--tinta-3);
 }
 
@@ -1230,17 +1236,15 @@ svg {
   display: grid;
   gap: 0.1rem;
   color: var(--tinta-2);
-  font-size: 0.8438rem;
+  font-size: var(--t-menor);
   font-variant-numeric: tabular-nums;
 }
 
+/* El rotulo, en gris y sin versalitas: la referencia no grita ninguno. */
 .parte > span::before {
   content: attr(data-rotulo);
   color: var(--tinta-3);
-  font-size: 0.6875rem;
-  font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  font-size: var(--t-meta);
 }
 
 .parte > .boton-texto {
@@ -1284,7 +1288,7 @@ svg {
 .pregunta-rotulo {
   margin: 0;
   color: var(--tinta);
-  font-size: 0.9375rem;
+  font-size: var(--t-cuerpo);
   font-weight: 600;
 }
 
@@ -1298,7 +1302,7 @@ svg {
 
 .pregunta .pregunta-nota {
   color: var(--tinta-2);
-  font-size: 0.8438rem;
+  font-size: var(--t-menor);
 }
 
 .pregunta-botones {
@@ -1461,7 +1465,7 @@ svg {
 .pregunta button {
   padding: 0.45rem 1rem;
   border-radius: 10px;
-  font-size: 0.875rem;
+  font-size: var(--t-cuerpo);
   transition: filter 150ms, background 150ms;
 }
 
@@ -1567,7 +1571,7 @@ svg {
   border: 1px dashed var(--borde-fuerte);
   border-radius: 10px;
   color: var(--tinta-2);
-  font-size: 0.8438rem;
+  font-size: var(--t-menor);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -1591,7 +1595,7 @@ svg {
   border: 1px solid var(--borde);
   border-radius: 8px;
   color: var(--tinta-2);
-  font-size: 0.8125rem;
+  font-size: var(--t-menor);
   white-space: nowrap;
   backdrop-filter: blur(8px);
 }
@@ -1675,8 +1679,8 @@ svg {
   background: transparent;
   border: 0;
   outline: none;
-  font-size: 1rem;
-  line-height: 1.55;
+  font-size: var(--t-cuerpo);
+  line-height: 1.6;
 }
 
 .caja textarea::placeholder {
@@ -1742,7 +1746,7 @@ svg {
   min-width: 0;
   overflow: hidden;
   color: var(--tinta-3);
-  font-size: 0.75rem;
+  font-size: var(--t-meta);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -1765,8 +1769,7 @@ svg {
   border: 0;
   border-radius: 8px;
   color: var(--tinta);
-  font-size: 0.8438rem;
-  font-weight: 500;
+  font-size: var(--t-menor);
   transition: background 150ms;
 }
 
@@ -1845,14 +1848,13 @@ svg {
 }
 
 .modo-titulo {
-  font-size: 0.875rem;
-  font-weight: 500;
+  font-size: var(--t-cuerpo);
 }
 
 .modo-detalle {
   grid-column: 1;
   color: var(--tinta-3);
-  font-size: 0.75rem;
+  font-size: var(--t-meta);
 }
 
 .modo-opcion::after {
@@ -1939,20 +1941,19 @@ svg {
 }
 
 .tema-nombre {
-  font-size: 0.8438rem;
-  font-weight: 600;
+  font-size: var(--t-cuerpo);
 }
 
 .tema-detalle {
   color: var(--tinta-3);
-  font-size: 0.75rem;
+  font-size: var(--t-meta);
   line-height: 1.35;
 }
 
 .menu-rotulo {
   margin: 0.2rem 0.35rem 0.1rem;
   color: var(--tinta-3);
-  font-size: 0.75rem;
+  font-size: var(--t-meta);
 }
 
 .lista-carpetas {
@@ -1977,7 +1978,7 @@ svg {
   border: 0;
   border-radius: 8px;
   text-align: left;
-  font-size: 0.875rem;
+  font-size: var(--t-cuerpo);
   transition: background 120ms;
 }
 
@@ -2003,7 +2004,6 @@ svg {
 
 .carpeta-nombre {
   overflow: hidden;
-  font-weight: 500;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -2012,7 +2012,7 @@ svg {
 .carpeta-ruta {
   overflow: hidden;
   color: var(--tinta-3);
-  font-size: 0.75rem;
+  font-size: var(--t-meta);
   white-space: nowrap;
   text-overflow: ellipsis;
   direction: rtl;
@@ -2040,7 +2040,7 @@ svg {
   border-radius: 9px;
   color: var(--tinta);
   font: inherit;
-  font-size: 0.875rem;
+  font-size: var(--t-cuerpo);
   outline: none;
 }
 
@@ -2066,7 +2066,7 @@ svg {
   padding: 0.45rem 0.6rem;
   border-radius: 8px;
   cursor: pointer;
-  font-size: 0.875rem;
+  font-size: var(--t-cuerpo);
 }
 
 .lista-modelos li[data-activo] {
@@ -2081,7 +2081,7 @@ svg {
 
 .modelo-casa {
   color: var(--tinta-3);
-  font-size: 0.75rem;
+  font-size: var(--t-meta);
 }
 
 .lista-modelos li::after {
@@ -2102,7 +2102,7 @@ svg {
 .menu-nota {
   margin: 0.1rem 0.35rem 0.1rem;
   color: var(--tinta-3);
-  font-size: 0.75rem;
+  font-size: var(--t-meta);
 }
 
 /* El de cada conversacion: `fixed` y colocado a mano junto a los tres puntos
@@ -2128,7 +2128,7 @@ svg {
   background: transparent;
   border: 0;
   border-radius: 8px;
-  font-size: 0.875rem;
+  font-size: var(--t-cuerpo);
   text-align: left;
   transition: background 120ms;
 }
@@ -2178,13 +2178,13 @@ svg {
 
 .dialogo-titulo {
   margin: 0 0 0.45rem;
-  font: 600 1.0625rem/1.3 var(--letra-titulo);
+  font: 600 1rem/1.3 var(--letra);
 }
 
 .dialogo-texto {
   margin: 0 0 1.2rem;
   color: var(--tinta-2);
-  font-size: 0.9063rem;
+  font-size: var(--t-cuerpo);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -2198,7 +2198,7 @@ svg {
 .dialogo-botones button {
   padding: 0.45rem 1.05rem;
   border-radius: 10px;
-  font-size: 0.875rem;
+  font-size: var(--t-cuerpo);
   transition: filter 150ms, background 150ms;
 }
 
