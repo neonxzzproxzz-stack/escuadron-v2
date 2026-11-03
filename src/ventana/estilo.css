@@ -1920,9 +1920,7 @@ svg {
 }
 
 .tema-opcion[data-tema="oscuro"] .tema-muestra {
-  background:
-    radial-gradient(5rem 3rem at 10% 0%, rgba(255, 255, 255, 0.16), transparent 70%),
-    #141414;
+  background: #141414;
 }
 
 .tema-muestra > span {
@@ -2337,12 +2335,12 @@ svg {
 /* ── Tema oscuro ─────────────────────────────────────────── */
 
 /*
- * El otro tema (usuario, 03-11): el negro de su muestra (#141414) y los grises
- * neutros de Claude, con el mismo vidrio. Detras, dos brillos muy suaves, como
- * las esferas de sus maquetas: sin nada detras, el desenfoque no se ve y el
- * vidrio se queda en gris plano. El acento lavanda se queda: es de escuadron.
- * La pregunta de ejecutar no cambia (`:not(.pregunta-correr)`): ese diseno es
- * suyo y solo para esa pieza (usuario, 02-11).
+ * El otro tema (usuario, 03-11): el negro de su muestra (#141414), liso, y los
+ * grises neutros de Claude. Llevo dos brillos detras, como las esferas de sus
+ * maquetas, y no le gusto ese difuminado (usuario, 03-11): fuera, y con ellos
+ * el desenfoque del lateral, que sin nada detras no hace nada. El acento
+ * lavanda se queda: es de escuadron. La pregunta de ejecutar no cambia
+ * (`:not(.pregunta-correr)`): ese diseno es suyo y solo para esa pieza (02-11).
  */
 :root[data-tema="oscuro"] {
   --noche: #141414;
@@ -2356,10 +2354,7 @@ svg {
 }
 
 :root[data-tema="oscuro"] body {
-  background:
-    radial-gradient(42rem 30rem at 6% -6%, rgba(255, 255, 255, 0.07), transparent 70%),
-    radial-gradient(46rem 32rem at 96% 106%, rgba(255, 255, 255, 0.05), transparent 70%),
-    var(--noche);
+  background: var(--noche);
 }
 
 /* Sin la ilustracion no hay nada que velar. */
@@ -2371,7 +2366,7 @@ svg {
 :root[data-tema="oscuro"] .lateral {
   background: rgba(255, 255, 255, 0.025);
   border-right-color: rgba(255, 255, 255, 0.07);
-  backdrop-filter: blur(24px);
+  backdrop-filter: none;
 }
 
 :root[data-tema="oscuro"] .vacio,
