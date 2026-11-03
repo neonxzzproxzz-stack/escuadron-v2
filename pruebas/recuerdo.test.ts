@@ -19,7 +19,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { carpetaDeHilos } from "../src/hilos.js";
-import { claveDeProveedor, decidirArranque, leerRecuerdo, recordar, rutaDelRecuerdo } from "../src/recuerdo.js";
+import { claveDeProveedor, decidirArranque, leerRecuerdo, recordar, recordarTema, rutaDelRecuerdo } from "../src/recuerdo.js";
 import type { Recuerdo } from "../src/recuerdo.js";
 
 let base: string;
@@ -190,6 +190,30 @@ describe("el archivo", () => {
     recordar({ carpeta: guardada, modelo: "z-ai/glm-5.3", proveedor: NVIDIA }, archivo);
 
     expect(JSON.parse(readFileSync(archivo, "utf8"))).toEqual(recuerdo());
+  });
+
+  it("el tema se guarda aparte: guardar la carpeta y el modelo no lo borra, ni el tema a ellos", () => {
+    recordar({ carpeta: guardada, modelo: "z-ai/glm-5.3", proveedor: NVIDIA }, archivo);
+    recordarTema("oscuro", archivo);
+    recordar({ carpeta: guardada, modelo: "deepseek-chat", proveedor: HARBOR }, archivo);
+
+    expect(leerRecuerdo(archivo).recuerdo).toEqual(
+      recuerdo({ modelos: { [NVIDIA]: "z-ai/glm-5.3", [HARBOR]: "deepseek-chat" }, tema: "oscuro" }),
+    );
+  });
+
+  it("el tema la primera vez, sin carpeta ni modelo guardados", () => {
+    recordarTema("oscuro", archivo);
+    expect(leerRecuerdo(archivo).recuerdo).toEqual({ version: 1, modelos: {}, tema: "oscuro" });
+  });
+
+  it("un tema que no se conoce se ignora, sin tirar la carpeta ni los modelos", () => {
+    mkdirSync(path.dirname(archivo), { recursive: true });
+    writeFileSync(archivo, JSON.stringify({ ...recuerdo(), tema: "rosa" }));
+    const leido = leerRecuerdo(archivo);
+
+    expect(leido.recuerdo).toEqual(recuerdo());
+    expect(leido.recuerdo).not.toHaveProperty("tema");
   });
 
   it("vive al lado de los hilos, como el registro", () => {

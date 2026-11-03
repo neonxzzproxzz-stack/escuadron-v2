@@ -34,7 +34,8 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 
 import type { Pedir } from "./bucle.js";
-import type { EventoDeSesion, EventoDeVentana, Saludo } from "./eventos.js";
+import type { EventoDeSesion, EventoDeVentana, Saludo, Tema } from "./eventos.js";
+import { TEMAS } from "./recuerdo.js";
 import {
   carpetaDeHilos,
   carpetasRecientes,
@@ -59,6 +60,8 @@ export interface OpcionesDeServidor {
   modelo: string;
   /** El modo al arrancar (`--plan`). Desde la ventana se cambia (`/api/modo`). */
   soloPlan: boolean;
+  /** El tema al arrancar, el de la ultima vez. Sin el, el de escuadron. Se cambia en `/api/tema`. */
+  tema?: Tema;
   /** Como se llama a la CLI en esta maquina (ver `Saludo.llamada`). */
   llamada?: string;
   /**
@@ -113,6 +116,8 @@ export interface OpcionesDeServidor {
    * solo cambia por aqui. Si lanza, se traga, como `registrar`.
    */
   alCambiar?: (ahora: { modelo: string; carpeta: string }) => void;
+  /** El tema, cuando se elige otro: la app lo guarda (`recordarTema`). Si lanza, se traga. */
+  alCambiarTema?: (tema: Tema) => void;
 }
 
 /** Lo que va a `registrar`: lo que mata un turno y lo que avisa de que algo va mal. */
@@ -189,6 +194,8 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
   let carpeta = opciones.carpeta;
   /** El modo de ahora: el turno siguiente es suyo, y las conversaciones nuevas nacen con el. */
   let soloPlan = opciones.soloPlan;
+  /** El aspecto de ahora. Va en la pagina al servirla, y en el saludo. */
+  let tema: Tema = opciones.tema ?? "escuadron";
   /** Las que la persona eligio en el selector del sistema: desde entonces valen. */
   const elegidas = new Set<string>();
   /** Los que la cuenta no puede usar: salen de la lista hasta cerrar la app. */
@@ -200,6 +207,7 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
     carpeta,
     modelo,
     soloPlan,
+    tema,
     ocupada: sesion.ocupada,
     hilo: sesion.hiloAbierto,
     llamada: opciones.llamada ?? "escuadron",
@@ -345,6 +353,12 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
       } catch {
         return texto(res, 404, "no existe");
       }
+      // El tema va en la pagina y no solo en el saludo: con el saludo, una
+      // ventana oscura ensenaba la imagen hasta conectarse. Sale de `TEMAS`
+      // (`/api/tema` no deja poner otro), asi que no mete nada en el HTML.
+      if (entrada.archivo === "index.html") {
+        contenido = Buffer.from(contenido.toString("utf8").replace(/<html(?=[\s>])/, `<html data-tema="${tema}"`));
+      }
       res.writeHead(200, { ...COMUNES, "content-type": entrada.tipo, "content-security-policy": CSP });
       res.end(contenido);
       return;
@@ -488,6 +502,22 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
           for (const ventana of ventanas) enviar(ventana, { tipo: "modo", soloPlan });
         }
         return json(res, 200, { soloPlan });
+      }
+      // El aspecto (usuario, 03-11-2026). Tambien con un turno en marcha: no
+      // toca la conversacion, como cambiar el tamano de la ventana.
+      case "/api/tema": {
+        const elegido = TEMAS.find((t) => t === datos["tema"]);
+        if (!elegido) return json(res, 400, { motivo: `falta \`tema\`, y tiene que ser uno de: ${TEMAS.join(", ")}` });
+        if (elegido !== tema) {
+          tema = elegido;
+          for (const ventana of ventanas) enviar(ventana, { tipo: "tema", tema });
+          try {
+            opciones.alCambiarTema?.(tema);
+          } catch {
+            // Como `alCambiar`: la app ya lo dice por stderr, y el cambio ya se hizo.
+          }
+        }
+        return json(res, 200, { tema });
       }
       // Deshacer desde la ventana (usuario, 25-09-2026): el boton de cada mensaje
       // con punto, y el "Rehacer" con su rescate. Detras hay un `reset --hard`

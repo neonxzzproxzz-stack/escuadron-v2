@@ -410,6 +410,12 @@ lo estrecho, en el panel.
     arranque como cualquiera.
   - Carpeta: `--dir` → la guardada si sigue existiendo (si no, se dice y va
     `trabajo`, porque la caja la crearía vacía) → `trabajo`.
+  - Tema (usuario, 03-11; «Configuración», abajo del lateral): `escuadron` u
+    `oscuro`, de `TEMAS`. Aquí y no en `localStorage`: el origen lleva el puerto,
+    otro en cada arranque. El servidor lo pone en `<html data-tema>` al servir la
+    página (con el saludo, la oscura enseñaba la imagen hasta conectarse); uno
+    desconocido en el archivo se ignora sin tirar lo demás. Se cambia también con
+    un turno en marcha: es solo el aspecto.
   - Se guarda al arrancar y en cada cambio (`alCambiar`), no al cerrar: la app
     puede morir sin cerrarse. Se valida con zod como un hilo (modelo de una
     línea, carpeta absoluta, tope de tamaño); uno roto no impide arrancar: se

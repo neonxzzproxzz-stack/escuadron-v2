@@ -159,6 +159,7 @@ interface Escucha {
       }
     | { tipo: "modelo"; modelo: string }
     | { tipo: "modo"; soloPlan: boolean }
+    | { tipo: "tema"; tema: string }
   >;
   hasta: (basta: (e: Escucha["eventos"][number]) => boolean, plazo?: number) => Promise<void>;
   cerrar: () => void;
@@ -1262,6 +1263,96 @@ describe("elegir el modo desde la ventana (Auto / Plan)", () => {
     expect(texto.estado).toBe(400);
     expect(nada.estado).toBe(400);
     expect(servidor.sesion().soloPlan).toBe(false);
+  });
+});
+
+describe("el tema de la ventana (con la imagen u oscuro)", () => {
+  /**
+   * [usuario, 03-11-2026] Una configuracion para elegir el diseno: el de
+   * escuadron, con la imagen, u otro oscuro. Se recuerda como la carpeta y el
+   * modelo, y no en la ventana: su origen lleva el puerto, que cambia en cada
+   * arranque, y el `localStorage` de un arranque no lo ve el siguiente.
+   */
+  let recordados: string[];
+
+  beforeEach(() => {
+    recordados = [];
+    // El de verdad empieza asi: el servidor le pone el tema ahi.
+    writeFileSync(path.join(ventana, "index.html"), '<!doctype html>\n<html lang="es">\n<title>escuadron</title>');
+  });
+
+  const tema = (valor: unknown): Promise<Contestado> => api("/api/tema", { tema: valor });
+  const pagina = async (): Promise<string> => (await http("GET", "/", { cabeceras: { "x-escuadron-token": TOKEN } })).cuerpo;
+
+  it("arranca con el guardado: la pagina ya lo trae, sin esperar al saludo, y el saludo tambien", async () => {
+    await arrancar({ tema: "oscuro" });
+    const escucha = await escuchar();
+    await escucha.hasta((e) => e.tipo === "hola");
+    escucha.cerrar();
+
+    expect(await pagina()).toMatch(/<html [^>]*data-tema="oscuro"[^>]*lang="es">/);
+    expect(escucha.eventos[0]).toMatchObject({ tipo: "hola", tema: "oscuro" });
+  });
+
+  it("sin nada guardado, el de escuadron", async () => {
+    await arrancar();
+    expect(await pagina()).toMatch(/<html [^>]*data-tema="escuadron"[^>]*lang="es">/);
+  });
+
+  it("elegido en una ventana: todas se enteran, se guarda, y la recarga ya lo trae", async () => {
+    await arrancar({ alCambiarTema: (t) => recordados.push(t) });
+    const escucha = await escuchar();
+    const r = await tema("oscuro");
+    await escucha.hasta((e) => e.tipo === "tema");
+    const mismo = await tema("oscuro");
+    escucha.cerrar();
+    const otra = await escuchar();
+    await otra.hasta((e) => e.tipo === "hola");
+    otra.cerrar();
+
+    expect(r.estado).toBe(200);
+    expect(JSON.parse(r.cuerpo)).toEqual({ tema: "oscuro" });
+    expect(escucha.eventos).toContainEqual({ tipo: "tema", tema: "oscuro" });
+    expect(mismo.estado).toBe(200);
+    expect(recordados).toEqual(["oscuro"]);
+    expect(await pagina()).toContain('data-tema="oscuro"');
+    expect(otra.eventos[0]).toMatchObject({ tipo: "hola", tema: "oscuro" });
+  });
+
+  it("con un turno en marcha tambien se cambia: es solo el aspecto", async () => {
+    let soltar: () => void = () => {};
+    pedir = () => new Promise((listo) => (soltar = () => listo(contesta("ya"))));
+    await arrancar();
+    const escucha = await escuchar();
+    await api("/api/mensaje", { texto: "hola" });
+    await escucha.hasta((e) => e.tipo === "inicio");
+    const enMarcha = await tema("oscuro");
+    soltar();
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+
+    expect(enMarcha.estado).toBe(200);
+  });
+
+  it("lo que no es de la lista no se acepta, no se guarda y no llega a la pagina", async () => {
+    await arrancar({ alCambiarTema: (t) => recordados.push(t) });
+    const respuestas = await Promise.all([tema("rosa"), tema('"><script>alert(1)</script>'), tema(1), api("/api/tema", {})]);
+
+    expect(respuestas.map((r) => r.estado)).toEqual([400, 400, 400, 400]);
+    expect(respuestas[0]!.cuerpo).toContain("escuadron");
+    expect(recordados).toEqual([]);
+    expect(await pagina()).toContain('data-tema="escuadron"');
+    expect(await pagina()).not.toContain("script");
+  });
+
+  it("un `alCambiarTema` que lanza no tumba el cambio", async () => {
+    await arrancar({
+      alCambiarTema: () => {
+        throw new Error("disco lleno");
+      },
+    });
+    expect((await tema("oscuro")).estado).toBe(200);
+    expect(await pagina()).toContain('data-tema="oscuro"');
   });
 });
 

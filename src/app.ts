@@ -34,7 +34,7 @@ import { crearPedir } from "./modelo.js";
 import { fuenteDeOficio } from "./oficio/oficio.js";
 import { listarModelos, puedeUsar } from "./modelos.js";
 import { Puntos } from "./puntos.js";
-import { claveDeProveedor, decidirArranque, leerRecuerdo, recordar, rutaDelRecuerdo } from "./recuerdo.js";
+import { claveDeProveedor, decidirArranque, leerRecuerdo, recordar, recordarTema, rutaDelRecuerdo } from "./recuerdo.js";
 import { anadirAlRegistro, lineaDeRegistro, rutaDelRegistro } from "./registro.js";
 import { arrancarServidor } from "./servidor.js";
 import { elegirCarpetaEnWindows } from "./selector-carpeta.js";
@@ -162,6 +162,7 @@ async function main(): Promise<number> {
     carpeta,
     modelo,
     soloPlan: Boolean(values.plan),
+    ...(leido.recuerdo?.tema ? { tema: leido.recuerdo.tema } : {}),
     llamada,
     modelos,
     pedirPara,
@@ -198,6 +199,15 @@ async function main(): Promise<number> {
     alCambiar: (ahora) => {
       try {
         recordar({ ...ahora, proveedor }, archivoDelRecuerdo);
+      } catch (error) {
+        if (recuerdoRoto) return;
+        recuerdoRoto = true;
+        console.error(`  No se pudo guardar en ${archivoDelRecuerdo} (${(error as Error).message}): la proxima vez no lo recordare.`);
+      }
+    },
+    alCambiarTema: (tema) => {
+      try {
+        recordarTema(tema, archivoDelRecuerdo);
       } catch (error) {
         if (recuerdoRoto) return;
         recuerdoRoto = true;

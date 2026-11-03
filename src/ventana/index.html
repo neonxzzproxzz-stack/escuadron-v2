@@ -28,6 +28,32 @@
         <hr class="separador" />
 
         <nav class="hilos" id="hilos" aria-label="Conversaciones de esta carpeta"></nav>
+
+        <!-- Abajo, con su engranaje, como en Claude (usuario, 03-11). Hoy, el tema. -->
+        <div class="lateral-pie" id="selector-ajustes">
+          <button class="boton-ajustes" id="ajustes-boton" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="menu-ajustes">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z" />
+              <path d="M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6Z" />
+            </svg>
+            <span>Configuración</span>
+          </button>
+          <div class="menu menu-ajustes" id="menu-ajustes" role="dialog" aria-label="Configuración" hidden>
+            <p class="menu-rotulo" id="rotulo-tema">Tema</p>
+            <div class="temas" role="radiogroup" aria-labelledby="rotulo-tema">
+              <button class="tema-opcion" type="button" role="radio" aria-checked="true" data-tema="escuadron">
+                <span class="tema-muestra" aria-hidden="true"><span></span></span>
+                <span class="tema-nombre">Escuadron</span>
+                <span class="tema-detalle">Con la ilustración</span>
+              </button>
+              <button class="tema-opcion" type="button" role="radio" aria-checked="false" data-tema="oscuro">
+                <span class="tema-muestra" aria-hidden="true"><span></span></span>
+                <span class="tema-nombre">Oscuro</span>
+                <span class="tema-detalle">Negro y vidrio gris</span>
+              </button>
+            </div>
+          </div>
+        </div>
       </aside>
 
       <main class="principal">

@@ -12,7 +12,7 @@
  * agente.
  */
 
-import type { EventoDeVentana, PasoDelPlan, ResumenDeCambios, Saludo, UsoDelTurno } from "../eventos.js";
+import type { EventoDeVentana, PasoDelPlan, ResumenDeCambios, Saludo, Tema, UsoDelTurno } from "../eventos.js";
 import { esperaTras, textoDeEspera } from "./espera.js";
 import { bloques } from "./marcado.js";
 import type { Bloque, Parte } from "./marcado.js";
@@ -62,6 +62,9 @@ const modoBoton = $<HTMLButtonElement>("modo-boton");
 const modoNombre = $<HTMLSpanElement>("modo-nombre");
 const menuModos = $<HTMLDivElement>("menu-modos");
 const opcionesDeModo = [...menuModos.querySelectorAll<HTMLButtonElement>(".modo-opcion")];
+const ajustesBoton = $<HTMLButtonElement>("ajustes-boton");
+const menuAjustes = $<HTMLDivElement>("menu-ajustes");
+const opcionesDeTema = [...menuAjustes.querySelectorAll<HTMLButtonElement>(".tema-opcion")];
 
 /**
  * El token llega en el fragmento de la URL, que no viaja en ninguna peticion.
@@ -572,7 +575,7 @@ async function confirmarVolver(fila: HTMLElement, boton: HTMLButtonElement, punt
           "Antes se guarda cómo está ahora, para poder rehacerlo. La conversación no cambia.",
       ),
     );
-    const si = el("button", "boton-peligro", "Volver atrás");
+    const si = el("button", "boton-primario", "Volver atrás");
     si.type = "button";
     si.addEventListener("click", () => {
       si.disabled = true;
@@ -605,21 +608,35 @@ function quitarRehaceres(): void {
   rehaceres.clear();
 }
 
+/**
+ * La pregunta de borrar, con la forma de la de ejecutar (cabecera con su X, lo
+ * que se toca en su linea, la accion a la izquierda y el «no» a la derecha) y
+ * los colores de la ventana. Sin rojo (usuario, 03-11: «Claude Code no hace
+ * esto»): rojo es lo que salio mal, y esto aun no ha pasado. Lo que borra lo
+ * dice el icono de la papelera y la palabra.
+ */
 function preguntar(detalle: string): void {
-  const caja = el("div", "pregunta");
+  const caja = el("div", "pregunta pregunta-borrar");
   caja.setAttribute("role", "alertdialog");
   caja.setAttribute("aria-label", "Pregunta antes de borrar");
+  const cabecera = el("div", "pregunta-cabecera");
   const rotulo = el("p", "pregunta-rotulo", "Permiso para borrar");
-  const p = el("p");
-  p.append("¿Borrar ", el("code", undefined, detalle), "?");
+  const cerrar = el("button", "pregunta-icono pregunta-cerrar");
+  cerrar.setAttribute("aria-label", "No borrar");
+  cerrar.title = "No borrar";
+  cerrar.append(icono(...ICONOS.cerrar));
+  cabecera.append(rotulo, cerrar);
+  const linea = el("div", "pregunta-linea");
+  linea.append(el("code", undefined, detalle));
   const botones = el("div", "pregunta-botones");
-  const si = el("button", "boton-peligro", "Borrar");
-  const no = el("button", "boton-sobrio", "No borrar");
-  si.type = "button";
-  no.type = "button";
+  const si = el("button", "boton-primario");
+  si.append(icono(...ICONOS.papelera), el("span", undefined, "Borrar"));
+  const no = el("button", "boton-sobrio boton-no", "No borrar");
+  for (const boton of [si, no, cerrar]) boton.type = "button";
   const contestar = (valor: boolean): void => {
     si.disabled = true;
     no.disabled = true;
+    cerrar.disabled = true;
     const frase = valor ? "Borrado permitido." : "No se borra.";
     caja.dataset["frase"] = frase;
     llamar("/api/permiso", { si: valor }).then(
@@ -628,13 +645,15 @@ function preguntar(detalle: string): void {
         delete caja.dataset["frase"];
         si.disabled = false;
         no.disabled = false;
+        cerrar.disabled = false;
       },
     );
   };
   si.addEventListener("click", () => contestar(true));
   no.addEventListener("click", () => contestar(false));
+  cerrar.addEventListener("click", () => contestar(false));
   botones.append(si, no);
-  caja.append(rotulo, p, botones);
+  caja.append(cabecera, linea, botones);
   turno.pregunta = caja;
   anadir(caja);
   // El foco va al boton que no destruye: un Enter distraido no borra nada.
@@ -756,6 +775,7 @@ function pintar(evento: EventoDeVentana): void {
   switch (evento.tipo) {
     case "hola":
       saludo = evento;
+      ponerTema(evento.tema);
       turno = turnoNuevo();
       enviados.length = 0;
       ultimoMensaje = null;
@@ -985,6 +1005,11 @@ function pintar(evento: EventoDeVentana): void {
       } else {
         vacio(); // la explicacion del inicio depende del modo
       }
+      break;
+    case "tema":
+      // Sin nota en el hilo: es el aspecto, no cambia nada de la conversacion.
+      if (saludo) saludo.tema = evento.tema;
+      ponerTema(evento.tema);
       break;
     default: {
       // Un evento nuevo sin pintar no compila, como en la terminal.
@@ -1663,6 +1688,75 @@ menuModos.addEventListener("keydown", (e) => {
 
 document.addEventListener("click", (e) => {
   if (!menuModos.hidden && !(e.target as HTMLElement).closest("#selector-modo")) cerrarMenuModos();
+});
+
+// ── La configuracion: el tema ──────────────────────────────────
+
+/**
+ * Abajo del lateral, como en Claude (usuario, 03-11): el de escuadron, con la
+ * ilustracion, u oscuro. La pagina ya llega con el suyo (`data-tema`, lo pone
+ * el servidor al servirla); aqui se cambia. Se pinta al elegirlo, sin esperar
+ * al servidor, y el menu se queda abierto para ver el cambio y poder volver.
+ */
+function ponerTema(tema: Tema): void {
+  document.documentElement.dataset["tema"] = tema;
+  for (const opcion of opcionesDeTema) {
+    opcion.setAttribute("aria-checked", String(opcion.dataset["tema"] === tema));
+  }
+}
+
+function abrirMenuAjustes(): void {
+  menuAjustes.hidden = false;
+  ajustesBoton.setAttribute("aria-expanded", "true");
+  (opcionesDeTema.find((o) => o.getAttribute("aria-checked") === "true") ?? opcionesDeTema[0])?.focus();
+}
+
+function cerrarMenuAjustes(devolverFoco = false): void {
+  if (menuAjustes.hidden) return;
+  menuAjustes.hidden = true;
+  ajustesBoton.setAttribute("aria-expanded", "false");
+  if (devolverFoco) ajustesBoton.focus();
+}
+
+function elegirTema(tema: Tema): void {
+  // El que se ve, no el del saludo: el evento `tema` llega despues, y elegir
+  // otro y volver antes de que llegue no haria nada.
+  const antes = document.documentElement.dataset["tema"] as Tema | undefined;
+  if (tema === antes) return;
+  ponerTema(tema);
+  llamar("/api/tema", { tema }).catch((error: Error) => {
+    if (antes) ponerTema(antes);
+    nota(`No se cambió el tema: ${error.message}`);
+  });
+}
+
+ajustesBoton.addEventListener("click", () => {
+  if (menuAjustes.hidden) abrirMenuAjustes();
+  else cerrarMenuAjustes();
+});
+
+for (const opcion of opcionesDeTema) {
+  opcion.addEventListener("click", () => elegirTema(opcion.dataset["tema"] as Tema));
+}
+
+menuAjustes.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    cerrarMenuAjustes(true);
+  } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+    // Un grupo de radios: las flechas mueven y eligen, como en el sistema.
+    e.preventDefault();
+    const i = opcionesDeTema.indexOf(document.activeElement as HTMLButtonElement);
+    const n = opcionesDeTema.length;
+    const siguiente = opcionesDeTema[(i + (e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1) + n) % n];
+    siguiente?.focus();
+    if (siguiente) elegirTema(siguiente.dataset["tema"] as Tema);
+  }
+});
+
+document.addEventListener("click", (e) => {
+  if (!menuAjustes.hidden && !(e.target as HTMLElement).closest("#selector-ajustes")) cerrarMenuAjustes();
 });
 
 // ── El menu de la carpeta ──────────────────────────────────────
