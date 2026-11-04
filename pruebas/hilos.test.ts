@@ -112,6 +112,20 @@ describe("guardar y leer un hilo", () => {
     expect(leerHilo(guardado.id, carpeta)).toEqual({ hilo: guardado });
   });
 
+  it("con lo que cambio cada escritura: retomarlo repinta el «+10 −13» y el diff", () => {
+    const cambio = {
+      creado: false,
+      anadidas: 1,
+      quitadas: 1,
+      tramos: [[{ tipo: "-" as const, n: 2, texto: "viejo" }, { tipo: "+" as const, n: 2, texto: "nuevo" }]],
+      sinEnsenar: 0,
+      aproximado: false,
+    };
+    const guardado = hilo({ estado: { mensajes: conversacion(), corte: null, cambios: [{ mensaje: 2, cambio }] } });
+    guardarHilo(guardado, carpeta);
+    expect(leerHilo(guardado.id, carpeta)).toEqual({ hilo: guardado });
+  });
+
   it("se escribe de una vez: no queda ningun temporal al lado", () => {
     guardarHilo(hilo(), carpeta);
     expect(readdirSync(carpeta)).toEqual([`${hilo().id}.json`]);
@@ -186,6 +200,27 @@ describe("lo que se lee de disco no se da por bueno", () => {
       escribir(id, JSON.stringify(hilo({ estado: { mensajes: conversacion(), corte: null, puntos } })));
       const leido = leerHilo(id, carpeta);
       expect("motivo" in leido && leido.motivo, punto).toMatch(/no es un hilo valido/);
+    }
+  });
+
+  it("un cambio con otra forma se rechaza, y uno enorme tambien: va entero a la ventana", () => {
+    // Solo lo pinta la ventana, con `textContent`; pero un hilo editado a mano con
+    // un millon de lineas en un cambio la colgaria al retomarlo.
+    const bueno = { creado: true, anadidas: 1, quitadas: 0, sinEnsenar: 0, aproximado: false };
+    const linea = { tipo: "+", n: 1, texto: "x" };
+    for (const [motivo, cambio] of [
+      ["tipo de linea raro", { ...bueno, tramos: [[{ ...linea, tipo: "?" }]] }],
+      ["numero negativo", { ...bueno, tramos: [[{ ...linea, n: -1 }]] }],
+      ["cuenta que no es un entero", { ...bueno, anadidas: 1.5, tramos: [] }],
+      ["sin decir si es aproximado", { creado: true, anadidas: 1, quitadas: 0, sinEnsenar: 0, tramos: [] }],
+      ["demasiadas lineas", { ...bueno, tramos: [Array.from({ length: 5000 }, () => linea)] }],
+      ["una linea larguisima", { ...bueno, tramos: [[{ ...linea, texto: "x".repeat(100_000) }]] }],
+    ] as const) {
+      const id = hilo().id;
+      const cambios = [{ mensaje: 2, cambio }];
+      escribir(id, JSON.stringify(hilo({ estado: { mensajes: conversacion(), corte: null, cambios } } as never)));
+      const leido = leerHilo(id, carpeta);
+      expect("motivo" in leido && leido.motivo, motivo).toMatch(/no es un hilo valido/);
     }
   });
 

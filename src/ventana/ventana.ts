@@ -12,13 +12,14 @@
  * agente.
  */
 
-import type { EventoDeVentana, PasoDelPlan, ResumenDeCambios, Saludo, Tema, UsoDelTurno } from "../eventos.js";
+import type { CambioDeArchivo, EventoDeVentana, PasoDelPlan, ResumenDeCambios, Saludo, Tema, UsoDelTurno } from "../eventos.js";
 import {
   TOPE_ADJUNTOS, TOPE_BYTES_ADJUNTO, TOPE_CARACTERES_ADJUNTOS, contarLineas, esImagen, miles, normalizarAdjunto,
   revisarAdjunto,
 } from "./adjuntos.js";
 import type { AdjuntoVisto } from "./adjuntos.js";
 import { esperaTras, textoDeEspera } from "./espera.js";
+import { cuentas, restoDelResultado, verbo } from "./filas.js";
 import { bloques } from "./marcado.js";
 import type { Bloque, Parte } from "./marcado.js";
 
@@ -859,6 +860,11 @@ function cerrarTurno(): void {
  */
 function marcar(caja: HTMLDetailsElement, estado: "bien" | "falla" | "sigue"): void {
   caja.dataset["estado"] = estado;
+  // «Editando» pasa a «Editó», o a «Editar» si fallo. El `$` de un comando no se conjuga.
+  const rotulo = caja.querySelector(".herramienta-nombre")!;
+  if (!rotulo.classList.contains("es-comando")) {
+    rotulo.textContent = verbo(caja.dataset["nombre"] ?? "", estado, caja.dataset["nuevo"] !== undefined);
+  }
   const marca = caja.querySelector(".herramienta-marca")!;
   const [dibujo, nombre] =
     estado === "bien"
@@ -869,6 +875,60 @@ function marcar(caja: HTMLDetailsElement, estado: "bien" | "falla" | "sigue"): v
   marca.setAttribute("role", "img");
   marca.setAttribute("aria-label", nombre);
   marca.replaceChildren(icono(...dibujo));
+}
+
+/**
+ * «+10 −13» junto a la ruta, como en Claude Code: verde lo anadido, rojo lo
+ * quitado. Sin el lado que es cero; si no cambio nada, en palabras.
+ */
+function ponerCuentas(caja: HTMLDetailsElement, cambio: CambioDeArchivo): void {
+  const { texto, aproximado } = cuentas(cambio);
+  const lugar = el("span", "herramienta-cuentas");
+  if (!texto) {
+    lugar.append(el("span", "cuenta-igual", "sin cambios"));
+  } else {
+    const [mas, menos] = texto;
+    // Leido en voz alta, «+10 −13» no se entiende: se dice entero.
+    const dicho = [mas && `${cambio.anadidas} añadidas`, menos && `${cambio.quitadas} quitadas`].filter(Boolean).join(", ");
+    lugar.setAttribute("aria-label", `${aproximado ? "Más o menos " : ""}${dicho}`);
+    // Pasaba de mil lineas por los dos lados y no se comparo una a una (`diferencia.ts`).
+    if (aproximado) lugar.append(el("span", "cuenta-igual", "≈"));
+    if (mas) lugar.append(el("span", "cuenta-mas", mas));
+    if (menos) lugar.append(el("span", "cuenta-menos", menos));
+    if (aproximado) lugar.title = "Aproximado: los dos eran tan distintos que no se compararon línea a línea";
+  }
+  caja.querySelector(".herramienta-pista")!.append(lugar);
+}
+
+/**
+ * El cambio abierto, como en un editor: el numero de linea, el signo y la linea,
+ * verde lo anadido y rojo lo quitado, y «⋯» entre trozos. Una sola rejilla para
+ * todo el diff: los numeros de todos los trozos caen en la misma columna. Con
+ * `textContent`, como todo: es texto del modelo y de los archivos.
+ */
+function vistaDelCambio(cambio: CambioDeArchivo): HTMLDivElement {
+  const vista = el("div", "cambio");
+  const fila = (clase: string, tipo: string, n: string, signo: string, texto: string): HTMLDivElement => {
+    const linea = el("div", clase);
+    linea.dataset["tipo"] = tipo;
+    linea.append(el("span", "cambio-n", n), el("span", "cambio-signo", signo), el("span", "cambio-texto", texto));
+    return linea;
+  };
+  for (const [i, tramo] of cambio.tramos.entries()) {
+    if (i > 0) vista.append(fila("cambio-linea cambio-corte", "corte", "⋯", "", ""));
+    for (const linea of tramo) {
+      const signo = linea.tipo === "=" ? "" : linea.tipo;
+      vista.append(fila("cambio-linea", linea.tipo, String(linea.n), signo, linea.texto));
+    }
+  }
+  if (cambio.sinEnsenar) {
+    const cuantas = cambio.sinEnsenar.toLocaleString("es");
+    vista.append(fila("cambio-linea cambio-mas", "mas", "", "", `… y ${cuantas} ${cambio.sinEnsenar === 1 ? "línea más" : "líneas más"} que no se enseñan aquí`));
+  }
+  if (!cambio.tramos.length && !cambio.sinEnsenar) {
+    vista.append(fila("cambio-linea cambio-mas", "mas", "", "", "El archivo quedó igual que estaba."));
+  }
+  return vista;
 }
 
 function pintar(evento: EventoDeVentana): void {
@@ -980,16 +1040,23 @@ function pintar(evento: EventoDeVentana): void {
     case "herramienta": {
       const caja = el("details", "herramienta");
       caja.dataset["estado"] = "corriendo";
+      caja.dataset["nombre"] = evento.nombre;
+      if (evento.archivoNuevo) caja.dataset["nuevo"] = "";
       const resumen = el("summary");
       const esComando = evento.nombre === "correr";
-      // `correr` se pinta como una linea de terminal: `$ node prueba.js`.
-      const nombre = el("span", "herramienta-nombre", esComando ? "$" : (VERBOS[evento.nombre] ?? evento.nombre));
+      // `correr` se pinta como una linea de terminal: `$ node prueba.js`. Lo
+      // demas, conjugado como en Claude Code: «Editando» hasta que acaba (`marcar`).
+      const nombre = el("span", "herramienta-nombre", esComando ? "$" : verbo(evento.nombre, "corriendo", evento.archivoNuevo === true));
       if (esComando) nombre.classList.add("es-comando");
       // Como en Claude: el comando se copia desde su fila, con un boton que sale al pasar por encima.
       const fin = el("span", "herramienta-fin");
       if (esComando && evento.pista) fin.append(botonCopiar(evento.pista, "Copiar el comando", "Copiado", "herramienta-copiar"));
       fin.append(el("span", "herramienta-meta"));
-      resumen.append(el("span", "herramienta-marca"), nombre, el("span", "herramienta-pista", evento.pista), fin);
+      // La ruta va dentro de la pista y no es la pista: detras, al acabar, van
+      // las cuentas, y los puntos suspensivos se comen la ruta, no las cuentas.
+      const pista = el("span", "herramienta-pista");
+      pista.append(el("span", "herramienta-ruta", evento.pista));
+      resumen.append(el("span", "herramienta-marca"), nombre, pista, fin);
       resumen.title = `${evento.nombre} ${evento.pista}`;
       caja.append(resumen);
       turno.herramienta = caja;
@@ -1002,6 +1069,12 @@ function pintar(evento: EventoDeVentana): void {
       const meta = caja.querySelector<HTMLSpanElement>(".herramienta-meta")!;
       const codigo = codigoDeSalida(evento.texto);
       const sigue = evento.nombre === "correr" && !evento.fallo && pasoASegundoPlano(evento.texto);
+      // Al acabar manda lo que paso de verdad: si lo creo o no lo dice el cambio.
+      if (evento.cambio) {
+        if (evento.cambio.creado) caja.dataset["nuevo"] = "";
+        else delete caja.dataset["nuevo"];
+        ponerCuentas(caja, evento.cambio);
+      }
       marcar(caja, sigue ? "sigue" : evento.fallo ? "falla" : "bien");
       if (sigue) {
         meta.textContent = "en segundo plano";
@@ -1012,9 +1085,17 @@ function pintar(evento: EventoDeVentana): void {
         meta.textContent = "falló";
         meta.dataset["salida"] = "falla";
       }
-      const esComando = caja.querySelector(".es-comando") !== null;
-      const salida = esComando ? sinLineaDelCodigo(evento.texto) : evento.texto;
-      caja.append(el("pre", "herramienta-salida", salida || "(sin salida)"));
+      if (evento.cambio) {
+        // Abierta, el cambio como lo ensena un editor; debajo, solo lo que el
+        // diff no dice (los errores nuevos, el aviso de los saltos de linea).
+        caja.append(vistaDelCambio(evento.cambio));
+        const resto = restoDelResultado(evento.nombre, evento.texto);
+        if (resto) caja.append(el("pre", "herramienta-salida", resto));
+      } else {
+        const esComando = caja.querySelector(".es-comando") !== null;
+        const salida = esComando ? sinLineaDelCodigo(evento.texto) : evento.texto;
+        caja.append(el("pre", "herramienta-salida", salida || "(sin salida)"));
+      }
       turno.herramienta = null;
       break;
     }
@@ -2299,24 +2380,6 @@ app.addEventListener("click", (e) => {
 function nombreDe(ruta: string): string {
   return ruta.split(/[\\/]/).filter(Boolean).at(-1) ?? ruta;
 }
-
-/**
- * Como se nombra cada herramienta en la ventana. Los nombres son los de
- * `HERRAMIENTAS` (`src/herramientas.ts`), que la ventana no puede importar: no
- * es Node. Una que no este aqui sale con su nombre crudo, asi que anadir una
- * herramienta no rompe nada; solo se ve menos bonita hasta que se anada aqui.
- */
-const VERBOS: Record<string, string> = {
-  leer_archivo: "Leer",
-  escribir_archivo: "Escribir",
-  editar_archivo: "Editar",
-  mover: "Mover",
-  borrar: "Borrar",
-  buscar: "Buscar",
-  // Una palabra, como los demas: la columna mide 3,6rem y "Ver codigo" se partia en dos lineas.
-  ver_codigo: "Analizar",
-  listar: "Listar",
-};
 
 /** El codigo de salida de un `correr`. La misma lectura que `codigoDeSalida` de `bucle.ts`. */
 function codigoDeSalida(resultado: string): number | null {

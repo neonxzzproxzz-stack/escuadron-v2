@@ -523,6 +523,53 @@ describe("el hilo se guarda al acabar cada turno", () => {
 });
 
 describe("repintar un hilo guardado", () => {
+  it("cada escritura sale con su cambio, y la de un archivo nuevo como nueva, igual que en vivo", () => {
+    const cambio = (creado: boolean) => ({
+      creado,
+      anadidas: 2,
+      quitadas: creado ? 0 : 1,
+      tramos: [],
+      sinEnsenar: 0,
+      aproximado: false,
+    });
+    const escribe = { id: "c1", type: "function" as const, function: { name: "escribir_archivo", arguments: JSON.stringify({ ruta: "n.txt", contenido: "a\nb\n" }) } };
+    const edita = { id: "c2", type: "function" as const, function: { name: "editar_archivo", arguments: JSON.stringify({ ruta: "v.txt", ediciones: [] }) } };
+    const eventos = repasar(
+      [
+        { role: "user", content: "Carpeta de trabajo: C:\\trabajo\n\nMensaje del usuario: hazlo" },
+        { role: "assistant", content: null, tool_calls: [escribe, edita] },
+        { role: "tool", tool_call_id: "c1", content: "Escrito n.txt (4 caracteres)" },
+        { role: "tool", tool_call_id: "c2", content: "Editado v.txt: 1 sustitucion(es) en 1 edicion(es)." },
+        { role: "assistant", content: "Listo." },
+      ],
+      [],
+      // Por la posicion del resultado; una que no es de un resultado no se pinta en ningun sitio.
+      [
+        { mensaje: 2, cambio: cambio(true) },
+        { mensaje: 3, cambio: cambio(false) },
+        { mensaje: 4, cambio: cambio(false) },
+      ],
+    );
+    const herramientas = eventos.flatMap((e) => (e.tipo === "herramienta" ? [e] : []));
+    const resultados = eventos.flatMap((e) => (e.tipo === "resultado" ? [e] : []));
+    expect(herramientas.map((h) => h.archivoNuevo)).toEqual([true, undefined]);
+    expect(resultados.map((r) => r.cambio?.creado)).toEqual([true, false]);
+  });
+
+  it("un hilo sin cambios guardados (de antes del 03-11) sale como siempre", () => {
+    const eventos = repasar([
+      { role: "user", content: "hazlo" },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [{ id: "c1", type: "function", function: { name: "escribir_archivo", arguments: '{"ruta":"n.txt","contenido":"a"}' } }],
+      },
+      { role: "tool", tool_call_id: "c1", content: "Escrito n.txt (1 caracteres)" },
+    ]);
+    const resultado = eventos.find((e) => e.tipo === "resultado");
+    expect(resultado && "cambio" in resultado).toBe(false);
+  });
+
   it("el aviso de cambio de modelo no sale como si lo hubiera escrito la persona", () => {
     const cambio = notaDeCambioDeModelo("nvidia/nemotron-3-ultra-550b-a55b", "z-ai/glm-5.3");
     const eventos = repasar([
