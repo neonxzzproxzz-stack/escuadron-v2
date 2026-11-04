@@ -22,6 +22,8 @@ import type { EventoDeSesion, ResumenDeCambios } from "./eventos.js";
 import { guardarHilo, idNuevo } from "./hilos.js";
 import type { Hilo } from "./hilos.js";
 import type { Mensaje } from "./historial.js";
+import { conAdjuntos, separarAdjuntos } from "./ventana/adjuntos.js";
+import type { Adjunto } from "./ventana/adjuntos.js";
 
 /** Lo unico que cuenta como "si" al preguntar en una linea. Lo demas, un Enter incluido, es no. */
 export const SI = /^s[ií]?$/i;
@@ -167,15 +169,20 @@ export class Sesion {
    * Un mensaje de la persona. NUNCA contesta la pregunta de borrar: en la
    * ventana eso son botones, y un mensaje escrito en la caja de texto mientras
    * pregunta es el mensaje siguiente, no un "si".
+   *
+   * Los archivos adjuntos (el «+» de la ventana) viajan dentro del mensaje,
+   * detras de lo escrito (`conAdjuntos`): para la cola, el modelo y el hilo es
+   * un mensaje como otro. Llegan ya revisados (`revisarAdjuntos`, en el servidor).
    */
-  mensaje(texto: string): void {
+  mensaje(texto: string, adjuntos: Adjunto[] = []): void {
+    const entero = conAdjuntos(texto, adjuntos);
     if (this.esperaMensaje) {
       const espera = this.esperaMensaje;
       this.esperaMensaje = null;
-      espera(texto);
+      espera(entero);
       return;
     }
-    this.cola.push(texto);
+    this.cola.push(entero);
   }
 
   /**
@@ -271,7 +278,7 @@ export class Sesion {
         if (crudo === null) return;
         const texto = crudo.trim();
         if (!texto) continue;
-        this.opciones.alEvento({ tipo: "usuario", texto });
+        this.opciones.alEvento(loDeLaPersona(texto));
         if (texto === "/salir") return;
         const resuelto = this.resolver(texto);
         if (resuelto === null) continue;
@@ -405,7 +412,7 @@ export function repasar(mensajes: Mensaje[], puntos: EstadoDeConversacion["punto
     if (mensaje.role === "user") {
       if (loEscribioElBucle(mensaje.content)) continue;
       if (abierto) eventos.push({ tipo: "listo", hilo: null });
-      for (const texto of loQueEscribio(mensaje.content)) eventos.push({ tipo: "usuario", texto });
+      for (const texto of loQueEscribio(mensaje.content)) eventos.push(loDeLaPersona(texto));
       for (const { punto, mensaje: de } of puntos) if (de === i) eventos.push({ tipo: "punto", punto });
       abierto = true;
     } else if (mensaje.role === "assistant") {
@@ -469,10 +476,25 @@ function loQueEscribio(contenido: string): string[] {
     .filter(Boolean);
 }
 
-/** El encargo del primer mensaje, sin el encuadre del bucle y en una linea: lo que sale en `--hilos`. */
+/**
+ * El evento de lo que escribio la persona, con los archivos adjuntos aparte:
+ * igual en vivo que al repintar, que es lo que la ventana compara.
+ */
+function loDeLaPersona(mensaje: string): EventoDeSesion {
+  const { texto, adjuntos } = separarAdjuntos(mensaje);
+  return adjuntos.length ? { tipo: "usuario", texto, adjuntos } : { tipo: "usuario", texto };
+}
+
+/**
+ * El encargo del primer mensaje, sin el encuadre del bucle y en una linea: lo
+ * que sale en `--hilos`. Sin los archivos adjuntos, que no son un titulo; si solo
+ * hay archivos, sus nombres.
+ */
 export function tituloDe(mensajes: Mensaje[]): string {
   const primero = mensajes[0]?.role === "user" ? mensajes[0].content : "";
   const marca = "Mensaje del usuario: ";
   const donde = primero.indexOf(marca);
-  return (donde === -1 ? primero : primero.slice(donde + marca.length)).replace(/\s+/g, " ").trim().slice(0, 70);
+  const { texto, adjuntos } = separarAdjuntos(donde === -1 ? primero : primero.slice(donde + marca.length));
+  const encargo = texto.trim() || adjuntos.map((a) => a.nombre).join(", ");
+  return encargo.replace(/\s+/g, " ").trim().slice(0, 70);
 }

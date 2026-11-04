@@ -13,6 +13,11 @@
  */
 
 import type { EventoDeVentana, PasoDelPlan, ResumenDeCambios, Saludo, Tema, UsoDelTurno } from "../eventos.js";
+import {
+  TOPE_ADJUNTOS, TOPE_BYTES_ADJUNTO, TOPE_CARACTERES_ADJUNTOS, contarLineas, esImagen, miles, normalizarAdjunto,
+  revisarAdjunto,
+} from "./adjuntos.js";
+import type { AdjuntoVisto } from "./adjuntos.js";
 import { esperaTras, textoDeEspera } from "./espera.js";
 import { bloques } from "./marcado.js";
 import type { Bloque, Parte } from "./marcado.js";
@@ -38,6 +43,14 @@ const redactor = $<HTMLFormElement>("redactor");
 const texto = $<HTMLTextAreaElement>("texto");
 const enviar = $<HTMLButtonElement>("enviar");
 const enCola = $<HTMLDivElement>("en-cola");
+const caja = $<HTMLDivElement>("caja");
+const listaAdjuntos = $<HTMLUListElement>("adjuntos");
+const avisoAdjuntos = $<HTMLParagraphElement>("aviso-adjuntos");
+const mas = $<HTMLButtonElement>("mas");
+const menuMas = $<HTMLDivElement>("menu-mas");
+const adjuntarBoton = $<HTMLButtonElement>("adjuntar");
+const masCarpeta = $<HTMLButtonElement>("mas-carpeta");
+const selectorArchivos = $<HTMLInputElement>("archivo");
 const nueva = $<HTMLButtonElement>("nueva");
 const listaHilos = $<HTMLElement>("hilos");
 const menuHilo = $<HTMLDivElement>("menu-hilo");
@@ -89,7 +102,9 @@ let ocupada = false;
 let hiloActual: string | null = null;
 let hayMensajes = false;
 /** Lo enviado con un turno en marcha: espera su `usuario` para salir de aqui. */
-const enviados: string[] = [];
+const enviados: { texto: string; archivos: number }[] = [];
+/** Los archivos adjuntos que esperan en la caja a que se envie el mensaje. */
+const pendientes: { nombre: string; contenido: string; lineas: number }[] = [];
 /** El ultimo mensaje de la persona: el `punto` de su turno le cuelga el boton de volver. */
 let ultimoMensaje: HTMLElement | null = null;
 /** Los "Rehacer" que siguen valiendo, por su rescate: hasta que empieza otro turno. */
@@ -259,6 +274,9 @@ function ponerOcupada(si: boolean): void {
   modeloBoton.disabled = si;
   modoBoton.disabled = si;
   donde.disabled = si;
+  // El «+» sigue: lo adjunto va con el mensaje siguiente, que espera en la cola.
+  masCarpeta.disabled = si;
+  masCarpeta.title = si ? "Espera a que acabe el turno para cambiar de carpeta" : "";
   // Deshacer, igual: entre turnos. Una confirmacion abierta se va con el turno.
   for (const boton of columna.querySelectorAll<HTMLButtonElement>(".boton-volver")) ponerVolverDisponible(boton);
   if (si) {
@@ -275,9 +293,9 @@ function ponerOcupada(si: boolean): void {
   actualizarRedactor();
 }
 
-/** Con un turno en marcha y la caja vacia, el boton para. Con texto, envia (a la cola). */
+/** Con un turno en marcha y la caja vacia, el boton para. Con texto o archivos, envia (a la cola). */
 function actualizarRedactor(): void {
-  const hayTexto = texto.value.trim().length > 0;
+  const hayTexto = texto.value.trim().length > 0 || pendientes.length > 0;
   const parar = ocupada && !hayTexto;
   redactor.dataset["modo"] = parar ? "parar" : "enviar";
   enviar.disabled = !parar && !hayTexto;
@@ -286,8 +304,55 @@ function actualizarRedactor(): void {
 }
 
 function pintarCola(): void {
-  enCola.replaceChildren(...enviados.map((t) => el("span", undefined, `En cola: ${t}`)));
+  enCola.replaceChildren(
+    ...enviados.map(({ texto: t, archivos }) =>
+      el("span", undefined, `En cola: ${[t, archivos ? archivosEnCifra(archivos) : ""].filter(Boolean).join(" · ")}`),
+    ),
+  );
   enCola.hidden = enviados.length === 0;
+}
+
+const archivosEnCifra = (n: number): string => `${n} ${n === 1 ? "archivo" : "archivos"}`;
+const lineasEnCifra = (n: number): string => `${miles(n)} ${n === 1 ? "línea" : "líneas"}`;
+
+/**
+ * La ficha de un archivo: el tipo (su extension) en una baldosa, el nombre y
+ * cuantas lineas. Con `quitar`, lleva su aspa: la de la caja, antes de enviar.
+ */
+function fichaDeAdjunto({ nombre, lineas }: AdjuntoVisto, quitar?: () => void): HTMLLIElement {
+  const ficha = el("li", "adjunto");
+  ficha.title = nombre;
+  const extension = /\.([a-z0-9]{1,4})$/i.exec(nombre)?.[1];
+  const tipo = el("span", "adjunto-tipo", extension?.toUpperCase());
+  tipo.setAttribute("aria-hidden", "true");
+  if (!extension) tipo.append(icono(...ICONOS.archivo));
+  const textos = el("span", "adjunto-textos");
+  textos.append(el("span", "adjunto-nombre", nombre), el("span", "adjunto-meta", lineasEnCifra(lineas)));
+  ficha.append(tipo, textos);
+  if (quitar) {
+    const boton = el("button", "adjunto-quitar");
+    boton.type = "button";
+    boton.title = "Quitar";
+    boton.setAttribute("aria-label", `Quitar ${nombre}`);
+    boton.append(icono(...ICONOS.cerrar));
+    boton.addEventListener("click", quitar);
+    ficha.append(boton);
+  }
+  return ficha;
+}
+
+function pintarAdjuntos(): void {
+  listaAdjuntos.replaceChildren(
+    ...pendientes.map((adjunto, i) =>
+      fichaDeAdjunto(adjunto, () => {
+        pendientes.splice(i, 1);
+        pintarAdjuntos();
+        actualizarRedactor();
+        texto.focus();
+      }),
+    ),
+  );
+  listaAdjuntos.hidden = pendientes.length === 0;
 }
 
 function autoAltura(): void {
@@ -327,6 +392,7 @@ const ICONOS = {
   ],
   hecho: ["m5 12.5 4.5 4.5L19 7.5"],
   cerrar: ["M6 6l12 12", "M18 6 6 18"],
+  archivo: ["M14 3.5H7A1.5 1.5 0 0 0 5.5 5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8Z", "M14 3.5V8h4.5"],
   reloj: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "M12 7.5V12l3 2"],
 };
 
@@ -838,14 +904,25 @@ function pintar(evento: EventoDeVentana): void {
       cargarHilos();
       break;
     case "usuario": {
-      const i = enviados.indexOf(evento.texto);
+      const adjuntos = evento.adjuntos ?? [];
+      const i = enviados.findIndex((e) => e.texto === evento.texto && e.archivos === adjuntos.length);
       if (i !== -1) {
         enviados.splice(i, 1);
         pintarCola();
       }
-      if (!hayMensajes && !saludo?.hilo) titulo.textContent = evento.texto.split("\n")[0] ?? "";
+      if (!hayMensajes && !saludo?.hilo) {
+        titulo.textContent = evento.texto.split("\n")[0] || adjuntos.map((a) => a.nombre).join(", ");
+      }
       cerrarTurno();
-      ultimoMensaje = anadir(el("div", "usuario", evento.texto));
+      // Las fichas encima de la burbuja; sin texto, el mensaje son ellas (y de
+      // ellas cuelga el boton de volver).
+      if (adjuntos.length) {
+        const fichas = el("ul", "adjuntos usuario-adjuntos");
+        fichas.setAttribute("aria-label", "Archivos adjuntos");
+        fichas.append(...adjuntos.map((a) => fichaDeAdjunto(a)));
+        ultimoMensaje = anadir(fichas);
+      }
+      if (evento.texto || !adjuntos.length) ultimoMensaje = anadir(el("div", "usuario", evento.texto));
       // Un mensaje nuevo es mirar hacia abajo otra vez.
       seguir = true;
       break;
@@ -1870,8 +1947,8 @@ donde.addEventListener("click", () => {
   else cerrarMenuCarpetas();
 });
 
-elegirCarpeta.addEventListener("click", () => {
-  cerrarMenuCarpetas();
+/** El selector de carpetas del sistema: desde el chip de arriba y desde el «+». */
+function elegirOtraCarpeta(): void {
   // El selector de Windows sale en su propia ventana; mientras, el chip lo dice.
   const antes = dondeCarpeta.textContent;
   donde.dataset["esperando"] = "";
@@ -1883,6 +1960,11 @@ elegirCarpeta.addEventListener("click", () => {
       // Si cambio, el saludo ya puso la nueva; si se cancelo, vuelve la de antes.
       if (dondeCarpeta.textContent?.startsWith("Elige la carpeta")) dondeCarpeta.textContent = antes;
     });
+}
+
+elegirCarpeta.addEventListener("click", () => {
+  cerrarMenuCarpetas();
+  elegirOtraCarpeta();
 });
 
 menuCarpetas.addEventListener("keydown", (e) => {
@@ -1903,23 +1985,221 @@ document.addEventListener("click", (e) => {
   if (!menuCarpetas.hidden && !(e.target as HTMLElement).closest("#selector-carpeta")) cerrarMenuCarpetas();
 });
 
+// ── El «+» de la caja ──────────────────────────────────────────
+
+/**
+ * Como el de Claude (usuario, 03-11-2026): adjuntar archivos y cambiar de
+ * carpeta. Imagenes, todavia no: el motor solo manda texto, y no se ofrece una
+ * opcion que no funcione (si llega una, se dice por que no entra).
+ *
+ * Los archivos se leen aqui, con el `<input type="file">` de cualquier
+ * navegador: la ventana no ve rutas del disco, y no le hacen falta. Viajan en
+ * `/api/mensaje` con el texto, y el servidor los vuelve a revisar
+ * (`revisarAdjuntos`). Cambiar de carpeta sale solo si el envoltorio sabe abrir
+ * el selector del sistema (`puedeElegir`), lo mismo que en el chip de arriba.
+ */
+let puedeElegirCarpeta: boolean | null = null;
+
+function abrirMenuMas(): void {
+  cerrarMenu();
+  cerrarMenuModos();
+  cerrarMenuCarpetas();
+  menuMas.hidden = false;
+  mas.setAttribute("aria-expanded", "true");
+  masCarpeta.hidden = puedeElegirCarpeta !== true;
+  adjuntarBoton.focus();
+  if (puedeElegirCarpeta === null) {
+    pedirJson("/api/carpetas").then(
+      (datos) => {
+        puedeElegirCarpeta = (datos as Carpetas).puedeElegir;
+        masCarpeta.hidden = !puedeElegirCarpeta;
+      },
+      () => undefined, // sin la respuesta no se ofrece: mejor que una opcion que falle
+    );
+  }
+}
+
+function cerrarMenuMas(devolverFoco = false): void {
+  if (menuMas.hidden) return;
+  menuMas.hidden = true;
+  mas.setAttribute("aria-expanded", "false");
+  if (devolverFoco) mas.focus();
+}
+
+mas.addEventListener("click", () => {
+  if (menuMas.hidden) abrirMenuMas();
+  else cerrarMenuMas();
+});
+
+adjuntarBoton.addEventListener("click", () => {
+  cerrarMenuMas();
+  selectorArchivos.click();
+});
+
+masCarpeta.addEventListener("click", () => {
+  cerrarMenuMas();
+  elegirOtraCarpeta();
+});
+
+menuMas.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    cerrarMenuMas(true);
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const opciones = [...menuMas.querySelectorAll<HTMLButtonElement>("button:not([hidden]):not(:disabled)")];
+    const i = opciones.indexOf(document.activeElement as HTMLButtonElement);
+    opciones[(i + (e.key === "ArrowDown" ? 1 : -1) + opciones.length) % opciones.length]?.focus();
+  }
+});
+
+document.addEventListener("click", (e) => {
+  if (!menuMas.hidden && !clicDentro(e, "#mas, #menu-mas")) cerrarMenuMas();
+});
+
+selectorArchivos.addEventListener("change", () => {
+  // Se copian antes de vaciarlo: vaciarlo deja elegir el mismo archivo otra vez.
+  const elegidos = [...(selectorArchivos.files ?? [])];
+  selectorArchivos.value = "";
+  void adjuntar(elegidos);
+});
+
+/** "340 KB", "1,2 MB": el peso de un archivo que no cabe, como lo dice Windows. */
+function pesoEnPalabras(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${miles(Math.ceil(bytes / 1024))} KB`;
+  return `${(bytes / 1024 / 1024).toLocaleString("es-ES", { maximumFractionDigits: 1 })} MB`;
+}
+
+/** Lee un archivo y lo deja en la caja. Devuelve por que no entra, o null si entro. */
+async function adjuntarUno(archivo: File): Promise<string | null> {
+  const nombre = archivo.name;
+  if (esImagen(nombre, archivo.type)) return `${nombre}: escuadron todavía no lee imágenes. Adjunta texto o código.`;
+  if (pendientes.length >= TOPE_ADJUNTOS) return `${nombre}: ya hay ${TOPE_ADJUNTOS} archivos, el tope de un mensaje.`;
+  if (archivo.size > TOPE_BYTES_ADJUNTO) {
+    return (
+      `${nombre} pesa ${pesoEnPalabras(archivo.size)} y no cabe (hasta ${miles(TOPE_CARACTERES_ADJUNTOS)} caracteres). ` +
+      "Si está en la carpeta de trabajo, pídele al agente que lo lea."
+    );
+  }
+  let bytes: ArrayBuffer;
+  try {
+    bytes = await archivo.arrayBuffer();
+  } catch {
+    return `${nombre}: no se pudo leer (¿es una carpeta?). Arrastra los archivos de dentro.`;
+  }
+  let contenido: string;
+  try {
+    contenido = normalizarAdjunto(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    return `${nombre} no es texto en UTF-8 (¿un binario?): solo se adjunta texto o código.`;
+  }
+  const motivo = revisarAdjunto(nombre, contenido);
+  if (motivo) return motivo;
+  if (pendientes.some((p) => p.nombre === nombre && p.contenido === contenido)) return null; // ya estaba
+  const total = pendientes.reduce((suma, p) => suma + p.contenido.length, contenido.length);
+  if (total > TOPE_CARACTERES_ADJUNTOS) {
+    return `${nombre}: con él, entre todos pasarían de ${miles(TOPE_CARACTERES_ADJUNTOS)} caracteres. Mándalo en otro mensaje.`;
+  }
+  pendientes.push({ nombre, contenido, lineas: contarLineas(contenido) });
+  return null;
+}
+
+let callarAvisoAdjuntos = 0;
+
+/** Por que no entraron, encima de la caja; se va con lo siguiente que se haga, o a los 10 s. */
+function avisarAdjuntos(motivos: string[]): void {
+  clearTimeout(callarAvisoAdjuntos);
+  avisoAdjuntos.textContent = motivos.join("\n");
+  avisoAdjuntos.hidden = motivos.length === 0;
+  if (motivos.length) callarAvisoAdjuntos = window.setTimeout(() => avisarAdjuntos([]), 10_000);
+}
+
+async function adjuntar(archivos: File[]): Promise<void> {
+  if (!archivos.length) return;
+  const motivos: string[] = [];
+  for (const archivo of archivos) {
+    const motivo = await adjuntarUno(archivo);
+    if (motivo) motivos.push(motivo);
+  }
+  avisarAdjuntos(motivos);
+  pintarAdjuntos();
+  actualizarRedactor();
+  texto.focus();
+}
+
+/**
+ * Arrastrar archivos a cualquier sitio de la ventana los adjunta, como en
+ * Claude. Sin esto, Edge abria el archivo soltado EN LUGAR de la ventana: la
+ * persona se quedaba sin escuadron. Arrastrar texto no se toca.
+ */
+const llevaArchivos = (e: DragEvent): boolean => Boolean(e.dataTransfer?.types.includes("Files"));
+/** `dragenter` y `dragleave` llegan por cada elemento que se cruza: se cuentan. */
+let arrastres = 0;
+
+document.addEventListener("dragenter", (e) => {
+  if (!llevaArchivos(e)) return;
+  e.preventDefault();
+  arrastres++;
+  caja.dataset["arrastrando"] = "";
+});
+
+document.addEventListener("dragover", (e) => {
+  if (!llevaArchivos(e)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+});
+
+document.addEventListener("dragleave", (e) => {
+  if (!llevaArchivos(e)) return;
+  arrastres = Math.max(0, arrastres - 1);
+  if (arrastres === 0) delete caja.dataset["arrastrando"];
+});
+
+document.addEventListener("drop", (e) => {
+  if (!llevaArchivos(e)) return;
+  e.preventDefault();
+  arrastres = 0;
+  delete caja.dataset["arrastrando"];
+  void adjuntar([...(e.dataTransfer?.files ?? [])]);
+});
+
+// Pegar un archivo copiado en el Explorador lo adjunta. Si el portapapeles trae
+// texto, se pega el texto: copiar celdas de Excel trae tambien una imagen, y se
+// rechazaba lo que la persona queria pegar.
+texto.addEventListener("paste", (e) => {
+  const archivos = [...(e.clipboardData?.files ?? [])];
+  if (!archivos.length || e.clipboardData?.types.includes("text/plain")) return;
+  e.preventDefault();
+  void adjuntar(archivos);
+});
+
 // ── Lo que hace la persona ─────────────────────────────────────
 
 function mandar(): void {
   const mensaje = texto.value.trim();
-  if (!mensaje) return;
+  if (!mensaje && !pendientes.length) return;
+  const estos = pendientes.splice(0);
   texto.value = "";
   autoAltura();
+  pintarAdjuntos();
+  avisarAdjuntos([]);
+  const enviado = { texto: mensaje, archivos: estos.length };
   if (ocupada) {
-    enviados.push(mensaje);
+    enviados.push(enviado);
     pintarCola();
   }
   actualizarRedactor();
-  llamar("/api/mensaje", { texto: mensaje }).catch((error: Error) => {
-    const i = enviados.indexOf(mensaje);
+  const cuerpo = estos.length
+    ? { texto: mensaje, adjuntos: estos.map(({ nombre, contenido }) => ({ nombre, contenido })) }
+    : { texto: mensaje };
+  llamar("/api/mensaje", cuerpo).catch((error: Error) => {
+    const i = enviados.indexOf(enviado);
     if (i !== -1) enviados.splice(i, 1);
     pintarCola();
     texto.value = mensaje;
+    pendientes.unshift(...estos);
+    pintarAdjuntos();
     autoAltura();
     actualizarRedactor();
     nota(`No se envió: ${error.message}`);

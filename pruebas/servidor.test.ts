@@ -369,6 +369,43 @@ describe("la conversacion por la ventana", () => {
     expect(eventosRotos(soloDelMotor(escucha.eventos))).toBe("");
   });
 
+  it("un mensaje con archivos: el modelo ve su contenido, y la ventana, su ficha", async () => {
+    modelo = new ModeloDeMentira(contesta("Visto."));
+    await arrancar();
+    const escucha = await escuchar();
+    await escucha.hasta((e) => e.tipo === "hola");
+    const adjuntos = [{ nombre: "notas.txt", contenido: "linea uno\r\nlinea dos\r\n" }];
+    expect((await api("/api/mensaje", { texto: "resume esto", adjuntos })).estado).toBe(202);
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+
+    expect(escucha.eventos.filter((e) => e.tipo === "usuario")).toEqual([
+      { tipo: "usuario", texto: "resume esto", adjuntos: [{ nombre: "notas.txt", lineas: 2 }] },
+    ]);
+    const visto = (modelo.vistos[0] ?? []).flatMap((m) => (m.role === "user" ? [m.content] : [])).join("\n");
+    expect(visto).toContain("resume esto");
+    // Normalizado en el servidor: no se fia de que la ventana lo hiciera.
+    expect(visto).toContain("linea uno\nlinea dos");
+    expect(visto).not.toContain("\r");
+  });
+
+  it("unos adjuntos que no valen se rechazan diciendo por que, y no llega nada al modelo", async () => {
+    await arrancar();
+    const binario = await api("/api/mensaje", { texto: "mira", adjuntos: [{ nombre: "foto.png", contenido: "PNG\u0000\u0001" }] });
+    const noLista = await api("/api/mensaje", { texto: "mira", adjuntos: "foto.png" });
+    const muchos = await api("/api/mensaje", {
+      texto: "mira",
+      adjuntos: Array.from({ length: 11 }, (_, i) => ({ nombre: `${i}.txt`, contenido: "x" })),
+    });
+
+    expect(binario.estado).toBe(400);
+    expect(binario.cuerpo).toContain("no es texto");
+    expect(noLista.estado).toBe(400);
+    expect(muchos.estado).toBe(400);
+    await new Promise((listo) => setTimeout(listo, 50));
+    expect(modelo.llamadas).toBe(0);
+  });
+
   it("quien se conecta tarde recibe lo que ya paso", async () => {
     modelo = new ModeloDeMentira(contesta("", [llamada("listar")]), contesta("Hay poca cosa."));
     await arrancar();

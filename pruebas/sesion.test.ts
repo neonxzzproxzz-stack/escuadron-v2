@@ -796,3 +796,40 @@ describe("volver a un punto (el boton de cada mensaje en la ventana)", { timeout
     expect(escrito).toEqual(["crea nuevo.md", "y ahora?"]);
   });
 });
+
+describe("los archivos adjuntos (el «+» de la ventana)", () => {
+  const adjuntos = [
+    { nombre: "notas.txt", contenido: "linea uno\nlinea dos\n" },
+    { nombre: "datos.csv", contenido: "a,b\n1,2\n3,4\n" },
+  ];
+
+  it("el modelo ve su contenido; la persona, lo que escribio y una ficha por archivo, en vivo y al repintar", async () => {
+    const modelo = new ModeloDeMentira(contesta("Visto."));
+    const s = sesion(modelo.pedir);
+    s.mensaje("resume esto", adjuntos);
+    s.cerrarEntrada();
+    await s.atender();
+
+    const visto = delUsuario(modelo).join("\n");
+    expect(visto).toContain("resume esto");
+    expect(visto).toContain("linea uno\nlinea dos");
+    expect(visto).toContain("1,2\n3,4");
+    const ficha = { tipo: "usuario", texto: "resume esto", adjuntos: [{ nombre: "notas.txt", lineas: 2 }, { nombre: "datos.csv", lineas: 3 }] };
+    expect(eventos.filter((e) => e.tipo === "usuario")).toEqual([ficha]);
+    expect(repasar(s.conversacion.mensajes.slice(1)).filter((e) => e.tipo === "usuario")).toEqual([ficha]);
+  });
+
+  it("solo archivos, sin texto: es un turno, y el hilo se titula con sus nombres", async () => {
+    const modelo = new ModeloDeMentira(contesta("Visto."));
+    const s = sesion(modelo.pedir);
+    s.mensaje("", adjuntos);
+    s.cerrarEntrada();
+    await s.atender();
+
+    expect(modelo.llamadas).toBe(1);
+    expect(eventos.filter((e) => e.tipo === "usuario")).toEqual([
+      { tipo: "usuario", texto: "", adjuntos: [{ nombre: "notas.txt", lineas: 2 }, { nombre: "datos.csv", lineas: 3 }] },
+    ]);
+    expect(guardados[0]!.titulo).toBe("notas.txt, datos.csv");
+  });
+});

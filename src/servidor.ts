@@ -50,6 +50,8 @@ import {
 import type { Hilo } from "./hilos.js";
 import { repasar } from "./sesion.js";
 import type { Sesion } from "./sesion.js";
+import { revisarAdjuntos } from "./ventana/adjuntos.js";
+import type { Adjunto } from "./ventana/adjuntos.js";
 
 export interface OpcionesDeServidor {
   /** Donde estan `index.html`, `estilo.css` y los `.js` de la ventana. */
@@ -142,6 +144,7 @@ const ARCHIVOS: Record<string, { archivo: string; tipo: string }> = {
   "/ventana.js": { archivo: "ventana.js", tipo: "text/javascript; charset=utf-8" },
   "/marcado.js": { archivo: "marcado.js", tipo: "text/javascript; charset=utf-8" },
   "/espera.js": { archivo: "espera.js", tipo: "text/javascript; charset=utf-8" },
+  "/adjuntos.js": { archivo: "adjuntos.js", tipo: "text/javascript; charset=utf-8" },
   "/fondo.webp": { archivo: "fondo.webp", tipo: "image/webp" },
 };
 
@@ -399,7 +402,16 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
       case "/api/mensaje": {
         const mensaje = datos["texto"];
         if (typeof mensaje !== "string") return json(res, 400, { motivo: "falta `texto`, y tiene que ser texto" });
-        sesion.mensaje(mensaje);
+        // Los archivos del «+» se revisan otra vez aqui: la ventana ya dijo que
+        // no a lo que no vale, pero detras de esta ruta hay un agente, y lo que
+        // entra al contexto lleva tope.
+        let adjuntos: Adjunto[] = [];
+        if (datos["adjuntos"] !== undefined) {
+          const revisados = revisarAdjuntos(datos["adjuntos"]);
+          if ("motivo" in revisados) return json(res, 400, { motivo: revisados.motivo });
+          adjuntos = revisados.adjuntos;
+        }
+        sesion.mensaje(mensaje, adjuntos);
         return json(res, 202, {});
       }
       case "/api/cortar":
