@@ -145,6 +145,7 @@ const ARCHIVOS: Record<string, { archivo: string; tipo: string }> = {
   "/marcado.js": { archivo: "marcado.js", tipo: "text/javascript; charset=utf-8" },
   "/espera.js": { archivo: "espera.js", tipo: "text/javascript; charset=utf-8" },
   "/adjuntos.js": { archivo: "adjuntos.js", tipo: "text/javascript; charset=utf-8" },
+  "/filas.js": { archivo: "filas.js", tipo: "text/javascript; charset=utf-8" },
   "/fondo.webp": { archivo: "fondo.webp", tipo: "image/webp" },
 };
 
@@ -442,7 +443,7 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
         const hilo = leido.hilo;
         empezar((nueva) => {
           nueva.retomar(hilo);
-          return repasar(hilo.estado.mensajes, hilo.estado.puntos);
+          return repasar(hilo.estado.mensajes, hilo.estado.puntos, hilo.estado.cambios);
         });
         return json(res, 200, { sesion: numero });
       }

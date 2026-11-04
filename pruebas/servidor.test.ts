@@ -549,6 +549,28 @@ describe("los hilos desde la ventana", () => {
     expect(JSON.stringify(modelo.vistos.at(-1))).toContain("me llamo Ana");
   });
 
+  it("retomar uno repinta cada escritura con su cambio: el «+N −M» no se pierde al cerrar", async () => {
+    modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "n.txt", contenido: "a\nb\n" })]),
+      contesta("", [llamada("terminar", { resumen: "Creado." })]),
+    );
+    await arrancar();
+    const primera = await escuchar();
+    await api("/api/mensaje", { texto: "crea n.txt" });
+    await primera.hasta((e) => e.tipo === "listo");
+    primera.cerrar();
+    await api("/api/nueva");
+
+    const lista = JSON.parse((await http("GET", "/api/hilos", { cabeceras: conToken() })).cuerpo) as Array<{ id: string }>;
+    expect((await api("/api/retomar", { id: lista[0]!.id })).estado).toBe(200);
+    const escucha = await escuchar();
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+
+    const repintado = escucha.eventos.find((e) => e.tipo === "resultado" && e.nombre === "escribir_archivo");
+    expect(repintado).toMatchObject({ cambio: { creado: true, anadidas: 2, quitadas: 0 } });
+  });
+
   it("un id que no es un id, o un hilo de otra carpeta, no se retoma, y se dice por que", async () => {
     await arrancar();
     const raro = await api("/api/retomar", { id: "../../fuera" });

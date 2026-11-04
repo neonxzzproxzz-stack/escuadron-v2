@@ -16,8 +16,9 @@
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
-import type { AlEvento, EventoDeSesion, PasoDelPlan, ResumenDeCambios } from "./eventos.js";
+import type { AlEvento, CambioDeArchivo, EventoDeSesion, PasoDelPlan, ResumenDeCambios } from "./eventos.js";
 import { alVacio } from "./eventos.js";
+import { diferencia } from "./diferencia.js";
 import type { LlamadaDeHerramienta, Mensaje } from "./historial.js";
 import { encogerResultadosViejos, historialRoto, podar } from "./historial.js";
 import type { Caja } from "./caja.js";
@@ -685,6 +686,13 @@ export interface EstadoDeConversacion {
   puntos?: Array<{ punto: string; mensaje: number; antesDe: string }>;
   /** Lo deshecho que el modelo aun no sabe: se guarda al deshacer, y el turno siguiente se lo dice. */
   deshecho?: Deshecho;
+  /**
+   * Lo que cada escritura le hizo a su archivo, con la posicion de su resultado
+   * (`tool`) en `mensajes`: el «+10 −13» y el diff de la ventana al retomar. La
+   * posicion se rehace en cada guardado, asi que `podar` no la descuadra. Desde
+   * el 03-11-2026; sin esto, las filas salen sin cuentas.
+   */
+  cambios?: Array<{ mensaje: number; cambio: CambioDeArchivo }>;
 }
 
 export class Conversacion {
@@ -750,6 +758,17 @@ export class Conversacion {
   private readonly rescates = new Map<string, Deshecho | null>();
   /** Lo deshecho desde el ultimo turno. Lo lee el siguiente. */
   private deshecho: Deshecho | null = null;
+  /**
+   * Lo que cada escritura le hizo a su archivo, colgado de su mensaje `tool`:
+   * va con el hilo (`estado`), y retomarlo repinta el «+10 −13» y el diff.
+   *
+   * Del mensaje mismo, no de su id ni de su posicion. [visto, 03-11, con un
+   * proveedor de mentira que numeraba cada respuesta desde cero, «c00»] Por id,
+   * los repetidos no se sabian de quien eran y el hilo salia sin una cuenta; y la
+   * posicion la mueve `podar`. El mensaje no se sustituye nunca (encoger lo
+   * recorta en su sitio, `podar` lo quita entero), y lo que se va se va con el.
+   */
+  private readonly cambioDe = new WeakMap<Mensaje, CambioDeArchivo>();
 
   constructor(
     readonly caja: Caja,
@@ -886,14 +905,21 @@ export class Conversacion {
     const puntos = [...this.puntosPropios]
       .filter(([, de]) => de.mensaje >= 0)
       .map(([punto, de]) => ({ punto, ...de }));
+    const mensajes = this.mensajes.slice(1);
+    // Por la posicion de AHORA, que es la que tendra en el hilo: se rehace en cada guardado.
+    const cambios = mensajes.flatMap((mensaje, i) => {
+      const cambio = this.cambioDe.get(mensaje);
+      return cambio ? [{ mensaje: i, cambio }] : [];
+    });
     return structuredClone({
-      mensajes: this.mensajes.slice(1),
+      mensajes,
       corte: this.corte?.como ?? null,
       ...(this.corte?.turno ? { turnoCortado: this.corte.turno } : {}),
       ...(this.ultimoQueContesto !== null ? { modelo: this.ultimoQueContesto } : {}),
       ...(this.ultimoModo !== null ? { soloPlan: this.ultimoModo } : {}),
       ...(puntos.length ? { puntos } : {}),
       ...(this.deshecho ? { deshecho: this.deshecho } : {}),
+      ...(cambios.length ? { cambios } : {}),
     });
   }
 
@@ -907,7 +933,13 @@ export class Conversacion {
     if (estado.mensajes[0]?.role !== "user") throw new Error("el hilo no empieza por un mensaje del usuario");
     const roto = historialRoto(estado.mensajes);
     if (roto) throw new Error(`el hilo no se puede retomar: ${roto}`);
-    this.mensajes.push(...structuredClone(estado.mensajes));
+    const copia = structuredClone(estado.mensajes);
+    this.mensajes.push(...copia);
+    // Cada cambio, a su resultado; uno que no apunte a un `tool` no se toma (lo de disco no se da por bueno).
+    for (const { mensaje, cambio } of estado.cambios ?? []) {
+      const respuesta = copia[mensaje];
+      if (respuesta?.role === "tool") this.cambioDe.set(respuesta, structuredClone(cambio));
+    }
     // Sin `turnoCortado` (un hilo de antes del 27-09), el aviso de siempre.
     this.corte = estado.corte
       ? { como: estado.corte, turno: estado.turnoCortado ? { ...estado.turnoCortado } : null }
@@ -1396,9 +1428,11 @@ export class Conversacion {
       let planUtil = false;
       let cerro: string | null = null;
       const respondidas = new Set<string>();
-      const responder = (id: string, contenido: string): void => {
+      const responder = (id: string, contenido: string): Mensaje => {
         respondidas.add(id);
-        this.mensajes.push({ role: "tool", tool_call_id: id, content: contenido });
+        const respuesta: Mensaje = { role: "tool", tool_call_id: id, content: contenido };
+        this.mensajes.push(respuesta);
+        return respuesta;
       };
 
       for (const llamada of llamadas) {
@@ -1598,13 +1632,21 @@ export class Conversacion {
             alEvento({ tipo: "aviso", texto: `Sin deshacer en este turno: ${this.red.motivo}` });
           }
         }
-        alEvento({ tipo: "herramienta", paso, nombre, pista });
+        // «Creando» y no «Escribiendo» mientras corre: hay que mirarlo ANTES, despues ya existe.
+        const escribe = nombre === "escribir_archivo" || nombre === "editar_archivo";
+        const archivoNuevo = nombre === "escribir_archivo" && typeof crudos["ruta"] === "string" &&
+          !this.caja.existe(crudos["ruta"]);
+        alEvento({ tipo: "herramienta", paso, nombre, pista, ...(archivoNuevo ? { archivoNuevo } : {}) });
 
         enCurso.pudoTocar ||= !soloLee(nombre);
+        // Uno de otra llamada no puede salir con esta (un `correr` no deja ninguno).
+        if (escribe) this.caja.tomarCambio();
         const resultado = await ejecutarHerramienta(this.caja, nombre, args, opciones.senal, aprobados);
         // Lo que paso a segundo plano por el plazo sigue corriendo: ni ha fallado ni
         // ha demostrado nada. Lo demuestra el `wait %N` que acabe con 0 (paso B, 02-11).
         const enSegundoPlano = nombre === "correr" && pasoASegundoPlano(resultado);
+        const tocado = escribe ? this.caja.tomarCambio() : null;
+        const cambio = tocado ? diferencia(tocado.antes, tocado.despues) : null;
         alEvento({
           tipo: "resultado",
           paso,
@@ -1612,6 +1654,7 @@ export class Conversacion {
           texto: resultado,
           fallo: resultado.startsWith("ERROR") ||
             (nombre === "correr" && !enSegundoPlano && codigoDeSalida(resultado) !== 0),
+          ...(cambio ? { cambio } : {}),
         });
 
         // La cuenta de lo que se ha demostrado que corre. Un comando de mirar
@@ -1633,7 +1676,8 @@ export class Conversacion {
           sinVerificar.push(ruta);
         }
 
-        responder(llamada.id, resultado);
+        const respuesta = responder(llamada.id, resultado);
+        if (cambio) this.cambioDe.set(respuesta, cambio);
       }
 
       if (cerro !== null) {

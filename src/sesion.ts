@@ -401,9 +401,15 @@ export class Sesion {
  * ninguna frase del bucle ensenada como si la hubiera escrito la persona.
  *
  * Los puntos (`EstadoDeConversacion.puntos`) salen detras de su mensaje, como
- * en vivo: la ventana cuelga de ahi el boton de volver.
+ * en vivo: la ventana cuelga de ahi el boton de volver. Y cada escritura, con su
+ * cambio (`cambios`): el «+10 −13» y el diff, y la de un archivo nuevo, como nueva.
  */
-export function repasar(mensajes: Mensaje[], puntos: EstadoDeConversacion["puntos"] = []): EventoDeSesion[] {
+export function repasar(
+  mensajes: Mensaje[],
+  puntos: EstadoDeConversacion["puntos"] = [],
+  cambios: EstadoDeConversacion["cambios"] = [],
+): EventoDeSesion[] {
+  const cambioEn = new Map(cambios.map(({ mensaje, cambio }) => [mensaje, cambio]));
   const eventos: EventoDeSesion[] = [];
   /** Las llamadas que esperan su respuesta, para pintar cada una justo delante de ella. */
   const pendientes = new Map<string, { nombre: string; pista: string }>();
@@ -443,13 +449,15 @@ export function repasar(mensajes: Mensaje[], puntos: EstadoDeConversacion["punto
       const llamada = pendientes.get(mensaje.tool_call_id);
       if (!llamada) continue; // la de `plan` o `terminar`: en vivo tampoco se pintan
       pendientes.delete(mensaje.tool_call_id);
-      eventos.push({ tipo: "herramienta", paso: 0, ...llamada });
+      const cambio = cambioEn.get(i);
+      eventos.push({ tipo: "herramienta", paso: 0, ...llamada, ...(cambio?.creado ? { archivoNuevo: true } : {}) });
       eventos.push({
         tipo: "resultado",
         paso: 0,
         nombre: llamada.nombre,
         texto: mensaje.content,
         fallo: mensaje.content.startsWith("ERROR"),
+        ...(cambio ? { cambio } : {}),
       });
     }
   }

@@ -1,0 +1,87 @@
+/**
+ * Como dice la ventana lo que hace cada herramienta, conjugado como en Claude
+ * Code (usuario, 03-11-2026): «Editando estilo.css» mientras corre, «Editó
+ * estilo.css +10 −13» al acabar. Si fallo, el infinitivo: «Editó … falló» se
+ * contradice, y lo que fallo no se hizo.
+ *
+ * Aparte de `ventana.ts` y sin DOM, para probarlo (`pruebas/filas.test.ts`).
+ */
+
+import type { CambioDeArchivo } from "../eventos.js";
+
+export interface Conjugacion {
+  haciendo: string;
+  hecho: string;
+  fallido: string;
+}
+
+/**
+ * Los nombres son los de `HERRAMIENTAS` (`src/herramientas.ts`), que la ventana
+ * no puede importar: no es Node. Que no falte ninguna lo mira la prueba; una
+ * que faltara saldria con su nombre crudo. `correr` no esta: se pinta como una
+ * linea de terminal, con su `$`. Ninguno pasa de 11 letras: la columna es fija
+ * para que la ruta no salte al cambiar de «Escribiendo» a «Creó».
+ */
+export const VERBOS: Record<string, Conjugacion> = {
+  leer_archivo: { haciendo: "Leyendo", hecho: "Leyó", fallido: "Leer" },
+  escribir_archivo: { haciendo: "Escribiendo", hecho: "Escribió", fallido: "Escribir" },
+  editar_archivo: { haciendo: "Editando", hecho: "Editó", fallido: "Editar" },
+  mover: { haciendo: "Moviendo", hecho: "Movió", fallido: "Mover" },
+  borrar: { haciendo: "Borrando", hecho: "Borró", fallido: "Borrar" },
+  buscar: { haciendo: "Buscando", hecho: "Buscó", fallido: "Buscar" },
+  ver_codigo: { haciendo: "Analizando", hecho: "Analizó", fallido: "Analizar" },
+  listar: { haciendo: "Listando", hecho: "Listó", fallido: "Listar" },
+  // Solo sale cuando el bucle lo frena (`frenoSinCorrer`): siempre fallido.
+  terminar: { haciendo: "Terminando", hecho: "Terminó", fallido: "Terminar" },
+};
+
+/** `escribir_archivo` donde no habia nada: crear, no escribir. */
+const CREAR: Conjugacion = { haciendo: "Creando", hecho: "Creó", fallido: "Crear" };
+
+export type EstadoDeFila = "corriendo" | "bien" | "falla" | "sigue";
+
+/** `archivoNuevo`: lo que dijo el `herramienta`, o el `creado` del cambio al acabar. */
+export function verbo(nombre: string, estado: EstadoDeFila, archivoNuevo: boolean): string {
+  const conjugacion = nombre === "escribir_archivo" && archivoNuevo ? CREAR : VERBOS[nombre];
+  if (!conjugacion) return nombre;
+  if (estado === "corriendo") return conjugacion.haciendo;
+  return estado === "falla" ? conjugacion.fallido : conjugacion.hecho;
+}
+
+/**
+ * Lo que va junto a la ruta: «+10» y «−13» (el menos de verdad, U+2212, como en
+ * Claude), sin el lado que es cero. `texto` null si no cambio nada: «+0 −0» es
+ * ruido, y la fila lo dice en palabras.
+ */
+export function cuentas(cambio: CambioDeArchivo): { texto: [string | null, string | null] | null; aproximado: boolean } {
+  const { anadidas, quitadas, aproximado } = cambio;
+  if (anadidas === 0 && quitadas === 0) return { texto: null, aproximado };
+  return {
+    texto: [
+      anadidas ? `+${anadidas.toLocaleString("es")}` : null,
+      quitadas ? `−${quitadas.toLocaleString("es")}` : null,
+    ],
+    aproximado,
+  };
+}
+
+/**
+ * Las lineas de resumen que la caja le da al modelo y que el diff ya dice, por
+ * herramienta (`escribirArchivo` y `editarArchivo`, en `caja.ts`). Lo demas se
+ * queda: el aviso de los finales de linea, los errores nuevos tras editar.
+ */
+const YA_LO_DICE_EL_DIFF: Record<string, RegExp[]> = {
+  escribir_archivo: [/^Escrito .* \(\d+ caracteres\)$/],
+  editar_archivo: [/^Editado .*: \d+ sustitucion\(es\) en \d+ edicion\(es\)\.$/, /^\(\d+ -> \d+ caracteres, [^)\n]*\)$/],
+};
+
+/** Lo que se ensena bajo el diff: el resultado sin lo que el diff ya cuenta, o "" si no queda nada. */
+export function restoDelResultado(nombre: string, texto: string): string {
+  const lineas = texto.split("\n");
+  // Solo la primera de cada una: un error de debajo podria parecerse.
+  for (const patron of YA_LO_DICE_EL_DIFF[nombre] ?? []) {
+    const i = lineas.findIndex((linea) => patron.test(linea));
+    if (i !== -1) lineas.splice(i, 1);
+  }
+  return lineas.join("\n").trim();
+}

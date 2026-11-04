@@ -32,6 +32,7 @@ import { z } from "zod";
 import type { EstadoDeConversacion } from "./bucle.js";
 import { historialRoto } from "./historial.js";
 import { TOPE_RUTAS } from "./puntos.js";
+import { TOPE_LARGO_DE_LINEA, TOPE_LINEAS_ENSENADAS } from "./diferencia.js";
 
 export interface Hilo {
   version: 1;
@@ -106,6 +107,32 @@ const MENSAJE = z.discriminatedUnion("role", [
 ]);
 /** Un texto que acaba dentro de un aviso al modelo: una linea y corta. */
 const UNA_LINEA = /^[^\r\n]{0,500}$/;
+/**
+ * Lo que una escritura le hizo a su archivo (`diferencia.ts`). No vuelve al
+ * modelo: solo lo pinta la ventana, con `textContent`. Pero va entero a ella, y
+ * los topes son los de `diferencia`: uno editado a mano con un millon de lineas
+ * la colgaria al retomar.
+ */
+const CUENTA = z.number().int().nonnegative();
+const CAMBIO = z.object({
+  creado: z.boolean(),
+  anadidas: CUENTA,
+  quitadas: CUENTA,
+  tramos: z
+    .array(
+      z.array(
+        z.object({
+          tipo: z.enum(["+", "-", "="]),
+          n: z.number().int().positive(),
+          // +1: los puntos suspensivos de una linea cortada.
+          texto: z.string().max(TOPE_LARGO_DE_LINEA + 1),
+        }),
+      ),
+    )
+    .refine((tramos) => tramos.flat().length <= TOPE_LINEAS_ENSENADAS, "demasiadas lineas"),
+  sinEnsenar: CUENTA,
+  aproximado: z.boolean(),
+});
 /** El nombre de un modelo: una linea, corta y no vacia. */
 const NOMBRE_DE_MODELO = /^[^\r\n]{1,200}$/;
 
@@ -148,6 +175,8 @@ const HILO = z.object({
         hayMas: z.boolean(),
       })
       .optional(),
+    // Sin esto zod lo quitaria al leer, y las filas de un hilo retomado salian sin «+10 −13».
+    cambios: z.array(z.object({ mensaje: z.number().int().nonnegative(), cambio: CAMBIO })).optional(),
   }),
 });
 
