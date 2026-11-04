@@ -116,7 +116,37 @@
             <span class="chip chip-plan" id="chip-plan" hidden>Modo plan · solo lee</span>
           </div>
 
-          <div class="caja">
+          <!-- Por que no se adjunto un archivo (una imagen, un binario, uno grande). -->
+          <p class="aviso-adjuntos" id="aviso-adjuntos" role="alert" hidden></p>
+
+          <div class="caja" id="caja">
+            <!-- Los archivos adjuntos, encima de lo escrito, como en Claude. -->
+            <ul class="adjuntos" id="adjuntos" aria-label="Archivos adjuntos" hidden></ul>
+
+            <!-- El «+» de Claude (usuario, 03-11): adjuntar texto o codigo, y
+                 cambiar de carpeta. Imagenes, todavia no: no se ofrecen. -->
+            <button class="boton-mas" id="mas" type="button" aria-label="Agregar archivos o cambiar de carpeta" title="Agregar archivos o cambiar de carpeta" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-mas">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.25v9.5M3.25 8h9.5" /></svg>
+            </button>
+            <div class="menu menu-mas" id="menu-mas" role="menu" aria-label="Agregar" hidden>
+              <button class="mas-opcion" id="adjuntar" type="button" role="menuitem">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20.5 11.5-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9" /></svg>
+                <span class="mas-textos">
+                  <span class="mas-titulo">Agregar archivos</span>
+                  <span class="mas-detalle">Texto o código · arrástralos o pégalos</span>
+                </span>
+              </button>
+              <button class="mas-opcion" id="mas-carpeta" type="button" role="menuitem" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5Z" /><path d="M12 10.5v6M9 13.5h6" /></svg>
+                <span class="mas-textos">
+                  <span class="mas-titulo">Cambiar de carpeta…</span>
+                  <span class="mas-detalle">Empieza una conversación nueva allí</span>
+                </span>
+              </button>
+              <p class="menu-nota">Imágenes, todavía no.</p>
+            </div>
+            <input class="solo-lector" id="archivo" type="file" multiple tabindex="-1" aria-hidden="true" />
+
             <label class="solo-lector" for="texto">Mensaje para el agente</label>
             <textarea id="texto" rows="1" placeholder="Describe una tarea o haz una pregunta" aria-describedby="pista"></textarea>
             <button class="boton-enviar" id="enviar" type="submit" aria-label="Enviar" disabled>

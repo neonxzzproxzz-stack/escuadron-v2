@@ -14,6 +14,8 @@
  * compila.
  */
 
+import type { AdjuntoVisto } from "./ventana/adjuntos.js";
+
 export type EstadoDePaso = "pendiente" | "haciendo" | "hecho";
 
 export interface PasoDelPlan {
@@ -137,8 +139,12 @@ export type AlEvento = (evento: Evento) => void;
  */
 export type EventoDeSesion =
   | Evento
-  /** Lo que escribio la persona, al empezar a atenderlo (no al llegar: puede esperar en la cola). */
-  | { tipo: "usuario"; texto: string }
+  /**
+   * Lo que escribio la persona, al empezar a atenderlo (no al llegar: puede
+   * esperar en la cola). Los archivos que adjunto van aparte, solo su ficha: el
+   * contenido lo ve el modelo, y en pantalla taparia lo que escribio.
+   */
+  | { tipo: "usuario"; texto: string; adjuntos?: AdjuntoVisto[] }
   /** Se uso un comando guardado: el encargo no es lo que se escribio tal cual. */
   | { tipo: "comando"; nombre: string }
   /** Un `/comando` que no existe. No llega al modelo; `texto` dice cuales hay. */

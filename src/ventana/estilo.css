@@ -1760,11 +1760,15 @@ svg {
   display: none;
 }
 
+/* Arriba, las fichas de lo adjunto (si hay); abajo, el «+», lo escrito y
+   enviar, los dos botones al pie de la caja cuando crece, como en Claude. */
 .caja {
-  display: flex;
-  align-items: flex-end;
-  gap: 0.6rem;
-  padding: 0.55rem 0.55rem 0.55rem 1.1rem;
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: end;
+  column-gap: 0.35rem;
+  padding: 0.55rem;
   background: rgba(14, 20, 58, 0.55);
   border: 1px solid var(--borde-fuerte);
   border-radius: 16px;
@@ -1778,10 +1782,9 @@ svg {
 }
 
 .caja textarea {
-  flex: 1;
   min-width: 0;
   max-height: 14rem;
-  padding: 0.45rem 0;
+  padding: 0.45rem 0.2rem;
   resize: none;
   background: transparent;
   border: 0;
@@ -1792,6 +1795,14 @@ svg {
 
 .caja textarea::placeholder {
   color: var(--tinta-3);
+}
+
+/* Vacia, en una linea: en estrecho, con el «+» al lado, la pista se partia en
+   dos y sacaba una barra de desplazamiento en una caja de una fila. */
+.caja textarea:placeholder-shown {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* Enviar vive dentro de la caja y es solo su icono, como en Claude: apagado
@@ -1837,6 +1848,225 @@ svg {
 
 .redactor[data-modo="parar"] .icono-parar {
   display: block;
+}
+
+/* El «+»: del tamano de enviar y en su misma linea, al otro lado. Mas tenue
+   que enviar, que es lo principal de la caja. */
+.boton-mas {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  color: var(--tinta-2);
+  transition: background 150ms, color 150ms, transform 120ms var(--suave);
+}
+
+.boton-mas:hover,
+.boton-mas[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--tinta);
+}
+
+.boton-mas:active {
+  transform: scale(0.94);
+}
+
+.boton-mas svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.8;
+}
+
+/* Su menu sale encima de la caja, alineado con el «+», como el de Claude. */
+.menu-mas {
+  left: 0;
+  bottom: calc(100% + 0.5rem);
+  gap: 0.15rem;
+  width: min(20rem, calc(100vw - 2rem));
+  transform-origin: bottom left;
+}
+
+.mas-opcion {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.7rem;
+  width: 100%;
+  padding: 0.45rem 0.55rem 0.45rem 0.45rem;
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  text-align: left;
+  transition: background 120ms;
+}
+
+.mas-opcion:hover:not(:disabled),
+.mas-opcion:focus-visible {
+  background: rgba(255, 255, 255, 0.1);
+  outline: none;
+}
+
+.mas-opcion:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* El icono en su baldosa: se reconoce cada opcion sin leerla. */
+.mas-opcion svg {
+  box-sizing: content-box;
+  width: 16px;
+  height: 16px;
+  padding: 0.5rem;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--borde);
+  border-radius: 8px;
+  color: var(--tinta-2);
+}
+
+.mas-textos {
+  display: grid;
+  min-width: 0;
+}
+
+.mas-titulo {
+  font-size: var(--t-cuerpo);
+}
+
+.mas-detalle {
+  overflow: hidden;
+  color: var(--tinta-3);
+  font-size: var(--t-meta);
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.menu-mas .menu-nota {
+  margin: 0.3rem 0.5rem 0.1rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--borde);
+}
+
+/* Arrastrando archivos por la ventana: la caja dice que ahi se sueltan. */
+.caja[data-arrastrando] {
+  border-color: rgba(165, 180, 255, 0.75);
+  border-style: dashed;
+  box-shadow: 0 0 0 4px rgba(165, 180, 255, 0.16);
+}
+
+/* ── Los archivos adjuntos ── */
+/* Una ficha por archivo: el tipo en su baldosa, el nombre y cuantas lineas.
+   Las mismas en la caja (con su aspa para quitarla) y en el mensaje enviado. */
+.adjuntos {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0 0 0.45rem;
+  padding: 0;
+  list-style: none;
+}
+
+.adjunto {
+  display: grid;
+  grid-template-columns: 2.1rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.55rem;
+  width: 13.5rem;
+  max-width: 100%;
+  height: 3rem;
+  padding: 0 0.3rem 0 0.4rem;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--borde);
+  border-radius: 11px;
+  animation: entrar 180ms var(--suave);
+}
+
+.adjunto-tipo {
+  display: grid;
+  place-items: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  overflow: hidden;
+  background: rgba(165, 180, 255, 0.14);
+  border-radius: 7px;
+  color: var(--acento);
+  font: 600 0.625rem/1 var(--mono);
+  letter-spacing: 0.02em;
+}
+
+.adjunto-textos {
+  display: grid;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.adjunto-nombre {
+  overflow: hidden;
+  color: var(--tinta);
+  font-size: var(--t-menor);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.adjunto-meta {
+  color: var(--tinta-3);
+  font-size: var(--t-meta);
+}
+
+.adjunto-quitar {
+  display: grid;
+  place-items: center;
+  align-self: start;
+  width: 1.4rem;
+  height: 1.4rem;
+  margin-top: 0.25rem;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--tinta-3);
+  transition: background 120ms, color 120ms;
+}
+
+.adjunto-quitar:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--tinta);
+}
+
+.adjunto-quitar svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2;
+}
+
+/* En el hilo, encima de la burbuja y a su derecha: son parte del mensaje. */
+.usuario-adjuntos {
+  align-self: flex-end;
+  justify-content: flex-end;
+  max-width: min(80%, 36rem);
+  margin: 0;
+}
+
+/* Pegadas a su burbuja: con el hueco de la columna parecian otro mensaje. */
+.usuario-adjuntos:has(+ .usuario) {
+  margin-bottom: calc(0.4rem - var(--hueco));
+}
+
+.usuario-adjuntos .adjunto {
+  grid-template-columns: 2.1rem minmax(0, 1fr);
+  padding-right: 0.7rem;
+}
+
+/* Por que no entro un archivo: encima de la caja, hasta la accion siguiente. */
+.aviso-adjuntos {
+  margin: 0 0.2rem 0.5rem;
+  color: var(--alerta);
+  font-size: var(--t-menor);
+  white-space: pre-line;
+  animation: entrar 180ms var(--suave);
 }
 
 .caja-pie {
