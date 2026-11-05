@@ -627,10 +627,14 @@ svg {
 
 /* ── El hilo ─────────────────────────────────────────────── */
 
+/* Sin anclaje: el hilo lo mueven la persona y `bajar()`, no el navegador. Con
+   el, al llegar el plan el navegador bajaba el hilo 3 px por su cuenta, y ese
+   scroll apagaba «seguir abajo» [medido, 05-11, 375 px; ver `seguir.ts`]. */
 .hilo {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-anchor: none;
   scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
 }
 

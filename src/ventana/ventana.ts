@@ -22,6 +22,7 @@ import { esperaTras, textoDeEspera } from "./espera.js";
 import { cuentas, restoDelResultado, verbo } from "./filas.js";
 import { bloques } from "./marcado.js";
 import type { Bloque, Parte } from "./marcado.js";
+import { Seguimiento } from "./seguir.js";
 
 // ── Lo que hay en la pagina ────────────────────────────────────
 
@@ -160,17 +161,22 @@ function anadir(nodo: HTMLElement): HTMLElement {
 
 /**
  * Si la persona esta abajo del todo, se la sigue llevando abajo; si subio a
- * leer, no se la mueve. Se decide por lo que hizo ella (el scroll), no mirando
- * antes de cada cosa que se anade: el plan y la prosa crecen EN SU SITIO, y
- * mirando solo al anadir, la vista se quedaba atras al primer plan largo.
+ * leer, no se la mueve. Se decide por lo que hizo ella (el scroll, ver
+ * `seguir.ts`), no mirando antes de cada cosa que se anade: el plan y la prosa
+ * crecen EN SU SITIO, y mirando solo al anadir, la vista se quedaba atras al
+ * primer plan largo. Se mira tambien el hilo: si encoge (la caja crece con lo
+ * escrito, o con lo que espera en la cola), lo ultimo quedaba tapado hasta que
+ * llegara algo mas [medido, 05-11: 89 px con cinco lineas en la caja].
  */
-let seguir = true;
+const seguimiento = new Seguimiento();
 hilo.addEventListener("scroll", () => {
-  seguir = hilo.scrollHeight - hilo.scrollTop - hilo.clientHeight < 80;
+  seguimiento.alDesplazar({ arriba: hilo.scrollTop, alto: hilo.scrollHeight, visible: hilo.clientHeight });
 });
-new ResizeObserver(() => {
-  if (seguir) bajar();
-}).observe(columna);
+const alCrecer = new ResizeObserver(() => {
+  if (seguimiento.seguir) bajar();
+});
+alCrecer.observe(columna);
+alCrecer.observe(hilo);
 
 function bajar(): void {
   hilo.scrollTop = hilo.scrollHeight;
@@ -698,7 +704,7 @@ async function confirmarVolver(fila: HTMLElement, boton: HTMLButtonElement, punt
   // Se esta mirando ese mensaje, no el final. [visto en el panel, 25-09-2026]
   // Sin esto, con la vista abajo del todo, el hilo bajaba al crecer con la caja
   // y la dejaba cortada por arriba.
-  seguir = false;
+  seguimiento.soltar();
   caja.scrollIntoView({ block: "nearest" });
   // El foco va al boton que no destruye, como en la pregunta de borrar.
   cancelar.focus({ preventScroll: true });
@@ -986,7 +992,7 @@ function pintar(evento: EventoDeVentana): void {
       }
       if (evento.texto || !adjuntos.length) ultimoMensaje = anadir(el("div", "usuario", evento.texto));
       // Un mensaje nuevo es mirar hacia abajo otra vez.
-      seguir = true;
+      seguimiento.retomar();
       break;
     }
     case "comando":
