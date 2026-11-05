@@ -902,12 +902,14 @@ function ponerCuentas(caja: HTMLDetailsElement, cambio: CambioDeArchivo): void {
 
 /**
  * El cambio abierto, como en un editor: el numero de linea, el signo y la linea,
- * verde lo anadido y rojo lo quitado, y «⋯» entre trozos. Una sola rejilla para
- * todo el diff: los numeros de todos los trozos caen en la misma columna. Con
+ * verde con su barra lo anadido y rojo lo quitado, y «⋯» entre trozos. Una sola
+ * rejilla para todo el diff: los numeros de todos los trozos caen en la misma
+ * columna. Un archivo creado va sin signo (`data-creado`: todo seria `+`). Con
  * `textContent`, como todo: es texto del modelo y de los archivos.
  */
 function vistaDelCambio(cambio: CambioDeArchivo): HTMLDivElement {
   const vista = el("div", "cambio");
+  if (cambio.creado) vista.dataset["creado"] = "";
   const fila = (clase: string, tipo: string, n: string, signo: string, texto: string): HTMLDivElement => {
     const linea = el("div", clase);
     linea.dataset["tipo"] = tipo;
