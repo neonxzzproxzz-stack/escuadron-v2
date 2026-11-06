@@ -216,6 +216,7 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
     ocupada: sesion.ocupada,
     hilo: sesion.hiloAbierto,
     llamada: opciones.llamada ?? "escuadron",
+    ficha: sesion.ficha(),
   });
 
   const enviar = (res: ServerResponse, evento: EventoDeVentana): void => {

@@ -156,6 +156,7 @@ interface Escucha {
         modelo: string;
         soloPlan: boolean;
         hilo?: { id: string; titulo: string } | null;
+        ficha?: { raiz: string; programas: string[]; aprobados: string[]; deshacer: string | null; prohibe: string[] };
       }
     | { tipo: "modelo"; modelo: string }
     | { tipo: "modo"; soloPlan: boolean }
@@ -1547,5 +1548,36 @@ describe("deshacer desde la ventana", { timeout: 30_000 }, () => {
       cuerpo: JSON.stringify({ punto: "a".repeat(40) }),
     });
     expect(r.estado).toBe(403);
+  });
+});
+
+describe("el inicio de la ventana: la ficha de la carpeta", () => {
+  it("el saludo trae lo que el agente puede hacer en la carpeta de ahora", async () => {
+    writeFileSync(path.join(banco.carpeta, "escuadron.json"), JSON.stringify({ permisos: { deny: ["correr(npm publish *)"] } }));
+    await arrancar();
+    const escucha = await escuchar();
+    await escucha.hasta((e) => e.tipo === "hola");
+    escucha.cerrar();
+
+    const hola = escucha.eventos.find((e) => e.tipo === "hola");
+    expect(hola).toMatchObject({
+      ficha: { raiz: banco.caja.raiz, aprobados: [], prohibe: ["correr(npm publish *)"] },
+    });
+    // Sin red de seguridad en esta sesion de prueba: no promete deshacer.
+    expect(hola && "ficha" in hola && hola.ficha?.deshacer).toEqual(expect.any(String));
+    expect(hola && "ficha" in hola && hola.ficha?.programas).toContain("node");
+  });
+
+  it("la de una conversacion nueva se lee otra vez: un escuadron.json puesto entre medias se ve", async () => {
+    await arrancar();
+    const escucha = await escuchar();
+    await escucha.hasta((e) => e.tipo === "hola");
+    writeFileSync(path.join(banco.carpeta, "escuadron.json"), JSON.stringify({ permisos: { deny: ["borrar"] } }));
+    expect((await api("/api/nueva")).estado).toBe(200);
+    await escucha.hasta((e) => e.tipo === "hola" && e.sesion === 2);
+    escucha.cerrar();
+
+    const fichas = escucha.eventos.flatMap((e) => (e.tipo === "hola" && "ficha" in e ? [e.ficha?.prohibe] : []));
+    expect(fichas).toEqual([[], ["borrar"]]);
   });
 });
