@@ -20,6 +20,8 @@ import {
 import type { AdjuntoVisto } from "./adjuntos.js";
 import { esperaTras, textoDeEspera } from "./espera.js";
 import { cuentas, restoDelResultado, verbo } from "./filas.js";
+import { filasDeLaFicha, haceCuanto } from "./inicio.js";
+import type { FilaDeFicha } from "./inicio.js";
 import { bloques } from "./marcado.js";
 import type { Bloque, Parte } from "./marcado.js";
 import { Seguimiento } from "./seguir.js";
@@ -80,6 +82,10 @@ const opcionesDeModo = [...menuModos.querySelectorAll<HTMLButtonElement>(".modo-
 const ajustesBoton = $<HTMLButtonElement>("ajustes-boton");
 const menuAjustes = $<HTMLDivElement>("menu-ajustes");
 const opcionesDeTema = [...menuAjustes.querySelectorAll<HTMLButtonElement>(".tema-opcion")];
+const ficha = $<HTMLDListElement>("ficha");
+const seguir = $<HTMLButtonElement>("seguir");
+const seguirTitulo = $<HTMLSpanElement>("seguir-titulo");
+const seguirCuando = $<HTMLSpanElement>("seguir-cuando");
 
 /**
  * El token llega en el fragmento de la URL, que no viaja en ninguna peticion.
@@ -453,7 +459,65 @@ function vacio(): void {
     : "Dime qué quieres. Verás el plan que se hace y cada comando que ejecuta en tu máquina, con lo que devolvió.";
   caja.append(marca, el("h2", undefined, "¿Qué construimos hoy?"), el("p", "vacio-texto", explicacion));
   columna.replaceChildren(caja);
+  pintarFicha();
+  pintarSeguir();
 }
+
+/**
+ * La ficha de la carpeta, debajo de la caja (solo en el tema oscuro, por CSS).
+ * Las filas las decide `inicio.ts` con lo que dice el servidor; aqui solo se
+ * montan, con `textContent` como todo lo demas.
+ */
+function pintarFicha(): void {
+  ficha.replaceChildren(...(saludo ? filasDeLaFicha(saludo.ficha, saludo.soloPlan).map(filaDeFicha) : []));
+}
+
+function filaDeFicha(fila: FilaDeFicha): HTMLDivElement {
+  const caja = el("div", "ficha-fila");
+  const dd = el("dd");
+  if (fila.texto) dd.append(el("span", undefined, fila.texto));
+  for (const codigo of fila.codigos ?? []) dd.append(el("code", undefined, codigo));
+  if (fila.resto?.length) {
+    // Los que no caben, a un clic: la lista entera es larga (25) y casi nadie la lee.
+    const resto = el("span", "ficha-resto");
+    resto.id = "ficha-resto";
+    resto.hidden = true;
+    resto.append(...fila.resto.map((r) => el("code", undefined, r)));
+    const mas = el("button", "ficha-mas", `y ${fila.resto.length} más`);
+    mas.type = "button";
+    mas.setAttribute("aria-expanded", "false");
+    mas.setAttribute("aria-controls", resto.id);
+    mas.addEventListener("click", () => {
+      const abrir = resto.hidden;
+      resto.hidden = !abrir;
+      mas.setAttribute("aria-expanded", String(abrir));
+      mas.textContent = abrir ? "menos" : `y ${fila.resto!.length} más`;
+    });
+    dd.append(mas, resto);
+  }
+  if (fila.nota) dd.append(el("span", "ficha-nota", fila.nota));
+  caja.append(el("dt", undefined, fila.rotulo), dd);
+  return caja;
+}
+
+/**
+ * «Seguir con…»: la ultima conversacion de esta carpeta, a un clic. Sale de la
+ * misma lista que el lateral (la mas reciente primero), sin la abierta.
+ */
+function pintarSeguir(): void {
+  const ultima = ultimosHilos.find((h) => h.id !== hiloActual);
+  seguir.hidden = !ultima;
+  if (!ultima) return;
+  seguir.dataset["hilo"] = ultima.id;
+  seguirTitulo.textContent = ultima.titulo || "(sin título)";
+  seguirCuando.textContent = haceCuanto(new Date(ultima.actualizado), new Date());
+  seguir.title = `${ultima.titulo}\n${FECHA.format(new Date(ultima.actualizado))}`;
+}
+
+seguir.addEventListener("click", () => {
+  const id = seguir.dataset["hilo"];
+  if (id) retomar(id);
+});
 
 function cerrarPensamiento(): void {
   if (!turno.pensando) return;
@@ -1332,6 +1396,17 @@ function cargarHilos(): void {
   })();
 }
 
+/** Abre una conversacion guardada: desde el lateral y desde «Seguir con…». */
+function retomar(id: string): void {
+  llamar("/api/retomar", { id }).then(
+    () => {
+      hiloActual = id;
+      cerrarLateral();
+    },
+    (error: Error) => nota(error.message),
+  );
+}
+
 /** Cuantas conversaciones se ven antes de "Ver más". */
 const VISIBLES = 8;
 let verTodos = false;
@@ -1349,6 +1424,7 @@ function diaDe(fecha: Date, ahora = new Date()): string {
 
 function pintarHilos(hilos: HiloListado[]): void {
   ultimosHilos = hilos;
+  pintarSeguir();
   // Con el menu abierto o un nombre a medio escribir, repintar se los llevaria
   // (acaba un turno y se pide la lista): se repinta cuando acaben.
   if (menuDe || renombrando) {
@@ -1378,14 +1454,7 @@ function pintarHilos(hilos: HiloListado[]): void {
     boton.title = `${h.titulo}\n${FECHA.format(fecha)}`;
     if (h.id === hiloActual) boton.setAttribute("aria-current", "true");
     boton.addEventListener("click", () => {
-      if (h.id === hiloActual) return;
-      llamar("/api/retomar", { id: h.id }).then(
-        () => {
-          hiloActual = h.id;
-          cerrarLateral();
-        },
-        (error: Error) => nota(error.message),
-      );
+      if (h.id !== hiloActual) retomar(h.id);
     });
     const mas = el("button", "hilo-mas");
     mas.type = "button";

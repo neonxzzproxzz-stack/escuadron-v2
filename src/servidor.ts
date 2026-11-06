@@ -147,6 +147,7 @@ const ARCHIVOS: Record<string, { archivo: string; tipo: string }> = {
   "/adjuntos.js": { archivo: "adjuntos.js", tipo: "text/javascript; charset=utf-8" },
   "/filas.js": { archivo: "filas.js", tipo: "text/javascript; charset=utf-8" },
   "/seguir.js": { archivo: "seguir.js", tipo: "text/javascript; charset=utf-8" },
+  "/inicio.js": { archivo: "inicio.js", tipo: "text/javascript; charset=utf-8" },
   "/fondo.webp": { archivo: "fondo.webp", tipo: "image/webp" },
 };
 

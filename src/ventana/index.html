@@ -189,6 +189,19 @@
             </div>
           </div>
         </form>
+
+        <!-- El inicio del tema oscuro (usuario, 06-11): la caja sube al centro y,
+             debajo, lo que el agente puede hacer en esta carpeta y la ultima
+             conversacion de aqui. Con la ilustracion no sale (estilo.css): ese
+             inicio es el de su maqueta. Lo pintan `pintarFicha` y `pintarSeguir`. -->
+        <div class="inicio" id="inicio">
+          <dl class="ficha" id="ficha" aria-label="Lo que puede hacer el agente en esta carpeta"></dl>
+          <button class="seguir" id="seguir" type="button" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
+            <span class="seguir-texto">Seguir con <span class="seguir-titulo" id="seguir-titulo"></span></span>
+            <span class="seguir-cuando" id="seguir-cuando"></span>
+          </button>
+        </div>
       </main>
 
       <!-- El menu de los tres puntos de cada conversacion. Fuera del lateral: su
