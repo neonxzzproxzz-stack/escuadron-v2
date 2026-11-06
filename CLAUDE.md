@@ -95,7 +95,7 @@ imprimirlo, no con la sesión del navegador (usuario, 31-10): `actions/runs`,
 cabe; el JSON, con `node`, porque `jq` no está en este equipo. El plugin de GitHub
 conecta con esa variable, pero no trae herramientas de Actions [medido, 01-11].
 
-**Las pruebas no cubren la ventana** (solo `marcado.ts`, `espera.ts`, `adjuntos.ts`, `filas.ts`, `seguir.ts` e `inicio.ts`, puros):
+**Las pruebas no cubren la ventana** (solo `marcado.ts`, `espera.ts`, `adjuntos.ts`, `filas.ts`, `seguir.ts`, `inicio.ts` y `menus.ts`, puros):
 se mira abriéndola (`--sin-ventana` y el panel del navegador; si el panel no se
 deja abrir, Edge sin ventana manejado por el protocolo de DevTools) contra un
 proveedor de mentira que conteste `/models` y `/chat/completions` en streaming,

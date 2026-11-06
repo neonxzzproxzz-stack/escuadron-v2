@@ -22,6 +22,7 @@ import { esperaTras, textoDeEspera } from "./espera.js";
 import { cuentas, restoDelResultado, verbo } from "./filas.js";
 import { filasDeLaFicha, haceCuanto } from "./inicio.js";
 import type { FilaDeFicha } from "./inicio.js";
+import { colocar } from "./menus.js";
 import { bloques } from "./marcado.js";
 import type { Bloque, Parte } from "./marcado.js";
 import { Seguimiento } from "./seguir.js";
@@ -1825,11 +1826,49 @@ function moverActivo(nuevo: number): void {
   buscarModelo.setAttribute("aria-activedescendant", `modelo-${activo}`);
 }
 
+/**
+ * Un menu de la caja, hacia donde haya sitio (`menus.ts`): conversando, arriba;
+ * en el inicio del tema oscuro, con la caja en el centro, abajo. Se mide desde
+ * lo que lo contiene (`offsetParent`), que es de donde cuelgan su `top` y su
+ * `bottom`, y su alto sin el tope de la vez anterior. El tope va por el CSSOM,
+ * que la CSP no bloquea (un `style` escrito en el HTML, si).
+ */
+const HUECO_MENU = 8; // el 0,5rem entre el menu y lo que lo abre
+const MARGEN_MENU = 8; // lo que se deja hasta el borde de la ventana
+const MENUS_DE_LA_CAJA = [menuModelos, menuModos, menuCarpetas, menuMas];
+
+function colocarMenu(menu: HTMLElement): void {
+  const ancla = menu.offsetParent;
+  if (menu.hidden || !ancla) return;
+  menu.style.maxHeight = "";
+  const caja = ancla.getBoundingClientRect();
+  const { lado, maximo } = colocar(
+    {
+      arriba: caja.top - HUECO_MENU - MARGEN_MENU,
+      abajo: innerHeight - caja.bottom - HUECO_MENU - MARGEN_MENU,
+    },
+    menu.offsetHeight,
+  );
+  menu.dataset["lado"] = lado;
+  if (maximo === null) {
+    delete menu.dataset["apretado"];
+  } else {
+    menu.dataset["apretado"] = "";
+    menu.style.maxHeight = `${maximo}px`;
+  }
+}
+
+// Una ventana que cambia de alto con un menu abierto: que no se quede fuera.
+addEventListener("resize", () => {
+  for (const menu of MENUS_DE_LA_CAJA) colocarMenu(menu);
+});
+
 async function abrirMenu(): Promise<void> {
   cerrarMenuCarpetas();
   cerrarMenuModos();
   menuModelos.hidden = false;
   modeloBoton.setAttribute("aria-expanded", "true");
+  colocarMenu(menuModelos);
   buscarModelo.value = "";
   buscarModelo.focus();
   if (!modelosCargados) {
@@ -1845,6 +1884,8 @@ async function abrirMenu(): Promise<void> {
   }
   activo = Math.max(0, modelosCargados.indexOf(saludo?.modelo ?? ""));
   pintarModelos();
+  // Con la lista crece: el lado no cambia (va por el sitio), el tope si.
+  colocarMenu(menuModelos);
   listaModelos.querySelector("[data-activo]")?.scrollIntoView({ block: "nearest" });
 }
 
@@ -1924,6 +1965,7 @@ function abrirMenuModos(): void {
   cerrarMenuCarpetas();
   menuModos.hidden = false;
   modoBoton.setAttribute("aria-expanded", "true");
+  colocarMenu(menuModos);
   (opcionesDeModo.find((o) => o.getAttribute("aria-checked") === "true") ?? opcionesDeModo[0])?.focus();
 }
 
@@ -2059,6 +2101,7 @@ async function abrirMenuCarpetas(): Promise<void> {
   cerrarMenuModos();
   menuCarpetas.hidden = false;
   donde.setAttribute("aria-expanded", "true");
+  colocarMenu(menuCarpetas);
   listaCarpetas.replaceChildren(el("li", "sin-modelos", "Buscando las recientes…"));
   let datos: Carpetas;
   try {
@@ -2084,6 +2127,7 @@ async function abrirMenuCarpetas(): Promise<void> {
       return li;
     }),
   );
+  colocarMenu(menuCarpetas);
   listaCarpetas.querySelector("button")?.focus();
 }
 
@@ -2165,6 +2209,7 @@ function abrirMenuMas(): void {
   menuMas.hidden = false;
   mas.setAttribute("aria-expanded", "true");
   masCarpeta.hidden = puedeElegirCarpeta !== true;
+  colocarMenu(menuMas);
   adjuntarBoton.focus();
   if (puedeElegirCarpeta === null) {
     pedirJson("/api/carpetas").then(

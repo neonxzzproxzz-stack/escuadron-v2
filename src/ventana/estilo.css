@@ -2467,6 +2467,20 @@ svg {
   right: 0;
 }
 
+/* Hacia abajo cuando debajo hay mas sitio (`menus.ts`): en el inicio del tema
+   oscuro, con la caja en el centro. Entra desde arriba, no desde abajo. Y si
+   no cabe entero, se desplaza por dentro. */
+.menu[data-lado="abajo"] {
+  top: calc(100% + 0.5rem);
+  bottom: auto;
+  animation-name: entrar-abajo;
+}
+
+.menu[data-apretado] {
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
 /* El modo: en Plan, con el color del chip de arriba, para que se vea que solo mira. */
 .modo-boton[data-plan="true"] {
   color: var(--acento);
@@ -2875,6 +2889,13 @@ svg {
   from {
     opacity: 0;
     transform: translateY(6px);
+  }
+}
+
+@keyframes entrar-abajo {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
   }
 }
 
