@@ -3166,8 +3166,52 @@ svg {
    caja no veia nada, y la prosa del hilo salia nitida entre sus opciones
    [medido, 03-11, con una captura]. */
 :root[data-tema="oscuro"] .caja {
-  background: rgba(255, 255, 255, 0.05);
   backdrop-filter: none;
+}
+
+/*
+ * La caja, pulida sin cambiarle la forma (usuario, 06-11: «la siento un poco
+ * generica»; de tres maquetas eligio la C, la de una fila con el modelo
+ * debajo). Lo que la hacia de formulario: el borde al 17 % que al enfocar
+ * subia al 42 % con un halo lavanda de 4 px, como un campo de un formulario,
+ * y la pista de teclas debajo, que explicaba cada vez lo de siempre. Ahora:
+ * un filo fino, las esquinas mas redondas, una luz arriba por dentro y una
+ * sombra larga que la levanta del fondo; al enfocar solo se aclara el filo.
+ * La pista se queda para el lector de pantalla (`aria-describedby`).
+ */
+:root[data-tema="oscuro"] .caja {
+  padding: 0.6rem;
+  background: #1f1f22;
+  border-color: rgba(255, 255, 255, 0.1);
+  border-radius: 20px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 2px 6px rgba(0, 0, 0, 0.22),
+    0 14px 36px -14px rgba(0, 0, 0, 0.7);
+}
+
+:root[data-tema="oscuro"] .caja:focus-within {
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+/* Lo de arriba gana por especificidad a `.caja[data-arrastrando]`: se repite
+   aqui, para que soltar archivos se siga viendo. */
+:root[data-tema="oscuro"] .caja[data-arrastrando] {
+  border-color: rgba(165, 180, 255, 0.75);
+  box-shadow: 0 0 0 4px rgba(165, 180, 255, 0.16);
+}
+
+:root[data-tema="oscuro"] .pista {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+/* Sin la pista, que empujaba: el modo y el modelo, a la derecha como antes. */
+:root[data-tema="oscuro"] .caja-pie {
+  justify-content: flex-end;
 }
 
 /*
