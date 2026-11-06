@@ -3033,6 +3033,11 @@ svg {
 
   .selector {
     max-width: 100%;
+  }
+
+  /* Solo los de debajo de la caja: la carpeta tambien es un `.selector`, y con
+     esto se iba sola a la derecha, lejos de los chips de su fila (06-11). */
+  .caja-pie .selector {
     margin-left: auto;
   }
 
@@ -3105,13 +3110,55 @@ svg {
   background: rgba(0, 0, 0, 0.28);
 }
 
+/* Los chips de encima de la caja, sin caja (usuario, 06-11, con una captura de
+   referencia: el recuadro los hacia ver genericos). Como «Auto» y el modelo de
+   debajo: texto claro y su flecha, y el fondo solo al pasar o con el menu
+   abierto. El borde se queda transparente para no mover nada, y lo usa la
+   espera del selector de Windows. Con la ilustracion siguen con su vidrio: sin
+   fondo, el texto iria encima del dibujo. */
 :root[data-tema="oscuro"] .chip {
-  background: rgba(255, 255, 255, 0.05);
+  background: transparent;
+  border-color: transparent;
+  color: var(--tinta);
+  font-weight: 500;
+  backdrop-filter: none;
+}
+
+:root[data-tema="oscuro"] .chip svg {
+  color: var(--tinta-2);
+}
+
+/* Sin «Local» (usuario, 06-11): no abre nada y siempre dice lo mismo, y en este
+   tema la fila es solo lo que se elige (la carpeta) y lo que no es lo normal. */
+:root[data-tema="oscuro"] .chip-local {
+  display: none;
 }
 
 :root[data-tema="oscuro"] .chip-boton:hover:not(:disabled),
 :root[data-tema="oscuro"] .chip-boton[aria-expanded="true"] {
   background: rgba(255, 255, 255, 0.1);
+  border-color: transparent;
+}
+
+:root[data-tema="oscuro"] .chip .chip-flecha {
+  transition: transform 180ms var(--suave);
+}
+
+:root[data-tema="oscuro"] .chip-boton[aria-expanded="true"] .chip-flecha {
+  transform: rotate(180deg);
+}
+
+:root[data-tema="oscuro"] .chip-boton[data-esperando] {
+  border-color: var(--borde-fuerte);
+}
+
+:root[data-tema="oscuro"] .chip-alerta,
+:root[data-tema="oscuro"] .chip-alerta svg {
+  color: var(--alerta);
+}
+
+:root[data-tema="oscuro"] .chip-plan {
+  color: var(--acento);
 }
 
 /* Sin desenfoque, como el lateral: detras de la caja solo esta el negro liso.
