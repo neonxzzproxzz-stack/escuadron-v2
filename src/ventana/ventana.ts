@@ -20,8 +20,8 @@ import {
 import type { AdjuntoVisto } from "./adjuntos.js";
 import { esperaTras, textoDeEspera } from "./espera.js";
 import { cuentas, restoDelResultado, verbo } from "./filas.js";
-import { filasDeLaFicha, haceCuanto } from "./inicio.js";
-import type { FilaDeFicha } from "./inicio.js";
+import { excepcionesDe, filasDeLaFicha, haceCuanto } from "./inicio.js";
+import type { Excepcion, FilaDeFicha } from "./inicio.js";
 import { colocar } from "./menus.js";
 import { bloques } from "./marcado.js";
 import type { Bloque, Parte } from "./marcado.js";
@@ -87,6 +87,11 @@ const ficha = $<HTMLDListElement>("ficha");
 const seguir = $<HTMLButtonElement>("seguir");
 const seguirTitulo = $<HTMLSpanElement>("seguir-titulo");
 const seguirCuando = $<HTMLSpanElement>("seguir-cuando");
+const excepcionesChips = $<HTMLSpanElement>("excepciones-chips");
+const menuExcepcion = $<HTMLDivElement>("menu-excepcion");
+const excepcionTitulo = $<HTMLParagraphElement>("excepcion-titulo");
+const excepcionTexto = $<HTMLParagraphElement>("excepcion-texto");
+const excepcionCodigos = $<HTMLParagraphElement>("excepcion-codigos");
 
 /**
  * El token llega en el fragmento de la URL, que no viaja en ninguna peticion.
@@ -408,6 +413,8 @@ const ICONOS = {
   cerrar: ["M6 6l12 12", "M18 6 6 18"],
   archivo: ["M14 3.5H7A1.5 1.5 0 0 0 5.5 5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8Z", "M14 3.5V8h4.5"],
   reloj: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "M12 7.5V12l3 2"],
+  aviso: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "M12 7.5v5", "M12 16.25h.01"],
+  prohibido: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "m5.65 5.65 12.7 12.7"],
 };
 
 /**
@@ -460,12 +467,13 @@ function vacio(): void {
     : "Dime qué quieres. Verás el plan que se hace y cada comando que ejecuta en tu máquina, con lo que devolvió.";
   caja.append(marca, el("h2", undefined, "¿Qué construimos hoy?"), el("p", "vacio-texto", explicacion));
   columna.replaceChildren(caja);
-  pintarFicha();
+  pintarExcepciones();
   pintarSeguir();
 }
 
 /**
- * La ficha de la carpeta, debajo de la caja (solo en el tema oscuro, por CSS).
+ * La lista entera de lo que puede hacer el agente en esta carpeta, en
+ * Configuracion: se pinta al abrirla, con el modo y la carpeta de ese momento.
  * Las filas las decide `inicio.ts` con lo que dice el servidor; aqui solo se
  * montan, con `textContent` como todo lo demas.
  */
@@ -518,6 +526,76 @@ function pintarSeguir(): void {
 seguir.addEventListener("click", () => {
   const id = seguir.dataset["hilo"];
   if (id) retomar(id);
+});
+
+/**
+ * Junto a la carpeta, un chip por cada cosa que en ESTA carpeta no es como
+ * siempre (`excepcionesDe`); en una normal, ninguno. Al pulsarlo, el detalle en
+ * un menu pequeno, como los demas de la caja.
+ */
+const ICONO_DE: Record<Excepcion["tipo"], string[]> = {
+  deshacer: ICONOS.aviso,
+  caja: ICONOS.aviso,
+  reglas: ICONOS.prohibido,
+  aprobados: ICONOS.hecho,
+};
+let excepcionAbierta: HTMLButtonElement | null = null;
+
+function pintarExcepciones(): void {
+  cerrarMenuExcepcion();
+  const lista = saludo ? excepcionesDe(saludo.ficha, saludo.soloPlan) : [];
+  excepcionesChips.replaceChildren(
+    ...lista.map((x) => {
+      const chip = el("button", `chip chip-boton chip-excepcion${x.alerta ? " chip-alerta" : ""}`);
+      chip.type = "button";
+      chip.setAttribute("aria-haspopup", "dialog");
+      chip.setAttribute("aria-expanded", "false");
+      chip.setAttribute("aria-controls", menuExcepcion.id);
+      const flecha = icono("m7 10 5 5 5-5");
+      flecha.classList.add("chip-flecha");
+      chip.append(icono(...ICONO_DE[x.tipo]), el("span", undefined, x.chip), flecha);
+      chip.addEventListener("click", () => (excepcionAbierta === chip ? cerrarMenuExcepcion() : abrirMenuExcepcion(chip, x)));
+      return chip;
+    }),
+  );
+}
+
+function abrirMenuExcepcion(chip: HTMLButtonElement, x: Excepcion): void {
+  cerrarMenuExcepcion();
+  cerrarMenu();
+  cerrarMenuModos();
+  cerrarMenuCarpetas();
+  cerrarMenuMas();
+  excepcionAbierta = chip;
+  excepcionTitulo.textContent = x.titulo;
+  excepcionTexto.textContent = x.texto;
+  excepcionCodigos.replaceChildren(...(x.codigos ?? []).map((c) => el("code", undefined, c)));
+  excepcionCodigos.hidden = !x.codigos?.length;
+  menuExcepcion.hidden = false;
+  chip.setAttribute("aria-expanded", "true");
+  colocarMenu(menuExcepcion);
+  menuExcepcion.focus();
+}
+
+function cerrarMenuExcepcion(devolverFoco = false): void {
+  if (!excepcionAbierta) return;
+  const chip = excepcionAbierta;
+  excepcionAbierta = null;
+  menuExcepcion.hidden = true;
+  chip.setAttribute("aria-expanded", "false");
+  if (devolverFoco) chip.focus();
+}
+
+menuExcepcion.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    cerrarMenuExcepcion(true);
+  }
+});
+
+document.addEventListener("click", (e) => {
+  if (excepcionAbierta && !(e.target as HTMLElement).closest("#excepciones")) cerrarMenuExcepcion();
 });
 
 function cerrarPensamiento(): void {
@@ -1827,15 +1905,16 @@ function moverActivo(nuevo: number): void {
 }
 
 /**
- * Un menu de la caja, hacia donde haya sitio (`menus.ts`): conversando, arriba;
- * en el inicio del tema oscuro, con la caja en el centro, abajo. Se mide desde
+ * Un menu de la caja (o el de Configuracion, que crece con los permisos), hacia
+ * donde haya sitio (`menus.ts`): conversando, arriba; en el inicio del tema
+ * oscuro, con la caja en el centro, abajo. Se mide desde
  * lo que lo contiene (`offsetParent`), que es de donde cuelgan su `top` y su
  * `bottom`, y su alto sin el tope de la vez anterior. El tope va por el CSSOM,
  * que la CSP no bloquea (un `style` escrito en el HTML, si).
  */
 const HUECO_MENU = 8; // el 0,5rem entre el menu y lo que lo abre
 const MARGEN_MENU = 8; // lo que se deja hasta el borde de la ventana
-const MENUS_DE_LA_CAJA = [menuModelos, menuModos, menuCarpetas, menuMas];
+const MENUS_COLOCADOS = [menuModelos, menuModos, menuCarpetas, menuMas, menuExcepcion, menuAjustes];
 
 function colocarMenu(menu: HTMLElement): void {
   const ancla = menu.offsetParent;
@@ -1860,7 +1939,7 @@ function colocarMenu(menu: HTMLElement): void {
 
 // Una ventana que cambia de alto con un menu abierto: que no se quede fuera.
 addEventListener("resize", () => {
-  for (const menu of MENUS_DE_LA_CAJA) colocarMenu(menu);
+  for (const menu of MENUS_COLOCADOS) colocarMenu(menu);
 });
 
 async function abrirMenu(): Promise<void> {
@@ -2024,8 +2103,10 @@ function ponerTema(tema: Tema): void {
 }
 
 function abrirMenuAjustes(): void {
+  pintarFicha();
   menuAjustes.hidden = false;
   ajustesBoton.setAttribute("aria-expanded", "true");
+  colocarMenu(menuAjustes);
   (opcionesDeTema.find((o) => o.getAttribute("aria-checked") === "true") ?? opcionesDeTema[0])?.focus();
 }
 

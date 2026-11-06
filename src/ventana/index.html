@@ -52,6 +52,10 @@
                 <span class="tema-detalle">Negro y vidrio gris</span>
               </button>
             </div>
+            <!-- La lista entera de lo que puede hacer el agente aqui (usuario, 06-11):
+                 para quien la busque, no en el inicio. `pintarFicha`, al abrir. -->
+            <p class="menu-rotulo menu-rotulo-seccion" id="rotulo-permisos">Permisos en esta carpeta</p>
+            <dl class="ficha" id="ficha" aria-labelledby="rotulo-permisos"></dl>
           </div>
         </div>
       </aside>
@@ -111,6 +115,17 @@
                   Elegir otra carpeta…
                 </button>
                 <p class="menu-nota">Otra carpeta empieza una conversación nueva allí.</p>
+              </div>
+            </div>
+            <!-- Lo que en ESTA carpeta no es como siempre (sin deshacer, reglas del
+                 proyecto, lo aprobado aqui), solo si pasa; al pulsarlo, el detalle.
+                 Solo en el inicio del tema oscuro (usuario, 06-11). `pintarExcepciones`. -->
+            <div class="excepciones" id="excepciones">
+              <span class="excepciones-chips" id="excepciones-chips"></span>
+              <div class="menu menu-excepcion" id="menu-excepcion" role="dialog" aria-labelledby="excepcion-titulo" tabindex="-1" hidden>
+                <p class="menu-rotulo" id="excepcion-titulo"></p>
+                <p class="excepcion-texto" id="excepcion-texto"></p>
+                <p class="excepcion-codigos" id="excepcion-codigos"></p>
               </div>
             </div>
             <span class="chip chip-plan" id="chip-plan" hidden>Modo plan · solo lee</span>
@@ -191,11 +206,9 @@
         </form>
 
         <!-- El inicio del tema oscuro (usuario, 06-11): la caja sube al centro y,
-             debajo, lo que el agente puede hacer en esta carpeta y la ultima
-             conversacion de aqui. Con la ilustracion no sale (estilo.css): ese
-             inicio es el de su maqueta. Lo pintan `pintarFicha` y `pintarSeguir`. -->
+             debajo, la ultima conversacion de esta carpeta. Con la ilustracion no
+             sale (estilo.css): ese inicio es el de su maqueta. Lo pinta `pintarSeguir`. -->
         <div class="inicio" id="inicio">
-          <dl class="ficha" id="ficha" aria-label="Lo que puede hacer el agente en esta carpeta"></dl>
           <button class="seguir" id="seguir" type="button" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
             <span class="seguir-texto">Seguir con <span class="seguir-titulo" id="seguir-titulo"></span></span>

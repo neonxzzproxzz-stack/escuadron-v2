@@ -1,13 +1,20 @@
 /**
- * El inicio de la ventana en el tema oscuro (usuario, 06-11): la caja de
- * escribir en el centro y, debajo, la ficha de la carpeta y «Seguir con…».
+ * Lo que la ventana dice de una carpeta: que puede hacer el agente AQUI.
  *
- * Sustituye al icono, «¿Qué construimos hoy?» y el parrafo, que parecian de un
- * agente cualquiera: la ficha dice lo que solo un harness puede decir, que
- * hace el agente AQUI. Por eso cada fila sale de `FichaDeCarpeta`, que es lo
- * que la maquina cumple, y no se escribe nada que la caja no sostenga: la de
- * `node` es de verdad (`--permission`), la de `python` va a medias y las demas
- * no hay (CLAUDE.md, «La caja y lo que llega de fuera»).
+ * Primero fue una tabla bajo la caja, en el inicio del tema oscuro, y se quito
+ * (usuario, 06-11: «un harness famoso no tendria por que explicar lo que puede
+ * hacer»): de sus filas, tres eran iguales en todas las carpetas, y explicar
+ * cada vez lo de siempre es ruido. Ahora:
+ *
+ * - `excepcionesDe`: solo lo que se sale de lo normal en ESTA carpeta (no hay
+ *   deshacer, el proyecto prohibe algo, aprobaste algo aqui, `node` sin caja),
+ *   como un chip junto a la carpeta. En una carpeta normal, nada.
+ * - `filasDeLaFicha`: la lista entera, en Configuracion, para quien la busque.
+ *
+ * Todo sale de `FichaDeCarpeta`, que es lo que la maquina cumple, y no se
+ * escribe nada que la caja no sostenga: la de `node` es de verdad
+ * (`--permission`), la de `python` va a medias y las demas no hay (CLAUDE.md,
+ * «La caja y lo que llega de fuera»).
  *
  * Puro, sin DOM: lo prueba `pruebas/inicio.test.ts`; `ventana.ts` lo monta.
  */
@@ -73,6 +80,70 @@ export function filasDeLaFicha(ficha: FichaDeCarpeta, soloPlan: boolean): FilaDe
     ...prohibe,
   );
   return filas;
+}
+
+export interface Excepcion {
+  /** De que es: la ventana elige su icono por esto. */
+  tipo: "deshacer" | "caja" | "reglas" | "aprobados";
+  /** Lo que dice el chip, corto. */
+  chip: string;
+  /** Un riesgo (en ambar) y no solo un dato. */
+  alerta: boolean;
+  titulo: string;
+  texto: string;
+  codigos?: string[];
+}
+
+const plural = (n: number, uno: string, varios: string): string => `${n} ${n === 1 ? uno : varios}`;
+const conMayuscula = (texto: string): string => texto.charAt(0).toUpperCase() + texto.slice(1);
+
+/**
+ * Lo que en ESTA carpeta no es como siempre, de lo mas serio a lo menos: los
+ * riesgos primero. En modo plan no escribe ni corre nada, asi que deshacer, la
+ * caja de `node` y lo aprobado no cuentan; las reglas del proyecto si, que
+ * tambien pueden cerrar lecturas (`leer_archivo(secretos/*)`).
+ */
+export function excepcionesDe(ficha: FichaDeCarpeta, soloPlan: boolean): Excepcion[] {
+  const lista: Excepcion[] = [];
+  if (!soloPlan && ficha.deshacer !== null) {
+    lista.push({
+      tipo: "deshacer",
+      chip: "Sin deshacer",
+      alerta: true,
+      titulo: "Aquí no se puede deshacer",
+      texto: `${conMayuscula(ficha.deshacer)}. Lo que cambie el agente se queda así: sin puntos de retorno, no sale «Volver a antes de este mensaje».`,
+    });
+  }
+  if (!soloPlan && !ficha.nodeEncerrado) {
+    lista.push({
+      tipo: "caja",
+      chip: "node sin caja",
+      alerta: true,
+      titulo: "node corre sin encierro",
+      texto: "Este Node no tiene --permission (hace falta la 22.13 o más): lo que corra el agente con node puede escribir fuera de la carpeta.",
+    });
+  }
+  if (ficha.prohibe.length) {
+    lista.push({
+      tipo: "reglas",
+      chip: `escuadron.json · ${plural(ficha.prohibe.length, "regla", "reglas")}`,
+      alerta: false,
+      titulo: "El proyecto prohíbe",
+      texto: "Lo dice el escuadron.json de esta carpeta: se rechaza sin preguntarte.",
+      codigos: ficha.prohibe,
+    });
+  }
+  if (!soloPlan && ficha.aprobados.length) {
+    lista.push({
+      tipo: "aprobados",
+      chip: plural(ficha.aprobados.length, "aprobado aquí", "aprobados aquí"),
+      alerta: false,
+      titulo: "Corren sin preguntar en esta carpeta",
+      texto: "Elegiste no volver a preguntar por ellos aquí.",
+      codigos: ficha.aprobados,
+    });
+  }
+  return lista;
 }
 
 const RELATIVO = new Intl.RelativeTimeFormat("es", { numeric: "auto" });

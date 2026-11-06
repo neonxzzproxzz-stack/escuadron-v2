@@ -21,7 +21,8 @@ el equipo del usuario: 4 GB de RAM. **El aspecto es el de su maqueta (24-09)**:
 la ilustración de fondo, paneles de vidrio y el redactor como el de Claude
 (dónde trabaja en chips arriba, solo antes del primer mensaje [usuario, 28-09],
 ↵ dentro de la caja sin tecla rellena, el modelo abajo). En el tema oscuro, el
-inicio es la caja en el centro con la ficha de la carpeta (usuario, 06-11). No se
+inicio es la caja en el centro sin explicar lo de siempre: chips solo para lo que
+en esa carpeta no es lo normal, y la lista entera en Configuración (usuario, 06-11). No se
 cambia sin preguntarle, y un diseño suyo de UNA pieza es solo para esa pieza (usuario, 02-11).
 
 ## Comandos

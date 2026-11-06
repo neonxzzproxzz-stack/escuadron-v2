@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import type { FichaDeCarpeta } from "../src/eventos.js";
 import { PERMITIDOS } from "../src/caja.js";
-import { filasDeLaFicha, haceCuanto } from "../src/ventana/inicio.js";
+import { excepcionesDe, filasDeLaFicha, haceCuanto } from "../src/ventana/inicio.js";
 import type { FilaDeFicha } from "../src/ventana/inicio.js";
 
 const FICHA: FichaDeCarpeta = {
@@ -70,6 +70,43 @@ describe("la ficha de la carpeta", () => {
     expect(fila(filas, "Archivos")?.texto).toBe("solo lee, dentro de");
     expect(fila(filas, "Corre")?.texto).toMatch(/nada en modo plan/);
     expect(filas.flatMap((f) => f.codigos ?? [])).not.toContain("node");
+  });
+});
+
+describe("lo que se sale de lo normal en esta carpeta (los chips junto a la carpeta)", () => {
+  it("en una carpeta normal no sale nada: lo de siempre no se explica cada vez", () => {
+    expect(excepcionesDe(FICHA, false)).toEqual([]);
+    expect(excepcionesDe(FICHA, true)).toEqual([]);
+  });
+
+  it("sin puntos de retorno, un aviso que dice por que y que no habra boton para volver", () => {
+    const [sin] = excepcionesDe({ ...FICHA, deshacer: "no hay git en este equipo, y los puntos de retorno lo necesitan" }, false);
+
+    expect(sin).toMatchObject({ chip: "Sin deshacer", alerta: true });
+    expect(sin?.texto).toMatch(/^No hay git en este equipo/);
+    expect(sin?.texto).toMatch(/Volver a antes de este mensaje/);
+  });
+
+  it("las reglas del proyecto y lo aprobado aqui, contados y con sus nombres", () => {
+    const lista = excepcionesDe({ ...FICHA, prohibe: ["borrar", "correr(npm publish *)"], aprobados: ["docker"] }, false);
+
+    expect(lista.map((x) => x.chip)).toEqual(["escuadron.json · 2 reglas", "1 aprobado aquí"]);
+    expect(lista[0]?.codigos).toEqual(["borrar", "correr(npm publish *)"]);
+    expect(lista[1]?.codigos).toEqual(["docker"]);
+    expect(excepcionesDe({ ...FICHA, prohibe: ["borrar"] }, false)[0]?.chip).toBe("escuadron.json · 1 regla");
+  });
+
+  it("los riesgos van primero: deshacer y node sin caja delante de los datos", () => {
+    const lista = excepcionesDe({ ...FICHA, deshacer: "x", nodeEncerrado: false, prohibe: ["borrar"], aprobados: ["make"] }, false);
+
+    expect(lista.map((x) => x.alerta)).toEqual([true, true, false, false]);
+    expect(lista[1]?.chip).toBe("node sin caja");
+  });
+
+  it("en modo plan no corre ni escribe: solo cuentan las reglas del proyecto", () => {
+    const lista = excepcionesDe({ ...FICHA, deshacer: "x", nodeEncerrado: false, prohibe: ["leer_archivo(secretos/*)"], aprobados: ["make"] }, true);
+
+    expect(lista.map((x) => x.chip)).toEqual(["escuadron.json · 1 regla"]);
   });
 });
 
