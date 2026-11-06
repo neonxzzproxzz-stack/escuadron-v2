@@ -70,11 +70,21 @@ export function leerAprobados(ruta = rutaDeAprobados()): { aprobados: Aprobados 
   return { aprobados: leido.data };
 }
 
+/** Los programas aprobados para siempre en esa carpeta (los de las demas no cuentan). */
+export function aprobadosEn(aprobados: Aprobados | null, carpeta: string): string[] {
+  if (!aprobados) return [];
+  const clave = claveDeCarpeta(carpeta);
+  // Con su tipo a la vista: sin `node_modules`, `ver_codigo` no sabe que es
+  // `Aprobados` (zod), y lo que devolvia `find` le salia `{}`, un error falso
+  // en este repo [medido, 06-11, la prueba «este repo sale limpio»].
+  const carpetas: Record<string, string[]> = aprobados.carpetas;
+  return Object.entries(carpetas).find(([c]) => claveDeCarpeta(c) === clave)?.[1] ?? [];
+}
+
 /** Si todos esos programas estan aprobados para siempre en esa carpeta. */
 export function estanAprobados(aprobados: Aprobados | null, carpeta: string, programas: string[]): boolean {
-  if (!aprobados || !programas.length) return false;
-  const clave = claveDeCarpeta(carpeta);
-  const deAqui = Object.entries(aprobados.carpetas).find(([c]) => claveDeCarpeta(c) === clave)?.[1] ?? [];
+  if (!programas.length) return false;
+  const deAqui = aprobadosEn(aprobados, carpeta);
   return programas.every((p) => deAqui.includes(p));
 }
 

@@ -16,12 +16,14 @@ import {
   resumenRepiteElTexto,
 } from "./bucle.js";
 import type { Conversacion, EstadoDeConversacion, OpcionesDeTurno, Permiso, PeticionDePermiso, Vuelta } from "./bucle.js";
-import { aprobarParaSiempre, estanAprobados, leerAprobados, rutaDeAprobados } from "./aprobados.js";
+import { aprobadosEn, aprobarParaSiempre, estanAprobados, leerAprobados, rutaDeAprobados } from "./aprobados.js";
+import { PERMITIDOS, banderasDeCaja } from "./caja.js";
 import { carpetaDeComandos, expandir, leerComando, noExiste, nombreInvocado } from "./comandos.js";
-import type { EventoDeSesion, ResumenDeCambios } from "./eventos.js";
+import type { EventoDeSesion, FichaDeCarpeta, ResumenDeCambios } from "./eventos.js";
 import { guardarHilo, idNuevo } from "./hilos.js";
 import type { Hilo } from "./hilos.js";
 import type { Mensaje } from "./historial.js";
+import { leerReglas } from "./permisos.js";
 import { conAdjuntos, separarAdjuntos } from "./ventana/adjuntos.js";
 import type { Adjunto } from "./ventana/adjuntos.js";
 
@@ -359,6 +361,26 @@ export class Sesion {
         }
       }
       return respuesta !== false;
+    };
+  }
+
+  /**
+   * Lo que el agente puede hacer en esta carpeta, para el inicio de la ventana.
+   * Se lee cada vez (el `escuadron.json` y lo aprobado pueden cambiar entre
+   * conversaciones) y de la caja de verdad, no de la carpeta que se pidio: es la
+   * raiz la que manda en `resolver`. Un `permisos.json` roto cuenta como nada
+   * aprobado, como en la pregunta, que es quien avisa de el.
+   */
+  ficha(): FichaDeCarpeta {
+    const { raiz } = this.conversacion.caja;
+    const { aprobados } = leerAprobados(this.opciones.permisosGuardados ?? rutaDeAprobados());
+    return {
+      raiz,
+      programas: [...PERMITIDOS],
+      aprobados: aprobadosEn(aprobados, this.opciones.carpeta),
+      nodeEncerrado: banderasDeCaja(raiz).length > 0,
+      deshacer: this.conversacion.sinPuntos,
+      prohibe: leerReglas(raiz).deny,
     };
   }
 

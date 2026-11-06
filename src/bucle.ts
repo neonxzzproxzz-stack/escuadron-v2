@@ -814,6 +814,18 @@ export class Conversacion {
     this.pedir = pedir;
   }
 
+  /**
+   * Por que esta conversacion no dejara puntos de retorno, o null si los dejara
+   * (hasta que algo falle: un `motivo` de la red la apaga para el resto del
+   * proceso). Lo ensena la ficha de la carpeta: deshacer no se promete en falso.
+   */
+  get sinPuntos(): string | null {
+    if (!this.red) return "esta conversación no guarda puntos de retorno";
+    if (this.red.motivo) return this.red.motivo;
+    if (this.red.disponible === false) return "no hay git en este equipo, y los puntos de retorno lo necesitan";
+    return null;
+  }
+
   /** Por que no se puede volver a ese punto ahora, o "" si se puede. */
   private motivoParaNoVolver(punto: string): string {
     if (this.enCurso) return "hay un turno en marcha: se deshace entre turnos";

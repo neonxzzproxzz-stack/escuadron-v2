@@ -687,6 +687,135 @@ svg {
   line-height: 1.75;
 }
 
+/*
+ * El inicio del tema oscuro, debajo de la caja: «Seguir con…». Aqui solo su
+ * forma; si se ve, en la seccion del tema oscuro. Con la ilustracion no sale:
+ * ese inicio es el de la maqueta del usuario.
+ */
+.inicio {
+  display: none;
+  width: 100%;
+  max-width: 50rem;
+  margin: 0 auto;
+  padding: 0 1.5rem;
+}
+
+/* Los permisos de la carpeta, en Configuracion (`pintarFicha`): el rotulo
+   encima de lo que dice, porque el menu es del ancho del lateral. Lo de la
+   maquina (la ruta, los programas, las reglas) en monoespaciada, como en el hilo. */
+.ficha {
+  display: grid;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0 0.35rem 0.2rem;
+}
+
+.ficha-fila {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.3rem 0;
+}
+
+.ficha dt {
+  color: var(--tinta-3);
+  font-size: var(--t-meta);
+}
+
+.ficha dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.35rem;
+  min-width: 0;
+  margin: 0;
+  color: var(--tinta-2);
+  font-size: var(--t-menor);
+}
+
+.ficha code,
+.excepcion-codigos code {
+  min-width: 0;
+  padding: 0.05rem 0.4rem;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 6px;
+  color: var(--tinta);
+  font: var(--t-meta) / 1.5 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.ficha-resto {
+  display: contents;
+}
+
+.ficha-mas {
+  padding: 0 0.15rem;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  color: var(--tinta-3);
+  font-size: var(--t-meta);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.ficha-mas:hover {
+  color: var(--tinta-2);
+}
+
+/* La precision, siempre en su linea: en el mismo sitio en cada fila. */
+.ficha-nota {
+  flex-basis: 100%;
+  color: var(--tinta-3);
+  font-size: var(--t-meta);
+}
+
+/* Una accion, aunque callada: al pasar por encima se ve que se pulsa. */
+.seguir {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  min-width: 0;
+  margin-top: 0.4rem;
+  padding: 0.55rem 0.95rem;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  color: var(--tinta-3);
+  font-size: var(--t-menor);
+  text-align: left;
+  transition: background 150ms, color 150ms, border-color 150ms;
+}
+
+.seguir:hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--borde);
+  color: var(--tinta-2);
+}
+
+.seguir svg {
+  width: 15px;
+  height: 15px;
+}
+
+.seguir-texto {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.seguir-titulo {
+  color: var(--tinta-2);
+}
+
+.seguir-cuando {
+  flex: none;
+  font-size: var(--t-meta);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Lo que escribe la persona: a la derecha, en su burbuja. */
 .usuario {
   align-self: flex-end;
@@ -1931,6 +2060,48 @@ svg {
   color: var(--acento);
 }
 
+/* Lo que en esta carpeta no es como siempre (`pintarExcepciones`): solo en el
+   inicio del tema oscuro, y ahi solo si pasa algo. Un riesgo, en ambar. */
+.excepciones {
+  position: relative;
+  display: none;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.excepciones-chips {
+  display: contents;
+}
+
+.chip-alerta {
+  border-color: rgba(255, 196, 107, 0.4);
+  color: var(--alerta);
+}
+
+.menu-excepcion {
+  left: 0;
+  width: min(22rem, 90vw);
+}
+
+.menu-excepcion:focus {
+  outline: none;
+}
+
+.excepcion-texto {
+  margin: 0 0.35rem;
+  color: var(--tinta-2);
+  font-size: var(--t-menor);
+  line-height: 1.55;
+}
+
+.excepcion-codigos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin: 0.1rem 0.35rem 0.2rem;
+}
+
 /* Conversando, fuera «Local» y la carpeta (usuario, 28-09): la carpeta ya
    sale en el titulo, «Local» no cambia nunca, y elegir otra carpeta a mitad
    saca de la conversacion; se elige antes del primer mensaje, como en Claude
@@ -2336,6 +2507,20 @@ svg {
   right: 0;
 }
 
+/* Hacia abajo cuando debajo hay mas sitio (`menus.ts`): en el inicio del tema
+   oscuro, con la caja en el centro. Entra desde arriba, no desde abajo. Y si
+   no cabe entero, se desplaza por dentro. */
+.menu[data-lado="abajo"] {
+  top: calc(100% + 0.5rem);
+  bottom: auto;
+  animation-name: entrar-abajo;
+}
+
+.menu[data-apretado] {
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
 /* El modo: en Plan, con el color del chip de arriba, para que se vea que solo mira. */
 .modo-boton[data-plan="true"] {
   color: var(--acento);
@@ -2472,6 +2657,13 @@ svg {
   margin: 0.2rem 0.35rem 0.1rem;
   color: var(--tinta-3);
   font-size: var(--t-meta);
+}
+
+/* Una seccion despues de otra en el mismo menu (Configuracion: tema y permisos). */
+.menu-rotulo-seccion {
+  margin-top: 0.4rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--borde);
 }
 
 .lista-carpetas {
@@ -2747,6 +2939,13 @@ svg {
   }
 }
 
+@keyframes entrar-abajo {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
 @keyframes desplegar {
   from {
     opacity: 0;
@@ -2816,6 +3015,10 @@ svg {
 
   .redactor {
     padding: 0 1rem 1rem;
+  }
+
+  .inicio {
+    padding: 0 1rem;
   }
 }
 
@@ -2969,6 +3172,48 @@ svg {
 
 :root[data-tema="oscuro"] .lateral-pie {
   border-top-color: rgba(255, 255, 255, 0.07);
+}
+
+/*
+ * El inicio, en este tema (usuario, 06-11): sin el icono, «¿Que construimos
+ * hoy?» y el parrafo, que parecian de un agente cualquiera. La caja sube al
+ * centro, un poco por encima de la mitad como en Claude, y debajo «Seguir
+ * con…». Lo de esta carpeta que no es como siempre va en chips junto a ella;
+ * la lista entera, en Configuracion (usuario, 06-11: una tabla de lo que puede
+ * hacer, bajo la caja, explicaba cada vez lo de siempre). El hilo vacio no
+ * ocupa; con el primer mensaje vuelve, y la
+ * caja baja a su sitio. Si no cabe (una ventana baja), los margenes se quedan
+ * en cero y lo de debajo se desplaza dentro de su bloque, sin tapar la caja.
+ */
+:root[data-tema="oscuro"] .app[data-vista="inicio"] .principal {
+  padding-bottom: 9vh;
+}
+
+:root[data-tema="oscuro"] .app[data-vista="inicio"] .hilo {
+  display: none;
+}
+
+:root[data-tema="oscuro"] .app[data-vista="inicio"] .redactor {
+  margin-top: auto;
+}
+
+:root[data-tema="oscuro"] .app[data-vista="inicio"] .inicio {
+  display: block;
+  min-height: 0;
+  margin-bottom: auto;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/* Los chips de lo que no es como siempre, junto a la carpeta. */
+:root[data-tema="oscuro"] .app[data-vista="inicio"] .excepciones {
+  display: flex;
+}
+
+@media (max-height: 560px) {
+  :root[data-tema="oscuro"] .app[data-vista="inicio"] .principal {
+    padding-bottom: 0;
+  }
 }
 
 /* En estrecho el lateral es un cajon encima del hilo: tiene que tapar. */

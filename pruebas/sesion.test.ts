@@ -17,8 +17,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { aprobarParaSiempre } from "../src/aprobados.js";
 import { Conversacion, TRAS_UN_CORTE, notaDeCambioDeModelo, notaDeCambioDeModo } from "../src/bucle.js";
 import type { Pedir } from "../src/bucle.js";
+import { PERMITIDOS, banderasDeCaja } from "../src/caja.js";
 import type { EventoDeSesion } from "../src/eventos.js";
 import type { Hilo } from "../src/hilos.js";
 import { Puntos } from "../src/puntos.js";
@@ -878,5 +880,60 @@ describe("los archivos adjuntos (el «+» de la ventana)", () => {
       { tipo: "usuario", texto: "", adjuntos: [{ nombre: "notas.txt", lineas: 2 }, { nombre: "datos.csv", lineas: 3 }] },
     ]);
     expect(guardados[0]!.titulo).toBe("notas.txt, datos.csv");
+  });
+});
+
+describe("la ficha de la carpeta (el inicio de la ventana en el tema oscuro)", () => {
+  // Lo que la ventana ensena antes del primer mensaje: que puede hacer el agente
+  // AQUI. Cada linea sale de lo que la maquina hace de verdad, no de un texto
+  // fijo: si la ficha dijera algo que la caja no cumple, mentiria a la persona.
+  let datos: string;
+  let archivo: string;
+  beforeEach(() => {
+    datos = mkdtempSync(path.join(tmpdir(), "escuadron-ficha-"));
+    archivo = path.join(datos, "permisos.json");
+  });
+  afterEach(() => rmSync(datos, { recursive: true, force: true }));
+
+  it("la lista blanca, lo aprobado en ESTA carpeta y lo que prohibe su escuadron.json (un allow no cuenta)", () => {
+    writeFileSync(
+      path.join(banco.carpeta, "escuadron.json"),
+      JSON.stringify({ permisos: { deny: ["correr(npm publish *)"], allow: ["correr(*)"] } }),
+    );
+    aprobarParaSiempre(banco.carpeta, ["docker"], archivo);
+    aprobarParaSiempre(datos, ["cargo"], archivo);
+    const ficha = sesion(new ModeloDeMentira().pedir, { permisosGuardados: archivo }).ficha();
+
+    expect(ficha.raiz).toBe(banco.caja.raiz);
+    expect(ficha.programas).toEqual([...PERMITIDOS]);
+    expect(ficha.aprobados).toEqual(["docker"]);
+    expect(ficha.prohibe).toEqual(["correr(npm publish *)"]);
+    expect(ficha.nodeEncerrado).toBe(banderasDeCaja(banco.caja.raiz).length > 0);
+  });
+
+  it("se lee otra vez cada vez: un escuadron.json cambiado entre conversaciones se ve", () => {
+    const s = sesion(new ModeloDeMentira().pedir, { permisosGuardados: archivo });
+    expect(s.ficha().prohibe).toEqual([]);
+    expect(s.ficha().aprobados).toEqual([]);
+    writeFileSync(path.join(banco.carpeta, "escuadron.json"), JSON.stringify({ permisos: { deny: ["borrar"] } }));
+    aprobarParaSiempre(banco.carpeta, ["make"], archivo);
+
+    expect(s.ficha().prohibe).toEqual(["borrar"]);
+    expect(s.ficha().aprobados).toEqual(["make"]);
+  });
+
+  it("deshacer solo se promete con puntos de retorno y git en el equipo; si no, dice por que", () => {
+    const conRed = (git: string): Sesion =>
+      new Sesion(new Conversacion(banco.caja, new ModeloDeMentira().pedir, "(de mentira)", new Puntos(banco.carpeta, { almacenes: datos, git })), {
+        carpeta: banco.carpeta,
+        base: { maxPasos: 8 },
+        preguntar: true,
+        alEvento: (e) => eventos.push(e),
+        permisosGuardados: archivo,
+      });
+
+    expect(sesion(new ModeloDeMentira().pedir, { permisosGuardados: archivo }).ficha().deshacer).toMatch(/punto/);
+    expect(conRed("git-que-no-existe-en-ningun-equipo").ficha().deshacer).toMatch(/git/);
+    expect(conRed("git").ficha().deshacer).toBeNull();
   });
 });

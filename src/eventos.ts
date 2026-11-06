@@ -248,6 +248,29 @@ export interface Saludo {
    * (deshacer). Lo sabe quien arranca el servidor; ver `LLAMADA` en `cli.ts`.
    */
   llamada: string;
+  /** Lo que el agente puede hacer en esta carpeta: el inicio de la ventana lo ensena (`Sesion.ficha`). */
+  ficha: FichaDeCarpeta;
+}
+
+/**
+ * Lo que el agente puede hacer en una carpeta, dicho antes del primer mensaje
+ * (usuario, 06-11: el inicio del tema oscuro). Todo sale de lo que la maquina
+ * hace de verdad, y se lee otra vez en cada conversacion: una ficha que dijera
+ * algo que la caja no cumple le mentiria a la persona.
+ */
+export interface FichaDeCarpeta {
+  /** Donde leen y escriben las herramientas: la raiz de la caja. */
+  raiz: string;
+  /** Lo que `correr` lanza sin preguntar: la lista blanca, en su orden. */
+  programas: string[];
+  /** Lo aprobado para siempre en ESTA carpeta (`permisos.json`): tampoco se pregunta. */
+  aprobados: string[];
+  /** Si `node` corre con `--permission` (Node 22.13+): sin eso no hay caja, y no se dice que la hay. */
+  nodeEncerrado: boolean;
+  /** null si cada turno que toque algo deja un punto de retorno; si no, por que no. */
+  deshacer: string | null;
+  /** El `deny` de su `escuadron.json`: lo unico que obedece de ese archivo. */
+  prohibe: string[];
 }
 
 /**

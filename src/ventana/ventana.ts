@@ -20,6 +20,9 @@ import {
 import type { AdjuntoVisto } from "./adjuntos.js";
 import { esperaTras, textoDeEspera } from "./espera.js";
 import { cuentas, restoDelResultado, verbo } from "./filas.js";
+import { excepcionesDe, filasDeLaFicha, haceCuanto } from "./inicio.js";
+import type { Excepcion, FilaDeFicha } from "./inicio.js";
+import { colocar } from "./menus.js";
 import { bloques } from "./marcado.js";
 import type { Bloque, Parte } from "./marcado.js";
 import { Seguimiento } from "./seguir.js";
@@ -80,6 +83,15 @@ const opcionesDeModo = [...menuModos.querySelectorAll<HTMLButtonElement>(".modo-
 const ajustesBoton = $<HTMLButtonElement>("ajustes-boton");
 const menuAjustes = $<HTMLDivElement>("menu-ajustes");
 const opcionesDeTema = [...menuAjustes.querySelectorAll<HTMLButtonElement>(".tema-opcion")];
+const ficha = $<HTMLDListElement>("ficha");
+const seguir = $<HTMLButtonElement>("seguir");
+const seguirTitulo = $<HTMLSpanElement>("seguir-titulo");
+const seguirCuando = $<HTMLSpanElement>("seguir-cuando");
+const excepcionesChips = $<HTMLSpanElement>("excepciones-chips");
+const menuExcepcion = $<HTMLDivElement>("menu-excepcion");
+const excepcionTitulo = $<HTMLParagraphElement>("excepcion-titulo");
+const excepcionTexto = $<HTMLParagraphElement>("excepcion-texto");
+const excepcionCodigos = $<HTMLParagraphElement>("excepcion-codigos");
 
 /**
  * El token llega en el fragmento de la URL, que no viaja en ninguna peticion.
@@ -401,6 +413,8 @@ const ICONOS = {
   cerrar: ["M6 6l12 12", "M18 6 6 18"],
   archivo: ["M14 3.5H7A1.5 1.5 0 0 0 5.5 5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8Z", "M14 3.5V8h4.5"],
   reloj: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "M12 7.5V12l3 2"],
+  aviso: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "M12 7.5v5", "M12 16.25h.01"],
+  prohibido: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "m5.65 5.65 12.7 12.7"],
 };
 
 /**
@@ -453,7 +467,136 @@ function vacio(): void {
     : "Dime qué quieres. Verás el plan que se hace y cada comando que ejecuta en tu máquina, con lo que devolvió.";
   caja.append(marca, el("h2", undefined, "¿Qué construimos hoy?"), el("p", "vacio-texto", explicacion));
   columna.replaceChildren(caja);
+  pintarExcepciones();
+  pintarSeguir();
 }
+
+/**
+ * La lista entera de lo que puede hacer el agente en esta carpeta, en
+ * Configuracion: se pinta al abrirla, con el modo y la carpeta de ese momento.
+ * Las filas las decide `inicio.ts` con lo que dice el servidor; aqui solo se
+ * montan, con `textContent` como todo lo demas.
+ */
+function pintarFicha(): void {
+  ficha.replaceChildren(...(saludo ? filasDeLaFicha(saludo.ficha, saludo.soloPlan).map(filaDeFicha) : []));
+}
+
+function filaDeFicha(fila: FilaDeFicha): HTMLDivElement {
+  const caja = el("div", "ficha-fila");
+  const dd = el("dd");
+  if (fila.texto) dd.append(el("span", undefined, fila.texto));
+  for (const codigo of fila.codigos ?? []) dd.append(el("code", undefined, codigo));
+  if (fila.resto?.length) {
+    // Los que no caben, a un clic: la lista entera es larga (25) y casi nadie la lee.
+    const resto = el("span", "ficha-resto");
+    resto.id = "ficha-resto";
+    resto.hidden = true;
+    resto.append(...fila.resto.map((r) => el("code", undefined, r)));
+    const mas = el("button", "ficha-mas", `y ${fila.resto.length} más`);
+    mas.type = "button";
+    mas.setAttribute("aria-expanded", "false");
+    mas.setAttribute("aria-controls", resto.id);
+    mas.addEventListener("click", () => {
+      const abrir = resto.hidden;
+      resto.hidden = !abrir;
+      mas.setAttribute("aria-expanded", String(abrir));
+      mas.textContent = abrir ? "menos" : `y ${fila.resto!.length} más`;
+    });
+    dd.append(mas, resto);
+  }
+  if (fila.nota) dd.append(el("span", "ficha-nota", fila.nota));
+  caja.append(el("dt", undefined, fila.rotulo), dd);
+  return caja;
+}
+
+/**
+ * «Seguir con…»: la ultima conversacion de esta carpeta, a un clic. Sale de la
+ * misma lista que el lateral (la mas reciente primero), sin la abierta.
+ */
+function pintarSeguir(): void {
+  const ultima = ultimosHilos.find((h) => h.id !== hiloActual);
+  seguir.hidden = !ultima;
+  if (!ultima) return;
+  seguir.dataset["hilo"] = ultima.id;
+  seguirTitulo.textContent = ultima.titulo || "(sin título)";
+  seguirCuando.textContent = haceCuanto(new Date(ultima.actualizado), new Date());
+  seguir.title = `${ultima.titulo}\n${FECHA.format(new Date(ultima.actualizado))}`;
+}
+
+seguir.addEventListener("click", () => {
+  const id = seguir.dataset["hilo"];
+  if (id) retomar(id);
+});
+
+/**
+ * Junto a la carpeta, un chip por cada cosa que en ESTA carpeta no es como
+ * siempre (`excepcionesDe`); en una normal, ninguno. Al pulsarlo, el detalle en
+ * un menu pequeno, como los demas de la caja.
+ */
+const ICONO_DE: Record<Excepcion["tipo"], string[]> = {
+  deshacer: ICONOS.aviso,
+  caja: ICONOS.aviso,
+  reglas: ICONOS.prohibido,
+  aprobados: ICONOS.hecho,
+};
+let excepcionAbierta: HTMLButtonElement | null = null;
+
+function pintarExcepciones(): void {
+  cerrarMenuExcepcion();
+  const lista = saludo ? excepcionesDe(saludo.ficha, saludo.soloPlan) : [];
+  excepcionesChips.replaceChildren(
+    ...lista.map((x) => {
+      const chip = el("button", `chip chip-boton chip-excepcion${x.alerta ? " chip-alerta" : ""}`);
+      chip.type = "button";
+      chip.setAttribute("aria-haspopup", "dialog");
+      chip.setAttribute("aria-expanded", "false");
+      chip.setAttribute("aria-controls", menuExcepcion.id);
+      const flecha = icono("m7 10 5 5 5-5");
+      flecha.classList.add("chip-flecha");
+      chip.append(icono(...ICONO_DE[x.tipo]), el("span", undefined, x.chip), flecha);
+      chip.addEventListener("click", () => (excepcionAbierta === chip ? cerrarMenuExcepcion() : abrirMenuExcepcion(chip, x)));
+      return chip;
+    }),
+  );
+}
+
+function abrirMenuExcepcion(chip: HTMLButtonElement, x: Excepcion): void {
+  cerrarMenuExcepcion();
+  cerrarMenu();
+  cerrarMenuModos();
+  cerrarMenuCarpetas();
+  cerrarMenuMas();
+  excepcionAbierta = chip;
+  excepcionTitulo.textContent = x.titulo;
+  excepcionTexto.textContent = x.texto;
+  excepcionCodigos.replaceChildren(...(x.codigos ?? []).map((c) => el("code", undefined, c)));
+  excepcionCodigos.hidden = !x.codigos?.length;
+  menuExcepcion.hidden = false;
+  chip.setAttribute("aria-expanded", "true");
+  colocarMenu(menuExcepcion);
+  menuExcepcion.focus();
+}
+
+function cerrarMenuExcepcion(devolverFoco = false): void {
+  if (!excepcionAbierta) return;
+  const chip = excepcionAbierta;
+  excepcionAbierta = null;
+  menuExcepcion.hidden = true;
+  chip.setAttribute("aria-expanded", "false");
+  if (devolverFoco) chip.focus();
+}
+
+menuExcepcion.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    cerrarMenuExcepcion(true);
+  }
+});
+
+document.addEventListener("click", (e) => {
+  if (excepcionAbierta && !(e.target as HTMLElement).closest("#excepciones")) cerrarMenuExcepcion();
+});
 
 function cerrarPensamiento(): void {
   if (!turno.pensando) return;
@@ -1332,6 +1475,17 @@ function cargarHilos(): void {
   })();
 }
 
+/** Abre una conversacion guardada: desde el lateral y desde «Seguir con…». */
+function retomar(id: string): void {
+  llamar("/api/retomar", { id }).then(
+    () => {
+      hiloActual = id;
+      cerrarLateral();
+    },
+    (error: Error) => nota(error.message),
+  );
+}
+
 /** Cuantas conversaciones se ven antes de "Ver más". */
 const VISIBLES = 8;
 let verTodos = false;
@@ -1349,6 +1503,7 @@ function diaDe(fecha: Date, ahora = new Date()): string {
 
 function pintarHilos(hilos: HiloListado[]): void {
   ultimosHilos = hilos;
+  pintarSeguir();
   // Con el menu abierto o un nombre a medio escribir, repintar se los llevaria
   // (acaba un turno y se pide la lista): se repinta cuando acaben.
   if (menuDe || renombrando) {
@@ -1378,14 +1533,7 @@ function pintarHilos(hilos: HiloListado[]): void {
     boton.title = `${h.titulo}\n${FECHA.format(fecha)}`;
     if (h.id === hiloActual) boton.setAttribute("aria-current", "true");
     boton.addEventListener("click", () => {
-      if (h.id === hiloActual) return;
-      llamar("/api/retomar", { id: h.id }).then(
-        () => {
-          hiloActual = h.id;
-          cerrarLateral();
-        },
-        (error: Error) => nota(error.message),
-      );
+      if (h.id !== hiloActual) retomar(h.id);
     });
     const mas = el("button", "hilo-mas");
     mas.type = "button";
@@ -1756,11 +1904,50 @@ function moverActivo(nuevo: number): void {
   buscarModelo.setAttribute("aria-activedescendant", `modelo-${activo}`);
 }
 
+/**
+ * Un menu de la caja (o el de Configuracion, que crece con los permisos), hacia
+ * donde haya sitio (`menus.ts`): conversando, arriba; en el inicio del tema
+ * oscuro, con la caja en el centro, abajo. Se mide desde
+ * lo que lo contiene (`offsetParent`), que es de donde cuelgan su `top` y su
+ * `bottom`, y su alto sin el tope de la vez anterior. El tope va por el CSSOM,
+ * que la CSP no bloquea (un `style` escrito en el HTML, si).
+ */
+const HUECO_MENU = 8; // el 0,5rem entre el menu y lo que lo abre
+const MARGEN_MENU = 8; // lo que se deja hasta el borde de la ventana
+const MENUS_COLOCADOS = [menuModelos, menuModos, menuCarpetas, menuMas, menuExcepcion, menuAjustes];
+
+function colocarMenu(menu: HTMLElement): void {
+  const ancla = menu.offsetParent;
+  if (menu.hidden || !ancla) return;
+  menu.style.maxHeight = "";
+  const caja = ancla.getBoundingClientRect();
+  const { lado, maximo } = colocar(
+    {
+      arriba: caja.top - HUECO_MENU - MARGEN_MENU,
+      abajo: innerHeight - caja.bottom - HUECO_MENU - MARGEN_MENU,
+    },
+    menu.offsetHeight,
+  );
+  menu.dataset["lado"] = lado;
+  if (maximo === null) {
+    delete menu.dataset["apretado"];
+  } else {
+    menu.dataset["apretado"] = "";
+    menu.style.maxHeight = `${maximo}px`;
+  }
+}
+
+// Una ventana que cambia de alto con un menu abierto: que no se quede fuera.
+addEventListener("resize", () => {
+  for (const menu of MENUS_COLOCADOS) colocarMenu(menu);
+});
+
 async function abrirMenu(): Promise<void> {
   cerrarMenuCarpetas();
   cerrarMenuModos();
   menuModelos.hidden = false;
   modeloBoton.setAttribute("aria-expanded", "true");
+  colocarMenu(menuModelos);
   buscarModelo.value = "";
   buscarModelo.focus();
   if (!modelosCargados) {
@@ -1776,6 +1963,8 @@ async function abrirMenu(): Promise<void> {
   }
   activo = Math.max(0, modelosCargados.indexOf(saludo?.modelo ?? ""));
   pintarModelos();
+  // Con la lista crece: el lado no cambia (va por el sitio), el tope si.
+  colocarMenu(menuModelos);
   listaModelos.querySelector("[data-activo]")?.scrollIntoView({ block: "nearest" });
 }
 
@@ -1855,6 +2044,7 @@ function abrirMenuModos(): void {
   cerrarMenuCarpetas();
   menuModos.hidden = false;
   modoBoton.setAttribute("aria-expanded", "true");
+  colocarMenu(menuModos);
   (opcionesDeModo.find((o) => o.getAttribute("aria-checked") === "true") ?? opcionesDeModo[0])?.focus();
 }
 
@@ -1913,8 +2103,10 @@ function ponerTema(tema: Tema): void {
 }
 
 function abrirMenuAjustes(): void {
+  pintarFicha();
   menuAjustes.hidden = false;
   ajustesBoton.setAttribute("aria-expanded", "true");
+  colocarMenu(menuAjustes);
   (opcionesDeTema.find((o) => o.getAttribute("aria-checked") === "true") ?? opcionesDeTema[0])?.focus();
 }
 
@@ -1990,6 +2182,7 @@ async function abrirMenuCarpetas(): Promise<void> {
   cerrarMenuModos();
   menuCarpetas.hidden = false;
   donde.setAttribute("aria-expanded", "true");
+  colocarMenu(menuCarpetas);
   listaCarpetas.replaceChildren(el("li", "sin-modelos", "Buscando las recientes…"));
   let datos: Carpetas;
   try {
@@ -2015,6 +2208,7 @@ async function abrirMenuCarpetas(): Promise<void> {
       return li;
     }),
   );
+  colocarMenu(menuCarpetas);
   listaCarpetas.querySelector("button")?.focus();
 }
 
@@ -2096,6 +2290,7 @@ function abrirMenuMas(): void {
   menuMas.hidden = false;
   mas.setAttribute("aria-expanded", "true");
   masCarpeta.hidden = puedeElegirCarpeta !== true;
+  colocarMenu(menuMas);
   adjuntarBoton.focus();
   if (puedeElegirCarpeta === null) {
     pedirJson("/api/carpetas").then(

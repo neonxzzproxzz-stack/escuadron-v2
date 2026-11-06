@@ -147,6 +147,8 @@ const ARCHIVOS: Record<string, { archivo: string; tipo: string }> = {
   "/adjuntos.js": { archivo: "adjuntos.js", tipo: "text/javascript; charset=utf-8" },
   "/filas.js": { archivo: "filas.js", tipo: "text/javascript; charset=utf-8" },
   "/seguir.js": { archivo: "seguir.js", tipo: "text/javascript; charset=utf-8" },
+  "/inicio.js": { archivo: "inicio.js", tipo: "text/javascript; charset=utf-8" },
+  "/menus.js": { archivo: "menus.js", tipo: "text/javascript; charset=utf-8" },
   "/fondo.webp": { archivo: "fondo.webp", tipo: "image/webp" },
 };
 
@@ -216,6 +218,7 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
     ocupada: sesion.ocupada,
     hilo: sesion.hiloAbierto,
     llamada: opciones.llamada ?? "escuadron",
+    ficha: sesion.ficha(),
   });
 
   const enviar = (res: ServerResponse, evento: EventoDeVentana): void => {
