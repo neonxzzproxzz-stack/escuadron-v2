@@ -26,6 +26,7 @@ import { colocar } from "./menus.js";
 import { bloques } from "./marcado.js";
 import type { Bloque, Parte } from "./marcado.js";
 import { Seguimiento } from "./seguir.js";
+import { codigoDeSalida, sinLineaDelCodigo } from "./salida.js";
 
 // ── Lo que hay en la pagina ────────────────────────────────────
 
@@ -2582,26 +2583,6 @@ app.addEventListener("click", (e) => {
 
 function nombreDe(ruta: string): string {
   return ruta.split(/[\\/]/).filter(Boolean).at(-1) ?? ruta;
-}
-
-/** El codigo de salida de un `correr`. La misma lectura que `codigoDeSalida` de `bucle.ts`. */
-function codigoDeSalida(resultado: string): number | null {
-  const encontrado = /codigo de salida: (-?\d+)/.exec(resultado);
-  return encontrado ? Number(encontrado[1]) : null;
-}
-
-/**
- * La salida de un `correr` sin la linea de su codigo, que ya va en la cabecera
- * (`salida 0`). Es la misma que lee `codigoDeSalida`, y solo si va sola en su
- * linea: con algo delante o detras se deja, por no comerse lo que imprimio.
- */
-function sinLineaDelCodigo(resultado: string): string {
-  const encontrado = /codigo de salida: -?\d+/.exec(resultado);
-  if (!encontrado) return resultado;
-  const desde = encontrado.index;
-  const hasta = desde + encontrado[0].length;
-  const sola = (desde === 0 || resultado[desde - 1] === "\n") && (hasta === resultado.length || resultado[hasta] === "\n");
-  return sola ? resultado.slice(0, desde) + resultado.slice(hasta + 1) : resultado;
 }
 
 /** Si una linea de `correr` paso a segundo plano por el plazo. La misma lectura que `pasoASegundoPlano` de `ejecutor.ts`. */

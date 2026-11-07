@@ -37,6 +37,7 @@ import type { UsoDelTurno } from "./eventos.js";
 import { TOPE_RUTAS, describirCambios } from "./puntos.js";
 import { visionApagada } from "./vision/vision.js";
 import type { RedDeSeguridad } from "./puntos.js";
+import { codigoDeSalida } from "./ventana/salida.js";
 
 export const MAX_PASOS = 24;
 /**
@@ -335,11 +336,6 @@ export function loEscribioElBucle(contenido: string): boolean {
 export function resumenRepiteElTexto(resumen: string, texto: string | null): boolean {
   const dicho = (texto ?? "").trim();
   return dicho !== "" && resumen.trim() === dicho;
-}
-
-export function codigoDeSalida(resultado: string): number | null {
-  const encontrado = /codigo de salida: (-?\d+)/.exec(resultado);
-  return encontrado ? Number(encontrado[1]) : null;
 }
 
 /**
