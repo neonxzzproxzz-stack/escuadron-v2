@@ -20,8 +20,10 @@ sin depender de Edge, para que pase a Electron sin cambios. Tiene que caber en
 el equipo del usuario: 4 GB de RAM. **El aspecto es el de su maqueta (24-09)**:
 la ilustración de fondo, paneles de vidrio y el redactor como el de Claude
 (dónde trabaja en chips arriba, solo antes del primer mensaje [usuario, 28-09],
-↵ dentro de la caja sin tecla rellena, el modelo abajo). No se cambia sin
-preguntarle, y un diseño suyo de UNA pieza es solo para esa pieza (usuario, 02-11).
+↵ dentro de la caja sin tecla rellena, el modelo abajo). En el tema oscuro, el
+inicio es la caja en el centro sin explicar lo de siempre: chips solo para lo que
+en esa carpeta no es lo normal, y la lista entera en Configuración (usuario, 06-11). No se
+cambia sin preguntarle, y un diseño suyo de UNA pieza es solo para esa pieza (usuario, 02-11).
 
 ## Comandos
 
@@ -94,7 +96,7 @@ imprimirlo, no con la sesión del navegador (usuario, 31-10): `actions/runs`,
 cabe; el JSON, con `node`, porque `jq` no está en este equipo. El plugin de GitHub
 conecta con esa variable, pero no trae herramientas de Actions [medido, 01-11].
 
-**Las pruebas no cubren la ventana** (solo `marcado.ts` y `espera.ts`, puros):
+**Las pruebas no cubren la ventana** (solo `marcado.ts`, `espera.ts`, `adjuntos.ts`, `filas.ts`, `seguir.ts`, `inicio.ts` y `menus.ts`, puros):
 se mira abriéndola (`--sin-ventana` y el panel del navegador; si el panel no se
 deja abrir, Edge sin ventana manejado por el protocolo de DevTools) contra un
 proveedor de mentira que conteste `/models` y `/chat/completions` en streaming,
@@ -415,6 +417,12 @@ lo estrecho, en el panel.
     arranque como cualquiera.
   - Carpeta: `--dir` → la guardada si sigue existiendo (si no, se dice y va
     `trabajo`, porque la caja la crearía vacía) → `trabajo`.
+  - Tema (usuario, 03-11; «Configuración», abajo del lateral): `escuadron` u
+    `oscuro`, de `TEMAS`. Aquí y no en `localStorage`: el origen lleva el puerto,
+    otro en cada arranque. El servidor lo pone en `<html data-tema>` al servir la
+    página (con el saludo, la oscura enseñaba la imagen hasta conectarse); uno
+    desconocido en el archivo se ignora sin tirar lo demás. Se cambia también con
+    un turno en marcha: es solo el aspecto.
   - Se guarda al arrancar y en cada cambio (`alCambiar`), no al cerrar: la app
     puede morir sin cerrarse. Se valida con zod como un hilo (modelo de una
     línea, carpeta absoluta, tope de tamaño); uno roto no impide arrancar: se

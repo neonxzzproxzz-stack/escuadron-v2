@@ -14,6 +14,8 @@
  * compila.
  */
 
+import type { AdjuntoVisto } from "./ventana/adjuntos.js";
+
 export type EstadoDePaso = "pendiente" | "haciendo" | "hecho";
 
 export interface PasoDelPlan {
@@ -42,9 +44,20 @@ export type Evento =
   | { tipo: "pensando"; paso: number; texto: string }
   /** El parrafo cerrado. La cara sabe que ya no crece. */
   | { tipo: "textoFin"; paso: number; texto: string }
-  /** Va SIEMPRE antes de su `resultado`. Ver `eventosRotos`. */
-  | { tipo: "herramienta"; paso: number; nombre: string; pista: string }
-  | { tipo: "resultado"; paso: number; nombre: string; texto: string; fallo: boolean }
+  /**
+   * Va SIEMPRE antes de su `resultado`. Ver `eventosRotos`.
+   *
+   * `archivoNuevo`: un `escribir_archivo` donde aun no hay archivo. La cara dice
+   * «Creando» y no «Escribiendo» mientras corre, como Claude Code (usuario,
+   * 03-11-2026); al acabar ya lo dice el `cambio`.
+   */
+  | { tipo: "herramienta"; paso: number; nombre: string; pista: string; archivoNuevo?: boolean }
+  /**
+   * `cambio`, lo que `escribir_archivo` o `editar_archivo` le hicieron al archivo,
+   * contado como un diff: el «+10 −13» y lo que se ensena al abrir la fila. Solo si
+   * se escribio de verdad: un ERROR no lo trae.
+   */
+  | { tipo: "resultado"; paso: number; nombre: string; texto: string; fallo: boolean; cambio?: CambioDeArchivo }
   | { tipo: "aviso"; texto: string }
   /**
    * El punto de retorno, en cuanto existe. No espera al cierre: un Ctrl+C a
@@ -125,6 +138,38 @@ export interface ResumenDeCambios {
   texto: string;
 }
 
+/**
+ * Una linea del diff de un archivo. `n` es su numero en el archivo NUEVO (`=` y
+ * `+`), y en el viejo la que se quito (`-`), como el margen de un editor.
+ */
+export interface LineaDeCambio {
+  tipo: "+" | "-" | "=";
+  n: number;
+  texto: string;
+}
+
+/**
+ * Lo que una herramienta de archivos le hizo a UN archivo, contado linea a linea
+ * por `diferencia.ts`. Aqui y no alli por lo mismo que `ResumenDeCambios`: el
+ * contrato no depende de nadie, y la ventana solo importa tipos.
+ */
+export interface CambioDeArchivo {
+  /** No existia: lo creo. */
+  creado: boolean;
+  anadidas: number;
+  quitadas: number;
+  /** Los trozos que cambian con unas lineas de alrededor, ya recortados (`sinEnsenar`). */
+  tramos: LineaDeCambio[][];
+  /** Lineas de los tramos que no caben y no se ensenan. Las cuentas si las incluyen. */
+  sinEnsenar: number;
+  /**
+   * Eran tan distintos que no se compararon linea a linea: lo de en medio cuenta
+   * entero como quitado y anadido, y las cuentas pueden pasarse. Se dice, no se
+   * ensena como exacto (un hueco no es un cero, ni una cota un dato).
+   */
+  aproximado: boolean;
+}
+
 export type AlEvento = (evento: Evento) => void;
 
 /**
@@ -137,8 +182,12 @@ export type AlEvento = (evento: Evento) => void;
  */
 export type EventoDeSesion =
   | Evento
-  /** Lo que escribio la persona, al empezar a atenderlo (no al llegar: puede esperar en la cola). */
-  | { tipo: "usuario"; texto: string }
+  /**
+   * Lo que escribio la persona, al empezar a atenderlo (no al llegar: puede
+   * esperar en la cola). Los archivos que adjunto van aparte, solo su ficha: el
+   * contenido lo ve el modelo, y en pantalla taparia lo que escribio.
+   */
+  | { tipo: "usuario"; texto: string; adjuntos?: AdjuntoVisto[] }
   /** Se uso un comando guardado: el encargo no es lo que se escribio tal cual. */
   | { tipo: "comando"; nombre: string }
   /** Un `/comando` que no existe. No llega al modelo; `texto` dice cuales hay. */
@@ -198,6 +247,8 @@ export interface Saludo {
   carpeta: string;
   modelo: string;
   soloPlan: boolean;
+  /** El aspecto de la ventana. La pagina ya lo trae al cargar; esto es para quien sigue abierta. */
+  tema: Tema;
   /** Si al conectarse ya hay un turno en marcha. */
   ocupada: boolean;
   /**
@@ -211,6 +262,29 @@ export interface Saludo {
    * (deshacer). Lo sabe quien arranca el servidor; ver `LLAMADA` en `cli.ts`.
    */
   llamada: string;
+  /** Lo que el agente puede hacer en esta carpeta: el inicio de la ventana lo ensena (`Sesion.ficha`). */
+  ficha: FichaDeCarpeta;
+}
+
+/**
+ * Lo que el agente puede hacer en una carpeta, dicho antes del primer mensaje
+ * (usuario, 06-11: el inicio del tema oscuro). Todo sale de lo que la maquina
+ * hace de verdad, y se lee otra vez en cada conversacion: una ficha que dijera
+ * algo que la caja no cumple le mentiria a la persona.
+ */
+export interface FichaDeCarpeta {
+  /** Donde leen y escriben las herramientas: la raiz de la caja. */
+  raiz: string;
+  /** Lo que `correr` lanza sin preguntar: la lista blanca, en su orden. */
+  programas: string[];
+  /** Lo aprobado para siempre en ESTA carpeta (`permisos.json`): tampoco se pregunta. */
+  aprobados: string[];
+  /** Si `node` corre con `--permission` (Node 22.13+): sin eso no hay caja, y no se dice que la hay. */
+  nodeEncerrado: boolean;
+  /** null si cada turno que toque algo deja un punto de retorno; si no, por que no. */
+  deshacer: string | null;
+  /** El `deny` de su `escuadron.json`: lo unico que obedece de ese archivo. */
+  prohibe: string[];
 }
 
 /**
@@ -231,8 +305,21 @@ export interface CambioDeModo {
   soloPlan: boolean;
 }
 
+/**
+ * El aspecto de la ventana (usuario, 03-11-2026): el de escuadron, con la
+ * imagen, u oscuro. La lista de verdad es `TEMAS`, en `recuerdo.ts`: la ventana
+ * solo importa tipos de aqui.
+ */
+export type Tema = "escuadron" | "oscuro";
+
+/** Se eligio otro tema en una ventana: todas lo pintan. Como `CambioDeModo`, no va al registro. */
+export interface CambioDeTema {
+  tipo: "tema";
+  tema: Tema;
+}
+
 /** Lo que viaja del servidor a la ventana, una linea JSON por evento. */
-export type EventoDeVentana = Saludo | CambioDeModelo | CambioDeModo | EventoDeSesion;
+export type EventoDeVentana = Saludo | CambioDeModelo | CambioDeModo | CambioDeTema | EventoDeSesion;
 
 /** Receptor por defecto: si nadie escucha, los eventos se tiran. */
 export const alVacio: AlEvento = () => {};

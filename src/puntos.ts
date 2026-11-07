@@ -139,6 +139,8 @@ export interface RedDeSeguridad {
   volverA(punto: string): string | null;
   readonly motivo: string;
   readonly motivoAlVolver: string;
+  /** Si hay git en esta maquina. Opcional: sin el, se supone que si (las redes de mentira de las pruebas). */
+  readonly disponible?: boolean;
 }
 
 /** Donde viven los almacenes de puntos en esta maquina. Fuera de cualquier proyecto. */

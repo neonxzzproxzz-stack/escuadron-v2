@@ -156,9 +156,11 @@ interface Escucha {
         modelo: string;
         soloPlan: boolean;
         hilo?: { id: string; titulo: string } | null;
+        ficha?: { raiz: string; programas: string[]; aprobados: string[]; deshacer: string | null; prohibe: string[] };
       }
     | { tipo: "modelo"; modelo: string }
     | { tipo: "modo"; soloPlan: boolean }
+    | { tipo: "tema"; tema: string }
   >;
   hasta: (basta: (e: Escucha["eventos"][number]) => boolean, plazo?: number) => Promise<void>;
   cerrar: () => void;
@@ -368,6 +370,43 @@ describe("la conversacion por la ventana", () => {
     expect(eventosRotos(soloDelMotor(escucha.eventos))).toBe("");
   });
 
+  it("un mensaje con archivos: el modelo ve su contenido, y la ventana, su ficha", async () => {
+    modelo = new ModeloDeMentira(contesta("Visto."));
+    await arrancar();
+    const escucha = await escuchar();
+    await escucha.hasta((e) => e.tipo === "hola");
+    const adjuntos = [{ nombre: "notas.txt", contenido: "linea uno\r\nlinea dos\r\n" }];
+    expect((await api("/api/mensaje", { texto: "resume esto", adjuntos })).estado).toBe(202);
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+
+    expect(escucha.eventos.filter((e) => e.tipo === "usuario")).toEqual([
+      { tipo: "usuario", texto: "resume esto", adjuntos: [{ nombre: "notas.txt", lineas: 2 }] },
+    ]);
+    const visto = (modelo.vistos[0] ?? []).flatMap((m) => (m.role === "user" ? [m.content] : [])).join("\n");
+    expect(visto).toContain("resume esto");
+    // Normalizado en el servidor: no se fia de que la ventana lo hiciera.
+    expect(visto).toContain("linea uno\nlinea dos");
+    expect(visto).not.toContain("\r");
+  });
+
+  it("unos adjuntos que no valen se rechazan diciendo por que, y no llega nada al modelo", async () => {
+    await arrancar();
+    const binario = await api("/api/mensaje", { texto: "mira", adjuntos: [{ nombre: "foto.png", contenido: "PNG\u0000\u0001" }] });
+    const noLista = await api("/api/mensaje", { texto: "mira", adjuntos: "foto.png" });
+    const muchos = await api("/api/mensaje", {
+      texto: "mira",
+      adjuntos: Array.from({ length: 11 }, (_, i) => ({ nombre: `${i}.txt`, contenido: "x" })),
+    });
+
+    expect(binario.estado).toBe(400);
+    expect(binario.cuerpo).toContain("no es texto");
+    expect(noLista.estado).toBe(400);
+    expect(muchos.estado).toBe(400);
+    await new Promise((listo) => setTimeout(listo, 50));
+    expect(modelo.llamadas).toBe(0);
+  });
+
   it("quien se conecta tarde recibe lo que ya paso", async () => {
     modelo = new ModeloDeMentira(contesta("", [llamada("listar")]), contesta("Hay poca cosa."));
     await arrancar();
@@ -552,6 +591,28 @@ describe("los hilos desde la ventana", () => {
     expect(eventosRotos(soloDelMotor(escucha.eventos))).toBe("");
     // Y el modelo lo recuerda: es la misma conversacion.
     expect(JSON.stringify(modelo.vistos.at(-1))).toContain("me llamo Ana");
+  });
+
+  it("retomar uno repinta cada escritura con su cambio: el «+N −M» no se pierde al cerrar", async () => {
+    modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "n.txt", contenido: "a\nb\n" })]),
+      contesta("", [llamada("terminar", { resumen: "Creado." })]),
+    );
+    await arrancar();
+    const primera = await escuchar();
+    await api("/api/mensaje", { texto: "crea n.txt" });
+    await primera.hasta((e) => e.tipo === "listo");
+    primera.cerrar();
+    await api("/api/nueva");
+
+    const lista = JSON.parse((await http("GET", "/api/hilos", { cabeceras: conToken() })).cuerpo) as Array<{ id: string }>;
+    expect((await api("/api/retomar", { id: lista[0]!.id })).estado).toBe(200);
+    const escucha = await escuchar();
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+
+    const repintado = escucha.eventos.find((e) => e.tipo === "resultado" && e.nombre === "escribir_archivo");
+    expect(repintado).toMatchObject({ cambio: { creado: true, anadidas: 2, quitadas: 0 } });
   });
 
   it("un id que no es un id, o un hilo de otra carpeta, no se retoma, y se dice por que", async () => {
@@ -1308,6 +1369,96 @@ describe("elegir el modo desde la ventana (Auto / Plan)", () => {
   });
 });
 
+describe("el tema de la ventana (con la imagen u oscuro)", () => {
+  /**
+   * [usuario, 03-11-2026] Una configuracion para elegir el diseno: el de
+   * escuadron, con la imagen, u otro oscuro. Se recuerda como la carpeta y el
+   * modelo, y no en la ventana: su origen lleva el puerto, que cambia en cada
+   * arranque, y el `localStorage` de un arranque no lo ve el siguiente.
+   */
+  let recordados: string[];
+
+  beforeEach(() => {
+    recordados = [];
+    // El de verdad empieza asi: el servidor le pone el tema ahi.
+    writeFileSync(path.join(ventana, "index.html"), '<!doctype html>\n<html lang="es">\n<title>escuadron</title>');
+  });
+
+  const tema = (valor: unknown): Promise<Contestado> => api("/api/tema", { tema: valor });
+  const pagina = async (): Promise<string> => (await http("GET", "/", { cabeceras: { "x-escuadron-token": TOKEN } })).cuerpo;
+
+  it("arranca con el guardado: la pagina ya lo trae, sin esperar al saludo, y el saludo tambien", async () => {
+    await arrancar({ tema: "oscuro" });
+    const escucha = await escuchar();
+    await escucha.hasta((e) => e.tipo === "hola");
+    escucha.cerrar();
+
+    expect(await pagina()).toMatch(/<html [^>]*data-tema="oscuro"[^>]*lang="es">/);
+    expect(escucha.eventos[0]).toMatchObject({ tipo: "hola", tema: "oscuro" });
+  });
+
+  it("sin nada guardado, el de escuadron", async () => {
+    await arrancar();
+    expect(await pagina()).toMatch(/<html [^>]*data-tema="escuadron"[^>]*lang="es">/);
+  });
+
+  it("elegido en una ventana: todas se enteran, se guarda, y la recarga ya lo trae", async () => {
+    await arrancar({ alCambiarTema: (t) => recordados.push(t) });
+    const escucha = await escuchar();
+    const r = await tema("oscuro");
+    await escucha.hasta((e) => e.tipo === "tema");
+    const mismo = await tema("oscuro");
+    escucha.cerrar();
+    const otra = await escuchar();
+    await otra.hasta((e) => e.tipo === "hola");
+    otra.cerrar();
+
+    expect(r.estado).toBe(200);
+    expect(JSON.parse(r.cuerpo)).toEqual({ tema: "oscuro" });
+    expect(escucha.eventos).toContainEqual({ tipo: "tema", tema: "oscuro" });
+    expect(mismo.estado).toBe(200);
+    expect(recordados).toEqual(["oscuro"]);
+    expect(await pagina()).toContain('data-tema="oscuro"');
+    expect(otra.eventos[0]).toMatchObject({ tipo: "hola", tema: "oscuro" });
+  });
+
+  it("con un turno en marcha tambien se cambia: es solo el aspecto", async () => {
+    let soltar: () => void = () => {};
+    pedir = () => new Promise((listo) => (soltar = () => listo(contesta("ya"))));
+    await arrancar();
+    const escucha = await escuchar();
+    await api("/api/mensaje", { texto: "hola" });
+    await escucha.hasta((e) => e.tipo === "inicio");
+    const enMarcha = await tema("oscuro");
+    soltar();
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+
+    expect(enMarcha.estado).toBe(200);
+  });
+
+  it("lo que no es de la lista no se acepta, no se guarda y no llega a la pagina", async () => {
+    await arrancar({ alCambiarTema: (t) => recordados.push(t) });
+    const respuestas = await Promise.all([tema("rosa"), tema('"><script>alert(1)</script>'), tema(1), api("/api/tema", {})]);
+
+    expect(respuestas.map((r) => r.estado)).toEqual([400, 400, 400, 400]);
+    expect(respuestas[0]!.cuerpo).toContain("escuadron");
+    expect(recordados).toEqual([]);
+    expect(await pagina()).toContain('data-tema="escuadron"');
+    expect(await pagina()).not.toContain("script");
+  });
+
+  it("un `alCambiarTema` que lanza no tumba el cambio", async () => {
+    await arrancar({
+      alCambiarTema: () => {
+        throw new Error("disco lleno");
+      },
+    });
+    expect((await tema("oscuro")).estado).toBe(200);
+    expect(await pagina()).toContain('data-tema="oscuro"');
+  });
+});
+
 /**
  * Deshacer desde la ventana (usuario, 25-09-2026: «un boton en cada punto de
  * retorno como claude»; solo los archivos). Detras hay un `reset --hard` sobre
@@ -1440,5 +1591,36 @@ describe("deshacer desde la ventana", { timeout: 30_000 }, () => {
       cuerpo: JSON.stringify({ punto: "a".repeat(40) }),
     });
     expect(r.estado).toBe(403);
+  });
+});
+
+describe("el inicio de la ventana: la ficha de la carpeta", () => {
+  it("el saludo trae lo que el agente puede hacer en la carpeta de ahora", async () => {
+    writeFileSync(path.join(banco.carpeta, "escuadron.json"), JSON.stringify({ permisos: { deny: ["correr(npm publish *)"] } }));
+    await arrancar();
+    const escucha = await escuchar();
+    await escucha.hasta((e) => e.tipo === "hola");
+    escucha.cerrar();
+
+    const hola = escucha.eventos.find((e) => e.tipo === "hola");
+    expect(hola).toMatchObject({
+      ficha: { raiz: banco.caja.raiz, aprobados: [], prohibe: ["correr(npm publish *)"] },
+    });
+    // Sin red de seguridad en esta sesion de prueba: no promete deshacer.
+    expect(hola && "ficha" in hola && hola.ficha?.deshacer).toEqual(expect.any(String));
+    expect(hola && "ficha" in hola && hola.ficha?.programas).toContain("node");
+  });
+
+  it("la de una conversacion nueva se lee otra vez: un escuadron.json puesto entre medias se ve", async () => {
+    await arrancar();
+    const escucha = await escuchar();
+    await escucha.hasta((e) => e.tipo === "hola");
+    writeFileSync(path.join(banco.carpeta, "escuadron.json"), JSON.stringify({ permisos: { deny: ["borrar"] } }));
+    expect((await api("/api/nueva")).estado).toBe(200);
+    await escucha.hasta((e) => e.tipo === "hola" && e.sesion === 2);
+    escucha.cerrar();
+
+    const fichas = escucha.eventos.flatMap((e) => (e.tipo === "hola" && "ficha" in e ? [e.ficha?.prohibe] : []));
+    expect(fichas).toEqual([[], ["borrar"]]);
   });
 });

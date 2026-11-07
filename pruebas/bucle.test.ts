@@ -2662,3 +2662,132 @@ describe("fuera de la carpeta de trabajo, con permiso de la persona", () => {
     expect(ultimo(resultados, "escribir_archivo")).toContain("no se toca");
   });
 });
+
+describe("lo que escribe, contado como un diff (el «Editó estilo.css +10 −13» de la ventana)", () => {
+  it("editar trae en el resultado lo que cambio de verdad en el archivo, con sus numeros", async () => {
+    const lineas = Array.from({ length: 10 }, (_, i) => `linea ${i + 1}`);
+    writeFileSync(path.join(banco.carpeta, "a.txt"), lineas.join("\r\n") + "\r\n");
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("leer_archivo", { ruta: "a.txt" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "a.txt", ediciones: [{ viejo: "linea 5", nuevo: "cinco\ny medio" }] })]),
+      contesta("", [llamada("terminar", { resumen: "Hecho." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("cambia la 5", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    const editado = deTipo(banco.eventos, "resultado").find((r) => r.nombre === "editar_archivo")!;
+    // El archivo es CRLF: sin normalizar, salia entero como quitado y vuelto a poner.
+    expect(editado.cambio).toMatchObject({ creado: false, anadidas: 2, quitadas: 1, aproximado: false });
+    expect(editado.cambio!.tramos.flat().filter((l) => l.tipo !== "=")).toEqual([
+      { tipo: "-", n: 5, texto: "linea 5" },
+      { tipo: "+", n: 5, texto: "cinco" },
+      { tipo: "+", n: 6, texto: "y medio" },
+    ]);
+    // Leer no cambia nada: no trae cambio.
+    expect(deTipo(banco.eventos, "resultado").find((r) => r.nombre === "leer_archivo")!.cambio).toBeUndefined();
+    invariantes(conversacion);
+  });
+
+  it("escribir uno nuevo se anuncia como nuevo ANTES de escribirlo, y su cambio dice creado", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "nuevo.txt", contenido: "uno\ndos\ntres\n" })]),
+      contesta("", [llamada("terminar", { resumen: "Creado." })]),
+    );
+    await banco.turno("crea nuevo.txt", modelo);
+
+    // «Creando», mientras corre: el `herramienta` sale antes de que exista.
+    expect(deTipo(banco.eventos, "herramienta")[0]).toMatchObject({ nombre: "escribir_archivo", archivoNuevo: true });
+    expect(deTipo(banco.eventos, "resultado")[0]!.cambio).toMatchObject({ creado: true, anadidas: 3, quitadas: 0 });
+  });
+
+  it("reescribir uno que ya estaba no es «nuevo», y cuenta lo que habia", async () => {
+    writeFileSync(path.join(banco.carpeta, "viejo.txt"), "uno\ndos\n");
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("leer_archivo", { ruta: "viejo.txt" })]),
+      contesta("", [llamada("escribir_archivo", { ruta: "viejo.txt", contenido: "uno\n" })]),
+      contesta("", [llamada("terminar", { resumen: "Hecho." })]),
+    );
+    await banco.turno("deja solo la primera", modelo);
+
+    const escribir = deTipo(banco.eventos, "herramienta").find((h) => h.nombre === "escribir_archivo")!;
+    expect(escribir.archivoNuevo).toBeUndefined();
+    const cambio = deTipo(banco.eventos, "resultado").find((r) => r.nombre === "escribir_archivo")!.cambio;
+    expect(cambio).toMatchObject({ creado: false, anadidas: 0, quitadas: 1 });
+  });
+
+  it("una edicion que falla no trae cambio: no se toco nada", async () => {
+    writeFileSync(path.join(banco.carpeta, "a.txt"), "hola\n");
+    const modelo = new ModeloDeMentira(
+      // Sin leerlo antes: la caja se niega.
+      contesta("", [llamada("editar_archivo", { ruta: "a.txt", ediciones: [{ viejo: "hola", nuevo: "adios" }] })]),
+      contesta("Vaya."),
+    );
+    await banco.turno("cambialo", modelo);
+    const fallido = deTipo(banco.eventos, "resultado")[0]!;
+    expect(fallido.fallo).toBe(true);
+    expect(fallido.cambio).toBeUndefined();
+  });
+
+  it("el cambio viaja en el estado de la conversacion, junto al resultado del que es", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "n.txt", contenido: "x\n" }, "call_escribe")]),
+      contesta("", [llamada("terminar", { resumen: "Creado." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("crea n.txt", { maxPasos: 8 });
+    const estado = conversacion.estado()!;
+    expect(estado.cambios).toEqual([{ mensaje: expect.any(Number) as unknown, cambio: expect.objectContaining({ creado: true, anadidas: 1 }) as unknown }]);
+    expect(estado.mensajes[estado.cambios![0]!.mensaje]).toMatchObject({ role: "tool", tool_call_id: "call_escribe" });
+
+    // Y retomado, sigue ahi para el guardado siguiente, en el mismo mensaje.
+    const tercera = banco.conversacion(new ModeloDeMentira(contesta("Sigo.")));
+    tercera.retomar(estado);
+    await tercera.turno("sigue", { maxPasos: 8 });
+    const despues = tercera.estado()!;
+    expect(despues.cambios).toHaveLength(1);
+    expect(despues.mensajes[despues.cambios![0]!.mensaje]).toMatchObject({ role: "tool", tool_call_id: "call_escribe" });
+  });
+
+  it("con ids de llamada repetidos, cada cambio sigue con su resultado", async () => {
+    // [visto, 03-11, con un proveedor de mentira que numeraba cada respuesta desde
+    // cero, «c00»] Guardados por id, el hilo retomado salia sin una sola cuenta.
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.txt", contenido: "a\n" }, "call_0")]),
+      contesta("", [llamada("escribir_archivo", { ruta: "b.txt", contenido: "b\nb\n" }, "call_0")]),
+      contesta("", [llamada("terminar", { resumen: "Creados." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("crea dos", { maxPasos: 8 });
+    const estado = conversacion.estado()!;
+    const vistos = (estado.cambios ?? []).map(({ mensaje, cambio }) => {
+      const tool = estado.mensajes[mensaje];
+      return [tool?.role === "tool" ? tool.content : null, cambio.anadidas];
+    });
+    expect(vistos).toEqual([
+      ["Escrito a.txt (2 caracteres)", 1],
+      ["Escrito b.txt (4 caracteres)", 2],
+    ]);
+    invariantes(conversacion);
+  });
+
+  it("los que `podar` se lleva no se guardan, y los demas siguen en su mensaje", async () => {
+    // Muchos turnos que escriben: `podar` acaba quitando los primeros, y las
+    // posiciones de los que quedan se mueven.
+    const guion = [];
+    for (let i = 0; i < 40; i++) {
+      guion.push(contesta("", [llamada("escribir_archivo", { ruta: `f${i}.txt`, contenido: `${"x".repeat(8000)}\n${i}\n` })]));
+      guion.push(contesta("", [llamada("terminar", { resumen: `Hecho ${i}.` })]));
+    }
+    const modelo = new ModeloDeMentira(...guion);
+    const conversacion = banco.conversacion(modelo);
+    for (let i = 0; i < 40; i++) await conversacion.turno(`crea f${i}.txt`, { maxPasos: 8 });
+    const estado = conversacion.estado()!;
+    const quedan = estado.mensajes.filter((m) => m.role === "tool" && m.content.startsWith("Escrito ")).length;
+    expect(quedan).toBeLessThan(40); // si no, esta prueba no prueba nada: no se podo
+    expect(estado.cambios).toHaveLength(quedan);
+    for (const { mensaje } of estado.cambios!) {
+      expect(estado.mensajes[mensaje]).toMatchObject({ role: "tool" });
+      expect((estado.mensajes[mensaje] as { content: string }).content).toMatch(/^Escrito f\d+\.txt/);
+    }
+  });
+});

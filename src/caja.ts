@@ -771,7 +771,34 @@ export class Caja {
 
   // ── escribir y editar ──────────────────────────────────────────────────────
 
+  /**
+   * Si en `ruta` ya hay algo, sin lanzar: la ventana dice «Creando» antes de
+   * escribir uno que no existe. Una ruta que no vale lo dira la herramienta, con
+   * su texto de siempre.
+   */
+  existe(ruta: string): boolean {
+    try {
+      return existsSync(this.resolver(ruta));
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Lo ultimo que escribio o edito, antes y despues (`antes` null si no
+   * existia), y lo olvida: el bucle lo cuenta como un diff para la ventana
+   * (`diferencia.ts`). Solo lo que llego al disco: un ERROR no deja nada.
+   */
+  tomarCambio(): { antes: string | null; despues: string } | null {
+    const cambio = this.ultimoCambio;
+    this.ultimoCambio = null;
+    return cambio;
+  }
+
+  private ultimoCambio: { antes: string | null; despues: string } | null = null;
+
   escribirArchivo(ruta: string, contenido: string): string {
+    this.ultimoCambio = null;
     const destino = this.resolver(ruta);
     if (existsSync(destino) && !this.vistoEntero(destino)) {
       const cuantas = readFileSync(destino, "utf8").split(/\r?\n/).length;
@@ -781,6 +808,16 @@ export class Caja {
         `si de verdad quieres reemplazarlo entero, leelo entero antes con leer_archivo ` +
         `(por tramos vale: desde=1, luego desde=801, y asi).`;
     }
+    // Lo que habia, para contar el cambio. Si no se deja leer, no se cuenta: un
+    // null diria que lo creo, y no es verdad.
+    let antes: string | null | undefined = null;
+    if (existsSync(destino)) {
+      try {
+        antes = readFileSync(destino, "utf8");
+      } catch {
+        antes = undefined;
+      }
+    }
     mkdirSync(path.dirname(destino), { recursive: true });
     // Se escribe a un temporal y se reemplaza: un corte a mitad deja el
     // original entero en vez de truncado.
@@ -788,6 +825,7 @@ export class Caja {
     writeFileSync(temporal, contenido, "utf8");
     renameSync(temporal, destino);
 
+    if (antes !== undefined) this.ultimoCambio = { antes, despues: contenido };
     this.tocados.add(destino);
     // Lo acaba de escribir: sabe que hay dentro, entero y sin huecos.
     this.leidos.set(destino, [[1, Math.max(1, contenido.split("\n").length)]]);
@@ -795,6 +833,7 @@ export class Caja {
   }
 
   editarArchivo(ruta: string, ediciones: edicion.Edicion[]): string {
+    this.ultimoCambio = null;
     const destino = this.resolver(ruta);
     if (!existsSync(destino) || !statSync(destino).isFile()) {
       return `ERROR: no existe ${ruta}. Para crearlo desde cero usa escribir_archivo.`;
@@ -815,6 +854,8 @@ export class Caja {
       throw error;
     }
 
+    // Los dos en LF y sin BOM (`edicion.cargar`): el diff ve lo que ve un editor.
+    this.ultimoCambio = { antes: archivo.contenido, despues: cambio.contenido };
     this.tocados.add(destino);
     const total = cambio.veces.reduce((a, b) => a + b, 0);
     const aviso = archivo.mezclabaSaltos

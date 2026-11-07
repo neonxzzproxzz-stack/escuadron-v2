@@ -17,8 +17,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { aprobarParaSiempre } from "../src/aprobados.js";
 import { Conversacion, TRAS_UN_CORTE, notaDeCambioDeModelo, notaDeCambioDeModo } from "../src/bucle.js";
 import type { Pedir } from "../src/bucle.js";
+import { PERMITIDOS, banderasDeCaja } from "../src/caja.js";
 import type { EventoDeSesion } from "../src/eventos.js";
 import type { Hilo } from "../src/hilos.js";
 import { Puntos } from "../src/puntos.js";
@@ -625,6 +627,53 @@ describe("el hilo se guarda al acabar cada turno", () => {
 });
 
 describe("repintar un hilo guardado", () => {
+  it("cada escritura sale con su cambio, y la de un archivo nuevo como nueva, igual que en vivo", () => {
+    const cambio = (creado: boolean) => ({
+      creado,
+      anadidas: 2,
+      quitadas: creado ? 0 : 1,
+      tramos: [],
+      sinEnsenar: 0,
+      aproximado: false,
+    });
+    const escribe = { id: "c1", type: "function" as const, function: { name: "escribir_archivo", arguments: JSON.stringify({ ruta: "n.txt", contenido: "a\nb\n" }) } };
+    const edita = { id: "c2", type: "function" as const, function: { name: "editar_archivo", arguments: JSON.stringify({ ruta: "v.txt", ediciones: [] }) } };
+    const eventos = repasar(
+      [
+        { role: "user", content: "Carpeta de trabajo: C:\\trabajo\n\nMensaje del usuario: hazlo" },
+        { role: "assistant", content: null, tool_calls: [escribe, edita] },
+        { role: "tool", tool_call_id: "c1", content: "Escrito n.txt (4 caracteres)" },
+        { role: "tool", tool_call_id: "c2", content: "Editado v.txt: 1 sustitucion(es) en 1 edicion(es)." },
+        { role: "assistant", content: "Listo." },
+      ],
+      [],
+      // Por la posicion del resultado; una que no es de un resultado no se pinta en ningun sitio.
+      [
+        { mensaje: 2, cambio: cambio(true) },
+        { mensaje: 3, cambio: cambio(false) },
+        { mensaje: 4, cambio: cambio(false) },
+      ],
+    );
+    const herramientas = eventos.flatMap((e) => (e.tipo === "herramienta" ? [e] : []));
+    const resultados = eventos.flatMap((e) => (e.tipo === "resultado" ? [e] : []));
+    expect(herramientas.map((h) => h.archivoNuevo)).toEqual([true, undefined]);
+    expect(resultados.map((r) => r.cambio?.creado)).toEqual([true, false]);
+  });
+
+  it("un hilo sin cambios guardados (de antes del 03-11) sale como siempre", () => {
+    const eventos = repasar([
+      { role: "user", content: "hazlo" },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [{ id: "c1", type: "function", function: { name: "escribir_archivo", arguments: '{"ruta":"n.txt","contenido":"a"}' } }],
+      },
+      { role: "tool", tool_call_id: "c1", content: "Escrito n.txt (1 caracteres)" },
+    ]);
+    const resultado = eventos.find((e) => e.tipo === "resultado");
+    expect(resultado && "cambio" in resultado).toBe(false);
+  });
+
   it("el aviso de cambio de modelo no sale como si lo hubiera escrito la persona", () => {
     const cambio = notaDeCambioDeModelo("nvidia/nemotron-3-ultra-550b-a55b", "z-ai/glm-5.3");
     const eventos = repasar([
@@ -896,5 +945,97 @@ describe("volver a un punto (el boton de cada mensaje en la ventana)", { timeout
 
     const escrito = repasar(s.conversacion.mensajes.slice(1)).flatMap((e) => (e.tipo === "usuario" ? [e.texto] : []));
     expect(escrito).toEqual(["crea nuevo.md", "y ahora?"]);
+  });
+});
+
+describe("los archivos adjuntos (el «+» de la ventana)", () => {
+  const adjuntos = [
+    { nombre: "notas.txt", contenido: "linea uno\nlinea dos\n" },
+    { nombre: "datos.csv", contenido: "a,b\n1,2\n3,4\n" },
+  ];
+
+  it("el modelo ve su contenido; la persona, lo que escribio y una ficha por archivo, en vivo y al repintar", async () => {
+    const modelo = new ModeloDeMentira(contesta("Visto."));
+    const s = sesion(modelo.pedir);
+    s.mensaje("resume esto", adjuntos);
+    s.cerrarEntrada();
+    await s.atender();
+
+    const visto = delUsuario(modelo).join("\n");
+    expect(visto).toContain("resume esto");
+    expect(visto).toContain("linea uno\nlinea dos");
+    expect(visto).toContain("1,2\n3,4");
+    const ficha = { tipo: "usuario", texto: "resume esto", adjuntos: [{ nombre: "notas.txt", lineas: 2 }, { nombre: "datos.csv", lineas: 3 }] };
+    expect(eventos.filter((e) => e.tipo === "usuario")).toEqual([ficha]);
+    expect(repasar(s.conversacion.mensajes.slice(1)).filter((e) => e.tipo === "usuario")).toEqual([ficha]);
+  });
+
+  it("solo archivos, sin texto: es un turno, y el hilo se titula con sus nombres", async () => {
+    const modelo = new ModeloDeMentira(contesta("Visto."));
+    const s = sesion(modelo.pedir);
+    s.mensaje("", adjuntos);
+    s.cerrarEntrada();
+    await s.atender();
+
+    expect(modelo.llamadas).toBe(1);
+    expect(eventos.filter((e) => e.tipo === "usuario")).toEqual([
+      { tipo: "usuario", texto: "", adjuntos: [{ nombre: "notas.txt", lineas: 2 }, { nombre: "datos.csv", lineas: 3 }] },
+    ]);
+    expect(guardados[0]!.titulo).toBe("notas.txt, datos.csv");
+  });
+});
+
+describe("la ficha de la carpeta (el inicio de la ventana en el tema oscuro)", () => {
+  // Lo que la ventana ensena antes del primer mensaje: que puede hacer el agente
+  // AQUI. Cada linea sale de lo que la maquina hace de verdad, no de un texto
+  // fijo: si la ficha dijera algo que la caja no cumple, mentiria a la persona.
+  let datos: string;
+  let archivo: string;
+  beforeEach(() => {
+    datos = mkdtempSync(path.join(tmpdir(), "escuadron-ficha-"));
+    archivo = path.join(datos, "permisos.json");
+  });
+  afterEach(() => rmSync(datos, { recursive: true, force: true }));
+
+  it("la lista blanca, lo aprobado en ESTA carpeta y lo que prohibe su escuadron.json (un allow no cuenta)", () => {
+    writeFileSync(
+      path.join(banco.carpeta, "escuadron.json"),
+      JSON.stringify({ permisos: { deny: ["correr(npm publish *)"], allow: ["correr(*)"] } }),
+    );
+    aprobarParaSiempre(banco.carpeta, ["docker"], archivo);
+    aprobarParaSiempre(datos, ["cargo"], archivo);
+    const ficha = sesion(new ModeloDeMentira().pedir, { permisosGuardados: archivo }).ficha();
+
+    expect(ficha.raiz).toBe(banco.caja.raiz);
+    expect(ficha.programas).toEqual([...PERMITIDOS]);
+    expect(ficha.aprobados).toEqual(["docker"]);
+    expect(ficha.prohibe).toEqual(["correr(npm publish *)"]);
+    expect(ficha.nodeEncerrado).toBe(banderasDeCaja(banco.caja.raiz).length > 0);
+  });
+
+  it("se lee otra vez cada vez: un escuadron.json cambiado entre conversaciones se ve", () => {
+    const s = sesion(new ModeloDeMentira().pedir, { permisosGuardados: archivo });
+    expect(s.ficha().prohibe).toEqual([]);
+    expect(s.ficha().aprobados).toEqual([]);
+    writeFileSync(path.join(banco.carpeta, "escuadron.json"), JSON.stringify({ permisos: { deny: ["borrar"] } }));
+    aprobarParaSiempre(banco.carpeta, ["make"], archivo);
+
+    expect(s.ficha().prohibe).toEqual(["borrar"]);
+    expect(s.ficha().aprobados).toEqual(["make"]);
+  });
+
+  it("deshacer solo se promete con puntos de retorno y git en el equipo; si no, dice por que", () => {
+    const conRed = (git: string): Sesion =>
+      new Sesion(new Conversacion(banco.caja, new ModeloDeMentira().pedir, "(de mentira)", new Puntos(banco.carpeta, { almacenes: datos, git })), {
+        carpeta: banco.carpeta,
+        base: { maxPasos: 8 },
+        preguntar: true,
+        alEvento: (e) => eventos.push(e),
+        permisosGuardados: archivo,
+      });
+
+    expect(sesion(new ModeloDeMentira().pedir, { permisosGuardados: archivo }).ficha().deshacer).toMatch(/punto/);
+    expect(conRed("git-que-no-existe-en-ningun-equipo").ficha().deshacer).toMatch(/git/);
+    expect(conRed("git").ficha().deshacer).toBeNull();
   });
 });

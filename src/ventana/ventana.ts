@@ -12,10 +12,20 @@
  * agente.
  */
 
-import type { EventoDeVentana, PasoDelPlan, ResumenDeCambios, Saludo, UsoDelTurno } from "../eventos.js";
+import type { CambioDeArchivo, EventoDeVentana, PasoDelPlan, ResumenDeCambios, Saludo, Tema, UsoDelTurno } from "../eventos.js";
+import {
+  TOPE_ADJUNTOS, TOPE_BYTES_ADJUNTO, TOPE_CARACTERES_ADJUNTOS, contarLineas, esImagen, miles, normalizarAdjunto,
+  revisarAdjunto,
+} from "./adjuntos.js";
+import type { AdjuntoVisto } from "./adjuntos.js";
 import { esperaTras, textoDeEspera } from "./espera.js";
+import { cuentas, restoDelResultado, verbo } from "./filas.js";
+import { excepcionesDe, filasDeLaFicha, haceCuanto } from "./inicio.js";
+import type { Excepcion, FilaDeFicha } from "./inicio.js";
+import { colocar } from "./menus.js";
 import { bloques } from "./marcado.js";
 import type { Bloque, Parte } from "./marcado.js";
+import { Seguimiento } from "./seguir.js";
 
 // ── Lo que hay en la pagina ────────────────────────────────────
 
@@ -38,6 +48,14 @@ const redactor = $<HTMLFormElement>("redactor");
 const texto = $<HTMLTextAreaElement>("texto");
 const enviar = $<HTMLButtonElement>("enviar");
 const enCola = $<HTMLDivElement>("en-cola");
+const caja = $<HTMLDivElement>("caja");
+const listaAdjuntos = $<HTMLUListElement>("adjuntos");
+const avisoAdjuntos = $<HTMLParagraphElement>("aviso-adjuntos");
+const mas = $<HTMLButtonElement>("mas");
+const menuMas = $<HTMLDivElement>("menu-mas");
+const adjuntarBoton = $<HTMLButtonElement>("adjuntar");
+const masCarpeta = $<HTMLButtonElement>("mas-carpeta");
+const selectorArchivos = $<HTMLInputElement>("archivo");
 const nueva = $<HTMLButtonElement>("nueva");
 const listaHilos = $<HTMLElement>("hilos");
 const menuHilo = $<HTMLDivElement>("menu-hilo");
@@ -62,6 +80,18 @@ const modoBoton = $<HTMLButtonElement>("modo-boton");
 const modoNombre = $<HTMLSpanElement>("modo-nombre");
 const menuModos = $<HTMLDivElement>("menu-modos");
 const opcionesDeModo = [...menuModos.querySelectorAll<HTMLButtonElement>(".modo-opcion")];
+const ajustesBoton = $<HTMLButtonElement>("ajustes-boton");
+const menuAjustes = $<HTMLDivElement>("menu-ajustes");
+const opcionesDeTema = [...menuAjustes.querySelectorAll<HTMLButtonElement>(".tema-opcion")];
+const ficha = $<HTMLDListElement>("ficha");
+const seguir = $<HTMLButtonElement>("seguir");
+const seguirTitulo = $<HTMLSpanElement>("seguir-titulo");
+const seguirCuando = $<HTMLSpanElement>("seguir-cuando");
+const excepcionesChips = $<HTMLSpanElement>("excepciones-chips");
+const menuExcepcion = $<HTMLDivElement>("menu-excepcion");
+const excepcionTitulo = $<HTMLParagraphElement>("excepcion-titulo");
+const excepcionTexto = $<HTMLParagraphElement>("excepcion-texto");
+const excepcionCodigos = $<HTMLParagraphElement>("excepcion-codigos");
 
 /**
  * El token llega en el fragmento de la URL, que no viaja en ninguna peticion.
@@ -86,7 +116,9 @@ let ocupada = false;
 let hiloActual: string | null = null;
 let hayMensajes = false;
 /** Lo enviado con un turno en marcha: espera su `usuario` para salir de aqui. */
-const enviados: string[] = [];
+const enviados: { texto: string; archivos: number }[] = [];
+/** Los archivos adjuntos que esperan en la caja a que se envie el mensaje. */
+const pendientes: { nombre: string; contenido: string; lineas: number }[] = [];
 /** El ultimo mensaje de la persona: el `punto` de su turno le cuelga el boton de volver. */
 let ultimoMensaje: HTMLElement | null = null;
 /** Los "Rehacer" que siguen valiendo, por su rescate: hasta que empieza otro turno. */
@@ -141,17 +173,22 @@ function anadir(nodo: HTMLElement): HTMLElement {
 
 /**
  * Si la persona esta abajo del todo, se la sigue llevando abajo; si subio a
- * leer, no se la mueve. Se decide por lo que hizo ella (el scroll), no mirando
- * antes de cada cosa que se anade: el plan y la prosa crecen EN SU SITIO, y
- * mirando solo al anadir, la vista se quedaba atras al primer plan largo.
+ * leer, no se la mueve. Se decide por lo que hizo ella (el scroll, ver
+ * `seguir.ts`), no mirando antes de cada cosa que se anade: el plan y la prosa
+ * crecen EN SU SITIO, y mirando solo al anadir, la vista se quedaba atras al
+ * primer plan largo. Se mira tambien el hilo: si encoge (la caja crece con lo
+ * escrito, o con lo que espera en la cola), lo ultimo quedaba tapado hasta que
+ * llegara algo mas [medido, 05-11: 89 px con cinco lineas en la caja].
  */
-let seguir = true;
+const seguimiento = new Seguimiento();
 hilo.addEventListener("scroll", () => {
-  seguir = hilo.scrollHeight - hilo.scrollTop - hilo.clientHeight < 80;
+  seguimiento.alDesplazar({ arriba: hilo.scrollTop, alto: hilo.scrollHeight, visible: hilo.clientHeight });
 });
-new ResizeObserver(() => {
-  if (seguir) bajar();
-}).observe(columna);
+const alCrecer = new ResizeObserver(() => {
+  if (seguimiento.seguir) bajar();
+});
+alCrecer.observe(columna);
+alCrecer.observe(hilo);
 
 function bajar(): void {
   hilo.scrollTop = hilo.scrollHeight;
@@ -256,6 +293,9 @@ function ponerOcupada(si: boolean): void {
   modeloBoton.disabled = si;
   modoBoton.disabled = si;
   donde.disabled = si;
+  // El «+» sigue: lo adjunto va con el mensaje siguiente, que espera en la cola.
+  masCarpeta.disabled = si;
+  masCarpeta.title = si ? "Espera a que acabe el turno para cambiar de carpeta" : "";
   // Deshacer, igual: entre turnos. Una confirmacion abierta se va con el turno.
   for (const boton of columna.querySelectorAll<HTMLButtonElement>(".boton-volver")) ponerVolverDisponible(boton);
   if (si) {
@@ -272,9 +312,9 @@ function ponerOcupada(si: boolean): void {
   actualizarRedactor();
 }
 
-/** Con un turno en marcha y la caja vacia, el boton para. Con texto, envia (a la cola). */
+/** Con un turno en marcha y la caja vacia, el boton para. Con texto o archivos, envia (a la cola). */
 function actualizarRedactor(): void {
-  const hayTexto = texto.value.trim().length > 0;
+  const hayTexto = texto.value.trim().length > 0 || pendientes.length > 0;
   const parar = ocupada && !hayTexto;
   redactor.dataset["modo"] = parar ? "parar" : "enviar";
   enviar.disabled = !parar && !hayTexto;
@@ -283,8 +323,55 @@ function actualizarRedactor(): void {
 }
 
 function pintarCola(): void {
-  enCola.replaceChildren(...enviados.map((t) => el("span", undefined, `En cola: ${t}`)));
+  enCola.replaceChildren(
+    ...enviados.map(({ texto: t, archivos }) =>
+      el("span", undefined, `En cola: ${[t, archivos ? archivosEnCifra(archivos) : ""].filter(Boolean).join(" · ")}`),
+    ),
+  );
   enCola.hidden = enviados.length === 0;
+}
+
+const archivosEnCifra = (n: number): string => `${n} ${n === 1 ? "archivo" : "archivos"}`;
+const lineasEnCifra = (n: number): string => `${miles(n)} ${n === 1 ? "línea" : "líneas"}`;
+
+/**
+ * La ficha de un archivo: el tipo (su extension) en una baldosa, el nombre y
+ * cuantas lineas. Con `quitar`, lleva su aspa: la de la caja, antes de enviar.
+ */
+function fichaDeAdjunto({ nombre, lineas }: AdjuntoVisto, quitar?: () => void): HTMLLIElement {
+  const ficha = el("li", "adjunto");
+  ficha.title = nombre;
+  const extension = /\.([a-z0-9]{1,4})$/i.exec(nombre)?.[1];
+  const tipo = el("span", "adjunto-tipo", extension?.toUpperCase());
+  tipo.setAttribute("aria-hidden", "true");
+  if (!extension) tipo.append(icono(...ICONOS.archivo));
+  const textos = el("span", "adjunto-textos");
+  textos.append(el("span", "adjunto-nombre", nombre), el("span", "adjunto-meta", lineasEnCifra(lineas)));
+  ficha.append(tipo, textos);
+  if (quitar) {
+    const boton = el("button", "adjunto-quitar");
+    boton.type = "button";
+    boton.title = "Quitar";
+    boton.setAttribute("aria-label", `Quitar ${nombre}`);
+    boton.append(icono(...ICONOS.cerrar));
+    boton.addEventListener("click", quitar);
+    ficha.append(boton);
+  }
+  return ficha;
+}
+
+function pintarAdjuntos(): void {
+  listaAdjuntos.replaceChildren(
+    ...pendientes.map((adjunto, i) =>
+      fichaDeAdjunto(adjunto, () => {
+        pendientes.splice(i, 1);
+        pintarAdjuntos();
+        actualizarRedactor();
+        texto.focus();
+      }),
+    ),
+  );
+  listaAdjuntos.hidden = pendientes.length === 0;
 }
 
 function autoAltura(): void {
@@ -312,22 +399,6 @@ function icono(...trazos: string[]): SVGSVGElement {
 
 const ICONOS = {
   terminal: ["m6 8 4 4-4 4", "M12.5 17H18"],
-  carpetaFoto: [
-    "M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5Z",
-    "M12.5 11h5.5v5.5h-5.5Z",
-    "m12.5 15 1.8-1.8 1.7 1.7",
-  ],
-  calculadora: [
-    "M6.5 3.5h11A1.5 1.5 0 0 1 19 5v14a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1.5-1.5Z",
-    "M8 7h8v3H8Z",
-    "M8.5 13.5h.01M12 13.5h.01M15.5 13.5h.01M8.5 17h.01M12 17h.01M15.5 17h.01",
-  ],
-  mundo: [
-    "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z",
-    "M3 12h18",
-    "M12 3c2.4 2.6 3.6 5.6 3.6 9s-1.2 6.4-3.6 9c-2.4-2.6-3.6-5.6-3.6-9S9.6 5.6 12 3Z",
-  ],
-  flecha: ["M5 12h14", "m13 6 6 6-6 6"],
   carpeta: ["M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5Z"],
   abajo: ["m6 9 6 6 6-6"],
   puntos: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
@@ -340,24 +411,51 @@ const ICONOS = {
   ],
   hecho: ["m5 12.5 4.5 4.5L19 7.5"],
   cerrar: ["M6 6l12 12", "M18 6 6 18"],
+  archivo: ["M14 3.5H7A1.5 1.5 0 0 0 5.5 5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8Z", "M14 3.5V8h4.5"],
+  reloj: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "M12 7.5V12l3 2"],
+  aviso: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "M12 7.5v5", "M12 16.25h.01"],
+  prohibido: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "m5.65 5.65 12.7 12.7"],
 };
 
-/** Los tres encargos de ejemplo del inicio, los de la maqueta del usuario. */
-const SUGERENCIAS: { icono: keyof typeof ICONOS; titulo: string; encargo: string }[] = [
-  {
-    icono: "carpetaFoto",
-    titulo: "Renombrar fotos por fecha",
-    encargo: "Escribe un script que renombre las fotos de una carpeta por su fecha.",
-  },
-  {
-    icono: "calculadora",
-    titulo: "Calculadora de propinas",
-    encargo: "Haz una calculadora de propinas en Python y córrela con tres casos.",
-  },
-  { icono: "mundo", titulo: "Index de barbería", encargo: "Crea un index.html de una barbería y comprueba que carga." },
-];
+/**
+ * Un boton que copia `texto` y lo confirma con el chulito durante 1,5 s. Hace
+ * `preventDefault`: dentro del `<summary>` de una fila, el clic la abriria o la
+ * cerraria ademas de copiar.
+ */
+function botonCopiar(texto: string, rotulo: string, hecho: string, clase: string): HTMLButtonElement {
+  const boton = el("button", clase);
+  boton.type = "button";
+  const poner = (dibujo: string[], titulo: string): void => {
+    boton.replaceChildren(icono(...dibujo));
+    boton.title = titulo;
+    boton.setAttribute("aria-label", titulo);
+  };
+  poner(ICONOS.copiar, rotulo);
+  let vuelta: ReturnType<typeof setTimeout> | undefined;
+  boton.addEventListener("click", (evento) => {
+    evento.preventDefault();
+    navigator.clipboard.writeText(texto).then(
+      () => {
+        poner(ICONOS.hecho, hecho);
+        boton.dataset["copiado"] = "";
+        // Dos clics seguidos: sin esto, la vuelta del primero quitaba el chulito del segundo antes de tiempo.
+        clearTimeout(vuelta);
+        vuelta = setTimeout(() => {
+          poner(ICONOS.copiar, rotulo);
+          delete boton.dataset["copiado"];
+        }, 1500);
+      },
+      () => (boton.title = "No se pudo copiar"),
+    );
+  });
+  return boton;
+}
 
-/** Sin mensajes: el inicio de la maqueta, con el fondo a la vista. */
+/**
+ * Sin mensajes: el inicio de la maqueta, con el fondo a la vista. Sin los tres
+ * encargos de ejemplo que traia la maqueta: parecian de un agente cualquiera
+ * (usuario, 03-11).
+ */
 function vacio(): void {
   hayMensajes = false;
   app.dataset["vista"] = "inicio";
@@ -367,27 +465,138 @@ function vacio(): void {
   const explicacion = saludo?.soloPlan
     ? "Modo plan: el agente lee y te propone cómo lo haría. No escribe, no borra y no corre nada."
     : "Dime qué quieres. Verás el plan que se hace y cada comando que ejecuta en tu máquina, con lo que devolvió.";
-
-  const sugerencias = el("div", "sugerencias");
-  for (const idea of SUGERENCIAS) {
-    const boton = el("button", "sugerencia");
-    boton.type = "button";
-    const dibujo = el("span", "sugerencia-icono");
-    dibujo.append(icono(...ICONOS[idea.icono]));
-    const textos = el("span", "sugerencia-texto");
-    textos.append(el("span", "sugerencia-titulo", idea.titulo), el("span", "sugerencia-detalle", idea.encargo));
-    boton.append(dibujo, textos, icono(...ICONOS.flecha));
-    boton.addEventListener("click", () => {
-      texto.value = idea.encargo;
-      autoAltura();
-      actualizarRedactor();
-      texto.focus();
-    });
-    sugerencias.append(boton);
-  }
-  caja.append(marca, el("h2", undefined, "¿Qué construimos hoy?"), el("p", "vacio-texto", explicacion), sugerencias);
+  caja.append(marca, el("h2", undefined, "¿Qué construimos hoy?"), el("p", "vacio-texto", explicacion));
   columna.replaceChildren(caja);
+  pintarExcepciones();
+  pintarSeguir();
 }
+
+/**
+ * La lista entera de lo que puede hacer el agente en esta carpeta, en
+ * Configuracion: se pinta al abrirla, con el modo y la carpeta de ese momento.
+ * Las filas las decide `inicio.ts` con lo que dice el servidor; aqui solo se
+ * montan, con `textContent` como todo lo demas.
+ */
+function pintarFicha(): void {
+  ficha.replaceChildren(...(saludo ? filasDeLaFicha(saludo.ficha, saludo.soloPlan).map(filaDeFicha) : []));
+}
+
+function filaDeFicha(fila: FilaDeFicha): HTMLDivElement {
+  const caja = el("div", "ficha-fila");
+  const dd = el("dd");
+  if (fila.texto) dd.append(el("span", undefined, fila.texto));
+  for (const codigo of fila.codigos ?? []) dd.append(el("code", undefined, codigo));
+  if (fila.resto?.length) {
+    // Los que no caben, a un clic: la lista entera es larga (25) y casi nadie la lee.
+    const resto = el("span", "ficha-resto");
+    resto.id = "ficha-resto";
+    resto.hidden = true;
+    resto.append(...fila.resto.map((r) => el("code", undefined, r)));
+    const mas = el("button", "ficha-mas", `y ${fila.resto.length} más`);
+    mas.type = "button";
+    mas.setAttribute("aria-expanded", "false");
+    mas.setAttribute("aria-controls", resto.id);
+    mas.addEventListener("click", () => {
+      const abrir = resto.hidden;
+      resto.hidden = !abrir;
+      mas.setAttribute("aria-expanded", String(abrir));
+      mas.textContent = abrir ? "menos" : `y ${fila.resto!.length} más`;
+    });
+    dd.append(mas, resto);
+  }
+  if (fila.nota) dd.append(el("span", "ficha-nota", fila.nota));
+  caja.append(el("dt", undefined, fila.rotulo), dd);
+  return caja;
+}
+
+/**
+ * «Seguir con…»: la ultima conversacion de esta carpeta, a un clic. Sale de la
+ * misma lista que el lateral (la mas reciente primero), sin la abierta.
+ */
+function pintarSeguir(): void {
+  const ultima = ultimosHilos.find((h) => h.id !== hiloActual);
+  seguir.hidden = !ultima;
+  if (!ultima) return;
+  seguir.dataset["hilo"] = ultima.id;
+  seguirTitulo.textContent = ultima.titulo || "(sin título)";
+  seguirCuando.textContent = haceCuanto(new Date(ultima.actualizado), new Date());
+  seguir.title = `${ultima.titulo}\n${FECHA.format(new Date(ultima.actualizado))}`;
+}
+
+seguir.addEventListener("click", () => {
+  const id = seguir.dataset["hilo"];
+  if (id) retomar(id);
+});
+
+/**
+ * Junto a la carpeta, un chip por cada cosa que en ESTA carpeta no es como
+ * siempre (`excepcionesDe`); en una normal, ninguno. Al pulsarlo, el detalle en
+ * un menu pequeno, como los demas de la caja.
+ */
+const ICONO_DE: Record<Excepcion["tipo"], string[]> = {
+  deshacer: ICONOS.aviso,
+  caja: ICONOS.aviso,
+  reglas: ICONOS.prohibido,
+  aprobados: ICONOS.hecho,
+};
+let excepcionAbierta: HTMLButtonElement | null = null;
+
+function pintarExcepciones(): void {
+  cerrarMenuExcepcion();
+  const lista = saludo ? excepcionesDe(saludo.ficha, saludo.soloPlan) : [];
+  excepcionesChips.replaceChildren(
+    ...lista.map((x) => {
+      const chip = el("button", `chip chip-boton chip-excepcion${x.alerta ? " chip-alerta" : ""}`);
+      chip.type = "button";
+      chip.setAttribute("aria-haspopup", "dialog");
+      chip.setAttribute("aria-expanded", "false");
+      chip.setAttribute("aria-controls", menuExcepcion.id);
+      const flecha = icono("m7 10 5 5 5-5");
+      flecha.classList.add("chip-flecha");
+      chip.append(icono(...ICONO_DE[x.tipo]), el("span", undefined, x.chip), flecha);
+      chip.addEventListener("click", () => (excepcionAbierta === chip ? cerrarMenuExcepcion() : abrirMenuExcepcion(chip, x)));
+      return chip;
+    }),
+  );
+}
+
+function abrirMenuExcepcion(chip: HTMLButtonElement, x: Excepcion): void {
+  cerrarMenuExcepcion();
+  cerrarMenu();
+  cerrarMenuModos();
+  cerrarMenuCarpetas();
+  cerrarMenuMas();
+  excepcionAbierta = chip;
+  excepcionTitulo.textContent = x.titulo;
+  excepcionTexto.textContent = x.texto;
+  excepcionCodigos.replaceChildren(...(x.codigos ?? []).map((c) => el("code", undefined, c)));
+  excepcionCodigos.hidden = !x.codigos?.length;
+  menuExcepcion.hidden = false;
+  chip.setAttribute("aria-expanded", "true");
+  colocarMenu(menuExcepcion);
+  menuExcepcion.focus();
+}
+
+function cerrarMenuExcepcion(devolverFoco = false): void {
+  if (!excepcionAbierta) return;
+  const chip = excepcionAbierta;
+  excepcionAbierta = null;
+  menuExcepcion.hidden = true;
+  chip.setAttribute("aria-expanded", "false");
+  if (devolverFoco) chip.focus();
+}
+
+menuExcepcion.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    cerrarMenuExcepcion(true);
+  }
+});
+
+document.addEventListener("click", (e) => {
+  if (excepcionAbierta && !(e.target as HTMLElement).closest("#excepciones")) cerrarMenuExcepcion();
+});
 
 function cerrarPensamiento(): void {
   if (!turno.pensando) return;
@@ -617,7 +826,7 @@ async function confirmarVolver(fila: HTMLElement, boton: HTMLButtonElement, punt
           "Antes se guarda cómo está ahora, para poder rehacerlo. La conversación no cambia.",
       ),
     );
-    const si = el("button", "boton-peligro", "Volver atrás");
+    const si = el("button", "boton-primario", "Volver atrás");
     si.type = "button";
     si.addEventListener("click", () => {
       si.disabled = true;
@@ -638,7 +847,7 @@ async function confirmarVolver(fila: HTMLElement, boton: HTMLButtonElement, punt
   // Se esta mirando ese mensaje, no el final. [visto en el panel, 25-09-2026]
   // Sin esto, con la vista abajo del todo, el hilo bajaba al crecer con la caja
   // y la dejaba cortada por arriba.
-  seguir = false;
+  seguimiento.soltar();
   caja.scrollIntoView({ block: "nearest" });
   // El foco va al boton que no destruye, como en la pregunta de borrar.
   cancelar.focus({ preventScroll: true });
@@ -650,21 +859,35 @@ function quitarRehaceres(): void {
   rehaceres.clear();
 }
 
+/**
+ * La pregunta de borrar, con la forma de la de ejecutar (cabecera con su X, lo
+ * que se toca en su linea, la accion a la izquierda y el «no» a la derecha) y
+ * los colores de la ventana. Sin rojo (usuario, 03-11: «Claude Code no hace
+ * esto»): rojo es lo que salio mal, y esto aun no ha pasado. Lo que borra lo
+ * dice el icono de la papelera y la palabra.
+ */
 function preguntar(detalle: string): void {
-  const caja = el("div", "pregunta");
+  const caja = el("div", "pregunta pregunta-borrar");
   caja.setAttribute("role", "alertdialog");
   caja.setAttribute("aria-label", "Pregunta antes de borrar");
+  const cabecera = el("div", "pregunta-cabecera");
   const rotulo = el("p", "pregunta-rotulo", "Permiso para borrar");
-  const p = el("p");
-  p.append("¿Borrar ", el("code", undefined, detalle), "?");
+  const cerrar = el("button", "pregunta-icono pregunta-cerrar");
+  cerrar.setAttribute("aria-label", "No borrar");
+  cerrar.title = "No borrar";
+  cerrar.append(icono(...ICONOS.cerrar));
+  cabecera.append(rotulo, cerrar);
+  const linea = el("div", "pregunta-linea");
+  linea.append(el("code", undefined, detalle));
   const botones = el("div", "pregunta-botones");
-  const si = el("button", "boton-peligro", "Borrar");
-  const no = el("button", "boton-sobrio", "No borrar");
-  si.type = "button";
-  no.type = "button";
+  const si = el("button", "boton-primario");
+  si.append(icono(...ICONOS.papelera), el("span", undefined, "Borrar"));
+  const no = el("button", "boton-sobrio boton-no", "No borrar");
+  for (const boton of [si, no, cerrar]) boton.type = "button";
   const contestar = (valor: boolean): void => {
     si.disabled = true;
     no.disabled = true;
+    cerrar.disabled = true;
     const frase = valor ? "Borrado permitido." : "No se borra.";
     caja.dataset["frase"] = frase;
     llamar("/api/permiso", { si: valor }).then(
@@ -673,13 +896,15 @@ function preguntar(detalle: string): void {
         delete caja.dataset["frase"];
         si.disabled = false;
         no.disabled = false;
+        cerrar.disabled = false;
       },
     );
   };
   si.addEventListener("click", () => contestar(true));
   no.addEventListener("click", () => contestar(false));
+  cerrar.addEventListener("click", () => contestar(false));
   botones.append(si, no);
-  caja.append(rotulo, p, botones);
+  caja.append(cabecera, linea, botones);
   turno.pregunta = caja;
   anadir(caja);
   // El foco va al boton que no destruye: un Enter distraido no borra nada.
@@ -759,26 +984,7 @@ function preguntarCorrer(linea: string, correr: { programas: string[]; guardable
  */
 function lineaCopiable(texto: string, rotulo: string, hecho: string): HTMLDivElement {
   const linea = el("div", "pregunta-linea");
-  const codigo = el("code", undefined, texto);
-  const copiar = el("button", "pregunta-icono");
-  copiar.type = "button";
-  copiar.setAttribute("aria-label", rotulo);
-  copiar.title = rotulo;
-  copiar.append(icono(...ICONOS.copiar));
-  copiar.addEventListener("click", () => {
-    navigator.clipboard.writeText(texto).then(
-      () => {
-        copiar.replaceChildren(icono(...ICONOS.hecho));
-        copiar.title = hecho;
-        setTimeout(() => {
-          copiar.replaceChildren(icono(...ICONOS.copiar));
-          copiar.title = rotulo;
-        }, 1500);
-      },
-      () => (copiar.title = "No se pudo copiar"),
-    );
-  });
-  linea.append(codigo, copiar);
+  linea.append(el("code", undefined, texto), botonCopiar(texto, rotulo, hecho, "pregunta-icono"));
   return linea;
 }
 
@@ -879,8 +1085,90 @@ function cerrarTurno(): void {
   // que vuelva la respuesta de `/api/permiso`, y salia «Sin contestar» habiendola
   // contestado: lo contestado ya tiene su frase.
   if (turno.pregunta) cerrarPregunta(turno.pregunta, turno.pregunta.dataset["frase"] ?? "Sin contestar: el turno acabó antes.");
-  if (turno.herramienta?.dataset["estado"] === "corriendo") turno.herramienta.dataset["estado"] = "falla";
+  // Con el dibujo tambien: solo con el estado, la fila salia roja y sin marca.
+  if (turno.herramienta?.dataset["estado"] === "corriendo") marcar(turno.herramienta, "falla");
   turno = turnoNuevo();
+}
+
+/**
+ * El chulito de una fila al acabar: un dibujo de ICONOS, no un caracter de la
+ * letra (salia de otra fuente, mas fino y descentrado junto al circulo que gira).
+ * `sigue` es una linea que paso a segundo plano por el plazo: no ha acabado, y
+ * un chulito verde diria que acabo bien.
+ */
+function marcar(caja: HTMLDetailsElement, estado: "bien" | "falla" | "sigue"): void {
+  caja.dataset["estado"] = estado;
+  // «Editando» pasa a «Editó», o a «Editar» si fallo. El `$` de un comando no se conjuga.
+  const rotulo = caja.querySelector(".herramienta-nombre")!;
+  if (!rotulo.classList.contains("es-comando")) {
+    rotulo.textContent = verbo(caja.dataset["nombre"] ?? "", estado, caja.dataset["nuevo"] !== undefined);
+  }
+  const marca = caja.querySelector(".herramienta-marca")!;
+  const [dibujo, nombre] =
+    estado === "bien"
+      ? [ICONOS.hecho, "Hecho"]
+      : estado === "falla"
+        ? [ICONOS.cerrar, "Falló"]
+        : [ICONOS.reloj, "Sigue en segundo plano"];
+  marca.setAttribute("role", "img");
+  marca.setAttribute("aria-label", nombre);
+  marca.replaceChildren(icono(...dibujo));
+}
+
+/**
+ * «+10 −13» junto a la ruta, como en Claude Code: verde lo anadido, rojo lo
+ * quitado. Sin el lado que es cero; si no cambio nada, en palabras.
+ */
+function ponerCuentas(caja: HTMLDetailsElement, cambio: CambioDeArchivo): void {
+  const { texto, aproximado } = cuentas(cambio);
+  const lugar = el("span", "herramienta-cuentas");
+  if (!texto) {
+    lugar.append(el("span", "cuenta-igual", "sin cambios"));
+  } else {
+    const [mas, menos] = texto;
+    // Leido en voz alta, «+10 −13» no se entiende: se dice entero.
+    const dicho = [mas && `${cambio.anadidas} añadidas`, menos && `${cambio.quitadas} quitadas`].filter(Boolean).join(", ");
+    lugar.setAttribute("aria-label", `${aproximado ? "Más o menos " : ""}${dicho}`);
+    // Pasaba de mil lineas por los dos lados y no se comparo una a una (`diferencia.ts`).
+    if (aproximado) lugar.append(el("span", "cuenta-igual", "≈"));
+    if (mas) lugar.append(el("span", "cuenta-mas", mas));
+    if (menos) lugar.append(el("span", "cuenta-menos", menos));
+    if (aproximado) lugar.title = "Aproximado: los dos eran tan distintos que no se compararon línea a línea";
+  }
+  caja.querySelector(".herramienta-pista")!.append(lugar);
+}
+
+/**
+ * El cambio abierto, como en un editor: el numero de linea, el signo y la linea,
+ * verde con su barra lo anadido y rojo lo quitado, y «⋯» entre trozos. Una sola
+ * rejilla para todo el diff: los numeros de todos los trozos caen en la misma
+ * columna. Un archivo creado va sin signo (`data-creado`: todo seria `+`). Con
+ * `textContent`, como todo: es texto del modelo y de los archivos.
+ */
+function vistaDelCambio(cambio: CambioDeArchivo): HTMLDivElement {
+  const vista = el("div", "cambio");
+  if (cambio.creado) vista.dataset["creado"] = "";
+  const fila = (clase: string, tipo: string, n: string, signo: string, texto: string): HTMLDivElement => {
+    const linea = el("div", clase);
+    linea.dataset["tipo"] = tipo;
+    linea.append(el("span", "cambio-n", n), el("span", "cambio-signo", signo), el("span", "cambio-texto", texto));
+    return linea;
+  };
+  for (const [i, tramo] of cambio.tramos.entries()) {
+    if (i > 0) vista.append(fila("cambio-linea cambio-corte", "corte", "⋯", "", ""));
+    for (const linea of tramo) {
+      const signo = linea.tipo === "=" ? "" : linea.tipo;
+      vista.append(fila("cambio-linea", linea.tipo, String(linea.n), signo, linea.texto));
+    }
+  }
+  if (cambio.sinEnsenar) {
+    const cuantas = cambio.sinEnsenar.toLocaleString("es");
+    vista.append(fila("cambio-linea cambio-mas", "mas", "", "", `… y ${cuantas} ${cambio.sinEnsenar === 1 ? "línea más" : "líneas más"} que no se enseñan aquí`));
+  }
+  if (!cambio.tramos.length && !cambio.sinEnsenar) {
+    vista.append(fila("cambio-linea cambio-mas", "mas", "", "", "El archivo quedó igual que estaba."));
+  }
+  return vista;
 }
 
 function pintar(evento: EventoDeVentana): void {
@@ -893,6 +1181,7 @@ function pintar(evento: EventoDeVentana): void {
   switch (evento.tipo) {
     case "hola":
       saludo = evento;
+      ponerTema(evento.tema);
       turno = turnoNuevo();
       enviados.length = 0;
       ultimoMensaje = null;
@@ -915,16 +1204,27 @@ function pintar(evento: EventoDeVentana): void {
       cargarHilos();
       break;
     case "usuario": {
-      const i = enviados.indexOf(evento.texto);
+      const adjuntos = evento.adjuntos ?? [];
+      const i = enviados.findIndex((e) => e.texto === evento.texto && e.archivos === adjuntos.length);
       if (i !== -1) {
         enviados.splice(i, 1);
         pintarCola();
       }
-      if (!hayMensajes && !saludo?.hilo) titulo.textContent = evento.texto.split("\n")[0] ?? "";
+      if (!hayMensajes && !saludo?.hilo) {
+        titulo.textContent = evento.texto.split("\n")[0] || adjuntos.map((a) => a.nombre).join(", ");
+      }
       cerrarTurno();
-      ultimoMensaje = anadir(el("div", "usuario", evento.texto));
+      // Las fichas encima de la burbuja; sin texto, el mensaje son ellas (y de
+      // ellas cuelga el boton de volver).
+      if (adjuntos.length) {
+        const fichas = el("ul", "adjuntos usuario-adjuntos");
+        fichas.setAttribute("aria-label", "Archivos adjuntos");
+        fichas.append(...adjuntos.map((a) => fichaDeAdjunto(a)));
+        ultimoMensaje = anadir(fichas);
+      }
+      if (evento.texto || !adjuntos.length) ultimoMensaje = anadir(el("div", "usuario", evento.texto));
       // Un mensaje nuevo es mirar hacia abajo otra vez.
-      seguir = true;
+      seguimiento.retomar();
       break;
     }
     case "comando":
@@ -980,17 +1280,23 @@ function pintar(evento: EventoDeVentana): void {
     case "herramienta": {
       const caja = el("details", "herramienta");
       caja.dataset["estado"] = "corriendo";
+      caja.dataset["nombre"] = evento.nombre;
+      if (evento.archivoNuevo) caja.dataset["nuevo"] = "";
       const resumen = el("summary");
       const esComando = evento.nombre === "correr";
-      // `correr` se pinta como una linea de terminal: `$ node prueba.js`.
-      const nombre = el("span", "herramienta-nombre", esComando ? "$" : (VERBOS[evento.nombre] ?? evento.nombre));
+      // `correr` se pinta como una linea de terminal: `$ node prueba.js`. Lo
+      // demas, conjugado como en Claude Code: «Editando» hasta que acaba (`marcar`).
+      const nombre = el("span", "herramienta-nombre", esComando ? "$" : verbo(evento.nombre, "corriendo", evento.archivoNuevo === true));
       if (esComando) nombre.classList.add("es-comando");
-      resumen.append(
-        el("span", "herramienta-marca"),
-        nombre,
-        el("span", "herramienta-pista", evento.pista),
-        el("span", "herramienta-meta"),
-      );
+      // Como en Claude: el comando se copia desde su fila, con un boton que sale al pasar por encima.
+      const fin = el("span", "herramienta-fin");
+      if (esComando && evento.pista) fin.append(botonCopiar(evento.pista, "Copiar el comando", "Copiado", "herramienta-copiar"));
+      fin.append(el("span", "herramienta-meta"));
+      // La ruta va dentro de la pista y no es la pista: detras, al acabar, van
+      // las cuentas, y los puntos suspensivos se comen la ruta, no las cuentas.
+      const pista = el("span", "herramienta-pista");
+      pista.append(el("span", "herramienta-ruta", evento.pista));
+      resumen.append(el("span", "herramienta-marca"), nombre, pista, fin);
       resumen.title = `${evento.nombre} ${evento.pista}`;
       caja.append(resumen);
       turno.herramienta = caja;
@@ -1000,18 +1306,36 @@ function pintar(evento: EventoDeVentana): void {
     case "resultado": {
       const caja = turno.herramienta;
       if (!caja) break; // `eventosRotos` lo impide en el motor; si pasara, no hay donde ponerlo
-      caja.dataset["estado"] = evento.fallo ? "falla" : "bien";
-      caja.querySelector(".herramienta-marca")!.textContent = evento.fallo ? "✕" : "✓";
       const meta = caja.querySelector<HTMLSpanElement>(".herramienta-meta")!;
       const codigo = codigoDeSalida(evento.texto);
-      if (codigo !== null) {
+      const sigue = evento.nombre === "correr" && !evento.fallo && pasoASegundoPlano(evento.texto);
+      // Al acabar manda lo que paso de verdad: si lo creo o no lo dice el cambio.
+      if (evento.cambio) {
+        if (evento.cambio.creado) caja.dataset["nuevo"] = "";
+        else delete caja.dataset["nuevo"];
+        ponerCuentas(caja, evento.cambio);
+      }
+      marcar(caja, sigue ? "sigue" : evento.fallo ? "falla" : "bien");
+      if (sigue) {
+        meta.textContent = "en segundo plano";
+      } else if (codigo !== null) {
         meta.textContent = `salida ${codigo}`;
         meta.dataset["salida"] = codigo === 0 ? "bien" : "falla";
       } else if (evento.fallo) {
         meta.textContent = "falló";
         meta.dataset["salida"] = "falla";
       }
-      caja.append(el("pre", "herramienta-salida", evento.texto || "(sin salida)"));
+      if (evento.cambio) {
+        // Abierta, el cambio como lo ensena un editor; debajo, solo lo que el
+        // diff no dice (los errores nuevos, el aviso de los saltos de linea).
+        caja.append(vistaDelCambio(evento.cambio));
+        const resto = restoDelResultado(evento.nombre, evento.texto);
+        if (resto) caja.append(el("pre", "herramienta-salida", resto));
+      } else {
+        const esComando = caja.querySelector(".es-comando") !== null;
+        const salida = esComando ? sinLineaDelCodigo(evento.texto) : evento.texto;
+        caja.append(el("pre", "herramienta-salida", salida || "(sin salida)"));
+      }
       turno.herramienta = null;
       break;
     }
@@ -1121,6 +1445,11 @@ function pintar(evento: EventoDeVentana): void {
       } else {
         vacio(); // la explicacion del inicio depende del modo
       }
+      break;
+    case "tema":
+      // Sin nota en el hilo: es el aspecto, no cambia nada de la conversacion.
+      if (saludo) saludo.tema = evento.tema;
+      ponerTema(evento.tema);
       break;
     default: {
       // Un evento nuevo sin pintar no compila, como en la terminal.
@@ -1236,6 +1565,17 @@ function cargarHilos(): void {
   })();
 }
 
+/** Abre una conversacion guardada: desde el lateral y desde «Seguir con…». */
+function retomar(id: string): void {
+  llamar("/api/retomar", { id }).then(
+    () => {
+      hiloActual = id;
+      cerrarLateral();
+    },
+    (error: Error) => nota(error.message),
+  );
+}
+
 /** Cuantas conversaciones se ven antes de "Ver más". */
 const VISIBLES = 8;
 let verTodos = false;
@@ -1253,6 +1593,7 @@ function diaDe(fecha: Date, ahora = new Date()): string {
 
 function pintarHilos(hilos: HiloListado[]): void {
   ultimosHilos = hilos;
+  pintarSeguir();
   // Con el menu abierto o un nombre a medio escribir, repintar se los llevaria
   // (acaba un turno y se pide la lista): se repinta cuando acaben.
   if (menuDe || renombrando) {
@@ -1282,14 +1623,7 @@ function pintarHilos(hilos: HiloListado[]): void {
     boton.title = `${h.titulo}\n${FECHA.format(fecha)}`;
     if (h.id === hiloActual) boton.setAttribute("aria-current", "true");
     boton.addEventListener("click", () => {
-      if (h.id === hiloActual) return;
-      llamar("/api/retomar", { id: h.id }).then(
-        () => {
-          hiloActual = h.id;
-          cerrarLateral();
-        },
-        (error: Error) => nota(error.message),
-      );
+      if (h.id !== hiloActual) retomar(h.id);
     });
     const mas = el("button", "hilo-mas");
     mas.type = "button";
@@ -1660,11 +1994,50 @@ function moverActivo(nuevo: number): void {
   buscarModelo.setAttribute("aria-activedescendant", `modelo-${activo}`);
 }
 
+/**
+ * Un menu de la caja (o el de Configuracion, que crece con los permisos), hacia
+ * donde haya sitio (`menus.ts`): conversando, arriba; en el inicio del tema
+ * oscuro, con la caja en el centro, abajo. Se mide desde
+ * lo que lo contiene (`offsetParent`), que es de donde cuelgan su `top` y su
+ * `bottom`, y su alto sin el tope de la vez anterior. El tope va por el CSSOM,
+ * que la CSP no bloquea (un `style` escrito en el HTML, si).
+ */
+const HUECO_MENU = 8; // el 0,5rem entre el menu y lo que lo abre
+const MARGEN_MENU = 8; // lo que se deja hasta el borde de la ventana
+const MENUS_COLOCADOS = [menuModelos, menuModos, menuCarpetas, menuMas, menuExcepcion, menuAjustes];
+
+function colocarMenu(menu: HTMLElement): void {
+  const ancla = menu.offsetParent;
+  if (menu.hidden || !ancla) return;
+  menu.style.maxHeight = "";
+  const caja = ancla.getBoundingClientRect();
+  const { lado, maximo } = colocar(
+    {
+      arriba: caja.top - HUECO_MENU - MARGEN_MENU,
+      abajo: innerHeight - caja.bottom - HUECO_MENU - MARGEN_MENU,
+    },
+    menu.offsetHeight,
+  );
+  menu.dataset["lado"] = lado;
+  if (maximo === null) {
+    delete menu.dataset["apretado"];
+  } else {
+    menu.dataset["apretado"] = "";
+    menu.style.maxHeight = `${maximo}px`;
+  }
+}
+
+// Una ventana que cambia de alto con un menu abierto: que no se quede fuera.
+addEventListener("resize", () => {
+  for (const menu of MENUS_COLOCADOS) colocarMenu(menu);
+});
+
 async function abrirMenu(): Promise<void> {
   cerrarMenuCarpetas();
   cerrarMenuModos();
   menuModelos.hidden = false;
   modeloBoton.setAttribute("aria-expanded", "true");
+  colocarMenu(menuModelos);
   buscarModelo.value = "";
   buscarModelo.focus();
   if (!modelosCargados) {
@@ -1680,6 +2053,8 @@ async function abrirMenu(): Promise<void> {
   }
   activo = Math.max(0, modelosCargados.indexOf(saludo?.modelo ?? ""));
   pintarModelos();
+  // Con la lista crece: el lado no cambia (va por el sitio), el tope si.
+  colocarMenu(menuModelos);
   listaModelos.querySelector("[data-activo]")?.scrollIntoView({ block: "nearest" });
 }
 
@@ -1759,6 +2134,7 @@ function abrirMenuModos(): void {
   cerrarMenuCarpetas();
   menuModos.hidden = false;
   modoBoton.setAttribute("aria-expanded", "true");
+  colocarMenu(menuModos);
   (opcionesDeModo.find((o) => o.getAttribute("aria-checked") === "true") ?? opcionesDeModo[0])?.focus();
 }
 
@@ -1801,6 +2177,77 @@ document.addEventListener("click", (e) => {
   if (!menuModos.hidden && !(e.target as HTMLElement).closest("#selector-modo")) cerrarMenuModos();
 });
 
+// ── La configuracion: el tema ──────────────────────────────────
+
+/**
+ * Abajo del lateral, como en Claude (usuario, 03-11): el de escuadron, con la
+ * ilustracion, u oscuro. La pagina ya llega con el suyo (`data-tema`, lo pone
+ * el servidor al servirla); aqui se cambia. Se pinta al elegirlo, sin esperar
+ * al servidor, y el menu se queda abierto para ver el cambio y poder volver.
+ */
+function ponerTema(tema: Tema): void {
+  document.documentElement.dataset["tema"] = tema;
+  for (const opcion of opcionesDeTema) {
+    opcion.setAttribute("aria-checked", String(opcion.dataset["tema"] === tema));
+  }
+}
+
+function abrirMenuAjustes(): void {
+  pintarFicha();
+  menuAjustes.hidden = false;
+  ajustesBoton.setAttribute("aria-expanded", "true");
+  colocarMenu(menuAjustes);
+  (opcionesDeTema.find((o) => o.getAttribute("aria-checked") === "true") ?? opcionesDeTema[0])?.focus();
+}
+
+function cerrarMenuAjustes(devolverFoco = false): void {
+  if (menuAjustes.hidden) return;
+  menuAjustes.hidden = true;
+  ajustesBoton.setAttribute("aria-expanded", "false");
+  if (devolverFoco) ajustesBoton.focus();
+}
+
+function elegirTema(tema: Tema): void {
+  // El que se ve, no el del saludo: el evento `tema` llega despues, y elegir
+  // otro y volver antes de que llegue no haria nada.
+  const antes = document.documentElement.dataset["tema"] as Tema | undefined;
+  if (tema === antes) return;
+  ponerTema(tema);
+  llamar("/api/tema", { tema }).catch((error: Error) => {
+    if (antes) ponerTema(antes);
+    nota(`No se cambió el tema: ${error.message}`);
+  });
+}
+
+ajustesBoton.addEventListener("click", () => {
+  if (menuAjustes.hidden) abrirMenuAjustes();
+  else cerrarMenuAjustes();
+});
+
+for (const opcion of opcionesDeTema) {
+  opcion.addEventListener("click", () => elegirTema(opcion.dataset["tema"] as Tema));
+}
+
+menuAjustes.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    cerrarMenuAjustes(true);
+  } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+    // Un grupo de radios: las flechas mueven y eligen, como en el sistema.
+    e.preventDefault();
+    const i = opcionesDeTema.indexOf(document.activeElement as HTMLButtonElement);
+    const n = opcionesDeTema.length;
+    const siguiente = opcionesDeTema[(i + (e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1) + n) % n];
+    siguiente?.focus();
+    if (siguiente) elegirTema(siguiente.dataset["tema"] as Tema);
+  }
+});
+
+document.addEventListener("click", (e) => {
+  if (!menuAjustes.hidden && !(e.target as HTMLElement).closest("#selector-ajustes")) cerrarMenuAjustes();
+});
+
 // ── El menu de la carpeta ──────────────────────────────────────
 
 /**
@@ -1825,6 +2272,7 @@ async function abrirMenuCarpetas(): Promise<void> {
   cerrarMenuModos();
   menuCarpetas.hidden = false;
   donde.setAttribute("aria-expanded", "true");
+  colocarMenu(menuCarpetas);
   listaCarpetas.replaceChildren(el("li", "sin-modelos", "Buscando las recientes…"));
   let datos: Carpetas;
   try {
@@ -1850,6 +2298,7 @@ async function abrirMenuCarpetas(): Promise<void> {
       return li;
     }),
   );
+  colocarMenu(menuCarpetas);
   listaCarpetas.querySelector("button")?.focus();
 }
 
@@ -1871,8 +2320,8 @@ donde.addEventListener("click", () => {
   else cerrarMenuCarpetas();
 });
 
-elegirCarpeta.addEventListener("click", () => {
-  cerrarMenuCarpetas();
+/** El selector de carpetas del sistema: desde el chip de arriba y desde el «+». */
+function elegirOtraCarpeta(): void {
   // El selector de Windows sale en su propia ventana; mientras, el chip lo dice.
   const antes = dondeCarpeta.textContent;
   donde.dataset["esperando"] = "";
@@ -1884,6 +2333,11 @@ elegirCarpeta.addEventListener("click", () => {
       // Si cambio, el saludo ya puso la nueva; si se cancelo, vuelve la de antes.
       if (dondeCarpeta.textContent?.startsWith("Elige la carpeta")) dondeCarpeta.textContent = antes;
     });
+}
+
+elegirCarpeta.addEventListener("click", () => {
+  cerrarMenuCarpetas();
+  elegirOtraCarpeta();
 });
 
 menuCarpetas.addEventListener("keydown", (e) => {
@@ -1904,23 +2358,222 @@ document.addEventListener("click", (e) => {
   if (!menuCarpetas.hidden && !(e.target as HTMLElement).closest("#selector-carpeta")) cerrarMenuCarpetas();
 });
 
+// ── El «+» de la caja ──────────────────────────────────────────
+
+/**
+ * Como el de Claude (usuario, 03-11-2026): adjuntar archivos y cambiar de
+ * carpeta. Imagenes, todavia no: el motor solo manda texto, y no se ofrece una
+ * opcion que no funcione (si llega una, se dice por que no entra).
+ *
+ * Los archivos se leen aqui, con el `<input type="file">` de cualquier
+ * navegador: la ventana no ve rutas del disco, y no le hacen falta. Viajan en
+ * `/api/mensaje` con el texto, y el servidor los vuelve a revisar
+ * (`revisarAdjuntos`). Cambiar de carpeta sale solo si el envoltorio sabe abrir
+ * el selector del sistema (`puedeElegir`), lo mismo que en el chip de arriba.
+ */
+let puedeElegirCarpeta: boolean | null = null;
+
+function abrirMenuMas(): void {
+  cerrarMenu();
+  cerrarMenuModos();
+  cerrarMenuCarpetas();
+  menuMas.hidden = false;
+  mas.setAttribute("aria-expanded", "true");
+  masCarpeta.hidden = puedeElegirCarpeta !== true;
+  colocarMenu(menuMas);
+  adjuntarBoton.focus();
+  if (puedeElegirCarpeta === null) {
+    pedirJson("/api/carpetas").then(
+      (datos) => {
+        puedeElegirCarpeta = (datos as Carpetas).puedeElegir;
+        masCarpeta.hidden = !puedeElegirCarpeta;
+      },
+      () => undefined, // sin la respuesta no se ofrece: mejor que una opcion que falle
+    );
+  }
+}
+
+function cerrarMenuMas(devolverFoco = false): void {
+  if (menuMas.hidden) return;
+  menuMas.hidden = true;
+  mas.setAttribute("aria-expanded", "false");
+  if (devolverFoco) mas.focus();
+}
+
+mas.addEventListener("click", () => {
+  if (menuMas.hidden) abrirMenuMas();
+  else cerrarMenuMas();
+});
+
+adjuntarBoton.addEventListener("click", () => {
+  cerrarMenuMas();
+  selectorArchivos.click();
+});
+
+masCarpeta.addEventListener("click", () => {
+  cerrarMenuMas();
+  elegirOtraCarpeta();
+});
+
+menuMas.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    cerrarMenuMas(true);
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const opciones = [...menuMas.querySelectorAll<HTMLButtonElement>("button:not([hidden]):not(:disabled)")];
+    const i = opciones.indexOf(document.activeElement as HTMLButtonElement);
+    opciones[(i + (e.key === "ArrowDown" ? 1 : -1) + opciones.length) % opciones.length]?.focus();
+  }
+});
+
+document.addEventListener("click", (e) => {
+  if (!menuMas.hidden && !clicDentro(e, "#mas, #menu-mas")) cerrarMenuMas();
+});
+
+selectorArchivos.addEventListener("change", () => {
+  // Se copian antes de vaciarlo: vaciarlo deja elegir el mismo archivo otra vez.
+  const elegidos = [...(selectorArchivos.files ?? [])];
+  selectorArchivos.value = "";
+  void adjuntar(elegidos);
+});
+
+/** "340 KB", "1,2 MB": el peso de un archivo que no cabe, como lo dice Windows. */
+function pesoEnPalabras(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${miles(Math.ceil(bytes / 1024))} KB`;
+  return `${(bytes / 1024 / 1024).toLocaleString("es-ES", { maximumFractionDigits: 1 })} MB`;
+}
+
+/** Lee un archivo y lo deja en la caja. Devuelve por que no entra, o null si entro. */
+async function adjuntarUno(archivo: File): Promise<string | null> {
+  const nombre = archivo.name;
+  if (esImagen(nombre, archivo.type)) return `${nombre}: escuadron todavía no lee imágenes. Adjunta texto o código.`;
+  if (pendientes.length >= TOPE_ADJUNTOS) return `${nombre}: ya hay ${TOPE_ADJUNTOS} archivos, el tope de un mensaje.`;
+  if (archivo.size > TOPE_BYTES_ADJUNTO) {
+    return (
+      `${nombre} pesa ${pesoEnPalabras(archivo.size)} y no cabe (hasta ${miles(TOPE_CARACTERES_ADJUNTOS)} caracteres). ` +
+      "Si está en la carpeta de trabajo, pídele al agente que lo lea."
+    );
+  }
+  let bytes: ArrayBuffer;
+  try {
+    bytes = await archivo.arrayBuffer();
+  } catch {
+    return `${nombre}: no se pudo leer (¿es una carpeta?). Arrastra los archivos de dentro.`;
+  }
+  let contenido: string;
+  try {
+    contenido = normalizarAdjunto(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    return `${nombre} no es texto en UTF-8 (¿un binario?): solo se adjunta texto o código.`;
+  }
+  const motivo = revisarAdjunto(nombre, contenido);
+  if (motivo) return motivo;
+  if (pendientes.some((p) => p.nombre === nombre && p.contenido === contenido)) return null; // ya estaba
+  const total = pendientes.reduce((suma, p) => suma + p.contenido.length, contenido.length);
+  if (total > TOPE_CARACTERES_ADJUNTOS) {
+    return `${nombre}: con él, entre todos pasarían de ${miles(TOPE_CARACTERES_ADJUNTOS)} caracteres. Mándalo en otro mensaje.`;
+  }
+  pendientes.push({ nombre, contenido, lineas: contarLineas(contenido) });
+  return null;
+}
+
+let callarAvisoAdjuntos = 0;
+
+/** Por que no entraron, encima de la caja; se va con lo siguiente que se haga, o a los 10 s. */
+function avisarAdjuntos(motivos: string[]): void {
+  clearTimeout(callarAvisoAdjuntos);
+  avisoAdjuntos.textContent = motivos.join("\n");
+  avisoAdjuntos.hidden = motivos.length === 0;
+  if (motivos.length) callarAvisoAdjuntos = window.setTimeout(() => avisarAdjuntos([]), 10_000);
+}
+
+async function adjuntar(archivos: File[]): Promise<void> {
+  if (!archivos.length) return;
+  const motivos: string[] = [];
+  for (const archivo of archivos) {
+    const motivo = await adjuntarUno(archivo);
+    if (motivo) motivos.push(motivo);
+  }
+  avisarAdjuntos(motivos);
+  pintarAdjuntos();
+  actualizarRedactor();
+  texto.focus();
+}
+
+/**
+ * Arrastrar archivos a cualquier sitio de la ventana los adjunta, como en
+ * Claude. Sin esto, Edge abria el archivo soltado EN LUGAR de la ventana: la
+ * persona se quedaba sin escuadron. Arrastrar texto no se toca.
+ */
+const llevaArchivos = (e: DragEvent): boolean => Boolean(e.dataTransfer?.types.includes("Files"));
+/** `dragenter` y `dragleave` llegan por cada elemento que se cruza: se cuentan. */
+let arrastres = 0;
+
+document.addEventListener("dragenter", (e) => {
+  if (!llevaArchivos(e)) return;
+  e.preventDefault();
+  arrastres++;
+  caja.dataset["arrastrando"] = "";
+});
+
+document.addEventListener("dragover", (e) => {
+  if (!llevaArchivos(e)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+});
+
+document.addEventListener("dragleave", (e) => {
+  if (!llevaArchivos(e)) return;
+  arrastres = Math.max(0, arrastres - 1);
+  if (arrastres === 0) delete caja.dataset["arrastrando"];
+});
+
+document.addEventListener("drop", (e) => {
+  if (!llevaArchivos(e)) return;
+  e.preventDefault();
+  arrastres = 0;
+  delete caja.dataset["arrastrando"];
+  void adjuntar([...(e.dataTransfer?.files ?? [])]);
+});
+
+// Pegar un archivo copiado en el Explorador lo adjunta. Si el portapapeles trae
+// texto, se pega el texto: copiar celdas de Excel trae tambien una imagen, y se
+// rechazaba lo que la persona queria pegar.
+texto.addEventListener("paste", (e) => {
+  const archivos = [...(e.clipboardData?.files ?? [])];
+  if (!archivos.length || e.clipboardData?.types.includes("text/plain")) return;
+  e.preventDefault();
+  void adjuntar(archivos);
+});
+
 // ── Lo que hace la persona ─────────────────────────────────────
 
 function mandar(): void {
   const mensaje = texto.value.trim();
-  if (!mensaje) return;
+  if (!mensaje && !pendientes.length) return;
+  const estos = pendientes.splice(0);
   texto.value = "";
   autoAltura();
+  pintarAdjuntos();
+  avisarAdjuntos([]);
+  const enviado = { texto: mensaje, archivos: estos.length };
   if (ocupada) {
-    enviados.push(mensaje);
+    enviados.push(enviado);
     pintarCola();
   }
   actualizarRedactor();
-  llamar("/api/mensaje", { texto: mensaje }).catch((error: Error) => {
-    const i = enviados.indexOf(mensaje);
+  const cuerpo = estos.length
+    ? { texto: mensaje, adjuntos: estos.map(({ nombre, contenido }) => ({ nombre, contenido })) }
+    : { texto: mensaje };
+  llamar("/api/mensaje", cuerpo).catch((error: Error) => {
+    const i = enviados.indexOf(enviado);
     if (i !== -1) enviados.splice(i, 1);
     pintarCola();
     texto.value = mensaje;
+    pendientes.unshift(...estos);
+    pintarAdjuntos();
     autoAltura();
     actualizarRedactor();
     nota(`No se envió: ${error.message}`);
@@ -2021,28 +2674,30 @@ function nombreDe(ruta: string): string {
   return ruta.split(/[\\/]/).filter(Boolean).at(-1) ?? ruta;
 }
 
-/**
- * Como se nombra cada herramienta en la ventana. Los nombres son los de
- * `HERRAMIENTAS` (`src/herramientas.ts`), que la ventana no puede importar: no
- * es Node. Una que no este aqui sale con su nombre crudo, asi que anadir una
- * herramienta no rompe nada; solo se ve menos bonita hasta que se anada aqui.
- */
-const VERBOS: Record<string, string> = {
-  leer_archivo: "Leer",
-  escribir_archivo: "Escribir",
-  editar_archivo: "Editar",
-  mover: "Mover",
-  borrar: "Borrar",
-  buscar: "Buscar",
-  // Una palabra, como los demas: la columna mide 3,6rem y "Ver codigo" se partia en dos lineas.
-  ver_codigo: "Analizar",
-  listar: "Listar",
-};
-
 /** El codigo de salida de un `correr`. La misma lectura que `codigoDeSalida` de `bucle.ts`. */
 function codigoDeSalida(resultado: string): number | null {
   const encontrado = /codigo de salida: (-?\d+)/.exec(resultado);
   return encontrado ? Number(encontrado[1]) : null;
+}
+
+/**
+ * La salida de un `correr` sin la linea de su codigo, que ya va en la cabecera
+ * (`salida 0`). Es la misma que lee `codigoDeSalida`, y solo si va sola en su
+ * linea: con algo delante o detras se deja, por no comerse lo que imprimio.
+ */
+function sinLineaDelCodigo(resultado: string): string {
+  const encontrado = /codigo de salida: -?\d+/.exec(resultado);
+  if (!encontrado) return resultado;
+  const desde = encontrado.index;
+  const hasta = desde + encontrado[0].length;
+  const sola = (desde === 0 || resultado[desde - 1] === "\n") && (hasta === resultado.length || resultado[hasta] === "\n");
+  return sola ? resultado.slice(0, desde) + resultado.slice(hasta + 1) : resultado;
+}
+
+/** Si una linea de `correr` paso a segundo plano por el plazo. La misma lectura que `pasoASegundoPlano` de `ejecutor.ts`. */
+function pasoASegundoPlano(resultado: string): boolean {
+  const cabeza = resultado.split("\nLo que alcanzo a imprimir")[0] ?? "";
+  return /^(?:en .* -- )?no acabo en [\d.]+ s y sigue en segundo plano como \[\d+\] /m.test(cabeza);
 }
 
 ponerEstado("conectando", "Conectando…");

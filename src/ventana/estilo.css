@@ -9,8 +9,14 @@
  *   el inicio). Lo que pasa con el scroll del hilo lleva un fondo translucido
  *   sin `backdrop-filter`: re-desenfocar en cada fotograma del scroll es lo que
  *   mas le cuesta a un Celeron con 4 GB.
- * - **Una sola letra, la del sistema** (Segoe UI Variable), y monoespaciada
- *   para lo que es de la maquina. La CSP no deja salir a internet.
+ * - **Una sola letra, Segoe UI, y tres tamanos** (usuario, 03-11, con una
+ *   captura de referencia): 14 px lo que se lee, 13 lo de la maquina y el
+ *   armazon, 12 las pistas y las cifras, y 28 solo el saludo. La jerarquia va
+ *   con el peso (400 y 600, no hay mas) y con el gris, no con el tamano. La
+ *   Segoe UI de siempre, la de su captura: a 13 px se ve igual que la Variable
+ *   [medido, 03-11, las dos a 4x junto a la captura]; lo que no era de la
+ *   referencia era la Display de los titulos. Monoespaciada para lo que es de
+ *   la maquina. La CSP no deja salir a internet.
  * - **Un acento, lavanda**, para lo que pasa AHORA (el paso en curso, el foco).
  *   Verde y rojo solo para lo que salio bien o mal.
  */
@@ -29,10 +35,30 @@
   --bien: #72e0a6;
   --falla: #ff8f85;
   --alerta: #ffc46b;
+  /* El diff de un archivo (usuario, 05-11, con una captura de Claude: «un
+     verde que pegue con nuestro fondo»). El tinte de antes, verde al 11 %
+     encima del azul noche, salia azulado (#172532, tono 247 en OKLCH)
+     [medido, 05-11, captura]: los fondos van opacos. Jade suave, tono 158, el
+     de `--bien`: de cuatro puestos uno al lado del otro sobre el fondo, el de
+     su captura (#253a24, tono 143) tiraba a oliva junto al azul, y uno mas
+     saturado (#193b26) chillaba [visto, 05-11]. Las barras, con luz distinta
+     para que se distingan con daltonismo: ΔE 11,3 en deuteranopia con el
+     validador de la skill de graficas (8 es el objetivo); con la misma luz
+     daban 4,6. Se salen de su banda de luz, que es para areas de una grafica.
+     Los dos fondos no se distinguen asi (ΔE 0,7): los separan la barra y el
+     signo. Texto al 80 % encima de los fondos, 8,9:1; numeros al 60 %, 5,7:1. */
+  --diff-mas: #58da98;
+  --diff-menos: #ea6a66;
+  --diff-mas-fondo: #1b3727;
+  --diff-menos-fondo: #462625;
 
-  --letra: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --letra-titulo: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --letra: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
   --mono: "Cascadia Mono", Consolas, ui-monospace, "SF Mono", monospace;
+
+  --t-titulo: 1.75rem;
+  --t-cuerpo: 0.875rem;
+  --t-menor: 0.8125rem;
+  --t-meta: 0.75rem;
 
   --ancho-columna: 48rem;
   --ancho-lateral: 17rem;
@@ -55,7 +81,7 @@ body {
 body {
   background: var(--noche) url("/fondo.webp") center 30% / cover no-repeat;
   color: var(--tinta);
-  font: 15px/1.6 var(--letra);
+  font: var(--t-cuerpo)/1.6 var(--letra);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
@@ -173,8 +199,7 @@ svg {
 }
 
 .marca-nombre {
-  font: 500 1.2rem/1 var(--letra-titulo);
-  letter-spacing: -0.01em;
+  font: 600 0.9375rem/1 var(--letra);
 }
 
 .boton-nueva {
@@ -187,7 +212,6 @@ svg {
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--borde-fuerte);
   border-radius: 12px;
-  font-weight: 500;
   text-align: left;
   transition: background 150ms, border-color 150ms;
 }
@@ -213,8 +237,22 @@ svg {
 
 .atajo {
   color: var(--tinta-3);
-  font: 0.75rem/1 var(--letra);
-  letter-spacing: 0.02em;
+  font: var(--t-meta)/1 var(--letra);
+  transition: opacity 150ms ease;
+}
+
+/* El atajo, solo al pasar por el boton o al llegarle el foco con el Tab, como
+   en Claude (usuario, 03-11). Con opacidad y no con `display`: su sitio esta
+   siempre y el texto no se mueve al aparecer. Sin raton (tactil), siempre. */
+@media (hover: hover) {
+  .boton-nueva .atajo {
+    opacity: 0;
+  }
+
+  .boton-nueva:hover:not(:disabled) .atajo,
+  .boton-nueva:focus-visible .atajo {
+    opacity: 1;
+  }
 }
 
 .separador {
@@ -240,7 +278,7 @@ svg {
 .hilos-dia {
   margin: 0 0.7rem 0.45rem;
   color: var(--tinta-3);
-  font-size: 0.8125rem;
+  font-size: var(--t-meta);
 }
 
 .hilos li {
@@ -259,7 +297,7 @@ svg {
   border: 0;
   border-radius: 10px;
   color: var(--tinta-2);
-  font-size: 0.875rem;
+  font-size: var(--t-cuerpo);
   text-align: left;
   transition: background 150ms, color 150ms;
 }
@@ -340,7 +378,7 @@ svg {
   border-radius: 10px;
   color: var(--tinta);
   font: inherit;
-  font-size: 0.875rem;
+  font-size: var(--t-cuerpo);
   outline: none;
 }
 
@@ -363,8 +401,50 @@ svg {
 .hilos-vacio {
   padding: 0.3rem 0.7rem;
   color: var(--tinta-3);
-  font-size: 0.8125rem;
+  font-size: var(--t-menor);
   line-height: 1.5;
+}
+
+/* Abajo del todo, la configuracion, como en Claude (usuario, 03-11), con un
+   filete que la separa de las conversaciones. Su menu sale hacia arriba. */
+.lateral-pie {
+  position: relative;
+  margin-top: 0.5rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.boton-ajustes {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  width: 100%;
+  min-height: 2.45rem;
+  padding: 0.35rem 0.7rem;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  color: var(--tinta-2);
+  font-size: var(--t-cuerpo);
+  text-align: left;
+  transition: background 150ms, color 150ms;
+}
+
+.boton-ajustes svg {
+  width: 17px;
+  height: 17px;
+  transition: transform 320ms var(--suave);
+}
+
+.boton-ajustes:hover,
+.boton-ajustes[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--tinta);
+}
+
+/* El engranaje gira un diente al abrir: dice que se abrio, sin moverse de sitio. */
+.boton-ajustes[aria-expanded="true"] svg {
+  transform: rotate(45deg);
 }
 
 .principal {
@@ -461,7 +541,7 @@ svg {
   flex: 1;
   min-width: 0;
   margin: 0;
-  font: 400 1.0625rem/1.2 var(--letra);
+  font: 600 var(--t-cuerpo)/1.2 var(--letra);
   white-space: nowrap;
 }
 
@@ -491,7 +571,7 @@ svg {
   border: 1px solid var(--borde);
   border-radius: 999px;
   color: var(--tinta-2);
-  font-size: 0.8125rem;
+  font-size: var(--t-menor);
   white-space: nowrap;
 }
 
@@ -542,15 +622,19 @@ svg {
   border: 1px solid rgba(255, 143, 133, 0.4);
   border-radius: 10px;
   color: var(--falla);
-  font-size: 0.8125rem;
+  font-size: var(--t-menor);
 }
 
 /* ── El hilo ─────────────────────────────────────────────── */
 
+/* Sin anclaje: el hilo lo mueven la persona y `bajar()`, no el navegador. Con
+   el, al llegar el plan el navegador bajaba el hilo 3 px por su cuenta, y ese
+   scroll apagaba «seguir abajo» [medido, 05-11, 375 px; ver `seguir.ts`]. */
 .hilo {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-anchor: none;
   scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
 }
 
@@ -592,83 +676,144 @@ svg {
 
 .vacio h2 {
   margin: 1.6rem 0 0.7rem;
-  font: 700 clamp(1.8rem, 3.2vw, 2.25rem) / 1.15 var(--letra-titulo);
-  letter-spacing: -0.015em;
+  font: 600 var(--t-titulo) / 1.25 var(--letra);
 }
 
 .vacio-texto {
   max-width: 31rem;
   margin: 0;
   color: var(--tinta-2);
-  font-size: 1.0625rem;
-  line-height: 1.65;
+  font-size: var(--t-cuerpo);
+  line-height: 1.75;
 }
 
-.sugerencias {
+/*
+ * El inicio del tema oscuro, debajo de la caja: «Seguir con…». Aqui solo su
+ * forma; si se ve, en la seccion del tema oscuro. Con la ilustracion no sale:
+ * ese inicio es el de la maqueta del usuario.
+ */
+.inicio {
+  display: none;
+  width: 100%;
+  max-width: 50rem;
+  margin: 0 auto;
+  padding: 0 1.5rem;
+}
+
+/* Los permisos de la carpeta, en Configuracion (`pintarFicha`): el rotulo
+   encima de lo que dice, porque el menu es del ancho del lateral. Lo de la
+   maquina (la ruta, los programas, las reglas) en monoespaciada, como en el hilo. */
+.ficha {
   display: grid;
-  gap: 0.7rem;
-  width: min(100%, 42rem);
-  margin-top: 2.2rem;
-  text-shadow: none;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0 0.35rem 0.2rem;
 }
 
-.sugerencia {
+.ficha-fila {
   display: grid;
-  grid-template-columns: 3rem minmax(0, 1fr) 1.25rem;
-  align-items: center;
-  gap: 1rem;
-  padding: 0.95rem 1.25rem 0.95rem 1rem;
-  background: var(--vidrio);
-  border: 1px solid var(--borde);
-  border-radius: 12px;
-  text-align: left;
-  backdrop-filter: blur(8px);
-  transition: background 180ms, border-color 180ms;
+  gap: 0.15rem;
+  padding: 0.3rem 0;
 }
 
-.sugerencia:hover {
-  background: rgba(30, 42, 100, 0.5);
-  border-color: var(--borde-fuerte);
+.ficha dt {
+  color: var(--tinta-3);
+  font-size: var(--t-meta);
 }
 
-.sugerencia-icono {
-  display: grid;
-  place-items: center;
-  width: 3rem;
-  height: 3rem;
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 12px;
-}
-
-.sugerencia-icono svg {
-  width: 26px;
-  height: 26px;
-  stroke-width: 1.7;
-}
-
-.sugerencia-texto {
-  display: grid;
-  gap: 0.1rem;
+.ficha dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.35rem;
   min-width: 0;
-}
-
-.sugerencia-titulo {
-  font-weight: 600;
-}
-
-.sugerencia-detalle {
+  margin: 0;
   color: var(--tinta-2);
-  font-size: 0.9375rem;
+  font-size: var(--t-menor);
 }
 
-.sugerencia > svg {
-  width: 20px;
-  height: 20px;
-  transition: transform 200ms var(--suave);
+.ficha code,
+.excepcion-codigos code {
+  min-width: 0;
+  padding: 0.05rem 0.4rem;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 6px;
+  color: var(--tinta);
+  font: var(--t-meta) / 1.5 var(--mono);
+  overflow-wrap: anywhere;
 }
 
-.sugerencia:hover > svg {
-  transform: translateX(3px);
+.ficha-resto {
+  display: contents;
+}
+
+.ficha-mas {
+  padding: 0 0.15rem;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  color: var(--tinta-3);
+  font-size: var(--t-meta);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.ficha-mas:hover {
+  color: var(--tinta-2);
+}
+
+/* La precision, siempre en su linea: en el mismo sitio en cada fila. */
+.ficha-nota {
+  flex-basis: 100%;
+  color: var(--tinta-3);
+  font-size: var(--t-meta);
+}
+
+/* Una accion, aunque callada: al pasar por encima se ve que se pulsa. */
+.seguir {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  min-width: 0;
+  margin-top: 0.4rem;
+  padding: 0.55rem 0.95rem;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  color: var(--tinta-3);
+  font-size: var(--t-menor);
+  text-align: left;
+  transition: background 150ms, color 150ms, border-color 150ms;
+}
+
+.seguir:hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--borde);
+  color: var(--tinta-2);
+}
+
+.seguir svg {
+  width: 15px;
+  height: 15px;
+}
+
+.seguir-texto {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.seguir-titulo {
+  color: var(--tinta-2);
+}
+
+.seguir-cuando {
+  flex: none;
+  font-size: var(--t-meta);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Lo que escribe la persona: a la derecha, en su burbuja. */
@@ -687,8 +832,8 @@ svg {
 .prosa {
   overflow-wrap: anywhere;
   color: rgba(255, 255, 255, 0.92);
-  font-size: 0.9688rem;
-  line-height: 1.7;
+  font-size: var(--t-cuerpo);
+  line-height: 1.75;
   text-shadow: 0 1px 2px rgba(5, 8, 30, 0.4);
 }
 
@@ -705,7 +850,7 @@ svg {
 .prosa ol,
 .prosa pre,
 .prosa blockquote {
-  margin: 0 0 0.85em;
+  margin: 0 0 1em;
 }
 
 .prosa h3,
@@ -713,11 +858,11 @@ svg {
 .prosa h5 {
   margin: 1.3em 0 0.45em;
   color: var(--tinta);
-  font: 600 1rem/1.35 var(--letra-titulo);
+  font: 600 var(--t-cuerpo)/1.5 var(--letra);
 }
 
 .prosa h3 {
-  font-size: 1.15rem;
+  font-size: 1rem;
 }
 
 .prosa ul,
@@ -726,16 +871,16 @@ svg {
 }
 
 .prosa li + li {
-  margin-top: 0.25em;
+  margin-top: 0.35em;
 }
 
 .prosa li::marker {
-  color: var(--tinta-3);
+  color: var(--tinta-2);
 }
 
 .prosa strong {
   color: var(--tinta);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .prosa code {
@@ -752,7 +897,7 @@ svg {
   background: rgba(5, 8, 28, 0.6);
   border: 1px solid var(--borde);
   border-radius: 12px;
-  font: 0.8125rem/1.6 var(--mono);
+  font: var(--t-menor)/1.6 var(--mono);
   text-shadow: none;
 }
 
@@ -785,7 +930,7 @@ svg {
 
 .pensamiento {
   color: var(--tinta-3);
-  font-size: 0.875rem;
+  font-size: var(--t-menor);
 }
 
 .pensamiento summary {
@@ -834,6 +979,11 @@ svg {
 /* Cada herramienta, una fila del registro que se abre para ver la salida. Las
    que van seguidas se pegan en un solo bloque, separadas por un filete. */
 .herramienta {
+  /* La columna del verbo, comun a la fila y a su salida: la salida empieza
+     donde la ruta. El diff ya no (05-11): va en su bloque, como en la captura. */
+  /* [medido, 03-11, Segoe UI semibold a 13 px] «Escribiendo», el mas ancho que
+     sale, 68 px; «Terminando», 70 (y nunca sale: `terminar` solo falla). */
+  --ancho-verbo: 4.6rem;
   background: var(--panel);
   border: 1px solid var(--borde);
   border-radius: 12px;
@@ -850,15 +1000,19 @@ svg {
   border-bottom-right-radius: 0;
 }
 
+/* Arriba y no al centro: abierta, la linea del comando se parte en varias y
+   la marca, la salida y el pico se quedan en la primera. Cada pieza mide una
+   `--fila` (la linea de 13 px) para que cerrada todo quede centrado igual. */
 .herramienta summary {
+  --fila: calc(var(--t-menor) * 1.4);
   display: grid;
   grid-template-columns: 1rem auto minmax(0, 1fr) auto 0.6rem;
-  align-items: center;
+  align-items: start;
   gap: 0.7rem;
   padding: 0.6rem 0.85rem;
   list-style: none;
   cursor: pointer;
-  font-size: 0.8438rem;
+  font-size: var(--t-menor);
   line-height: 1.4;
   border-radius: inherit;
   transition: background 150ms;
@@ -876,6 +1030,8 @@ svg {
   content: "";
   width: 0.35rem;
   height: 0.35rem;
+  /* El pico mide 0,35rem mas el borde: su centro, en el de la fila. */
+  margin-top: calc(var(--fila) / 2 - 0.175rem - 0.75px);
   border-right: 1.5px solid var(--tinta-3);
   border-bottom: 1.5px solid var(--tinta-3);
   transform: rotate(-45deg);
@@ -887,12 +1043,15 @@ svg {
 }
 
 /* Ancho fijo y a la derecha: los argumentos de todas las filas caen en la
-   misma columna, y el `$` de un comando queda pegado a lo que corre. */
+   misma columna, y el `$` de un comando queda pegado a lo que corre. Y la ruta
+   no salta al pasar de «Escribiendo» a «Creó»: cabe el verbo mas largo
+   (`filas.ts`, 11 letras como mucho). */
 .herramienta-nombre {
-  width: 3.6rem;
+  width: var(--ancho-verbo);
   color: var(--tinta-3);
   font-weight: 600;
   text-align: right;
+  white-space: nowrap;
 }
 
 .herramienta-nombre.es-comando {
@@ -900,36 +1059,164 @@ svg {
   font-weight: 400;
 }
 
+/* La ruta (o el comando) y, al acabar, sus cuentas detras, pegadas a ella
+   como en Claude Code: «estilo.css +10 −13». */
 .herramienta-pista {
-  overflow: hidden;
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+  min-width: 0;
   color: var(--tinta);
-  font: 0.8125rem/1.4 var(--mono);
+  font: var(--t-menor) / var(--fila) var(--mono);
+}
+
+/* Cerrada, una linea con sus puntos suspensivos, que se comen la ruta y no las
+   cuentas; abierta, la ruta o el comando entero: es lo que se abre para mirar. */
+.herramienta-ruta {
+  min-width: 0;
+  overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.herramienta-meta {
-  color: var(--tinta-3);
-  font-size: 0.78rem;
+.herramienta[open] .herramienta-ruta {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* En la letra de la ventana y no en la del codigo, como en la captura de
+   Claude: son cifras para leer de un vistazo, no parte de la ruta. */
+.herramienta-cuentas {
+  display: inline-flex;
+  flex: none;
+  gap: 0.35rem;
+  font: 500 var(--t-menor) / var(--fila) var(--letra);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.herramienta-meta[data-salida="bien"] {
+.cuenta-mas {
   color: var(--bien);
+}
+
+.cuenta-menos {
+  color: var(--falla);
+}
+
+.cuenta-igual {
+  color: var(--tinta-3);
+}
+
+/* Copiar y la salida, en la primera linea como la marca y el pico. */
+.herramienta-fin {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: var(--fila);
+}
+
+/* "salida 0" va en gris: el chulito ya dice que salio bien, y con los dos en
+   verde una lista de diez filas eran veinte marcas verdes. El color se queda
+   para lo que hay que mirar. */
+.herramienta-meta {
+  color: var(--tinta-3);
+  font-size: var(--t-meta);
+  line-height: var(--fila);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .herramienta-meta[data-salida="falla"] {
   color: var(--falla);
 }
 
+/* Copiar el comando, como en Claude: sale al pasar por la fila o al llegarle el
+   foco con el Tab. Su sitio esta siempre, para que nada salte al aparecer, y el
+   margen negativo no deja que engorde la fila. */
+.herramienta-copiar {
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: -0.25rem 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: var(--tinta-3);
+  transition:
+    opacity 150ms ease,
+    background 150ms ease,
+    color 150ms ease,
+    transform 120ms var(--suave);
+}
+
+.herramienta-copiar svg {
+  width: 14px;
+  height: 14px;
+}
+
+.herramienta-copiar:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--tinta);
+}
+
+.herramienta-copiar:active {
+  transform: scale(0.92);
+}
+
+.herramienta-copiar[data-copiado] {
+  color: var(--bien);
+}
+
+/* Sin raton (una pantalla tactil) no hay "pasar por encima": se ve siempre. */
+@media (hover: hover) {
+  .herramienta-copiar {
+    opacity: 0;
+  }
+
+  .herramienta summary:hover .herramienta-copiar,
+  .herramienta-copiar:focus-visible,
+  .herramienta-copiar[data-copiado] {
+    opacity: 1;
+  }
+}
+
 .herramienta-marca {
   display: grid;
   place-items: center;
   width: 1rem;
-  height: 1rem;
-  font-size: 0.8438rem;
-  line-height: 1;
+  height: var(--fila);
+}
+
+/* Mas grueso que el resto de iconos: con 1,6 el chulito se quedaba en un pelo
+   al lado del circulo que gira. Entra creciendo un poco al acabar la
+   herramienta, que es el cambio que se esta mirando. */
+.herramienta-marca svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2;
+  animation: marca 180ms var(--suave);
+}
+
+/* Cada dibujo llena una parte distinta de su caja: igualados a ojo con el
+   circulo que gira (0,75rem). */
+.herramienta[data-estado="falla"] .herramienta-marca svg {
+  width: 14px;
+  height: 14px;
+}
+
+.herramienta[data-estado="sigue"] .herramienta-marca svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.8;
+}
+
+@keyframes marca {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
 }
 
 .herramienta[data-estado="corriendo"] .herramienta-marca::before {
@@ -950,22 +1237,156 @@ svg {
   color: var(--falla);
 }
 
+/* Lavanda, el color de lo que pasa ahora: sigue corriendo, pero ya no se le espera. */
+.herramienta[data-estado="sigue"] .herramienta-marca {
+  color: var(--acento);
+}
+
 .herramienta-salida {
   max-height: 20rem;
   margin: 0;
   /* Empieza en la columna de los argumentos. */
-  padding: 0.75rem 0.9rem 0.85rem calc(0.85rem + 1rem + 0.7rem + 3.6rem + 0.7rem);
+  padding: 0.75rem 0.9rem 0.85rem calc(0.85rem + 1rem + 0.7rem + var(--ancho-verbo) + 0.7rem);
   overflow: auto;
   background: rgba(3, 6, 22, 0.45);
   border-top: 1px solid var(--borde);
   color: var(--tinta-2);
-  font: 0.78rem/1.6 var(--mono);
+  font: var(--t-meta)/1.6 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  /* Sin esto, la barra de Windows: gris claro, gruesa y con flechas, encima del vidrio. */
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+/* Al abrirla, la salida baja y se aclara en vez de saltar. Corta: se abre a
+   menudo. La animacion arranca sola cada vez que el `pre` pasa a verse. */
+.herramienta[open] .herramienta-salida {
+  animation: desplegar 200ms var(--suave);
 }
 
 .herramienta:not(:has(+ .herramienta)) .herramienta-salida {
   border-radius: 0 0 11px 11px;
+}
+
+/* El cambio de un archivo abierto, como en la captura de Claude del usuario
+   (05-11): un bloque metido en la fila, con su marco, y cada linea anadida en
+   verde con una barra a la izquierda (roja la quitada), el numero estrecho
+   detras de la barra y el codigo. Una rejilla para todo el diff: los numeros de
+   todos los trozos caen en la misma columna, tan ancha como el mas largo. Los
+   fondos van en cada celda (la fila es `contents`), asi que lo verde y lo rojo
+   cruzan el ancho entero, y la barra es una sombra de la primera celda: sin
+   hueco entre lineas, la de un archivo creado es una sola de arriba abajo. */
+.cambio {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  max-height: 20rem;
+  margin: 0.15rem 0.75rem 0.75rem;
+  overflow: auto;
+  background: rgba(3, 6, 22, 0.45);
+  border: 1px solid var(--borde);
+  border-radius: 8px;
+  color: var(--tinta-2);
+  font: var(--t-meta)/1.6 var(--mono);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.herramienta[open] .cambio {
+  animation: desplegar 200ms var(--suave);
+}
+
+/* Un archivo creado es todo `+`: el signo no dice nada y se va, como en la
+   captura. En una edicion se queda: con daltonismo, los dos fondos se ven
+   iguales y el signo es lo que los separa (`--diff-mas`, arriba). */
+.cambio[data-creado] {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.cambio[data-creado] .cambio-signo {
+  display: none;
+}
+
+/* Debajo del bloque, lo que el diff no dice (los errores nuevos, el aviso de
+   los saltos de linea), en la columna de la ruta como cualquier salida. */
+.cambio + .herramienta-salida {
+  border-top-style: dashed;
+}
+
+.cambio-linea {
+  display: contents;
+}
+
+/* El aire de arriba y de abajo va en las celdas, no en el bloque: asi el verde
+   y la barra llegan al marco. */
+.cambio-linea:first-child > * {
+  padding-top: 0.35rem;
+}
+
+.cambio-linea:last-child > * {
+  padding-bottom: 0.35rem;
+}
+
+/* Al seleccionar se copia el codigo, sin numeros ni signos. La barra mide 6 px,
+   como en la captura, y el numero empieza despues de ella. */
+.cambio-n {
+  padding: 0 0.5rem 0 calc(6px + 0.85rem);
+  color: var(--tinta-3);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.cambio[data-creado] .cambio-n {
+  padding-right: 1.1rem;
+}
+
+.cambio-signo {
+  width: 1.2rem;
+  user-select: none;
+}
+
+.cambio-texto {
+  padding-right: 0.9rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cambio-linea[data-tipo="+"] > * {
+  background: var(--diff-mas-fondo);
+}
+
+.cambio-linea[data-tipo="-"] > * {
+  background: var(--diff-menos-fondo);
+}
+
+.cambio-linea[data-tipo="+"] > .cambio-n {
+  box-shadow: inset 6px 0 0 var(--diff-mas);
+}
+
+.cambio-linea[data-tipo="-"] > .cambio-n {
+  box-shadow: inset 6px 0 0 var(--diff-menos);
+}
+
+.cambio-linea[data-tipo="+"] > .cambio-signo {
+  color: var(--bien);
+}
+
+.cambio-linea[data-tipo="-"] > .cambio-signo {
+  color: var(--falla);
+}
+
+/* Entre dos trozos, las lineas que no se ensenan. */
+.cambio-linea[data-tipo="corte"] > * {
+  padding-block: 0.15rem;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--tinta-3);
+}
+
+.cambio-linea[data-tipo="mas"] > .cambio-texto {
+  padding-top: 0.3rem;
+  color: var(--tinta-3);
+  font-family: var(--letra);
 }
 
 /* ── El plan: la pieza de la casa ────────────────────────── */
@@ -987,7 +1408,7 @@ svg {
 .plan-cuenta {
   margin-left: auto;
   color: var(--tinta-3);
-  font-size: 0.8125rem;
+  font-size: var(--t-menor);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
@@ -1039,7 +1460,7 @@ svg {
   top: 0.32rem;
   width: 1.2rem;
   color: var(--tinta-3);
-  font-size: 0.8125rem;
+  font-size: var(--t-menor);
   line-height: 1.5rem;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -1091,12 +1512,12 @@ svg {
   align-items: baseline;
   padding-left: calc(0.85rem + 1px);
   color: var(--tinta-3);
-  font-size: 0.8438rem;
+  font-size: var(--t-menor);
 }
 
 .nota-signo {
   color: var(--alerta);
-  font-weight: 700;
+  font-weight: 600;
   text-align: center;
 }
 
@@ -1116,7 +1537,7 @@ svg {
 
 .nota code {
   color: var(--tinta-2);
-  font: 0.78rem var(--mono);
+  font: var(--t-meta) var(--mono);
 }
 
 /* El reloj de "Esperando al modelo" (`espera.ts`): late como la pildora de
@@ -1136,7 +1557,7 @@ svg {
   border: 0;
   border-radius: 4px;
   color: var(--tinta-2);
-  font-size: 0.8438rem;
+  font-size: var(--t-menor);
   text-decoration: underline;
   text-decoration-color: var(--borde-fuerte);
   text-underline-offset: 3px;
@@ -1162,7 +1583,7 @@ svg {
 }
 
 .usuario-acciones .boton-texto {
-  font-size: 0.78rem;
+  font-size: var(--t-meta);
   color: var(--tinta-3);
 }
 
@@ -1232,17 +1653,15 @@ svg {
   display: grid;
   gap: 0.1rem;
   color: var(--tinta-2);
-  font-size: 0.8438rem;
+  font-size: var(--t-menor);
   font-variant-numeric: tabular-nums;
 }
 
+/* El rotulo, en gris y sin versalitas: la referencia no grita ninguno. */
 .parte > span::before {
   content: attr(data-rotulo);
   color: var(--tinta-3);
-  font-size: 0.6875rem;
-  font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  font-size: var(--t-meta);
 }
 
 .parte > .boton-texto {
@@ -1256,23 +1675,38 @@ svg {
   border: 0;
 }
 
+/*
+ * Las preguntas a la persona (borrar, volver atras): el vidrio de la ventana,
+ * levantado del hilo con su sombra, y sin el rojo de antes (usuario, 03-11:
+ * «Claude Code no hace esto»). Como la de ejecutar, desenfoca solo mientras
+ * espera: hay una sola abierta. Las `--pc-*` son las piezas de la de ejecutar
+ * (su X, su linea), aqui con los colores de la ventana: sirven a las dos.
+ */
 .pregunta {
+  --pc-texto: var(--tinta);
+  --pc-texto-fuerte: var(--tinta);
+  --pc-texto-2: var(--tinta-2);
+  --pc-lavanda: var(--tinta-2);
+  --pc-acento: var(--tinta-3);
+  --pc-borde: var(--borde);
   display: grid;
-  gap: 0.75rem;
-  padding: 0.9rem 1.05rem 0.95rem;
-  background: rgba(70, 16, 26, 0.62);
-  border: 1px solid rgba(255, 143, 133, 0.4);
-  border-left: 3px solid var(--falla);
-  border-radius: 12px;
+  gap: 0.85rem;
+  padding: 0.95rem 1.05rem 1.05rem;
+  background: rgba(16, 24, 66, 0.72);
+  border: 1px solid var(--borde-fuerte);
+  border-radius: 14px;
+  box-shadow:
+    0 18px 48px rgba(4, 6, 24, 0.45),
+    0 2px 8px rgba(4, 6, 24, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(22px) saturate(1.1);
 }
 
 .pregunta-rotulo {
   margin: 0;
-  color: var(--falla);
-  font-size: 0.6875rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  color: var(--tinta);
+  font-size: var(--t-cuerpo);
+  font-weight: 600;
 }
 
 .pregunta p {
@@ -1285,7 +1719,7 @@ svg {
 
 .pregunta .pregunta-nota {
   color: var(--tinta-2);
-  font-size: 0.8438rem;
+  font-size: var(--t-menor);
 }
 
 .pregunta-botones {
@@ -1335,11 +1769,13 @@ svg {
   gap: 0.5rem;
 }
 
+/* Su rotulo en versalitas, como en su diseno: las demas preguntas ya no lo llevan asi. */
 .pregunta-correr .pregunta-rotulo {
   color: var(--pc-texto-2);
   font-size: 0.78rem;
   font-weight: 600;
   letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 
 .pregunta-aviso {
@@ -1447,7 +1883,7 @@ svg {
 .pregunta button {
   padding: 0.45rem 1rem;
   border-radius: 10px;
-  font-size: 0.875rem;
+  font-size: var(--t-cuerpo);
   transition: filter 150ms, background 150ms;
 }
 
@@ -1471,11 +1907,58 @@ svg {
   background: rgba(255, 255, 255, 0.12);
 }
 
+/* La accion de una pregunta: vidrio claro, mas peso que el «no», sin rojo. El
+   foco va al «no»: un Enter distraido no hace nada. */
+.boton-primario {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 1px 3px rgba(0, 0, 0, 0.25);
+  color: var(--tinta);
+  font-weight: 600;
+}
+
+.boton-primario svg {
+  width: 15px;
+  height: 15px;
+}
+
+.boton-primario:hover {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
+.pregunta-borrar .pregunta-botones button,
+.pregunta-volver .pregunta-botones button {
+  min-height: 2.25rem;
+  padding: 0.45rem 1.1rem;
+  transition:
+    background 150ms,
+    border-color 150ms,
+    transform 120ms var(--suave);
+}
+
+/* Se nota que se pulso: los botones de una pregunta se contestan una vez. */
+.pregunta-borrar .pregunta-botones button:active:not(:disabled),
+.pregunta-volver .pregunta-botones button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* «No borrar» a la derecha, como «No ejecutar». */
+.pregunta-borrar .boton-no {
+  margin-left: auto;
+}
+
 .pregunta[data-contestada] {
   background: var(--panel);
   border-color: var(--borde);
-  border-left-color: var(--borde-fuerte);
+  box-shadow: none;
   color: var(--tinta-3);
+  backdrop-filter: none;
 }
 
 .pregunta[data-contestada] .pregunta-rotulo {
@@ -1506,7 +1989,7 @@ svg {
   border: 1px dashed var(--borde-fuerte);
   border-radius: 10px;
   color: var(--tinta-2);
-  font-size: 0.8438rem;
+  font-size: var(--t-menor);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -1530,7 +2013,7 @@ svg {
   border: 1px solid var(--borde);
   border-radius: 8px;
   color: var(--tinta-2);
-  font-size: 0.8125rem;
+  font-size: var(--t-menor);
   white-space: nowrap;
   backdrop-filter: blur(8px);
 }
@@ -1578,6 +2061,48 @@ svg {
   color: var(--acento);
 }
 
+/* Lo que en esta carpeta no es como siempre (`pintarExcepciones`): solo en el
+   inicio del tema oscuro, y ahi solo si pasa algo. Un riesgo, en ambar. */
+.excepciones {
+  position: relative;
+  display: none;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.excepciones-chips {
+  display: contents;
+}
+
+.chip-alerta {
+  border-color: rgba(255, 196, 107, 0.4);
+  color: var(--alerta);
+}
+
+.menu-excepcion {
+  left: 0;
+  width: min(22rem, 90vw);
+}
+
+.menu-excepcion:focus {
+  outline: none;
+}
+
+.excepcion-texto {
+  margin: 0 0.35rem;
+  color: var(--tinta-2);
+  font-size: var(--t-menor);
+  line-height: 1.55;
+}
+
+.excepcion-codigos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin: 0.1rem 0.35rem 0.2rem;
+}
+
 /* Conversando, fuera «Local» y la carpeta (usuario, 28-09): la carpeta ya
    sale en el titulo, «Local» no cambia nunca, y elegir otra carpeta a mitad
    saca de la conversacion; se elige antes del primer mensaje, como en Claude
@@ -1588,11 +2113,15 @@ svg {
   display: none;
 }
 
+/* Arriba, las fichas de lo adjunto (si hay); abajo, el «+», lo escrito y
+   enviar, los dos botones al pie de la caja cuando crece, como en Claude. */
 .caja {
-  display: flex;
-  align-items: flex-end;
-  gap: 0.6rem;
-  padding: 0.55rem 0.55rem 0.55rem 1.1rem;
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: end;
+  column-gap: 0.35rem;
+  padding: 0.55rem;
   background: rgba(14, 20, 58, 0.55);
   border: 1px solid var(--borde-fuerte);
   border-radius: 16px;
@@ -1606,20 +2135,27 @@ svg {
 }
 
 .caja textarea {
-  flex: 1;
   min-width: 0;
   max-height: 14rem;
-  padding: 0.45rem 0;
+  padding: 0.45rem 0.2rem;
   resize: none;
   background: transparent;
   border: 0;
   outline: none;
-  font-size: 1rem;
-  line-height: 1.55;
+  font-size: var(--t-cuerpo);
+  line-height: 1.6;
 }
 
 .caja textarea::placeholder {
   color: var(--tinta-3);
+}
+
+/* Vacia, en una linea: en estrecho, con el «+» al lado, la pista se partia en
+   dos y sacaba una barra de desplazamiento en una caja de una fila. */
+.caja textarea:placeholder-shown {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* Enviar vive dentro de la caja y es solo su icono, como en Claude: apagado
@@ -1667,6 +2203,225 @@ svg {
   display: block;
 }
 
+/* El «+»: del tamano de enviar y en su misma linea, al otro lado. Mas tenue
+   que enviar, que es lo principal de la caja. */
+.boton-mas {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  color: var(--tinta-2);
+  transition: background 150ms, color 150ms, transform 120ms var(--suave);
+}
+
+.boton-mas:hover,
+.boton-mas[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--tinta);
+}
+
+.boton-mas:active {
+  transform: scale(0.94);
+}
+
+.boton-mas svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.8;
+}
+
+/* Su menu sale encima de la caja, alineado con el «+», como el de Claude. */
+.menu-mas {
+  left: 0;
+  bottom: calc(100% + 0.5rem);
+  gap: 0.15rem;
+  width: min(20rem, calc(100vw - 2rem));
+  transform-origin: bottom left;
+}
+
+.mas-opcion {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.7rem;
+  width: 100%;
+  padding: 0.45rem 0.55rem 0.45rem 0.45rem;
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  text-align: left;
+  transition: background 120ms;
+}
+
+.mas-opcion:hover:not(:disabled),
+.mas-opcion:focus-visible {
+  background: rgba(255, 255, 255, 0.1);
+  outline: none;
+}
+
+.mas-opcion:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* El icono en su baldosa: se reconoce cada opcion sin leerla. */
+.mas-opcion svg {
+  box-sizing: content-box;
+  width: 16px;
+  height: 16px;
+  padding: 0.5rem;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--borde);
+  border-radius: 8px;
+  color: var(--tinta-2);
+}
+
+.mas-textos {
+  display: grid;
+  min-width: 0;
+}
+
+.mas-titulo {
+  font-size: var(--t-cuerpo);
+}
+
+.mas-detalle {
+  overflow: hidden;
+  color: var(--tinta-3);
+  font-size: var(--t-meta);
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.menu-mas .menu-nota {
+  margin: 0.3rem 0.5rem 0.1rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--borde);
+}
+
+/* Arrastrando archivos por la ventana: la caja dice que ahi se sueltan. */
+.caja[data-arrastrando] {
+  border-color: rgba(165, 180, 255, 0.75);
+  border-style: dashed;
+  box-shadow: 0 0 0 4px rgba(165, 180, 255, 0.16);
+}
+
+/* ── Los archivos adjuntos ── */
+/* Una ficha por archivo: el tipo en su baldosa, el nombre y cuantas lineas.
+   Las mismas en la caja (con su aspa para quitarla) y en el mensaje enviado. */
+.adjuntos {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0 0 0.45rem;
+  padding: 0;
+  list-style: none;
+}
+
+.adjunto {
+  display: grid;
+  grid-template-columns: 2.1rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.55rem;
+  width: 13.5rem;
+  max-width: 100%;
+  height: 3rem;
+  padding: 0 0.3rem 0 0.4rem;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--borde);
+  border-radius: 11px;
+  animation: entrar 180ms var(--suave);
+}
+
+.adjunto-tipo {
+  display: grid;
+  place-items: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  overflow: hidden;
+  background: rgba(165, 180, 255, 0.14);
+  border-radius: 7px;
+  color: var(--acento);
+  font: 600 0.625rem/1 var(--mono);
+  letter-spacing: 0.02em;
+}
+
+.adjunto-textos {
+  display: grid;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.adjunto-nombre {
+  overflow: hidden;
+  color: var(--tinta);
+  font-size: var(--t-menor);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.adjunto-meta {
+  color: var(--tinta-3);
+  font-size: var(--t-meta);
+}
+
+.adjunto-quitar {
+  display: grid;
+  place-items: center;
+  align-self: start;
+  width: 1.4rem;
+  height: 1.4rem;
+  margin-top: 0.25rem;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--tinta-3);
+  transition: background 120ms, color 120ms;
+}
+
+.adjunto-quitar:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--tinta);
+}
+
+.adjunto-quitar svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2;
+}
+
+/* En el hilo, encima de la burbuja y a su derecha: son parte del mensaje. */
+.usuario-adjuntos {
+  align-self: flex-end;
+  justify-content: flex-end;
+  max-width: min(80%, 36rem);
+  margin: 0;
+}
+
+/* Pegadas a su burbuja: con el hueco de la columna parecian otro mensaje. */
+.usuario-adjuntos:has(+ .usuario) {
+  margin-bottom: calc(0.4rem - var(--hueco));
+}
+
+.usuario-adjuntos .adjunto {
+  grid-template-columns: 2.1rem minmax(0, 1fr);
+  padding-right: 0.7rem;
+}
+
+/* Por que no entro un archivo: encima de la caja, hasta la accion siguiente. */
+.aviso-adjuntos {
+  margin: 0 0.2rem 0.5rem;
+  color: var(--alerta);
+  font-size: var(--t-menor);
+  white-space: pre-line;
+  animation: entrar 180ms var(--suave);
+}
+
 .caja-pie {
   display: flex;
   align-items: center;
@@ -1681,7 +2436,7 @@ svg {
   min-width: 0;
   overflow: hidden;
   color: var(--tinta-3);
-  font-size: 0.75rem;
+  font-size: var(--t-meta);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -1704,8 +2459,7 @@ svg {
   border: 0;
   border-radius: 8px;
   color: var(--tinta);
-  font-size: 0.8438rem;
-  font-weight: 500;
+  font-size: var(--t-menor);
   transition: background 150ms;
 }
 
@@ -1754,6 +2508,20 @@ svg {
   right: 0;
 }
 
+/* Hacia abajo cuando debajo hay mas sitio (`menus.ts`): en el inicio del tema
+   oscuro, con la caja en el centro. Entra desde arriba, no desde abajo. Y si
+   no cabe entero, se desplaza por dentro. */
+.menu[data-lado="abajo"] {
+  top: calc(100% + 0.5rem);
+  bottom: auto;
+  animation-name: entrar-abajo;
+}
+
+.menu[data-apretado] {
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
 /* El modo: en Plan, con el color del chip de arriba, para que se vea que solo mira. */
 .modo-boton[data-plan="true"] {
   color: var(--acento);
@@ -1784,14 +2552,13 @@ svg {
 }
 
 .modo-titulo {
-  font-size: 0.875rem;
-  font-weight: 500;
+  font-size: var(--t-cuerpo);
 }
 
 .modo-detalle {
   grid-column: 1;
   color: var(--tinta-3);
-  font-size: 0.75rem;
+  font-size: var(--t-meta);
 }
 
 .modo-opcion::after {
@@ -1810,10 +2577,94 @@ svg {
   width: min(26rem, 90vw);
 }
 
+/* La configuracion: del ancho del lateral, y cada tema con su muestra, que es
+   la ventana en pequeno (su fondo y un panel de vidrio). Se ve antes de elegir. */
+.menu-ajustes {
+  left: 0;
+  width: 100%;
+  min-width: 15rem;
+}
+
+.temas {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.4rem;
+}
+
+.tema-opcion {
+  display: grid;
+  gap: 0.05rem;
+  padding: 0.4rem 0.4rem 0.55rem;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  text-align: left;
+  transition: background 120ms, border-color 120ms;
+}
+
+.tema-opcion:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.tema-opcion[aria-checked="true"] {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(165, 180, 255, 0.6);
+}
+
+.tema-muestra {
+  position: relative;
+  display: block;
+  height: 3.6rem;
+  margin-bottom: 0.4rem;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+}
+
+.tema-opcion[data-tema="escuadron"] .tema-muestra {
+  background: #0a0f2c url("/fondo.webp") center 30% / cover;
+}
+
+.tema-opcion[data-tema="oscuro"] .tema-muestra {
+  background: #151517;
+}
+
+.tema-muestra > span {
+  position: absolute;
+  inset: auto 0.5rem 0.45rem;
+  height: 1.1rem;
+  background: rgba(14, 22, 62, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 5px;
+  backdrop-filter: blur(6px);
+}
+
+.tema-opcion[data-tema="oscuro"] .tema-muestra > span {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.tema-nombre {
+  font-size: var(--t-cuerpo);
+}
+
+.tema-detalle {
+  color: var(--tinta-3);
+  font-size: var(--t-meta);
+  line-height: 1.35;
+}
+
 .menu-rotulo {
   margin: 0.2rem 0.35rem 0.1rem;
   color: var(--tinta-3);
-  font-size: 0.75rem;
+  font-size: var(--t-meta);
+}
+
+/* Una seccion despues de otra en el mismo menu (Configuracion: tema y permisos). */
+.menu-rotulo-seccion {
+  margin-top: 0.4rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--borde);
 }
 
 .lista-carpetas {
@@ -1838,7 +2689,7 @@ svg {
   border: 0;
   border-radius: 8px;
   text-align: left;
-  font-size: 0.875rem;
+  font-size: var(--t-cuerpo);
   transition: background 120ms;
 }
 
@@ -1864,7 +2715,6 @@ svg {
 
 .carpeta-nombre {
   overflow: hidden;
-  font-weight: 500;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -1873,7 +2723,7 @@ svg {
 .carpeta-ruta {
   overflow: hidden;
   color: var(--tinta-3);
-  font-size: 0.75rem;
+  font-size: var(--t-meta);
   white-space: nowrap;
   text-overflow: ellipsis;
   direction: rtl;
@@ -1901,7 +2751,7 @@ svg {
   border-radius: 9px;
   color: var(--tinta);
   font: inherit;
-  font-size: 0.875rem;
+  font-size: var(--t-cuerpo);
   outline: none;
 }
 
@@ -1927,7 +2777,7 @@ svg {
   padding: 0.45rem 0.6rem;
   border-radius: 8px;
   cursor: pointer;
-  font-size: 0.875rem;
+  font-size: var(--t-cuerpo);
 }
 
 .lista-modelos li[data-activo] {
@@ -1942,7 +2792,7 @@ svg {
 
 .modelo-casa {
   color: var(--tinta-3);
-  font-size: 0.75rem;
+  font-size: var(--t-meta);
 }
 
 .lista-modelos li::after {
@@ -1963,7 +2813,7 @@ svg {
 .menu-nota {
   margin: 0.1rem 0.35rem 0.1rem;
   color: var(--tinta-3);
-  font-size: 0.75rem;
+  font-size: var(--t-meta);
 }
 
 /* El de cada conversacion: `fixed` y colocado a mano junto a los tres puntos
@@ -1989,7 +2839,7 @@ svg {
   background: transparent;
   border: 0;
   border-radius: 8px;
-  font-size: 0.875rem;
+  font-size: var(--t-cuerpo);
   text-align: left;
   transition: background 120ms;
 }
@@ -2039,13 +2889,13 @@ svg {
 
 .dialogo-titulo {
   margin: 0 0 0.45rem;
-  font: 600 1.0625rem/1.3 var(--letra-titulo);
+  font: 600 1rem/1.3 var(--letra);
 }
 
 .dialogo-texto {
   margin: 0 0 1.2rem;
   color: var(--tinta-2);
-  font-size: 0.9063rem;
+  font-size: var(--t-cuerpo);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -2059,7 +2909,7 @@ svg {
 .dialogo-botones button {
   padding: 0.45rem 1.05rem;
   border-radius: 10px;
-  font-size: 0.875rem;
+  font-size: var(--t-cuerpo);
   transition: filter 150ms, background 150ms;
 }
 
@@ -2087,6 +2937,20 @@ svg {
   from {
     opacity: 0;
     transform: translateY(6px);
+  }
+}
+
+@keyframes entrar-abajo {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes desplegar {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
   }
 }
 
@@ -2153,6 +3017,10 @@ svg {
   .redactor {
     padding: 0 1rem 1rem;
   }
+
+  .inicio {
+    padding: 0 1rem;
+  }
 }
 
 @media (max-width: 560px) {
@@ -2166,6 +3034,11 @@ svg {
 
   .selector {
     max-width: 100%;
+  }
+
+  /* Solo los de debajo de la caja: la carpeta tambien es un `.selector`, y con
+     esto se iba sola a la derecha, lejos de los chips de su fila (06-11). */
+  .caja-pie .selector {
     margin-left: auto;
   }
 
@@ -2184,12 +3057,260 @@ svg {
   .selector-modo {
     position: static;
   }
+}
 
-  .sugerencia {
-    grid-template-columns: minmax(0, 1fr) 1.25rem;
+/* ── Tema oscuro ─────────────────────────────────────────── */
+
+/*
+ * El otro tema (usuario, 03-11): el negro de su muestra, liso (#151517, el de
+ * su segunda muestra, con un punto de azul; la primera era #141414), y los
+ * grises neutros de Claude. Llevo dos brillos detras, como las esferas de sus
+ * maquetas, y no le gusto ese difuminado (usuario, 03-11): fuera, y con ellos
+ * el desenfoque del lateral, que sin nada detras no hace nada. El acento
+ * lavanda se queda: es de escuadron. La pregunta de ejecutar no cambia
+ * (`:not(.pregunta-correr)`): ese diseno es suyo y solo para esa pieza (02-11).
+ */
+:root[data-tema="oscuro"] {
+  --noche: #151517;
+  --tinta-2: rgba(255, 255, 255, 0.78);
+  --tinta-3: rgba(255, 255, 255, 0.56);
+  --borde: rgba(255, 255, 255, 0.09);
+  --borde-fuerte: rgba(255, 255, 255, 0.17);
+  --vidrio: rgba(255, 255, 255, 0.045);
+  --panel: rgba(255, 255, 255, 0.04);
+  --panel-alto: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-tema="oscuro"] body {
+  background: var(--noche);
+}
+
+/* Sin la ilustracion no hay nada que velar. */
+:root[data-tema="oscuro"] .app::before,
+:root[data-tema="oscuro"] .app::after {
+  display: none;
+}
+
+:root[data-tema="oscuro"] .lateral {
+  background: rgba(255, 255, 255, 0.025);
+  border-right-color: rgba(255, 255, 255, 0.07);
+  backdrop-filter: none;
+}
+
+:root[data-tema="oscuro"] .vacio,
+:root[data-tema="oscuro"] .prosa {
+  text-shadow: none;
+}
+
+:root[data-tema="oscuro"] .prosa pre {
+  background: rgba(0, 0, 0, 0.35);
+}
+
+:root[data-tema="oscuro"] .herramienta-salida,
+:root[data-tema="oscuro"] .cambio {
+  background: rgba(0, 0, 0, 0.28);
+}
+
+/* Los chips de encima de la caja, sin caja (usuario, 06-11, con una captura de
+   referencia: el recuadro los hacia ver genericos). Como «Auto» y el modelo de
+   debajo: texto claro y su flecha, y el fondo solo al pasar o con el menu
+   abierto. El borde se queda transparente para no mover nada, y lo usa la
+   espera del selector de Windows. Con la ilustracion siguen con su vidrio: sin
+   fondo, el texto iria encima del dibujo. */
+:root[data-tema="oscuro"] .chip {
+  background: transparent;
+  border-color: transparent;
+  color: var(--tinta);
+  font-weight: 500;
+  backdrop-filter: none;
+}
+
+:root[data-tema="oscuro"] .chip svg {
+  color: var(--tinta-2);
+}
+
+/* Sin «Local» (usuario, 06-11): no abre nada y siempre dice lo mismo, y en este
+   tema la fila es solo lo que se elige (la carpeta) y lo que no es lo normal. */
+:root[data-tema="oscuro"] .chip-local {
+  display: none;
+}
+
+:root[data-tema="oscuro"] .chip-boton:hover:not(:disabled),
+:root[data-tema="oscuro"] .chip-boton[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: transparent;
+}
+
+:root[data-tema="oscuro"] .chip .chip-flecha {
+  transition: transform 180ms var(--suave);
+}
+
+:root[data-tema="oscuro"] .chip-boton[aria-expanded="true"] .chip-flecha {
+  transform: rotate(180deg);
+}
+
+:root[data-tema="oscuro"] .chip-boton[data-esperando] {
+  border-color: var(--borde-fuerte);
+}
+
+:root[data-tema="oscuro"] .chip-alerta,
+:root[data-tema="oscuro"] .chip-alerta svg {
+  color: var(--alerta);
+}
+
+:root[data-tema="oscuro"] .chip-plan {
+  color: var(--acento);
+}
+
+/* Sin desenfoque, como el lateral: detras de la caja solo esta el negro liso.
+   Y el suyo hacia de marco al del menu del «+», que va dentro: fuera de la
+   caja no veia nada, y la prosa del hilo salia nitida entre sus opciones
+   [medido, 03-11, con una captura]. */
+:root[data-tema="oscuro"] .caja {
+  backdrop-filter: none;
+}
+
+/*
+ * La caja, pulida sin cambiarle la forma (usuario, 06-11: «la siento un poco
+ * generica»; de tres maquetas eligio la C, la de una fila con el modelo
+ * debajo). Lo que la hacia de formulario: el borde al 17 % que al enfocar
+ * subia al 42 % con un halo lavanda de 4 px, como un campo de un formulario,
+ * y la pista de teclas debajo, que explicaba cada vez lo de siempre. Ahora:
+ * un filo fino, las esquinas mas redondas, una luz arriba por dentro y una
+ * sombra larga que la levanta del fondo; al enfocar solo se aclara el filo.
+ * La pista se queda para el lector de pantalla (`aria-describedby`).
+ */
+:root[data-tema="oscuro"] .caja {
+  padding: 0.6rem;
+  background: #1f1f22;
+  border-color: rgba(255, 255, 255, 0.1);
+  border-radius: 20px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 2px 6px rgba(0, 0, 0, 0.22),
+    0 14px 36px -14px rgba(0, 0, 0, 0.7);
+}
+
+:root[data-tema="oscuro"] .caja:focus-within {
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+/* Lo de arriba gana por especificidad a `.caja[data-arrastrando]`: se repite
+   aqui, para que soltar archivos se siga viendo. */
+:root[data-tema="oscuro"] .caja[data-arrastrando] {
+  border-color: rgba(165, 180, 255, 0.75);
+  box-shadow: 0 0 0 4px rgba(165, 180, 255, 0.16);
+}
+
+:root[data-tema="oscuro"] .pista {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+/* Sin la pista, que empujaba: el modo y el modelo, a la derecha como antes. */
+:root[data-tema="oscuro"] .caja-pie {
+  justify-content: flex-end;
+}
+
+/*
+ * Los menus desplegables (carpeta, «+», modo, modelo, los tres puntos de cada
+ * conversacion y Configuracion), de vidrio translucido como las maquetas de
+ * glassmorphism del usuario (03-11), y solo en este tema: gris claro y
+ * transparente, lo de detras muy desenfocado (la prosa del hilo queda en
+ * bruma, como las esferas de sus maquetas) y un filo fino y claro alrededor.
+ * Primero los cuatro de la caja; los otros dos, despues, por consistencia (lo
+ * pidio). Sin grano ni brillos dentro: una primera version los llevaba, y en
+ * los dos temas, y no le gusto (03-11). Abierto no se mueve: el desenfoque no
+ * se rehace al desplazar el hilo.
+ */
+:root[data-tema="oscuro"] .menu {
+  --borde: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.085);
+  border-color: rgba(255, 255, 255, 0.2);
+  border-radius: 16px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 24px 56px -16px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(24px);
+}
+
+:root[data-tema="oscuro"] .dialogo {
+  background: rgba(28, 28, 28, 0.98);
+}
+
+:root[data-tema="oscuro"] .dialogo::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}
+
+:root[data-tema="oscuro"] .pregunta:not(.pregunta-correr) {
+  background: rgba(36, 36, 36, 0.72);
+  box-shadow:
+    0 18px 48px rgba(0, 0, 0, 0.5),
+    0 2px 8px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+:root[data-tema="oscuro"] .pregunta:not(.pregunta-correr) .pregunta-linea {
+  background: rgba(0, 0, 0, 0.3);
+}
+
+:root[data-tema="oscuro"] .pregunta:not(.pregunta-correr)[data-contestada] {
+  background: var(--panel);
+  box-shadow: none;
+}
+
+:root[data-tema="oscuro"] .lateral-pie {
+  border-top-color: rgba(255, 255, 255, 0.07);
+}
+
+/*
+ * El inicio, en este tema (usuario, 06-11): sin el icono, «¿Que construimos
+ * hoy?» y el parrafo, que parecian de un agente cualquiera. La caja sube al
+ * centro, un poco por encima de la mitad como en Claude, y debajo «Seguir
+ * con…». Lo de esta carpeta que no es como siempre va en chips junto a ella;
+ * la lista entera, en Configuracion (usuario, 06-11: una tabla de lo que puede
+ * hacer, bajo la caja, explicaba cada vez lo de siempre). El hilo vacio no
+ * ocupa; con el primer mensaje vuelve, y la
+ * caja baja a su sitio. Si no cabe (una ventana baja), los margenes se quedan
+ * en cero y lo de debajo se desplaza dentro de su bloque, sin tapar la caja.
+ */
+:root[data-tema="oscuro"] .app[data-vista="inicio"] .principal {
+  padding-bottom: 9vh;
+}
+
+:root[data-tema="oscuro"] .app[data-vista="inicio"] .hilo {
+  display: none;
+}
+
+:root[data-tema="oscuro"] .app[data-vista="inicio"] .redactor {
+  margin-top: auto;
+}
+
+:root[data-tema="oscuro"] .app[data-vista="inicio"] .inicio {
+  display: block;
+  min-height: 0;
+  margin-bottom: auto;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/* Los chips de lo que no es como siempre, junto a la carpeta. */
+:root[data-tema="oscuro"] .app[data-vista="inicio"] .excepciones {
+  display: flex;
+}
+
+@media (max-height: 560px) {
+  :root[data-tema="oscuro"] .app[data-vista="inicio"] .principal {
+    padding-bottom: 0;
   }
+}
 
-  .sugerencia-icono {
-    display: none;
+/* En estrecho el lateral es un cajon encima del hilo: tiene que tapar. */
+@media (max-width: 820px) {
+  :root[data-tema="oscuro"] .lateral {
+    background: rgba(26, 26, 26, 0.97);
   }
 }

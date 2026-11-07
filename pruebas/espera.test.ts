@@ -40,6 +40,12 @@ describe("esperaTras: cuando se espera al modelo", () => {
     ];
     for (const tipo of noEsElModelo) expect(esperaTras(tipo, 5_000, 1_000), tipo).toBe(null);
   });
+
+  it("cambiar el tema a mitad de una espera no la corta ni la reinicia", () => {
+    // Se puede elegir con un turno en marcha: no dice nada del modelo.
+    expect(esperaTras("tema", 9_000, 1_000)).toBe(1_000);
+    expect(esperaTras("tema", 9_000, null)).toBe(null);
+  });
 });
 
 describe("textoDeEspera", () => {
