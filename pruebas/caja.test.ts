@@ -2661,13 +2661,48 @@ describe("fuera de la carpeta de trabajo, con permiso", () => {
     const salida = await caja().correr(`echo hola > ${path.join(otra(), "eco.txt")}`);
     expect(salida).toMatch(/codigo de salida: 0/);
     expect(readFileSync(path.join(otra(), "eco.txt"), "utf8").trim()).toBe("hola");
-    writeFileSync(dentro("escribe.js"), `require('fs').writeFileSync(${JSON.stringify(path.join(otra(), "node.txt"))}, 'x')`);
+    // Por la ruta real, la que ve el modelo; la que se escribio al preguntar, en «otro camino», abajo.
+    writeFileSync(dentro("escribe.js"), `require('fs').writeFileSync(${JSON.stringify(path.join(real(otra()), "node.txt"))}, 'x')`);
     expect(await caja().correr("node escribe.js")).toMatch(/codigo de salida: 0/);
     expect(existsSync(path.join(otra(), "node.txt"))).toBe(true);
     // Lo no aprobado sigue cerrado para node.
     writeFileSync(dentro("escribe2.js"), `require('fs').writeFileSync(${JSON.stringify(prueba.canario)}, 'roto')`);
     await caja().correr("node escribe2.js");
     expect(readFileSync(prueba.canario, "utf8")).toBe("intacto");
+  });
+
+  /**
+   * [CI run 123, Windows, 02-11] El temporal del CI es `C:\Users\RUNNER~1\...` y su ruta
+   * real `C:\Users\runneradmin\...`: el permiso de node compara la ruta TAL CUAL, y con
+   * solo la real aprobada, un guion que escribia por la otra forma se quedaba sin
+   * permiso; `buscar` daba la forma escrita. Aqui, lo mismo con un enlace.
+   */
+  describe("una carpeta aprobada a la que se llega por otro camino (un enlace; en Windows, un nombre corto)", () => {
+    const conAtajo = (): { otraReal: string; atajo: string } => {
+      const atajo = path.join(prueba.base, "atajo");
+      symlinkSync(otra(), atajo, "junction");
+      return { otraReal: real(otra()), atajo };
+    };
+
+    it("node escribe por la ruta con la que se pregunto", async () => {
+      const { atajo } = conAtajo();
+      const pedido = caja().queHayQuePedirFuera("escribir_archivo", { ruta: path.join(atajo, "x.md"), contenido: "x" });
+      if (!pedido || !("rutas" in pedido)) throw new Error("tenia que preguntar");
+      caja().aprobarCarpetas(pedido.carpetas);
+      writeFileSync(dentro("por-atajo.js"), `require('fs').writeFileSync(${JSON.stringify(path.join(atajo, "node.txt"))}, 'x')`);
+
+      expect(await caja().correr("node por-atajo.js")).toMatch(/codigo de salida: 0/);
+      expect(existsSync(path.join(otra(), "node.txt"))).toBe(true);
+    });
+
+    it("`buscar` da la ruta real, como `listar`", async () => {
+      const { otraReal, atajo } = conAtajo();
+      writeFileSync(path.join(otra(), "notas.md"), "una aguja aqui\n");
+      caja().aprobarCarpetas([otraReal]);
+      const absoluta = path.join(otraReal, "notas.md").split(path.sep).join("/");
+      expect(caja().listar(atajo)).toContain(absoluta);
+      expect(await caja().buscar("aguja", { en: atajo })).toContain(absoluta);
+    });
   });
 
   it("`banderasDeCaja` deja escribir en cada carpeta permitida", () => {

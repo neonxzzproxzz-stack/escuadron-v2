@@ -312,6 +312,14 @@ export class Caja {
   private estaVez: string[] = [];
   /** Un `>` de la linea de ahora escribio fuera: el resultado lo dice. */
   private escribioFuera = false;
+  /**
+   * Como se escribio cada carpeta de fuera (sin resolver enlaces), por su ruta real. El
+   * permiso de node compara la ruta TAL CUAL: [CI run 123, Windows, 02-11] con solo la
+   * real (`C:\Users\runneradmin\...`), un guion que escribia por la que se pregunto
+   * (`C:\Users\RUNNER~1\...`, el nombre corto) se quedaba sin permiso; con un enlace,
+   * igual en Linux [medido, 02-11, Node v22.23].
+   */
+  private readonly formasEscritas = new Map<string, Set<string>>();
   /** Un analizador por carpeta de fuera, para `ver_codigo` alli. */
   private readonly visionesDeFuera = new Map<string, Vision>();
 
@@ -319,7 +327,12 @@ export class Caja {
     this.raiz = path.resolve(raiz);
     mkdirSync(this.raiz, { recursive: true });
     this.raizReal = realpathSync.native(this.raiz);
-    this.anadidas = (opciones.anadidas ?? []).map((c) => realpathSync.native(path.resolve(expandirCasa(c))));
+    this.anadidas = (opciones.anadidas ?? []).map((c) => {
+      const escrita = path.resolve(expandirCasa(c));
+      const real = realpathSync.native(escrita);
+      this.apuntarForma(real, escrita);
+      return real;
+    });
     this.esperaComando = opciones.esperaComando ?? ESPERA_COMANDO;
     this.opcionesDeVision = opciones.vision ?? {};
     this.shell = new Ejecutor({
@@ -370,6 +383,18 @@ export class Caja {
   /** Las carpetas de fuera donde se puede entrar ahora: las anadidas, las aprobadas y las de esta vez. */
   private permitidas(): string[] {
     return [...this.anadidas, ...this.aprobadas, ...this.estaVez];
+  }
+
+  private apuntarForma(real: string, escrita: string): void {
+    if (real === escrita) return;
+    const formas = this.formasEscritas.get(real) ?? new Set<string>();
+    formas.add(escrita);
+    this.formasEscritas.set(real, formas);
+  }
+
+  /** Las de fuera donde escribe el codigo del modelo: cada una por su ruta real y como se escribio. */
+  private permitidasParaEscribir(): string[] {
+    return this.permitidas().flatMap((c) => [c, ...(this.formasEscritas.get(c) ?? [])]);
   }
 
   /** Las de fuera que valen sin preguntar en esta conversacion (para decirselo al modelo). */
@@ -486,6 +511,8 @@ export class Caja {
       // archivo, la suya.
       const esCarpeta = acceso === "leer" && existsSync(real) && statSync(real).isDirectory();
       const carpeta = esCarpeta ? real : path.dirname(real);
+      // Si la persona la aprueba, el codigo del modelo escribira por la ruta que el ve.
+      this.apuntarForma(carpeta, esCarpeta ? destino : path.dirname(destino));
       if (!carpetas.includes(carpeta)) carpetas.push(carpeta);
     }
     if (!rutas.length) return null;
@@ -919,7 +946,8 @@ export class Caja {
       // rutas salen absolutas para pasarlas tal cual a `leer_archivo`.
       const filtro = partirFiltro(opciones.en);
       if (filtro) {
-        let base = this.resolver(filtro.base);
+        // La real, como `listar`: [CI run 123] en Windows salia con el nombre corto.
+        let base = rutaReal(this.resolver(filtro.base));
         let resto = filtro.resto;
         if (existsSync(base) && statSync(base).isFile()) {
           resto = path.basename(base);
@@ -1261,7 +1289,7 @@ export class Caja {
 
     // Lo aprobado fuera tambien se escribe desde el codigo del modelo: si no, `node
     // escribe.js` no podria dejar nada en la carpeta que la persona acaba de abrir.
-    const banderas = enCaja ? banderasDeCaja(this.raiz, process.versions.node, this.permitidas()) : [];
+    const banderas = enCaja ? banderasDeCaja(this.raiz, process.versions.node, this.permitidasParaEscribir()) : [];
     let entorno = { ...entornoDeLinea };
     if (enCaja) {
       // [medido, 13-09-2026] Con `NODE_OPTIONS=--allow-fs-write=*` en el entorno
