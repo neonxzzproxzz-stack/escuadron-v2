@@ -1733,7 +1733,8 @@ svg {
  * su escudo, y con los colores de ese diseno SOLO aqui (usuario, 02-11: «solo era
  * ese target»): vidrio indigo con blur, bordes lavanda de 1px, sombra violeta, sin
  * el rojo de borrar. Es lo unico del hilo con blur: hay una sola abierta, y al
- * contestarla se le quita (`[data-contestada]`, abajo).
+ * contestarla se le quita (`[data-contestada]`, abajo). La de fuera de la carpeta de
+ * trabajo lleva esta misma clase (usuario, 02-11: «que vaya igual que correr»).
  */
 .pregunta-correr {
   --pc-texto: #d0cff0;

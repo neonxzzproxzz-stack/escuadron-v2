@@ -153,6 +153,10 @@ function caracteresQueCaben(maxTokens: number): number {
   return Math.round((maxTokens * 2.5) / 1000) * 1000;
 }
 
+/** La linea del `>`: sin nadie, que no sale; con alguien, lo de fuera lo dice `FUERA_EN_CORRER`. */
+const REDIRECCION_SIN_NADIE = "`>` no escribe fuera de la carpeta de trabajo ni pisa un archivo que no hayas leido entero (`>>` ";
+const REDIRECCION_CON_PERMISO = "`>` no pisa un archivo que no hayas leido entero (`>>` ";
+
 const CORRER_ANTES =
   "Ejecuta una linea de shell, como en sh o bash, y devuelve su salida y su codigo de salida. Usalo " +
   "para probar el codigo que escribes.\n" +
@@ -172,7 +176,7 @@ const CORRER_ANTES =
   "para. Cuando acaba, te lo dice el resultado de la herramienta que llames despues, sea cual sea. Como " +
   `mucho ${EN_FONDO_MAX} a la vez: con ${EN_FONDO_MAX}, lo que pase del plazo se corta con todo lo que ` +
   "arranco; y tambien una linea que empieza por `sleep` (para esperar esta `wait`).\n" +
-  "`>` no escribe fuera de la carpeta de trabajo ni pisa un archivo que no hayas leido entero (`>>` " +
+  REDIRECCION_SIN_NADIE +
   "anade). Las variables de entorno con claves (*KEY*, *TOKEN*, *SECRET*, *PASSW*) no le llegan al programa.\n";
 
 const CORRER_CON_PERMISO =
@@ -193,6 +197,27 @@ const CORRER_SIN_NADIE =
 const CORRER_DESPUES =
   " El programa va escrito tal cual, no en una variable. Para mover y borrar usa `mover` y `borrar`, no `mv` " +
   "ni `rm`: esas respetan la caja.";
+
+/**
+ * Fuera de la carpeta de trabajo, con alguien que conteste (usuario, 02-11: «como
+ * Claude Code»). En el esquema y no en el prompt (`CLAUDE.md`): lo lee justo antes de
+ * llamar. Es la frase que funciono con `correr`: escuadron pregunta por ti, asi que
+ * llamala directamente. Y donde esta Descargas, que es lo que le falto al usuario.
+ */
+const FUERA_CON_PERMISO =
+  "\nFuera de la carpeta de trabajo tambien: una ruta absoluta, o con `~` para la carpeta personal (en Windows, " +
+  "Descargas es `~/Downloads`, Documentos `~/Documents` y el Escritorio `~/Desktop`). Antes de tocar nada de fuera, " +
+  "escuadron le pregunta a la persona por ti, asi que llamala directamente, sin pedir permiso en texto; si dice que " +
+  "no, no insistas. Fuera no hay deshacer: el punto de retorno solo cubre la carpeta de trabajo.";
+const FUERA_EN_BUSCAR = " Para buscar fuera, la carpeta va en `en` (`~/Downloads`, o `~/Downloads/*.md`).";
+const FUERA_EN_CORRER =
+  "\nFuera de la carpeta de trabajo (una ruta absoluta, o con `~` para la carpeta personal): un `cd`, un `<` o un `>` " +
+  "escrito tal cual (sin variables) escuadron le pregunta a la persona por ti antes de correr la linea, asi que " +
+  "llamalo directamente, sin pedir permiso en texto; si dice que no, no insistas. Fuera no hay deshacer. Lo que corras " +
+  "con node o python escribe solo en la carpeta de trabajo y en las de fuera ya aprobadas.";
+
+/** Las herramientas que reciben rutas: con alguien que conteste, pueden salir. */
+const CON_RUTAS = new Set(["leer_archivo", "escribir_archivo", "editar_archivo", "mover", "borrar", "buscar", "ver_codigo", "listar"]);
 
 export const HERRAMIENTAS = {
   plan: {
@@ -497,8 +522,17 @@ export function esquemaParaElModelo(maxTokens: number, conPermiso = false): Arra
         : typeof herramienta.descripcion === "function"
           ? herramienta.descripcion(maxTokens)
           : herramienta.descripcion;
-    const descripcion =
+    let descripcion =
       conAviso && (nombre === "editar_archivo" || nombre === "escribir_archivo") ? propia + NOTA_TRAS_EDITAR : propia;
+    if (conPermiso && CON_RUTAS.has(nombre)) {
+      descripcion += FUERA_CON_PERMISO + (nombre === "buscar" ? FUERA_EN_BUSCAR : "");
+    }
+    if (conPermiso && nombre === "correr") {
+      // Antes de lo de fuera de la lista, que acaba en «no insistas»: el final de
+      // `correr` (`CORRER_DESPUES`) sigue siendo el ultimo.
+      descripcion = descripcion.replace(REDIRECCION_SIN_NADIE, REDIRECCION_CON_PERMISO)
+        .replace(CORRER_DESPUES, FUERA_EN_CORRER + CORRER_DESPUES);
+    }
     return {
       type: "function" as const,
       function: { name: nombre, description: descripcion, parameters: parametros },

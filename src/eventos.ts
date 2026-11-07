@@ -193,9 +193,10 @@ export type EventoDeSesion =
   /** Un `/comando` que no existe. No llega al modelo; `texto` dice cuales hay. */
   | { tipo: "sinComando"; texto: string }
   /**
-   * Se pregunta antes de borrar, o antes de una linea de `correr` con programas de
-   * fuera de la lista (`correr`; `detalle` es entonces la linea, tal cual). Se
-   * contesta con `responder`, o con una linea en la terminal.
+   * Se pregunta antes de borrar, antes de una linea de `correr` con programas de
+   * fuera de la lista (`correr`; `detalle` es entonces la linea, tal cual), o antes
+   * de salir de la carpeta de trabajo (`fuera`). Se contesta con `responder`, o con
+   * una linea en la terminal.
    */
   | {
       tipo: "permiso";
@@ -205,6 +206,19 @@ export type EventoDeSesion =
         /** Si vale «no volver a preguntar por estos aqui». */
         guardable: boolean;
         aviso: string;
+      };
+      /**
+       * Una herramienta que sale de la carpeta de trabajo (usuario, 02-11): sus rutas
+       * reales y para que, y las carpetas que se aprueban con «no volver a preguntar»
+       * (en esta conversacion). `comando`, la linea si es `correr`.
+       */
+      fuera?: {
+        herramienta: string;
+        rutas: Array<{ ruta: string; acceso: "leer" | "escribir" }>;
+        carpetas: string[];
+        guardable: boolean;
+        aviso: string;
+        comando?: string;
       };
     }
   /** Acabo un turno, salga como salga. `hilo` es su id si se pudo guardar. */

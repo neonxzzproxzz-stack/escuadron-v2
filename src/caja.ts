@@ -1,5 +1,7 @@
 /**
- * La caja: las RUTAS que el agente toca viven aqui dentro. Nada fuera.
+ * La caja: las RUTAS que el agente toca viven aqui dentro. Fuera, solo lo que la
+ * persona apruebe (usuario, 02-11: «mas libre, como Claude Code»): la caja dice que
+ * hay que pedir (`queHayQuePedirFuera`) y el bucle lo pregunta antes de tocar nada.
  *
  * El limite hay que decirlo entero, porque una promesa de seguridad que no se
  * cumple es peor que no hacerla: **esto contiene rutas, no ejecucion**. Cada
@@ -35,6 +37,7 @@ import {
   existsSync, mkdirSync, openSync, readFileSync, writeFileSync, renameSync,
   rmSync, statSync, readdirSync, realpathSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 
 import * as edicion from "./edicion.js";
@@ -43,7 +46,7 @@ import type { Fallo } from "./vision/lenguaje.js";
 import { Vision, visionApagada, type OpcionesDeVision, type QueVer } from "./vision/vision.js";
 import { carpetasDeProgramasDeUnix, comoLanzar, nombreDelPrograma, nuloDeWindows, resolverEjecutable } from "./comando.js";
 import { Ejecutor, INTERNOS, PLAZO_MAXIMO, Rechazo, type Preparado } from "./ejecutor.js";
-import { analizar, expandir, literal, programasDe } from "./shell.js";
+import { analizar, expandir, literal, programasDe, type Linea } from "./shell.js";
 import { MARCA, banderaQueApaga, entornoDeJaula } from "./jaula.js";
 import { banderaQueLanza, banderasFijas } from "./buscadores.js";
 
@@ -155,6 +158,11 @@ type Tramo = [number, number];
 export interface OpcionesDeCaja {
   /** Milisegundos antes de cortar un comando. Existe para probar el corte sin esperar dos minutos. */
   esperaComando?: number;
+  /**
+   * Carpetas anadidas al arrancar (`--add-dir`, como en Claude Code): dentro de ellas
+   * se lee y se escribe como en la de trabajo, sin preguntar. Tienen que existir.
+   */
+  anadidas?: string[];
   /** Lo mismo para el analizador de `ver_codigo`. */
   vision?: OpcionesDeVision;
 }
@@ -191,6 +199,47 @@ function rutaReal(destino: string): string {
   }
 }
 
+/** `~` y `~/...` son la carpeta personal, como en un shell: el modelo la escribe asi. */
+export function expandirCasa(ruta: string): string {
+  if (ruta === "~") return homedir();
+  if (/^~[\\/]/.test(ruta)) return path.join(homedir(), ruta.slice(2));
+  return ruta;
+}
+
+/** Si la ruta es una raiz de disco (`/`, `C:\`): aprobarla para siempre seria aprobar el equipo entero. */
+const esRaizDeDisco = (carpeta: string): boolean => path.parse(carpeta).root === carpeta;
+
+/**
+ * En Windows las carpetas personales se llaman en ingles aunque el Explorador las
+ * ensene en espanol [usuario, 02-11: quiso un `.md` en Descargas y no pudo]. Sin esto,
+ * `~/Descargas/notas.md` CREABA una carpeta Descargas nueva al lado de Downloads.
+ */
+const CARPETAS_PERSONALES: Record<string, string> = {
+  descargas: "Downloads", documentos: "Documents", escritorio: "Desktop",
+  imagenes: "Pictures", "imágenes": "Pictures", musica: "Music", "música": "Music",
+  videos: "Videos", "vídeos": "Videos",
+};
+
+/** Si el primer tramo que no existe es una carpeta personal en espanol y la de ingles si esta, cual. */
+function pistaDeCarpetaPersonal(destino: string): string | null {
+  let existe = destino;
+  let primera = "";
+  while (!existsSync(existe)) {
+    const arriba = path.dirname(existe);
+    if (arriba === existe) return null;
+    primera = path.basename(existe);
+    existe = arriba;
+  }
+  const ingles = CARPETAS_PERSONALES[primera.toLowerCase()];
+  if (!ingles || !existsSync(path.join(existe, ingles))) return null;
+  return `no existe ${path.join(existe, primera)}: la de verdad es ${path.join(existe, ingles)} ` +
+    `(las carpetas personales se llaman en ingles aunque el Explorador las ensene en espanol). Usa esa.`;
+}
+
+/** Lo que se le dice al modelo tras tocar algo de fuera: alli no llega el punto de retorno. */
+export const SIN_DESHACER =
+  "\n(Esto es fuera de la carpeta de trabajo, y ahi no hay deshacer: el punto de retorno solo la cubre a ella.)";
+
 const noSeTocaUnSecreto = (ruta: string): string =>
   `ERROR: ${ruta} guarda claves que no has visto (te llegan tapadas), asi que no lo borras ni ` +
   `lo mueves: si hay que hacerlo, diselo al usuario en tu resumen.`;
@@ -213,6 +262,22 @@ export function caracterQueWindowsNoAdmite(ruta: string): string | null {
  * o, si la pregunta enganaria o no serviria de nada, por que no se pregunta.
  */
 export type Pedido = { programas: string[]; guardable: boolean } | { error: string };
+
+export type Acceso = "leer" | "escribir";
+
+/** Una ruta de fuera de la carpeta de trabajo, REAL (enlaces resueltos), y para que. */
+export interface RutaDeFuera {
+  ruta: string;
+  acceso: Acceso;
+}
+
+/**
+ * Lo que hay que preguntar antes de una herramienta que sale de la carpeta de trabajo
+ * (`Caja.queHayQuePedirFuera`): sus rutas, las carpetas que se aprobarian con «no
+ * volver a preguntar», y si se puede (no una raiz de disco); o, si no se haria aunque
+ * dijera que si, por que.
+ */
+export type PedidoDeFuera = { rutas: RutaDeFuera[]; carpetas: string[]; guardable: boolean } | { error: string };
 
 export class Caja {
   readonly raiz: string;
@@ -239,10 +304,35 @@ export class Caja {
   /** El shell de `correr`: el `cd` que se queda y lo que va en segundo plano. */
   private readonly shell: Ejecutor;
 
+  /** Las de `--add-dir`, reales: valen para toda conversacion sobre esta caja. */
+  private readonly anadidas: string[];
+  /** Las que la persona dejo tocar «sin volver a preguntar» en ESTA conversacion. */
+  private readonly aprobadas: string[] = [];
+  /** Las del «si» de esta vez: solo mientras corre la herramienta que se pregunto. */
+  private estaVez: string[] = [];
+  /** Un `>` de la linea de ahora escribio fuera: el resultado lo dice. */
+  private escribioFuera = false;
+  /**
+   * Como se escribio cada carpeta de fuera (sin resolver enlaces), por su ruta real. El
+   * permiso de node compara la ruta TAL CUAL: [CI run 123, Windows, 02-11] con solo la
+   * real (`C:\Users\runneradmin\...`), un guion que escribia por la que se pregunto
+   * (`C:\Users\RUNNER~1\...`, el nombre corto) se quedaba sin permiso; con un enlace,
+   * igual en Linux [medido, 02-11, Node v22.23].
+   */
+  private readonly formasEscritas = new Map<string, Set<string>>();
+  /** Un analizador por carpeta de fuera, para `ver_codigo` alli. */
+  private readonly visionesDeFuera = new Map<string, Vision>();
+
   constructor(raiz: string, opciones: OpcionesDeCaja = {}) {
     this.raiz = path.resolve(raiz);
     mkdirSync(this.raiz, { recursive: true });
     this.raizReal = realpathSync.native(this.raiz);
+    this.anadidas = (opciones.anadidas ?? []).map((c) => {
+      const escrita = path.resolve(expandirCasa(c));
+      const real = realpathSync.native(escrita);
+      this.apuntarForma(real, escrita);
+      return real;
+    });
     this.esperaComando = opciones.esperaComando ?? ESPERA_COMANDO;
     this.opcionesDeVision = opciones.vision ?? {};
     this.shell = new Ejecutor({
@@ -275,11 +365,201 @@ export class Caja {
           `Tampoco valen < > : " | ? * ni los caracteres de control.`,
       );
     }
-    const destino = path.resolve(this.raiz, ruta);
-    if (!dentroDe(this.raiz, destino) || !dentroDe(this.raizReal, rutaReal(destino))) {
-      throw new Error(`'${ruta}' queda fuera de ${this.raiz}`);
+    const destino = path.resolve(this.raiz, expandirCasa(ruta));
+    if (this.dentroDeLaDeTrabajo(destino)) return destino;
+    // Fuera, solo lo aprobado, y por la ruta REAL: un enlace de una carpeta aprobada
+    // que apunta a otra no la abre.
+    const real = rutaReal(destino);
+    if (this.permitidas().some((c) => dentroDe(c, real))) return destino;
+    throw new Error(
+      `'${ruta}' queda fuera de ${this.raiz} (la carpeta de trabajo), y fuera de ella hace falta el permiso de la persona`,
+    );
+  }
+
+  private dentroDeLaDeTrabajo(destino: string): boolean {
+    return dentroDe(this.raiz, destino) && dentroDe(this.raizReal, rutaReal(destino));
+  }
+
+  /** Las carpetas de fuera donde se puede entrar ahora: las anadidas, las aprobadas y las de esta vez. */
+  private permitidas(): string[] {
+    return [...this.anadidas, ...this.aprobadas, ...this.estaVez];
+  }
+
+  private apuntarForma(real: string, escrita: string): void {
+    if (real === escrita) return;
+    const formas = this.formasEscritas.get(real) ?? new Set<string>();
+    formas.add(escrita);
+    this.formasEscritas.set(real, formas);
+  }
+
+  /** Las de fuera donde escribe el codigo del modelo: cada una por su ruta real y como se escribio. */
+  private permitidasParaEscribir(): string[] {
+    return this.permitidas().flatMap((c) => [c, ...(this.formasEscritas.get(c) ?? [])]);
+  }
+
+  /** Las de fuera que valen sin preguntar en esta conversacion (para decirselo al modelo). */
+  get carpetasPermitidas(): string[] {
+    return [...this.anadidas, ...this.aprobadas];
+  }
+
+  /** «Si, y no volver a preguntar por esta carpeta», hasta que acabe la conversacion. */
+  aprobarCarpetas(carpetas: string[]): void {
+    for (const carpeta of carpetas) {
+      const real = rutaReal(path.resolve(carpeta));
+      if (!this.carpetasPermitidas.some((c) => dentroDe(c, real))) this.aprobadas.push(real);
     }
-    return destino;
+  }
+
+  /** Otra conversacion empieza sin lo aprobado en la anterior (las de `--add-dir` siguen). */
+  olvidarAprobadas(): void {
+    this.aprobadas.length = 0;
+  }
+
+  /** El «si» de esta vez: esas carpetas valen solo mientras corre `hacer`. */
+  async conPermisoEstaVez<T>(carpetas: string[], hacer: () => Promise<T>): Promise<T> {
+    this.estaVez = carpetas.map((c) => rutaReal(path.resolve(c)));
+    try {
+      return await hacer();
+    } finally {
+      this.estaVez = [];
+    }
+  }
+
+  /** Si es la de trabajo o una de fuera aprobada entera: esas no se borran ni se mueven. */
+  private esCarpetaRaiz(destino: string): boolean {
+    if (destino === this.raiz) return true;
+    const real = rutaReal(destino);
+    return real === this.raizReal || this.permitidas().includes(real);
+  }
+
+  /** Si cae fuera de la carpeta de trabajo (aprobada, si ha llegado hasta aqui). */
+  private deFuera(destino: string): boolean {
+    return !this.dentroDeLaDeTrabajo(destino);
+  }
+
+  /**
+   * Que hay que preguntarle a la persona antes de esta herramienta porque sale de la
+   * carpeta de trabajo, o null si nada sale (o ya esta aprobado). Lo mira el bucle
+   * ANTES de preguntar, y lo que no se haria aunque dijera que si se dice sin
+   * preguntar (`{ error }`), como en `queHayQuePedir`: escribir en un `.git`, tocar un
+   * archivo de claves, leer lo que no existe. Las rutas, REALES: la pregunta ensena
+   * adonde va de verdad, tambien si se llega por un enlace de dentro.
+   */
+  queHayQuePedirFuera(nombre: string, args: Record<string, unknown>): PedidoDeFuera | null {
+    const texto = (clave: string): string | undefined =>
+      typeof args[clave] === "string" ? (args[clave] as string) : undefined;
+    const pedidas: Array<{ escrita: string; destino: string; acceso: Acceso; debeExistir: boolean }> = [];
+    const pedir = (escrita: string | undefined, acceso: Acceso, debeExistir: boolean, desde = this.raiz): void => {
+      if (escrita === undefined || escrita === "") return;
+      pedidas.push({ escrita, destino: path.resolve(desde, expandirCasa(escrita)), acceso, debeExistir });
+    };
+    switch (nombre) {
+      case "leer_archivo":
+      case "ver_codigo":
+        pedir(texto("ruta"), "leer", true);
+        break;
+      case "listar":
+        pedir(texto("carpeta"), "leer", true);
+        break;
+      case "buscar":
+        pedir(partirFiltro(texto("en"))?.base, "leer", true);
+        break;
+      case "escribir_archivo":
+        pedir(texto("ruta"), "escribir", false);
+        break;
+      case "editar_archivo":
+      case "borrar":
+        pedir(texto("ruta"), "escribir", true);
+        break;
+      case "mover":
+        pedir(texto("origen"), "escribir", true);
+        pedir(texto("destino"), "escribir", false);
+        break;
+      case "correr":
+        this.rutasDeLaLinea(texto("comando") ?? "", texto("carpeta"), pedir);
+        break;
+    }
+
+    const rutas: RutaDeFuera[] = [];
+    const carpetas: string[] = [];
+    for (const { escrita, destino, acceso, debeExistir } of pedidas) {
+      // Un nombre que Windows no admite lo explica la herramienta, con su mensaje.
+      if (process.platform === "win32" && caracterQueWindowsNoAdmite(escrita) !== null) continue;
+      const real = rutaReal(destino);
+      if (this.dentroDeLaDeTrabajo(destino) || this.permitidas().some((c) => dentroDe(c, real))) continue;
+
+      const personal = pistaDeCarpetaPersonal(real);
+      if (personal) return { error: personal };
+      if (debeExistir && !existsSync(real)) {
+        return { error: `no existe ${real}, asi que no hay nada que pedirle a la persona. Mira antes con \`listar\` que hay.` };
+      }
+      if (acceso === "escribir") {
+        // Toda la ruta, no solo desde la carpeta aprobada: aprobar `otro-repo/.git`
+        // al listarlo no puede abrir la puerta a escribir en el.
+        if (real.split(path.sep).includes(".git")) {
+          return { error: `'.git' no se toca (${escrita}): es el control de versiones, el unico deshacer que hay si algo sale mal.` };
+        }
+        if (lectura.esSecreto(real) && (nombre !== "escribir_archivo" || existsSync(real))) {
+          return {
+            error: `${escrita} guarda claves que no has visto (te llegan tapadas), asi que no lo escribes, mueves ni ` +
+              "borras: si hay que hacerlo, diselo al usuario en tu resumen.",
+          };
+        }
+      }
+      if (!rutas.some((r) => r.ruta === real && r.acceso === acceso)) rutas.push({ ruta: real, acceso });
+      // Lo que se lista o se busca es una carpeta, y es ELLA la que se aprueba; de un
+      // archivo, la suya.
+      const esCarpeta = acceso === "leer" && existsSync(real) && statSync(real).isDirectory();
+      const carpeta = esCarpeta ? real : path.dirname(real);
+      // Si la persona la aprueba, el codigo del modelo escribira por la ruta que el ve.
+      this.apuntarForma(carpeta, esCarpeta ? destino : path.dirname(destino));
+      if (!carpetas.includes(carpeta)) carpetas.push(carpeta);
+    }
+    if (!rutas.length) return null;
+    return { rutas, carpetas, guardable: !carpetas.some(esRaizDeDisco) };
+  }
+
+  /**
+   * Las rutas que toca una linea de `correr` por si misma: su `carpeta`, cada `cd`, y
+   * cada `<`, `>` y `>>`, siguiendo los `cd` como al correr. Solo lo escrito tal cual:
+   * lo que lleve una variable no se sabe hasta correr, y alli `resolver` lo rechaza.
+   * Lo que corran los programas no se mira (no se puede): por eso lo de la caja de node
+   * y la jaula de python solo escribe en lo ya aprobado.
+   */
+  private rutasDeLaLinea(
+    comando: string,
+    carpeta: string | undefined,
+    pedir: (escrita: string, acceso: Acceso, debeExistir: boolean, desde?: string) => void,
+  ): void {
+    let linea: Linea;
+    try {
+      linea = analizar(comando);
+    } catch {
+      return;
+    }
+    let dir = this.shell.dir;
+    if (carpeta !== undefined) {
+      pedir(carpeta, "leer", true);
+      dir = path.resolve(this.raiz, expandirCasa(carpeta));
+    }
+    for (const comandoDeLinea of linea.flatMap((c) => c.tuberias.flatMap((t) => t.comandos))) {
+      for (const r of comandoDeLinea.redirecciones) {
+        if (r.op === "dup") continue;
+        const ruta = literal(r.destino);
+        if (ruta === null || ruta === "/dev/null" || (process.platform === "win32" && /^nul$/i.test(ruta))) continue;
+        pedir(ruta, r.op === "<" ? "leer" : "escribir", r.op === "<", dir);
+      }
+      const [programa, primero] = comandoDeLinea.palabras;
+      if (!programa || literal(programa) !== "cd") continue;
+      if (comandoDeLinea.palabras.length === 1) {
+        dir = this.raiz;
+        continue;
+      }
+      const destino = primero ? literal(primero) : null;
+      if (destino === null || destino === "-") continue;
+      pedir(destino, "leer", true, dir);
+      dir = path.resolve(dir, expandirCasa(destino));
+    }
   }
 
   /**
@@ -290,7 +570,11 @@ export class Caja {
    */
   private protegido(destino: string): string | null {
     if (destino === this.raiz) return null;
-    for (const parte of path.relative(this.raiz, destino).split(path.sep)) {
+    // Fuera, la ruta real entera: el `.git` de otro proyecto tampoco se toca.
+    const partes = this.deFuera(destino)
+      ? rutaReal(destino).split(path.sep)
+      : path.relative(this.raiz, destino).split(path.sep);
+    for (const parte of partes) {
       if (INTOCABLES.has(parte)) return parte;
     }
     return null;
@@ -299,7 +583,7 @@ export class Caja {
   listaTocados(): string[] {
     return [...this.tocados]
       .sort()
-      .map((p) => path.relative(this.raiz, p).split(path.sep).join("/"));
+      .map((p) => (dentroDe(this.raiz, p) ? path.relative(this.raiz, p) : p).split(path.sep).join("/"));
   }
 
   private apuntarLeido(destino: string, desde: number, hasta: number): void {
@@ -545,7 +829,7 @@ export class Caja {
     this.tocados.add(destino);
     // Lo acaba de escribir: sabe que hay dentro, entero y sin huecos.
     this.leidos.set(destino, [[1, Math.max(1, contenido.split("\n").length)]]);
-    return `Escrito ${ruta} (${contenido.length} caracteres)`;
+    return `Escrito ${ruta} (${contenido.length} caracteres)${this.deFuera(destino) ? SIN_DESHACER : ""}`;
   }
 
   editarArchivo(ruta: string, ediciones: edicion.Edicion[]): string {
@@ -579,7 +863,7 @@ export class Caja {
         `${archivo.eol === "\r\n" ? "CRLF" : "LF"}.`
       : "";
     return `Editado ${ruta}: ${total} sustitucion(es) en ${cambio.veces.length} ` +
-      `edicion(es).${aviso}\n${edicion.resumen(archivo.contenido, cambio.contenido)}`;
+      `edicion(es).${aviso}${this.deFuera(destino) ? SIN_DESHACER : ""}\n${edicion.resumen(archivo.contenido, cambio.contenido)}`;
   }
 
   // ── mover y borrar ─────────────────────────────────────────────────────────
@@ -595,8 +879,8 @@ export class Caja {
     const fuente = this.resolver(origen);
     const meta = this.resolver(destino);
 
-    if (fuente === this.raiz || meta === this.raiz) {
-      return "ERROR: la carpeta de trabajo no se mueve ni se reemplaza.";
+    if (this.esCarpetaRaiz(fuente) || this.esCarpetaRaiz(meta)) {
+      return "ERROR: la carpeta de trabajo, y una de fuera aprobada entera, no se mueve ni se reemplaza.";
     }
     for (const [ruta, nombre] of [[origen, this.protegido(fuente)], [destino, this.protegido(meta)]] as const) {
       if (nombre) {
@@ -636,16 +920,17 @@ export class Caja {
     }
     this.tocados.add(fuente);
     this.tocados.add(meta);
-    return `Movido ${origen} -> ${destino}.`;
+    return `Movido ${origen} -> ${destino}.${this.deFuera(fuente) || this.deFuera(meta) ? SIN_DESHACER : ""}`;
   }
 
   /** Borra un archivo, o una carpeta si esta vacia. No hay papelera. */
   borrar(ruta: string, recursivo = false): string {
     const destino = this.resolver(ruta);
 
-    if (destino === this.raiz) {
-      return "ERROR: la carpeta de trabajo entera no se borra. Borra lo de dentro, uno a uno.";
+    if (this.esCarpetaRaiz(destino)) {
+      return "ERROR: la carpeta de trabajo entera, y una de fuera aprobada entera, no se borra. Borra lo de dentro, uno a uno.";
     }
+    const nota = this.deFuera(destino) ? SIN_DESHACER : "";
     const nombre = this.protegido(destino);
     if (nombre) {
       return `ERROR: '${nombre}' no se toca: es el control de versiones, el unico ` +
@@ -668,7 +953,7 @@ export class Caja {
       rmSync(destino, { recursive: true, force: true });
       this.olvidar(destino);
       this.tocados.add(destino);
-      return `Borrada la carpeta ${ruta} con ${dentro.length} archivo(s) dentro.`;
+      return `Borrada la carpeta ${ruta} con ${dentro.length} archivo(s) dentro.${nota}`;
     }
 
     // Lo que no ha visto no lo borra: le llega tapado, y un `.env` perdido son
@@ -678,7 +963,7 @@ export class Caja {
     rmSync(destino);
     this.olvidar(destino);
     this.tocados.add(destino);
-    return `Borrado ${ruta}.`;
+    return `Borrado ${ruta}.${nota}`;
   }
 
   private archivosDe(carpeta: string): string[] {
@@ -698,6 +983,22 @@ export class Caja {
     opciones: { en?: string; regex?: boolean; ignorarMayusculas?: boolean } = {},
   ): Promise<string> {
     try {
+      // `en` con una ruta de fuera (`~/Downloads`, `C:/x/*.md`): se busca ALLI, y las
+      // rutas salen absolutas para pasarlas tal cual a `leer_archivo`.
+      const filtro = partirFiltro(opciones.en);
+      if (filtro) {
+        // La real, como `listar`: [CI run 123] en Windows salia con el nombre corto.
+        let base = rutaReal(this.resolver(filtro.base));
+        let resto = filtro.resto;
+        if (existsSync(base) && statSync(base).isFile()) {
+          resto = path.basename(base);
+          base = path.dirname(base);
+        }
+        const donde = { ...opciones, en: resto || undefined };
+        const resultado = await lectura.buscar(base, patron, donde);
+        for (const c of resultado.coincidencias) c.ruta = path.join(base, c.ruta).split(path.sep).join("/");
+        return await lectura.formatear(resultado, patron, base, donde);
+      }
       const resultado = await lectura.buscar(this.raiz, patron, opciones);
       return await lectura.formatear(resultado, patron, this.raiz, opciones);
     } catch (error) {
@@ -715,8 +1016,7 @@ export class Caja {
     corte?: AbortSignal,
   ): Promise<string> {
     const ruta = peticion.ruta === undefined ? undefined : this.resolver(peticion.ruta);
-    this.vision ??= new Vision(this.raiz, this.opcionesDeVision);
-    return this.vision.pedir({ que: peticion.que, simbolo: peticion.simbolo, ruta }, corte);
+    return this.visionPara(ruta).pedir({ que: peticion.que, simbolo: peticion.simbolo, ruta }, corte);
   }
 
   /**
@@ -725,18 +1025,38 @@ export class Caja {
    */
   erroresDe(ruta: string, corte?: AbortSignal): Promise<Fallo[] | null> {
     const destino = this.resolver(ruta);
-    this.vision ??= new Vision(this.raiz, this.opcionesDeVision);
-    return this.vision.erroresDe(destino, corte);
+    return this.visionPara(destino).erroresDe(destino, corte);
+  }
+
+  /**
+   * El analizador de la carpeta de trabajo o, para un archivo de fuera, uno con raiz
+   * en la carpeta aprobada que lo contiene: el de la de trabajo no mira fuera de ella.
+   */
+  private visionPara(destino: string | undefined): Vision {
+    if (destino === undefined || !this.deFuera(destino)) {
+      this.vision ??= new Vision(this.raiz, this.opcionesDeVision);
+      return this.vision;
+    }
+    const real = rutaReal(destino);
+    const raiz = this.permitidas().find((c) => dentroDe(c, real)) ?? path.dirname(real);
+    let vision = this.visionesDeFuera.get(raiz);
+    if (!vision) {
+      vision = new Vision(raiz, this.opcionesDeVision);
+      this.visionesDeFuera.set(raiz, vision);
+    }
+    return vision;
   }
 
   /** Suelta el analizador ya, sin esperar a que se cierre solo. */
   cerrarVision(): void {
     this.vision?.cerrar();
+    for (const vision of this.visionesDeFuera.values()) vision.cerrar();
+    this.visionesDeFuera.clear();
   }
 
   /** Si el analizador esta abierto: lo que gasta memoria. */
   get visionAbierta(): boolean {
-    return this.vision?.abierta === true;
+    return this.vision?.abierta === true || [...this.visionesDeFuera.values()].some((v) => v.abierta);
   }
 
   listar(carpeta = ".", patron?: string): string {
@@ -744,6 +1064,8 @@ export class Caja {
     if (!existsSync(destino) || !statSync(destino).isDirectory()) {
       return `ERROR: no es una carpeta: ${carpeta}`;
     }
+    // Fuera, rutas absolutas: relativas a la de trabajo serian `../../Downloads/x`.
+    if (this.deFuera(destino)) return lectura.arbol(this.raiz, rutaReal(destino), patron, true);
     return lectura.arbol(this.raiz, destino, patron);
   }
 
@@ -764,7 +1086,7 @@ export class Caja {
     for (;;) {
       const bin = path.join(actual, "node_modules", ".bin");
       if (existsSync(bin)) carpetas.push(bin);
-      if (actual === this.raiz) break;
+      if (actual === this.raiz || this.permitidas().includes(actual)) break;
       const arriba = path.dirname(actual);
       if (arriba === actual) break;      // llego a la raiz del disco: se para
       actual = arriba;
@@ -797,12 +1119,14 @@ export class Caja {
     if (desde !== undefined && (!existsSync(desde) || !statSync(desde).isDirectory())) {
       return `ERROR: '${carpeta}' no es una carpeta de la caja. Usa \`listar\` para ver las que hay.`;
     }
-    return this.shell.correr(comando, {
+    this.escribioFuera = false;
+    const salida = await this.shell.correr(comando, {
       ...(desde !== undefined ? { desde } : {}),
       plazo: plazo === undefined ? this.esperaComando : Math.min(plazo, PLAZO_MAXIMO) * 1000,
       senal,
       aprobados,
     });
+    return this.escribioFuera ? salida + SIN_DESHACER : salida;
   }
 
   /**
@@ -902,9 +1226,9 @@ export class Caja {
   private carpetaDeCd(ruta: string, desde: string): string | null {
     let destino: string;
     try {
-      destino = this.resolver(path.resolve(desde, ruta));
+      destino = this.resolver(path.resolve(desde, expandirCasa(ruta)));
     } catch (error) {
-      throw new Rechazo(`cd ${ruta}: ${(error as Error).message}, y de la carpeta de trabajo no se sale.`);
+      throw new Rechazo(`cd ${ruta}: ${(error as Error).message}. ${SE_PIDE_SI_VA_ESCRITA}`);
     }
     return existsSync(destino) && statSync(destino).isDirectory() ? destino : null;
   }
@@ -918,9 +1242,9 @@ export class Caja {
     if (ruta === "/dev/null" || (process.platform === "win32" && /^nul$/i.test(ruta))) return null;
     let destino: string;
     try {
-      destino = this.resolver(path.resolve(desde, ruta));
+      destino = this.resolver(path.resolve(desde, expandirCasa(ruta)));
     } catch (error) {
-      throw new Rechazo(`\`${modo} ${ruta}\`: ${(error as Error).message}. Una redireccion solo lee y escribe dentro de la carpeta de trabajo.`);
+      throw new Rechazo(`\`${modo} ${ruta}\`: ${(error as Error).message}. ${SE_PIDE_SI_VA_ESCRITA}`);
     }
     if (modo === "<") {
       if (!existsSync(destino) || !statSync(destino).isFile()) throw new Rechazo(`\`< ${ruta}\`: no existe ese archivo.`);
@@ -945,6 +1269,7 @@ export class Caja {
         "final, `>>`; para no pisarlo, otro nombre; para reemplazarlo, leelo antes con leer_archivo.");
     }
     const fd = openSync(destino, modo === ">" ? "w" : "a");
+    if (this.deFuera(destino)) this.escribioFuera = true;
     this.tocados.add(destino);
     this.escritosPorElShell.add(destino);
     // Lo que habia visto ya no es lo que hay.
@@ -1003,7 +1328,9 @@ export class Caja {
       if (abre) throw new Rechazo(abre);
     }
 
-    const banderas = enCaja ? banderasDeCaja(this.raiz) : [];
+    // Lo aprobado fuera tambien se escribe desde el codigo del modelo: si no, `node
+    // escribe.js` no podria dejar nada en la carpeta que la persona acaba de abrir.
+    const banderas = enCaja ? banderasDeCaja(this.raiz, process.versions.node, this.permitidasParaEscribir()) : [];
     let entorno = { ...entornoDeLinea };
     if (enCaja) {
       // [medido, 13-09-2026] Con `NODE_OPTIONS=--allow-fs-write=*` en el entorno
@@ -1017,7 +1344,7 @@ export class Caja {
     // de la linea: su `PYTHONPATH` y su raiz ganan a las que ponga el modelo.
     let sinJaula = false;
     if (enJaula) {
-      const conJaula = entornoDeJaula(this.raiz, entorno);
+      const conJaula = entornoDeJaula(this.raiz, entorno, this.permitidas());
       if (conJaula) entorno = conJaula;
       else sinJaula = true;
     }
@@ -1121,6 +1448,38 @@ export class Caja {
   }
 }
 
+/**
+ * Lo que falla en las carpetas de `--add-dir` (la CLI y la app), o null. Cada una tiene
+ * que existir y ser una carpeta: la caja no crea lo que se le anade, y una ruta mal
+ * escrita abriria a medias lo que la persona queria abrir.
+ */
+export function faltaEnAnadidas(rutas: string[]): string | null {
+  for (const ruta of rutas) {
+    const resuelta = path.resolve(expandirCasa(ruta));
+    if (!existsSync(resuelta) || !statSync(resuelta).isDirectory()) return `--add-dir ${ruta}: no existe esa carpeta (${resuelta}).`;
+  }
+  return null;
+}
+
+/** Por que un `cd`, `<` o `>` de fuera no se pregunto. */
+const SE_PIDE_SI_VA_ESCRITA =
+  "Fuera de la carpeta de trabajo hace falta el permiso de la persona, y escuadron solo puede pedirlo si la ruta va " +
+  "escrita tal cual en la linea (sin variables ni comodines) y hay alguien que conteste.";
+
+/**
+ * El `en` de `buscar` cuando es una ruta (absoluta, con `~` o con `..` delante): la
+ * carpeta donde buscar y, si lleva comodines, el filtro de lo de dentro. null si es un
+ * filtro de los de siempre (`*.ts`, `src/*`), que va sobre la carpeta de trabajo.
+ */
+export function partirFiltro(en: string | undefined): { base: string; resto: string } | null {
+  if (!en || !(path.isAbsolute(en) || /^~($|[\\/])/.test(en) || /^\.\.($|[\\/])/.test(en))) return null;
+  const tramos = en.split(/[\\/]/);
+  const primero = tramos.findIndex((t) => /[*?[]/.test(t));
+  if (primero === -1) return { base: en, resto: "" };
+  const base = tramos.slice(0, primero).join("/") || "/";
+  return { base, resto: tramos.slice(primero).join("/") };
+}
+
 /** Por que un `.cmd`/`.bat` sin su `.js` no se lanza. */
 function sinShell(ejecutable: string, resuelto: string): string {
   return `'${ejecutable}' en esta maquina es un ${path.extname(resuelto)} y no ` +
@@ -1177,7 +1536,7 @@ function pideElCompilador(argumentos: string[]): boolean {
  * escribir en sus caches; sin eso el agente no puede correr las pruebas del
  * proyecto). Contener ESO sigue pidiendo un contenedor o un usuario aparte.
  */
-export function banderasDeCaja(raiz: string, versionNode = process.versions.node): string[] {
+export function banderasDeCaja(raiz: string, versionNode = process.versions.node, otras: string[] = []): string[] {
   // [VERIFICADO en la documentacion de Node, 13-09-2026] `--permission` es
   // estable desde **v23.5.0 y v22.13.0**; antes se llamaba
   // `--experimental-permission`. Pasarselo a un Node mas viejo no deja la caja
@@ -1187,5 +1546,6 @@ export function banderasDeCaja(raiz: string, versionNode = process.versions.node
   const [mayor = 0, menor = 0] = versionNode.split(".").map(Number);
   const hayPermisos = mayor > 22 || (mayor === 22 && menor >= 13);
   if (!hayPermisos) return [];
-  return ["--permission", "--allow-fs-read=*", `--allow-fs-write=${raiz}`];
+  // Una bandera por carpeta: [medido, 02-11, Node v22.23] repetida, suma.
+  return ["--permission", "--allow-fs-read=*", ...[raiz, ...otras].map((c) => `--allow-fs-write=${c}`)];
 }
