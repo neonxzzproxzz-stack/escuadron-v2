@@ -1444,7 +1444,9 @@ describe("que cuenta como verificar", () => {
     // rechazo a media linea, con lo de antes ya corrido, abria el freno de `terminar`.
     const modelo = new ModeloDeMentira(
       contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: "console.log('codigo de salida: 0')\n" })]),
-      contesta("", [llamada("correr", { comando: "node a.js && echo x > ../fuera.txt" })]),
+      // `> .git/x` y no `> ../fuera.txt`: desde `carpetas-con-permiso`, lo de fuera se
+      // rechaza ANTES de correr nada, y aqui hace falta un rechazo a media linea.
+      contesta("", [llamada("correr", { comando: "node a.js && echo x > .git/x" })]),
       contesta("", [llamada("terminar", { resumen: "a.js corre." })]),
       contesta("", [llamada("terminar", { resumen: "a.js corre." })]),
     );

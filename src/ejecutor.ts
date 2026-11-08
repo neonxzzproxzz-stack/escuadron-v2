@@ -664,9 +664,12 @@ export class Ejecutor {
       .map((t) => `\n[${t.numero}] en segundo plano: ${t.texto}. Lo que imprima, con \`jobs\`${this.dondeVa(t)}; ` +
         `para pararlo, \`kill %${t.numero}\`.`)
       .join("");
-    // En un `ERROR`, la ruta va justo detras de la primera frase: el resultado tiene
-    // que seguir empezando por `ERROR` (el bucle y la ventana lo miran asi).
-    const antesDeLoImpreso = dondeEsta ? `\n${dondeEsta}` : " ";
+    // En un `ERROR`, la ruta va en su primera linea, justo tras `ERROR: `, y la razon en
+    // la siguiente: el resultado tiene que seguir empezando por `ERROR` (el bucle y la
+    // ventana lo miran asi). Detras de la razon no: un rechazo largo la dejaba mas alla de
+    // los 400 caracteres que quedan al encoger [medido, 07-11, tras fusionar `carpetas-
+    // con-permiso`, cuyo «queda fuera…» es mas largo].
+    const error = `ERROR: ${dondeEsta}`;
     const numeros = esperados.map((t) => `%${t.numero}`).join(" ");
     const queSeCorto = esperados.length
       ? `se corto en el \`wait\`, pero lo que esperaba sigue en marcha en segundo plano, que no tiene plazo: ` +
@@ -692,29 +695,29 @@ export class Ejecutor {
     if (interrumpido) {
       // Lo lee el modelo en el turno siguiente: tiene que saber que no fallo el
       // programa, que lo paro la persona, y que lo que arranco delante ya no esta vivo.
-      return `ERROR: ${sitio}el usuario interrumpio el turno y el comando ${queSeCorto}` +
-        `${esperados.length ? ` ${queHacerConLoEsperado(numeros)}` : ""}${antesDeLoImpreso}Lo que alcanzo a imprimir:\n` +
+      return `${error}${sitio}el usuario interrumpio el turno y el comando ${queSeCorto}` +
+        `${esperados.length ? ` ${queHacerConLoEsperado(numeros)}` : ""} Lo que alcanzo a imprimir:\n` +
         `${salida || "(nada)"}${fondo}`;
     }
     if (estado.porSalida) {
       // Lo corto el escritor, no el plazo: imprimia sin parar (un bucle con un
       // `console.log`), y eso, entero, no lo va a leer nadie.
-      return `ERROR: ${sitio}el comando imprimio mas de ${enUnidades(this.salidas.topeParaMatar)} y se corto, con ` +
+      return `${error}${sitio}el comando imprimio mas de ${enUnidades(this.salidas.topeParaMatar)} y se corto, con ` +
         "todo lo que habia arrancado: eso no es una salida que se pueda leer. Si hace falta correrlo, que imprima " +
-        `menos (su opcion de silencio, o un filtro como \`| tail -50\`).${antesDeLoImpreso}Lo que alcanzo a imprimir:\n` +
+        `menos (su opcion de silencio, o un filtro como \`| tail -50\`). Lo que alcanzo a imprimir:\n` +
         `${salida || "(nada)"}${fondo}`;
     }
     if (cortado) {
       // Lo que alcanzo a imprimir va detras: "escuchando en el puerto 3000" es
       // justo lo que dice que el servidor SI arrancaba.
       const queHacer = esperados.length ? queHacerConLoEsperado(numeros, opciones.plazo) : porQueSeCorta;
-      return `ERROR: ${sitio}el comando paso de ${opciones.plazo / 1000}s y ${queSeCorto} ${queHacer}` +
-        `${antesDeLoImpreso}Lo que alcanzo a imprimir:\n${salida || "(nada)"}${fondo}`;
+      return `${error}${sitio}el comando paso de ${opciones.plazo / 1000}s y ${queSeCorto} ${queHacer}` +
+        ` Lo que alcanzo a imprimir:\n${salida || "(nada)"}${fondo}`;
     }
     if (estado.rechazo !== null) {
       // Sin la frase del codigo de salida: el bucle la busca para dar algo por comprobado.
-      return `ERROR: ${estado.rechazo}` +
-        (salida ? `\n${dondeEsta}(Lo de antes en la linea ya habia corrido. Lo que imprimio:)\n${salida}` : "") + fondo;
+      return `${error}${estado.rechazo}` +
+        (salida ? `\n(Lo de antes en la linea ya habia corrido. Lo que imprimio:)\n${salida}` : "") + fondo;
     }
     const notas = [...new Set(ctx.notas.map(({ nota, codigo }) => nota(codigo, salida)).filter(Boolean))].join("");
     return `${dondeEsta}${aviso}${sitio}codigo de salida: ${ctx.mostrado}\n${salida || "(sin salida)"}${notas}${fondo}`;

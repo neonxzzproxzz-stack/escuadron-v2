@@ -2135,10 +2135,12 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
     expect(esperado).toContain("300 KiB");
   }, 30_000);
 
-  it("un `ERROR` con lo de antes ya impreso sigue empezando por ERROR, y la ruta va justo detras", async () => {
+  it("un `ERROR` con lo de antes ya impreso sigue empezando por ERROR, y la ruta va en su primera linea", async () => {
+    // Detras de la razon no: el «queda fuera…» de `carpetas-con-permiso` es largo, y la
+    // ruta caia mas alla de los 400 caracteres que quedan al encoger [medido, 07-11].
     const salida = await caja().correr(`node -e "console.log('q'.repeat(7000))" && echo x > ../fuera.txt`);
     expect(salida).toMatch(/^ERROR: /);
-    const ruta = rutaDe(salida.split("\n")[1]!);
+    const ruta = rutaDe(salida.split("\n")[0]!);
     expect(ruta, salida.slice(0, 500)).not.toBeNull();
     expect(salida.slice(0, RESTO)).toContain(ruta!);
     expect(readFileSync(ruta!, "utf8")).toBe(`${"q".repeat(7000)}\n`);
