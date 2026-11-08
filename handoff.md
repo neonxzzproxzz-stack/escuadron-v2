@@ -11,7 +11,7 @@
 > - **CI, en verde las dos veces** [VERIFICADO: API de Actions]: run 146 (`d58c187`, el primer arreglo) y run 147 (`8fae8ab`, los dos), en Linux · Node 24 y 22.13 y en Windows · Node 24. `npm run todo` tardó 169, 145 y 225 s en el 146, y 168, 154 y 315 s en el 147. macOS saltado, como siempre.
 > - **Sin demostrar**:
 >   - La prueba corta con el modelo de verdad: cambia lo que lee el modelo, pero desde la nube no hay clave del proveedor. Tampoco se corrió el banco (no se pedía).
-> > - **Visto y sin tocar** (es el texto que manda al archivo, y el usuario quiere medirlo antes de tocarlo):
+> - **Visto y sin tocar** (es el texto que manda al archivo, y el usuario quiere medirlo antes de tocarlo):
 >   - El recorte del medio (`recortarPorElMedio`) dice «Entera, en el archivo de arriba» también con el archivo parado, delante y en `wait`/`jobs`. En `informe`, también sin archivo (ruta null y `fallo`): ahí la pista se pone si `dondeVa` no es "", no si hay ruta.
 > - **Sin fusionar.** Subida solo esta rama, que es lo que pedía el encargo. Sobre su `master` local (`d6299a0`) debería entrar sin choques, porque el paso A ya está fusionado ahí [SUPUESTO: no se ha probado la fusión].
 
