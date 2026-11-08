@@ -31,13 +31,14 @@ export function sinMarco(resultado: string): string {
 }
 
 /**
- * La cabecera de una linea que acabo, en el orden en que la escribe `correr`: el
- * aviso de un `cd` que ya no existe, donde corrio y el codigo. Lo de detras del
- * numero es la explicacion de una tuberia (`1 (lo dio ...)`); sin numero, una
- * senal (`ninguno (lo termino la senal SIGKILL)`), que no es un codigo.
+ * La cabecera de una linea que acabo, en el orden en que la escribe `correr`: las
+ * notas de escuadron entre parentesis, cada una en su linea (donde esta la salida
+ * entera, desde el paso A; el aviso de un `cd` que ya no existe), donde corrio y el
+ * codigo. Lo impreso va siempre detras, asi que nada suyo cae aqui. Lo de detras del
+ * numero es la explicacion de una tuberia (`1 (lo dio ...)`); sin numero, una senal
+ * (`ninguno (lo termino la senal SIGKILL)`), que no es un codigo.
  */
-const CABECERA =
-  /^(\(La carpeta donde te dejo el ultimo cd, [^\n]*\)\n)?(en [^\n]* -- )?codigo de salida: (-?\d+)([^\n]*)/;
+const CABECERA = /^((?:\([^\n]*\)\n){0,2})(en [^\n]* -- )?codigo de salida: (-?\d+)([^\n]*)/;
 
 /** El codigo de salida de un `correr`, o null si no acabo con uno (un `ERROR`, lo que paso a segundo plano). */
 export function codigoDeSalida(resultado: string): number | null {

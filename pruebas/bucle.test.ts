@@ -1456,6 +1456,20 @@ describe("que cuenta como verificar", () => {
     expect(terminares[0]?.texto ?? "(terminar cerro sin frenar)").toContain("no lo has ejecutado");
   }, 30_000);
 
+  it("una salida que no cabe verifica igual: la ruta de la entera va delante del codigo (paso A)", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: "console.log('x'.repeat(7000))\n" })]),
+      contesta("", [llamada("correr", { comando: "node a.js" })]),
+      contesta("", [llamada("terminar", { resumen: "a.js corre." })]),
+    );
+    await banco.turno("escribe a.js", modelo, 10);
+    const corrida = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "correr")!;
+    expect(corrida.texto).toMatch(/^\(La salida entera/);
+    expect(corrida.fallo).toBe(false);
+    expect(deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar")).toEqual([]);
+    expect(banco.tipos()).toContain("fin");
+  }, 30_000);
+
   it("el de un resultado enmarcado (trae texto que da ordenes) se sigue leyendo de su cabecera", async () => {
     // El marco de `enmarcarSiDaOrdenes` va DELANTE: leer solo desde el principio
     // sin quitarlo pintaria como fallo un `correr` que acabo con 0.

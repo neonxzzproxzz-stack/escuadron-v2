@@ -43,6 +43,7 @@ import type { Fallo } from "./vision/lenguaje.js";
 import { Vision, visionApagada, type OpcionesDeVision, type QueVer } from "./vision/vision.js";
 import { carpetasDeProgramasDeUnix, comoLanzar, nombreDelPrograma, nuloDeWindows, resolverEjecutable } from "./comando.js";
 import { Ejecutor, INTERNOS, PLAZO_MAXIMO, Rechazo, type Preparado } from "./ejecutor.js";
+import type { OpcionesDeSalidas } from "./salidas.js";
 import { analizar, expandir, literal, programasDe } from "./shell.js";
 import { MARCA, banderaQueApaga, entornoDeJaula } from "./jaula.js";
 import { banderaQueLanza, banderasFijas } from "./buscadores.js";
@@ -157,6 +158,11 @@ export interface OpcionesDeCaja {
   esperaComando?: number;
   /** Lo mismo para el analizador de `ver_codigo`. */
   vision?: OpcionesDeVision;
+  /**
+   * Donde guardar la salida que no cabe (`src/salidas.ts`), y sus topes. Por defecto,
+   * la carpeta de datos de escuadron; las pruebas dicen la suya (`pruebas/aislar.ts`).
+   */
+  salidas?: OpcionesDeSalidas;
 }
 
 /**
@@ -252,7 +258,7 @@ export class Caja {
       carpeta: (ruta, desde) => this.carpetaDeCd(ruta, desde),
       abrir: (ruta, desde, modo) => this.abrirRedireccion(ruta, desde, modo),
       entorno: () => entornoSinClaves(),
-    });
+    }, opciones.salidas);
   }
 
   /**
@@ -278,6 +284,11 @@ export class Caja {
     const destino = path.resolve(this.raiz, ruta);
     if (!dentroDe(this.raiz, destino) || !dentroDe(this.raizReal, rutaReal(destino))) {
       throw new Error(`'${ruta}' queda fuera de ${this.raiz}`);
+    }
+    // Las salidas guardadas (`src/salidas.ts`) solo se leen, y solo con `leer_archivo`:
+    // aunque la carpeta de trabajo fuera la de datos de escuadron, no se tocan.
+    if (this.shell.esDeLasSalidas(destino)) {
+      throw new Error(`'${ruta}' es una salida guardada de un comando: solo se lee, con \`leer_archivo\``);
     }
     return destino;
   }
@@ -346,7 +357,15 @@ export class Caja {
     ruta: string,
     opciones: { desde?: number; hasta?: number; esquema?: boolean } = {},
   ): string {
-    const destino = this.resolver(ruta);
+    // La salida entera de un comando de ESTA conversacion (paso A, 07-11): esta fuera
+    // de la caja y es la unica excepcion, solo para leer. Escribir, editar, mover,
+    // borrar y `>` siguen pasando por `resolver`, que la deja fuera.
+    const salida = this.shell.salidaPropia(ruta);
+    if (salida === null && this.shell.esDeLasSalidas(ruta)) {
+      return `ERROR: ${ruta} no es de esta conversacion (o ya se borro): de las salidas guardadas solo se leen ` +
+        "las de los comandos de esta conversacion. Si te hace falta, vuelve a correr el comando.";
+    }
+    const destino = salida ?? this.resolver(ruta);
     if (!existsSync(destino) || !statSync(destino).isFile()) return `ERROR: no existe ${ruta}`;
 
     // Se pregunta ANTES de leer, y por eso solo mira los primeros 8 KB: cargar
@@ -445,7 +464,8 @@ export class Caja {
     // ensena va tapado, asi que no lo ha visto. Si contara, `escribirArchivo`
     // le dejaria reescribirlo y escribiria los valores TAPADOS encima de las
     // claves de verdad -- una fuga no: algo peor, perderlas.
-    if (!secreto) this.apuntarLeido(destino, arranque, ultima);
+    // Una salida guardada tampoco: no hay nada que se pueda escribir encima de ella.
+    if (!secreto && salida === null) this.apuntarLeido(destino, arranque, ultima);
 
     const avisoSecreto = secreto
       ? `(Este archivo guarda claves: los valores van TAPADOS, asi que no los has ` +

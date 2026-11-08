@@ -21,6 +21,9 @@
  *     como el Bash de Claude Code (paso B, 02-11). Salvo una linea que empieza por
  *     `sleep`, un `wait` que esperaba, o con `EN_FONDO_MAX` ya en segundo plano:
  *     esas se cortan, con su arbol, como antes.
+ *   - **Lo que no cabe en el resultado se guarda entero** en un archivo de fuera
+ *     del proyecto, y el resultado empieza por su ruta (paso A, 07-11,
+ *     `src/salidas.ts`). Lo de segundo plano lo tiene desde que arranca.
  */
 
 import { spawn, spawnSync, type ChildProcess, type StdioOptions } from "node:child_process";
@@ -30,6 +33,7 @@ import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 
 import { recortarPorElMedio } from "./comando.js";
+import { Salidas, enUnidades, rutaParaElModelo, type ArchivoDeSalida, type OpcionesDeSalidas } from "./salidas.js";
 import {
   ErrorDeShell, analizar, expandir, expandirEntera, programasDe,
   type Cadena, type Comando, type Linea, type Tuberia as Encadenados, type Valor,
@@ -47,11 +51,12 @@ export const PLAZO_MAXIMO = 600;
 export const EN_FONDO_MAX = 5;
 
 /**
- * Lo que se GUARDA de cada salida mientras el programa corre: medio mega de
- * cabeza y medio de cola que rueda. Al modelo le llegan 6.000 caracteres; lo
- * demas solo existe para no reventar la memoria. Un bucle infinito con un
- * `console.log` dentro escribe cientos de megas en los 120 s de espera, y lo
- * que tumbaria es el agente, no el programa.
+ * Lo que se GUARDA en memoria de cada salida mientras el programa corre: medio
+ * mega de cabeza y medio de cola que rueda. Al modelo le llegan 6.000 caracteres,
+ * y la entera va a su archivo (`src/salidas.ts`); esto solo existe para no
+ * reventar la memoria. Un bucle infinito con un `console.log` dentro escribe
+ * cientos de megas en los 120 s de espera, y lo que tumbaria es el agente, no el
+ * programa.
  */
 const TOPE_GUARDADO = 1024 * 1024;
 
@@ -184,16 +189,18 @@ interface Sumidero {
  * pasa a segundo plano, y desde entonces va al trabajo. Los programas ya
  * arrancados tienen cogido este objeto, no la `Tuberia` de debajo: por eso se
  * desvia aqui. Apunta cuando llego lo ultimo, que es la pista de si sigue vivo.
+ * Todo, antes y despues de pasar, va tambien entero al `ArchivoDeSalida` de la linea.
  */
 class Desvio implements Sumidero {
   readonly propio = new Tuberia();
   private destino: Sumidero | null = null;
 
-  constructor(private readonly reloj: { ultimo: number | null }) {}
+  constructor(private readonly reloj: { ultimo: number | null }, private readonly entera: Sumidero) {}
 
   anadir(texto: string): void {
     if (!texto) return;
     this.reloj.ultimo = Date.now();
+    this.entera.anadir(texto);
     (this.destino ?? this.propio).anadir(texto);
   }
 
@@ -434,6 +441,8 @@ interface Trabajo {
   /** Cuando arranco (la linea, si paso a segundo plano por el plazo) y cuando acabo: el aviso dice cuanto tardo. */
   inicio: number;
   finEn: number | null;
+  /** Todo lo que imprimio desde que arranco, en su archivo desde el principio (paso A). */
+  entera: ArchivoDeSalida;
 }
 
 const relativa = (raiz: string, ruta: string): string => path.relative(raiz, ruta).split(path.sep).join("/");
@@ -460,17 +469,31 @@ export class Ejecutor {
   private readonly trabajos = new Map<number, Trabajo>();
   /** Lo lanzado en la ultima linea: ya se dijo "en segundo plano", y el aviso de que acabo espera una vuelta. */
   private recien = new Set<Trabajo>();
+  /** La salida entera de lo que no cabe, fuera del proyecto (paso A). */
+  private readonly salidas: Salidas;
 
-  constructor(private readonly anfitrion: Anfitrion) {
+  constructor(private readonly anfitrion: Anfitrion, opcionesDeSalidas: OpcionesDeSalidas = {}) {
     this.dir = anfitrion.raiz;
+    this.salidas = new Salidas(opcionesDeSalidas, TOPE_SALIDA_COMANDO);
   }
 
-  /** Otra conversacion: sin los trabajos ni el `cd` de la anterior, que no sabe que existen. */
+  /** Otra conversacion: sin los trabajos, el `cd` ni las salidas de la anterior, que no sabe que existen. */
   reiniciar(): void {
     for (const trabajo of this.trabajos.values()) trabajo.control.abort();
     this.trabajos.clear();
     this.recien.clear();
     this.dir = this.anfitrion.raiz;
+    this.salidas.olvidar();
+  }
+
+  /** La ruta de disco si `ruta` es la salida entera de algo de esta conversacion (`leer_archivo`); si no, null. */
+  salidaPropia(ruta: string): string | null {
+    return this.salidas.propia(ruta);
+  }
+
+  /** Si `ruta` cae en la carpeta de las salidas, de esta conversacion o de otra. */
+  esDeLasSalidas(ruta: string): boolean {
+    return this.salidas.esDeLaCarpeta(ruta);
   }
 
   /**
@@ -522,8 +545,16 @@ export class Ejecutor {
     const control = new AbortController();
     let cortado = false;
     let interrumpido = false;
+    // En un objeto: lo asignan funciones de abajo, y un `let` suelto TS lo daria por null.
+    const estado = { rechazo: null as string | null, actual: 0, acabada: false, porSalida: false };
+    // Lo que imprime, entero: en memoria y, si no cabe, en su archivo. Pasar del tope
+    // para matar corta la linea, o el trabajo si ya paso a segundo plano (es su `control`).
+    const entera = this.salidas.escritor(() => {
+      estado.porSalida = true;
+      control.abort();
+    });
     const ultimaSalida: { ultimo: number | null } = { ultimo: null };
-    const desvios = [new Desvio(ultimaSalida), new Desvio(ultimaSalida)] as const;
+    const desvios = [new Desvio(ultimaSalida, entera), new Desvio(ultimaSalida, entera)] as const;
     const ctx: Contexto = {
       dir: opciones.desde ?? this.dir,
       base: this.anfitrion.entorno(),
@@ -552,8 +583,6 @@ export class Ejecutor {
     else opciones.senal?.addEventListener("abort", alCortar, { once: true });
 
     const lanzados: Trabajo[] = [];
-    // En un objeto: lo asigna la funcion de abajo, y un `let` suelto TS lo daria por null.
-    const estado = { rechazo: null as string | null, actual: 0, acabada: false };
     const ejecucion = (async () => {
       try {
         for (; estado.actual < linea.length; estado.actual++) {
@@ -588,7 +617,7 @@ export class Ejecutor {
       if (corte === null) {
         // Lo que queda de la linea, desde lo que corre ahora, sin lo ya lanzado con `&`.
         const texto = linea.slice(estado.actual).filter((c) => !c.fondo).map((c) => c.texto).join("; ");
-        alFondo = this.pasarAlFondo(texto, ctx, control, ejecucion, estado, inicio, desvios);
+        alFondo = this.pasarAlFondo(texto, ctx, control, ejecucion, estado, inicio, desvios, entera);
       } else {
         if (corte !== undefined) {
           cortado = true;
@@ -597,6 +626,10 @@ export class Ejecutor {
         }
         await ejecucion;
       }
+    } catch (error) {
+      // Algo que no es un `Rechazo` (lo atrapa `ejecutarHerramienta`): el archivo, soltado.
+      if (!alFondo) entera.cerrar();
+      throw error;
     } finally {
       // Ya en segundo plano, un Ctrl+C no le llega: es un trabajo como los de `&`.
       opciones.senal?.removeEventListener("abort", alCortar);
@@ -607,10 +640,13 @@ export class Ejecutor {
     this.recien = new Set(alFondo ? [...lanzados, alFondo] : lanzados);
 
     const errores = desvios[1].propio.texto;
-    const salida = recortarPorElMedio(
-      desvios[0].propio.texto + (errores ? `\n--- stderr ---\n${errores}` : ""),
-      TOPE_SALIDA_COMANDO,
-    ).trim();
+    const completa = desvios[0].propio.texto + (errores ? `\n--- stderr ---\n${errores}` : "");
+    // Con la raya de stderr puede no caber lo que el escritor aun tenia en memoria: tambien va al archivo.
+    if (completa.length > TOPE_SALIDA_COMANDO) entera.crear();
+    const salida = recortarPorElMedio(completa, TOPE_SALIDA_COMANDO, entera.ruta ? "el archivo de arriba" : undefined).trim();
+    // Lo de una linea que acabo ya no crece; lo que paso a segundo plano, si: lo cierra su trabajo.
+    if (!alFondo) entera.cerrar();
+    const dondeEsta = this.dondeEstaEntera(entera, alFondo !== null, completa.length > TOPE_SALIDA_COMANDO);
     // Donde corrio va en la salida: un comando en la carpeta equivocada da un
     // error que no se entiende sin ver el sitio.
     const sitio = ctx.dir === raiz ? "" : `en ${relativa(raiz, ctx.dir)}/ -- `;
@@ -620,8 +656,12 @@ export class Ejecutor {
     // Uno ya esperado o parado en esta misma linea no esta "en segundo plano".
     const fondo = lanzados
       .filter((t) => this.trabajos.get(t.numero) === t && !esperados.includes(t))
-      .map((t) => `\n[${t.numero}] en segundo plano: ${t.texto}. Lo que imprima, con \`jobs\`; para pararlo, \`kill %${t.numero}\`.`)
+      .map((t) => `\n[${t.numero}] en segundo plano: ${t.texto}. Lo que imprima, con \`jobs\`${this.dondeVa(t)}; ` +
+        `para pararlo, \`kill %${t.numero}\`.`)
       .join("");
+    // En un `ERROR`, la ruta va justo detras de la primera frase: el resultado tiene
+    // que seguir empezando por `ERROR` (el bucle y la ventana lo miran asi).
+    const antesDeLoImpreso = dondeEsta ? `\n${dondeEsta}` : " ";
     const numeros = esperados.map((t) => `%${t.numero}`).join(" ");
     const queSeCorto = esperados.length
       ? `se corto en el \`wait\`, pero lo que esperaba sigue en marcha en segundo plano, que no tiene plazo: ` +
@@ -638,7 +678,8 @@ export class Ejecutor {
       // Sin el si, ni con el, se mata nada: es una pista para que decida si esperar o
       // parar. Un bucle con un `console.log` no calla nunca, y `tsc` o `npm install`
       // pasan minutos sin imprimir (descartado a proposito, 02-11).
-      return `${aviso}${sitio}no acabo en ${opciones.plazo / 1000} s y sigue en segundo plano como [${numero}] ` +
+      // La ruta, lo primero: los resultados viejos se encogen a sus primeros 400 caracteres.
+      return `${dondeEsta}${aviso}${sitio}no acabo en ${opciones.plazo / 1000} s y sigue en segundo plano como [${numero}] ` +
         `${alFondo.texto}: no se ha cortado nada. ${this.pistaDeSilencio(ultimaSalida.ultimo, opciones.plazo)} ` +
         `${queHacerTrasElPlazo(numero)}${cd}\nLo que alcanzo a imprimir (lo de despues, con \`wait %${numero}\` ` +
         `o \`jobs\`):\n${salida || "(nada)"}${fondo}`;
@@ -647,22 +688,62 @@ export class Ejecutor {
       // Lo lee el modelo en el turno siguiente: tiene que saber que no fallo el
       // programa, que lo paro la persona, y que lo que arranco delante ya no esta vivo.
       return `ERROR: ${sitio}el usuario interrumpio el turno y el comando ${queSeCorto}` +
-        `${esperados.length ? ` ${queHacerConLoEsperado(numeros)}` : ""} Lo que alcanzo a imprimir:\n${salida || "(nada)"}${fondo}`;
+        `${esperados.length ? ` ${queHacerConLoEsperado(numeros)}` : ""}${antesDeLoImpreso}Lo que alcanzo a imprimir:\n` +
+        `${salida || "(nada)"}${fondo}`;
+    }
+    if (estado.porSalida) {
+      // Lo corto el escritor, no el plazo: imprimia sin parar (un bucle con un
+      // `console.log`), y eso, entero, no lo va a leer nadie.
+      return `ERROR: ${sitio}el comando imprimio mas de ${enUnidades(this.salidas.topeParaMatar)} y se corto, con ` +
+        "todo lo que habia arrancado: eso no es una salida que se pueda leer. Si hace falta correrlo, que imprima " +
+        `menos (su opcion de silencio, o un filtro como \`| tail -50\`).${antesDeLoImpreso}Lo que alcanzo a imprimir:\n` +
+        `${salida || "(nada)"}${fondo}`;
     }
     if (cortado) {
       // Lo que alcanzo a imprimir va detras: "escuchando en el puerto 3000" es
       // justo lo que dice que el servidor SI arrancaba.
       const queHacer = esperados.length ? queHacerConLoEsperado(numeros, opciones.plazo) : porQueSeCorta;
-      return `ERROR: ${sitio}el comando paso de ${opciones.plazo / 1000}s y ${queSeCorto} ${queHacer} ` +
-        `Lo que alcanzo a imprimir:\n${salida || "(nada)"}${fondo}`;
+      return `ERROR: ${sitio}el comando paso de ${opciones.plazo / 1000}s y ${queSeCorto} ${queHacer}` +
+        `${antesDeLoImpreso}Lo que alcanzo a imprimir:\n${salida || "(nada)"}${fondo}`;
     }
     if (estado.rechazo !== null) {
       // Sin la frase del codigo de salida: el bucle la busca para dar algo por comprobado.
       return `ERROR: ${estado.rechazo}` +
-        (salida ? `\n(Lo de antes en la linea ya habia corrido. Lo que imprimio:)\n${salida}` : "") + fondo;
+        (salida ? `\n${dondeEsta}(Lo de antes en la linea ya habia corrido. Lo que imprimio:)\n${salida}` : "") + fondo;
     }
     const notas = [...new Set(ctx.notas.map(({ nota, codigo }) => nota(codigo, salida)).filter(Boolean))].join("");
-    return `${aviso}${sitio}codigo de salida: ${ctx.mostrado}\n${salida || "(sin salida)"}${notas}${fondo}`;
+    return `${dondeEsta}${aviso}${sitio}codigo de salida: ${ctx.mostrado}\n${salida || "(sin salida)"}${notas}${fondo}`;
+  }
+
+  /**
+   * La linea que dice donde esta la salida entera, con su salto, o "" si no hace
+   * falta: va delante del resultado (paso A). Lo de segundo plano la tiene siempre.
+   */
+  private dondeEstaEntera(entera: ArchivoDeSalida, enSegundoPlano: boolean, recortada: boolean): string {
+    if (!enSegundoPlano && !recortada) return "";
+    if (entera.ruta === null) {
+      return entera.fallo ? `(La salida entera no se pudo guardar: ${entera.fallo}. Aqui va recortada por el medio.)\n` : "";
+    }
+    const ruta = rutaParaElModelo(entera.ruta);
+    const leerla = "`leer_archivo` con esa ruta (y `desde` para un trozo), o `grep -n` con ella";
+    if (enSegundoPlano) return `(Todo lo que imprima, desde que empezo, va a ${ruta}: ${leerla}.)\n`;
+    const lineas = `${entera.lineas.toLocaleString("es")} ${entera.lineas === 1 ? "linea" : "lineas"}`;
+    if (entera.fallo) {
+      return `(La salida se empezo a guardar en ${ruta}, pero se quedo a medias (${entera.fallo}): ${lineas}. ` +
+        `Aqui va recortada por el medio; el final, aqui abajo.)\n`;
+    }
+    if (entera.lleno) {
+      return `(La salida pasaba de ${enUnidades(this.salidas.topeDelArchivo)}: en ${ruta} estan sus primeras ` +
+        `${lineas}, y el archivo se paro ahi; el final, aqui abajo. ${leerla}.)\n`;
+    }
+    return `(La salida entera, ${lineas}, esta en ${ruta}: aqui va recortada por el medio. ${leerla}.)\n`;
+  }
+
+  /** Donde va la salida entera de un trabajo, para decirlo junto a el; "" si no se pudo guardar. */
+  private dondeVa(trabajo: Trabajo): string {
+    const { ruta, fallo } = trabajo.entera;
+    if (ruta !== null) return ` (entero, desde que empezo, en ${rutaParaElModelo(ruta)})`;
+    return fallo ? ` (no se pudo guardar entero: ${fallo})` : "";
   }
 
   /**
@@ -694,9 +775,10 @@ export class Ejecutor {
     ctx: Contexto,
     control: AbortController,
     ejecucion: Promise<void>,
-    estado: { rechazo: string | null },
+    estado: { rechazo: string | null; porSalida: boolean },
     inicio: number,
     desvios: readonly Desvio[],
+    entera: ArchivoDeSalida,
   ): Trabajo {
     const trabajo: Trabajo = {
       numero: this.siguienteNumero(),
@@ -711,7 +793,11 @@ export class Ejecutor {
       avisado: false,
       inicio,
       finEn: null,
+      entera,
     };
+    // Lo de segundo plano tiene su archivo desde que arranca: con lo de antes de pasar, y lo
+    // que siga (el `Desvio` lo sigue mandando ahi). Se va a mirar despues, no cuando cabe.
+    entera.crear();
     // Las dos salidas juntas, como las de `&`.
     const sumidero: Sumidero = { anadir: (t) => trabajo.nuevo.anadir(t) };
     for (const desvio of desvios) desvio.desviar(sumidero);
@@ -728,11 +814,19 @@ export class Ejecutor {
       })
       .catch((error: unknown) => fallo((error as Error).message))
       .finally(() => {
+        if (estado.porSalida) sumidero.anadir(this.matadoPorSalida());
+        entera.cerrar();
         trabajo.acabado = true;
         trabajo.codigo = ctx.ultimo;
         trabajo.finEn = Date.now();
       });
     return trabajo;
+  }
+
+  /** Lo que se le dice de un trabajo que se mato por imprimir de mas. */
+  private matadoPorSalida(): string {
+    return `\n(escuadron: se paro al pasar de ${enUnidades(this.salidas.topeParaMatar)} de salida: eso no es una ` +
+      "salida que se pueda leer)\n";
   }
 
   /** Si seguia imprimiendo al pasar a segundo plano, o cuanto llevaba callado. */
@@ -785,6 +879,13 @@ export class Ejecutor {
       );
     }
     const control = new AbortController();
+    let porSalida = false;
+    const entera = this.salidas.escritor(() => {
+      porSalida = true;
+      control.abort();
+    });
+    // Desde que arranca: se va a mirar despues, y hasta entonces no se sabe cuanto imprimira.
+    entera.crear();
     const trabajo: Trabajo = {
       numero: this.siguienteNumero(),
       texto: cadena.texto,
@@ -798,9 +899,15 @@ export class Ejecutor {
       avisado: false,
       inicio: Date.now(),
       finEn: null,
+      entera,
     };
-    // Las dos salidas juntas, como se verian en una terminal.
-    const sumidero: Sumidero = { anadir: (t) => trabajo.nuevo.anadir(t) };
+    // Las dos salidas juntas, como se verian en una terminal; y enteras, a su archivo.
+    const sumidero: Sumidero = {
+      anadir: (t) => {
+        entera.anadir(t);
+        trabajo.nuevo.anadir(t);
+      },
+    };
     const suyo: Contexto = {
       ...ctx,
       vars: new Map(ctx.vars),
@@ -823,6 +930,8 @@ export class Ejecutor {
         suyo.ultimo = 1;
       })
       .finally(() => {
+        if (porSalida) trabajo.nuevo.anadir(this.matadoPorSalida());
+        entera.cerrar();
         trabajo.acabado = true;
         trabajo.codigo = suyo.ultimo;
         trabajo.finEn = Date.now();
@@ -1105,21 +1214,24 @@ export class Ejecutor {
 
   private jobs(): string {
     if (!this.trabajos.size) return "(no hay nada en segundo plano)\n";
-    return [...this.trabajos.values()].map((trabajo) => this.informe(trabajo)).join("");
+    const trabajos = [...this.trabajos.values()];
+    return trabajos.map((trabajo) => this.informe(trabajo, topePorTrabajo(2_000, trabajos.length))).join("");
   }
 
   /**
-   * Como va un trabajo y lo que imprimio desde la ultima vez. Visto acabado, sale de la lista, como en un shell.
-   * `wait` lo da como un comando (`TOPE_SALIDA_COMANDO`): es su salida, y desde el paso B la de lo que paso
-   * a segundo plano por el plazo, con el error en medio. `jobs` es mirar mientras corre: ahi basta con menos.
+   * Como va un trabajo y lo que imprimio desde la ultima vez, con donde esta entero.
+   * Visto acabado, sale de la lista, como en un shell. `wait` lo da como un comando:
+   * es su salida, y desde el paso B la de lo que paso a segundo plano por el plazo,
+   * con el error en medio. `jobs` es mirar mientras corre: ahi basta con menos.
    */
-  private informe(trabajo: Trabajo, tope = 2_000): string {
+  private informe(trabajo: Trabajo, tope: number): string {
     const estado = trabajo.acabado ? `acabo con codigo ${trabajo.codigo}` : "corriendo";
     const nuevo = trabajo.nuevo.texto.trimEnd();
     trabajo.nuevo = new Tuberia();
     if (trabajo.acabado) this.trabajos.delete(trabajo.numero);
-    return `[${trabajo.numero}] ${estado}: ${trabajo.texto}\n` +
-      `${nuevo ? recortarPorElMedio(nuevo, tope) : "(no ha impreso nada desde la ultima vez)"}\n`;
+    const dondeVa = this.dondeVa(trabajo);
+    return `[${trabajo.numero}] ${estado}: ${trabajo.texto}${dondeVa}\n` +
+      `${nuevo ? recortarPorElMedio(nuevo, tope, dondeVa ? "el archivo de arriba" : undefined) : "(no ha impreso nada desde la ultima vez)"}\n`;
   }
 
   /** `%1`, o `%%`/`%+` para el ultimo. Un PID suelto no: podria ser de cualquiera. */
@@ -1184,7 +1296,7 @@ export class Ejecutor {
     });
     // Cortado: lo que se ve es el mensaje del corte, que mira `esperando`.
     if (!acabaron) return { codigo: 130, salida: "", errores: "" };
-    const salida = objetivos.map((trabajo) => this.informe(trabajo, TOPE_SALIDA_COMANDO)).join("");
+    const salida = objetivos.map((trabajo) => this.informe(trabajo, topePorTrabajo(TOPE_SALIDA_COMANDO, objetivos.length))).join("");
     const ultimo = objetivos[objetivos.length - 1]!;
     return { codigo: args.length ? ultimo.codigo ?? 1 : 0, salida, errores: "" };
   }
@@ -1215,6 +1327,16 @@ export class Ejecutor {
     }
     return { codigo: errores ? 1 : 0, salida, errores };
   }
+}
+
+/**
+ * Lo que se ensena de cada uno de `cuantos` trabajos en un `jobs` o un `wait`, para
+ * que todo junto, con su cabecera y su aviso de recorte, quepa en el resultado: si
+ * no, la linea se recortaba otra vez y, desde el paso A, guardaba en otro archivo
+ * lo ya recortado. Cada trabajo tiene el suyo entero.
+ */
+function topePorTrabajo(tope: number, cuantos: number): number {
+  return Math.max(500, Math.min(tope, Math.floor(TOPE_SALIDA_COMANDO / cuantos) - 600));
 }
 
 function esCarpeta(ruta: string): boolean {

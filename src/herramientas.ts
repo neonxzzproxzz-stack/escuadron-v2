@@ -20,7 +20,7 @@
 
 import { z } from "zod";
 
-import { Caja, ESPERA_COMANDO, PERMITIDOS, PLAZO_MAXIMO } from "./caja.js";
+import { Caja, ESPERA_COMANDO, PERMITIDOS, PLAZO_MAXIMO, TOPE_SALIDA_COMANDO } from "./caja.js";
 import { EN_FONDO_MAX, INTERNOS } from "./ejecutor.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEAS_LECTURA } from "./lectura.js";
 import { FIN_DEL_CONTENIDO, enmarcarSiDaOrdenes } from "./notas.js";
@@ -76,7 +76,7 @@ export const NOTA_TRAS_EDITAR =
 const PLAZO_FUERA =
   `entre 1 y ${PLAZO_MAXIMO} s; no hay 0 ni infinito. Es lo que se espera antes de pasarlo a segundo plano, ` +
   "que no tiene plazo: alli sigue, y se espera con `wait %1` (o desde el principio con `&`: " +
-  "`npm install > log.txt 2>&1 &`, y luego `wait %1` o `tail log.txt`)";
+  "`npm install &`, y luego `wait %1`)";
 
 const TOPE_ERRORES_TRAS_EDITAR = 10;
 const TOPE_MENSAJE_TRAS_EDITAR = 300;
@@ -162,14 +162,20 @@ const CORRER_ANTES =
   "salida dice donde estas); las variables, no. No hay `$(...)`, comillas invertidas, if, for ni while: " +
   "para eso, un guion; pero un guion de node o python no puede lanzar otros programas: eso, desde esta " +
   "linea.\n" +
+  // Paso A (07-11): antes aconsejaba `npm run build > build.log 2>&1 &`, que deja logs
+  // en el proyecto de la persona. La salida entera ya va sola a un archivo de fuera.
+  `De la salida te llegan ${TOPE_SALIDA_COMANDO.toLocaleString("es")} caracteres. Si no cabe, va recortada por el ` +
+  "medio y el resultado empieza con la ruta de un archivo, fuera del proyecto, donde esta entera: leela con " +
+  "`leer_archivo` y esa ruta (con `desde` para un trozo) o busca en ella con `grep -n`. Lo de segundo plano la " +
+  "tiene desde que arranca. No hace falta mandarla a un archivo con `>`.\n" +
   `Si no acaba en ${ESPERA_COMANDO / 1000} s (o los de \`plazo\`, hasta ${PLAZO_MAXIMO}), no se corta: pasa entera ` +
   "a segundo plano como `[1]`, sigue corriendo, y el resultado dice lo que imprimio hasta entonces; no la " +
   "vuelvas a lanzar, esperala con `wait %1`. Lo que va en segundo plano, por el plazo o con `&` al final, no " +
   "tiene plazo: un servidor o un modo watch va con `&` desde el principio (`npm run dev &`), y lo largo (un " +
-  "`npm install` lento, un build) puede ir con la salida a un archivo: `npm run build > build.log 2>&1 &`, y " +
-  "luego `wait %1` (espera a que acabe y da su codigo y lo que imprimio; si se acaba su `plazo`, deja de " +
-  "esperar y el trabajo sigue) o `tail build.log`. `jobs` dice como va y lo que imprimio, y `kill %1` lo " +
-  "para. Cuando acaba, te lo dice el resultado de la herramienta que llames despues, sea cual sea. Como " +
+  "`npm install` lento, un build) tambien puede ir asi; luego, `wait %1` (espera a que acabe y da su codigo y " +
+  "lo que imprimio; si se acaba su `plazo`, deja de esperar y el trabajo sigue). `jobs` dice como va y lo que " +
+  "imprimio, y `kill %1` lo para. Cuando acaba, te lo dice el resultado de la herramienta que llames despues, " +
+  "sea cual sea. Como " +
   `mucho ${EN_FONDO_MAX} a la vez: con ${EN_FONDO_MAX}, lo que pase del plazo se corta con todo lo que ` +
   "arranco; y tambien una linea que empieza por `sleep` (para esperar esta `wait`).\n" +
   "`>` no escribe fuera de la carpeta de trabajo ni pisa un archivo que no hayas leido entero (`>>` " +
@@ -430,7 +436,7 @@ export const HERRAMIENTAS = {
         .describe(
           `segundos que se espera antes de pasarlo a segundo plano (no se corta: sigue alli); por defecto ` +
             `${ESPERA_COMANDO / 1000}, como mucho ${PLAZO_MAXIMO}. En \`wait\`, lo que espera al trabajo. Lo que ` +
-            "sabes que tarda, en segundo plano desde el principio, que no tiene plazo (`npm install > log.txt 2>&1 &`)",
+            "sabes que tarda, en segundo plano desde el principio, que no tiene plazo (`npm install &`)",
         ),
     }),
     soloLee: false,
