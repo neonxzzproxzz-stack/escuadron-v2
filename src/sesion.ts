@@ -27,6 +27,7 @@ import type { Hilo } from "./hilos.js";
 import type { Mensaje } from "./historial.js";
 import { leerReglas } from "./permisos.js";
 import { conAdjuntos, separarAdjuntos } from "./ventana/adjuntos.js";
+import { esFallo } from "./ventana/salida.js";
 import type { Adjunto } from "./ventana/adjuntos.js";
 
 /** Lo unico que cuenta como "si" al preguntar en una linea. Lo demas, un Enter incluido, es no. */
@@ -497,7 +498,8 @@ export function repasar(
         paso: 0,
         nombre: llamada.nombre,
         texto: mensaje.content,
-        fallo: mensaje.content.startsWith("ERROR"),
+        // La misma regla que en vivo: tambien el codigo de un `correr`.
+        fallo: esFallo(llamada.nombre, mensaje.content),
         ...(cambio ? { cambio } : {}),
       });
     }

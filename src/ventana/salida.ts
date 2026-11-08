@@ -63,6 +63,18 @@ export function codigoDeSalida(resultado: string): number | null {
 }
 
 /**
+ * Si el resultado de una herramienta se pinta como fallo: un `ERROR`, o un `correr`
+ * que no acabo con 0 y no siguio en segundo plano (eso ni ha fallado ni ha demostrado
+ * nada). La misma regla en vivo (`src/bucle.ts`) y al reabrir un hilo (`repasar`,
+ * `src/sesion.ts`): alli solo se miraba `ERROR`, y un `correr` que acabo con 1 salia
+ * pintado como bien [visto al revisar A y B, 07-11].
+ */
+export function esFallo(nombre: string, resultado: string): boolean {
+  return resultado.startsWith("ERROR") ||
+    (nombre === "correr" && !pasoASegundoPlano(resultado) && codigoDeSalida(resultado) !== 0);
+}
+
+/**
  * La salida de un `correr` sin la linea de su codigo, que ya va en la cabecera
  * de la ventana (`salida 0`). Solo si va sola en su linea: con el sitio delante o
  * la explicacion de una tuberia detras, dice algo mas y se deja.

@@ -37,7 +37,7 @@ import type { UsoDelTurno } from "./eventos.js";
 import { TOPE_RUTAS, describirCambios } from "./puntos.js";
 import { visionApagada } from "./vision/vision.js";
 import type { RedDeSeguridad } from "./puntos.js";
-import { codigoDeSalida, pasoASegundoPlano } from "./ventana/salida.js";
+import { codigoDeSalida, esFallo, pasoASegundoPlano } from "./ventana/salida.js";
 
 export const MAX_PASOS = 24;
 /**
@@ -1796,8 +1796,7 @@ export class Conversacion {
           paso,
           nombre,
           texto: resultado,
-          fallo: resultado.startsWith("ERROR") ||
-            (nombre === "correr" && !enSegundoPlano && codigoDeSalida(resultado) !== 0),
+          fallo: esFallo(nombre, resultado),
           ...(cambio ? { cambio } : {}),
         });
 
