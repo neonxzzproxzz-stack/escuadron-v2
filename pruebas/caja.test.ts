@@ -2044,6 +2044,25 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
     expect((await caja().correr(`node -e "console.log('w'.repeat(7000))"`)).split("\n")[0]).toContain("`grep -n` con `correr`");
   });
 
+  it("la orden de `grep` que da `buscar` vale con un espacio en la ruta (un usuario «Juan Perez»), y con una `'`", async () => {
+    // [visto al revisar A y B, 07-11] Sin comillas, `grep` tomaba «C:/Users/Juan» y
+    // «Perez/…» por dos archivos y salia con 2.
+    for (const [n, usuario] of ["Juan Perez", "Ana O'Brien"].entries()) {
+      const carpeta = path.join(prueba.base, usuario, "salidas");
+      const otra = new Caja(path.join(prueba.base, `trabajo-${n}`), { salidas: { carpeta } });
+      otras.push(otra);
+      const corrida = await otra.correr(`node -e "for (let i = 1; i <= 3000; i++) console.log('L' + i)"`);
+      const ruta = /esta en (.+?[\\/]\d+\.txt): /.exec(corrida)?.[1];
+      expect(ruta, corrida.slice(0, 300)).toContain(usuario);
+      const buscado = await ejecutarHerramienta(otra, "buscar", { patron: "L2990", en: ruta });
+      const orden = /`(grep -n [^`]+)`/.exec(buscado)?.[1];
+      expect(orden, buscado).toBeDefined();
+      const encontrado = await otra.correr(orden!);
+      expect(encontrado, orden).toContain("codigo de salida: 0");
+      expect(encontrado).toContain("2990:L2990");
+    }
+  });
+
   it("lo de fuera se pregunta, pero una salida guardada no: la suya se lee sin mas, y escribir se dice que no", async () => {
     // Desde `carpetas-con-permiso`, salir de la carpeta de trabajo se le pregunta a la
     // persona (`queHayQuePedirFuera`). Sin esto, leer la salida propia preguntaba (y sin
