@@ -740,7 +740,10 @@ export class Ejecutor {
   private dondeEstaEntera(entera: ArchivoDeSalida, enSegundoPlano: boolean, recortada: boolean): string {
     if (!enSegundoPlano && !recortada) return "";
     if (entera.ruta === null) {
-      return entera.fallo ? `(La salida entera no se pudo guardar: ${entera.fallo}. Aqui va recortada por el medio.)\n` : "";
+      if (!entera.fallo) return "";
+      // «Recortada» solo si lo esta: lo corto que pasa a segundo plano cabe entero
+      // [visto al revisar A y B, 07-11].
+      return `(La salida entera no se pudo guardar: ${entera.fallo}.${recortada ? " Aqui va recortada por el medio." : ""})\n`;
     }
     const ruta = rutaParaElModelo(entera.ruta);
     // «o `grep -n` con ella» no bastaba: Nemotron fue a buscar con `buscar`, que solo

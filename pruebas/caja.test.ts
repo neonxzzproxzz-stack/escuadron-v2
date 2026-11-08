@@ -2189,6 +2189,25 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
     expect(dondeVaElTrabajo({ ruta: null, lleno: false, fallo: null }, tope)).toBe("");
   });
 
+  it("sin poder crear el archivo, «recortada» solo si lo esta: no en lo corto que pasa a segundo plano", async () => {
+    // [visto al revisar A y B, 07-11] Lo de segundo plano decia «Aqui va recortada por
+    // el medio» aunque cupiera entero en el resultado.
+    writeFileSync(path.join(prueba.base, "tapon"), "", "utf8");
+    const otra = new Caja(path.join(prueba.base, "trabajo-tapon"), {
+      salidas: { carpeta: path.join(prueba.base, "tapon", "salidas") },
+    });
+    otras.push(otra);
+    const corto = await otra.correr(`node -e "console.log('POCO'); setTimeout(() => {}, 2500)"`, undefined, undefined, 1);
+    expect(corto).toContain("sigue en segundo plano como [1]");
+    expect(corto.split("\n")[0]).toContain("no se pudo guardar");
+    expect(corto).not.toContain("recortad");
+    expect(corto).toContain("POCO");
+    // Lo que no cabe si va recortado, y se dice.
+    const largo = await otra.correr(`node -e "console.log('x'.repeat(7000))"`);
+    expect(largo.split("\n")[0]).toContain("no se pudo guardar");
+    expect(largo.split("\n")[0]).toContain("recortada por el medio");
+  }, 30_000);
+
   it("lo que pasa del tope de salida se mata, delante y en segundo plano", async () => {
     // Escribe sin parar, cediendo entre escrituras: `while (true)` no dejaria salir nada en macOS.
     const sinFin = (letra: string): string =>
