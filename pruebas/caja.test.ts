@@ -1983,13 +1983,36 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
     // Los resultados viejos se encogen a sus primeros 400 caracteres: la ruta, dentro.
     expect(salida.slice(0, RESTO)).toContain(ruta!);
     expect(salida).toContain("codigo de salida: 1");
-    expect(salida).toContain(`${(2001).toLocaleString("es")} lineas`);
+    // 2.001 lineas de salida y el salto final: `leer_archivo` cuenta 2.002, y la ruta dice lo mismo.
+    expect(salida).toContain(`${(2002).toLocaleString("es")} lineas`);
     const entera = readFileSync(ruta!, "utf8");
     expect(entera.match(/^linea \d+$/gm)?.length).toBe(2000);
     expect(entera).toContain("LA CAUSA");
     // Fuera del proyecto, en la carpeta de salidas; en la de trabajo, nada nuevo.
     expect(path.resolve(ruta!).startsWith(prueba.salidas + path.sep)).toBe(true);
     expect(readdirSync(caja().raiz)).toEqual(["ruidoso.js"]);
+  });
+
+  it("las lineas que dice la ruta son las que cuenta `leer_archivo`: con salto final, sin el, y con el archivo parado", async () => {
+    // [visto al revisar A y B, 07-11] La ruta contaba como un editor y `leer_archivo`
+    // cuenta el salto final como otra linea: «2000 lineas» y «de 2001». Se cambia lo que
+    // dice la ruta, no `leer_archivo`.
+    const casos: Array<[Caja, string]> = [
+      [caja(), `node -e "for (let i = 0; i < 2000; i++) console.log('linea ' + i)"`],
+      [caja(), `node -e "process.stdout.write('x\\n'.repeat(3000) + 'sin salto')"`],
+      [conTopes({ archivo: 20 * 1024 }), `node -e "for (let i = 0; i < 5000; i++) console.log('linea ' + i)"`],
+    ];
+    const numero = (texto: string | undefined): number => Number(texto?.replace(/\./g, ""));
+    for (const [donde, comando] of casos) {
+      const primera = (await donde.correr(comando)).split("\n")[0]!;
+      const ruta = rutaDe(primera);
+      expect(ruta, primera).not.toBeNull();
+      const dice = numero(/([\d.]+) lineas?\b/.exec(primera)?.[1]);
+      const leido = await ejecutarHerramienta(donde, "leer_archivo", { ruta, desde: 1, hasta: 1 });
+      const total = numero(/ de ([\d.]+)\n/.exec(leido)?.[1]);
+      expect(total, leido.slice(0, 200)).toBeGreaterThan(0);
+      expect(dice, `${comando}\n${primera}\n${leido.slice(0, 200)}`).toBe(total);
+    }
   });
 
   it("falle o no; y lo que cabe no crea nada", async () => {

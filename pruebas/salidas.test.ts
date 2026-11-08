@@ -38,16 +38,30 @@ describe("el escritor de la salida entera", () => {
     escritor.anadir("\nc\n");
     escritor.cerrar();
     expect(readFileSync(escritor.ruta!, "utf8")).toBe(`${"a".repeat(60)}${"b".repeat(60)}\nc\n`);
-    expect(escritor.lineas).toBe(2);
+    // Como `leer_archivo`: el salto final abre otra linea, vacia.
+    expect(escritor.lineas).toBe(3);
   });
 
-  it("cuenta las lineas como un editor: la ultima sin salto tambien cuenta", () => {
+  it("cuenta las lineas como `leer_archivo`: la ultima sin salto cuenta, y el salto final abre otra", () => {
+    // [visto al revisar A y B, 07-11] Contaba como un editor (3 y 3), y la ruta no casaba
+    // con el «de N» de `leer_archivo` para el mismo archivo. Esa comparacion, en
+    // `caja.test.ts` («las lineas que dice la ruta son las que cuenta `leer_archivo`»).
     const escritor = salidas({}, 0).escritor(() => {});
     escritor.anadir("uno\ndos\ntr");
     escritor.anadir("es");
     expect(escritor.lineas).toBe(3);
     escritor.anadir("\n");
-    expect(escritor.lineas).toBe(3);
+    expect(escritor.lineas).toBe(4);
+    escritor.cerrar();
+    expect(escritor.lineas).toBe(readFileSync(escritor.ruta!, "utf8").split(/\r?\n/).length);
+  });
+
+  it("el aviso del tope cuenta: esta en el archivo", () => {
+    const escritor = salidas({ archivo: 25 }, 0).escritor(() => {});
+    escritor.anadir("linea\n".repeat(10));
+    escritor.cerrar();
+    expect(escritor.lleno).toBe(true);
+    expect(escritor.lineas).toBe(readFileSync(escritor.ruta!, "utf8").split(/\r?\n/).length);
   });
 
   it("deja de crecer en su tope sin partir un caracter, y lo dice dentro", () => {
