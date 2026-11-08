@@ -820,14 +820,21 @@ export class Ejecutor {
     // Lo de segundo plano tiene su archivo desde que arranca: con lo de antes de pasar, y lo
     // que siga (el `Desvio` lo sigue mandando ahi). Se va a mirar despues, no cuando cabe.
     entera.crear();
-    // Las dos salidas juntas, como las de `&`.
+    // Las dos salidas juntas, como las de `&`. Lo que imprime ya va a su archivo por el
+    // `Desvio`; lo que dice escuadron (un `ERROR`, que se paro por imprimir de mas), por
+    // `decir`, que lo manda a los dos: el archivo dice tener todo, y sin eso, leyendolo,
+    // el trabajo parecia acabar sin mas [visto al revisar A y B, 07-11].
     const sumidero: Sumidero = { anadir: (t) => trabajo.nuevo.anadir(t) };
     for (const desvio of desvios) desvio.desviar(sumidero);
+    const decir = (texto: string): void => {
+      entera.anadir(texto);
+      sumidero.anadir(texto);
+    };
     // Desde aqui es de segundo plano: un `wait` de lo que queda se esperaria a si mismo.
     ctx.deFondo = true;
     this.trabajos.set(trabajo.numero, trabajo);
     const fallo = (mensaje: string): void => {
-      sumidero.anadir(`\nERROR: ${mensaje}\n`);
+      decir(`\nERROR: ${mensaje}\n`);
       ctx.ultimo = 1;
     };
     trabajo.fin = ejecucion
@@ -836,7 +843,8 @@ export class Ejecutor {
       })
       .catch((error: unknown) => fallo((error as Error).message))
       .finally(() => {
-        if (estado.porSalida) sumidero.anadir(this.matadoPorSalida());
+        // Antes de cerrar el archivo: despues, lo que llega se ignora.
+        if (estado.porSalida) decir(this.matadoPorSalida());
         entera.cerrar();
         trabajo.acabado = true;
         trabajo.codigo = ctx.ultimo;
@@ -952,7 +960,8 @@ export class Ejecutor {
         suyo.ultimo = 1;
       })
       .finally(() => {
-        if (porSalida) trabajo.nuevo.anadir(this.matadoPorSalida());
+        // Al archivo tambien, como el `ERROR` de arriba, y antes de cerrarlo.
+        if (porSalida) sumidero.anadir(this.matadoPorSalida());
         entera.cerrar();
         trabajo.acabado = true;
         trabajo.codigo = suyo.ultimo;

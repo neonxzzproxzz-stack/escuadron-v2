@@ -2222,6 +2222,42 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
     expect(esperado).toContain("300 KiB");
   }, 30_000);
 
+  it("lo que escuadron dice de un trabajo (su `ERROR`, que se paro por imprimir de mas) va tambien a su archivo", async () => {
+    // [visto al revisar A y B, 07-11] El archivo dice tener «todo lo que imprima», y
+    // eso iba solo a `jobs`/`wait`: leyendolo, el trabajo parecia acabar sin mas.
+    const sinFin = (letra: string, espera: number): string =>
+      `node -e "const f = () => process.stdout.write('${letra}'.repeat(10000) + '\\n', f); setTimeout(f, ${espera})"`;
+    const SE_PARO = "se paro al pasar de 300 KiB";
+    /** Lo lanza, mira que va a segundo plano, lo espera y devuelve lo del `wait` y lo de su archivo. */
+    const enElArchivo = async (topes: Caja, comando: string, plazo?: number): Promise<[string, string]> => {
+      const lanzado = await topes.correr(comando, undefined, undefined, plazo);
+      expect(lanzado).toMatch(/sigue en segundo plano como \[1\]|\[1\] en segundo plano/);
+      const ruta = rutaDe(lanzado);
+      expect(ruta, lanzado.slice(0, 500)).not.toBeNull();
+      const esperado = await topes.correr("wait %1", undefined, undefined, 20);
+      expect(esperado).toContain("[1] acabo");
+      return [esperado, readFileSync(ruta!, "utf8")];
+    };
+    // Por el plazo: el aviso de que se paro por imprimir de mas.
+    const [esperadoP, archivoP] = await enElArchivo(conTopes({ matar: 300 * 1024 }), sinFin("p", 1500), 1);
+    expect(esperadoP).toContain(SE_PARO);
+    expect(archivoP).toContain(SE_PARO);
+    // Por el plazo: el `ERROR` de lo que quedaba de la linea.
+    const [esperadoE, archivoE] = await enElArchivo(
+      conTopes({}), `node -e "setTimeout(() => console.log('ANTES'), 1500)" && echo x > .git/x`, 1,
+    );
+    expect(esperadoE).toContain("ERROR: ");
+    expect(archivoE).toContain("ANTES");
+    expect(archivoE).toContain("ERROR: ");
+    // Con `&`: el aviso de que se paro, y el `ERROR` (que ya entraba).
+    const [esperadoA, archivoA] = await enElArchivo(conTopes({ matar: 300 * 1024 }), `${sinFin("a", 0)} &`);
+    expect(esperadoA).toContain(SE_PARO);
+    expect(archivoA).toContain(SE_PARO);
+    const [, archivoAE] = await enElArchivo(conTopes({}), `node -e "console.log('ANTES')" && echo x > .git/x &`);
+    expect(archivoAE).toContain("ANTES");
+    expect(archivoAE).toContain("ERROR: ");
+  }, 60_000);
+
   it("un `ERROR` con lo de antes ya impreso sigue empezando por ERROR, y la ruta va en su primera linea", async () => {
     // Detras de la razon no: el «queda fuera…» de `carpetas-con-permiso` es largo, y la
     // ruta caia mas alla de los 400 caracteres que quedan al encoger [medido, 07-11].
