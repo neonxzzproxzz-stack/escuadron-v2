@@ -17,7 +17,9 @@ import { Caja, PERMITIDOS, banderasDeCaja, caracterQueWindowsNoAdmite, entornoSi
 import { carpetasDeProgramasDeUnix, comoLanzar, nuloDeWindows, resolverEjecutable } from "../src/comando.js";
 import { banderaQueApaga } from "../src/jaula.js";
 import { Conversacion, verificaAlgo } from "../src/bucle.js";
-import { PLAZO_MAXIMO, dondeVaElTrabajo, queHacerConLoEsperado, queHacerTrasElPlazo } from "../src/ejecutor.js";
+import {
+  PLAZO_MAXIMO, dondeVaElTrabajo, dondeVaLoQuePasoAlFondo, pasoASegundoPlano, queHacerConLoEsperado, queHacerTrasElPlazo,
+} from "../src/ejecutor.js";
 import type { Evento } from "../src/eventos.js";
 import { HERRAMIENTAS, ejecutarHerramienta } from "../src/herramientas.js";
 import { FIN_DEL_CONTENIDO } from "../src/notas.js";
@@ -2146,6 +2148,31 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
     expect(esperado).toContain("EL FINAL");
   }, 20_000);
 
+  it("si el archivo ya se paro al pasar a segundo plano por el plazo, no dice que todo ira a el", async () => {
+    // Decia «Todo lo que imprima, desde que empezo, va a <ruta>» sin mirar `lleno`
+    // [medido, 08-11]. Con `plazo` 3 y no 1: lo de antes de pasar tiene que haber
+    // llegado ya, y un `node` lento en arrancar con poca RAM no llega en 1 s.
+    const topes = conTopes({ archivo: 20 * 1024 });
+    topes.escribirArchivo(
+      "mucho.js",
+      "for (let i = 0; i < 5000; i++) console.log('linea ' + i);\nsetTimeout(() => console.log('EL FINAL'), 4000);\n",
+    );
+    const salida = await topes.correr("node mucho.js", undefined, undefined, 3);
+    expect(salida).toContain("sigue en segundo plano como [1]");
+    // La linea sigue delante y aparte: el bucle y la ventana la reconocen asi.
+    expect(pasoASegundoPlano(salida)).toBe(true);
+    const primera = salida.split("\n")[0]!;
+    const ruta = rutaDe(primera);
+    expect(ruta, salida.slice(0, 400)).not.toBeNull();
+    expect(salida.slice(0, RESTO)).toContain(ruta!);
+    expect(primera).not.toMatch(/Todo lo que imprima|entera/i);
+    expect(primera).toContain("20 KiB");
+    expect(primera).toMatch(/se paro/);
+    const esperado = await topes.correr("wait %1", undefined, undefined, 20);
+    expect(esperado).toContain("EL FINAL");
+    expect(readFileSync(ruta!, "utf8")).not.toContain("EL FINAL");
+  }, 20_000);
+
   it("lo que se dice junto a un trabajo: entero solo si el archivo lo esta", () => {
     // Que falle `writeSync` con el archivo ya creado no se provoca desde una caja de
     // verdad sin tocar `fs`: por eso la frase es una funcion pura.
@@ -2168,6 +2195,33 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
     }
     expect(dondeVaElTrabajo({ ruta: null, lleno: false, fallo: "EACCES" }, tope)).toContain("no se pudo guardar entero: EACCES");
     expect(dondeVaElTrabajo({ ruta: null, lleno: false, fallo: null }, tope)).toBe("");
+  });
+
+  it("lo que se dice al pasar a segundo plano por el plazo: «todo va a» solo si el archivo sigue creciendo", () => {
+    // Como la de arriba: que falle `writeSync` con el archivo creado no se provoca desde una caja.
+    const tope = 64 * 1024 * 1024;
+    const ruta = path.join(prueba.salidas, "1.txt");
+    const decir = (lleno: boolean, fallo: string | null): string =>
+      dondeVaLoQuePasoAlFondo(ruta, { lleno, fallo, lineas: 1234 }, tope);
+    expect(decir(false, null)).toContain("Todo lo que imprima");
+    const lleno = decir(true, null);
+    expect(lleno).not.toMatch(/Todo lo que imprima|entera/i);
+    expect(lleno).toContain(rutaParaElModelo(ruta));
+    expect(lleno).toContain("64 MiB");
+    expect(lleno).toContain(`${(1234).toLocaleString("es")} lineas`);
+    expect(lleno).toMatch(/se paro/);
+    for (const llenoTambien of [false, true]) {
+      const amedias = decir(llenoTambien, "ENOSPC: no space left on device");
+      expect(amedias).not.toMatch(/Todo lo que imprima|entera/i);
+      expect(amedias).toContain(rutaParaElModelo(ruta));
+      expect(amedias).toContain("a medias");
+      expect(amedias).toContain("ENOSPC");
+    }
+    // Siempre una linea sola y delante: detras va la que reconoce `pasoASegundoPlano`.
+    for (const texto of [decir(false, null), decir(true, null), decir(false, "EIO")]) {
+      expect(texto.endsWith("\n")).toBe(true);
+      expect(texto.slice(0, -1)).not.toContain("\n");
+    }
   });
 
   it("lo que pasa del tope de salida se mata, delante y en segundo plano", async () => {

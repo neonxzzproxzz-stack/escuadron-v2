@@ -120,6 +120,42 @@ export function dondeVaElTrabajo(
   return ` (entero, desde que empezo, en ${donde})`;
 }
 
+/**
+ * Como se lee y se busca una salida guardada. «o `grep -n` con ella» no bastaba:
+ * Nemotron fue a buscar con `buscar`, que solo mira el proyecto [medido, 07-11, la prueba corta].
+ */
+const LEERLA = "`leer_archivo` con esa ruta (y `desde` para un trozo); para buscar en ella, `grep -n` con " +
+  "`correr` (`buscar` solo mira el proyecto)";
+
+/** Las lineas que tiene ya el archivo, para pedir un trozo con `desde`. */
+const cuantasLineas = (entera: Pick<ArchivoDeSalida, "lineas">): string =>
+  `${entera.lineas.toLocaleString("es")} ${entera.lineas === 1 ? "linea" : "lineas"}`;
+
+/**
+ * La primera linea de lo que pasa a segundo plano por el plazo, con su salto: donde
+ * va lo que imprima. Al pasar, el archivo ya tiene lo de antes, y puede haberse parado
+ * en su tope o quedado a medias: entonces lo de despues ya no ira a el, y decir «todo
+ * va a» haria creer que el final estara ahi [medido, 08-11]. Como `dondeEstaEntera`
+ * para lo de delante, con `fallo` antes que `lleno`. Va sola en su linea: el bucle y
+ * la ventana reconocen lo que paso al fondo por la siguiente (`pasoASegundoPlano`).
+ */
+export function dondeVaLoQuePasoAlFondo(
+  rutaDelArchivo: string,
+  entera: Pick<ArchivoDeSalida, "lleno" | "fallo" | "lineas">,
+  topeDelArchivo: number,
+): string {
+  const ruta = rutaParaElModelo(rutaDelArchivo);
+  if (entera.fallo) {
+    return `(Lo que imprimio se empezo a guardar en ${ruta}, pero se quedo a medias (${entera.fallo}): ` +
+      `${cuantasLineas(entera)}; lo de despues ya no va a el.)\n`;
+  }
+  if (entera.lleno) {
+    return `(Lo que imprimio paso de ${enUnidades(topeDelArchivo)}: en ${ruta} estan sus primeras ` +
+      `${cuantasLineas(entera)}, y el archivo se paro ahi; lo de despues ya no va a el. ${LEERLA}.)\n`;
+  }
+  return `(Todo lo que imprima, desde que empezo, va a ${ruta}: ${LEERLA}.)\n`;
+}
+
 /** Lo que hace el propio shell, sin lanzar nada. Lo demas, de la lista blanca. */
 export const INTERNOS = new Set([
   "cd", "pwd", "echo", "export", "unset", "true", "false", "sleep", "jobs", "kill", "wait",
@@ -752,22 +788,18 @@ export class Ejecutor {
     if (entera.ruta === null) {
       return entera.fallo ? `(La salida entera no se pudo guardar: ${entera.fallo}. Aqui va recortada por el medio.)\n` : "";
     }
+    if (enSegundoPlano) return dondeVaLoQuePasoAlFondo(entera.ruta, entera, this.salidas.topeDelArchivo);
     const ruta = rutaParaElModelo(entera.ruta);
-    // «o `grep -n` con ella» no bastaba: Nemotron fue a buscar con `buscar`, que solo
-    // mira el proyecto [medido, 07-11, la prueba corta].
-    const leerla = "`leer_archivo` con esa ruta (y `desde` para un trozo); para buscar en ella, `grep -n` con " +
-      "`correr` (`buscar` solo mira el proyecto)";
-    if (enSegundoPlano) return `(Todo lo que imprima, desde que empezo, va a ${ruta}: ${leerla}.)\n`;
-    const lineas = `${entera.lineas.toLocaleString("es")} ${entera.lineas === 1 ? "linea" : "lineas"}`;
+    const lineas = cuantasLineas(entera);
     if (entera.fallo) {
       return `(La salida se empezo a guardar en ${ruta}, pero se quedo a medias (${entera.fallo}): ${lineas}. ` +
         `Aqui va recortada por el medio; el final, aqui abajo.)\n`;
     }
     if (entera.lleno) {
       return `(La salida pasaba de ${enUnidades(this.salidas.topeDelArchivo)}: en ${ruta} estan sus primeras ` +
-        `${lineas}, y el archivo se paro ahi; el final, aqui abajo. ${leerla}.)\n`;
+        `${lineas}, y el archivo se paro ahi; el final, aqui abajo. ${LEERLA}.)\n`;
     }
-    return `(La salida entera, ${lineas}, esta en ${ruta}: aqui va recortada por el medio. ${leerla}.)\n`;
+    return `(La salida entera, ${lineas}, esta en ${ruta}: aqui va recortada por el medio. ${LEERLA}.)\n`;
   }
 
   /** Donde va la salida entera de un trabajo (`dondeVaElTrabajo`). */
