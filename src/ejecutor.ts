@@ -127,6 +127,20 @@ export function dondeVaElTrabajo(
 const LEERLA = "`leer_archivo` con esa ruta (y `desde` para un trozo); para buscar en ella, `grep -n` con " +
   "`correr` (`buscar` solo mira el proyecto)";
 
+/**
+ * Lo que dice el recorte del medio sobre donde ver lo quitado, o undefined si no hay
+ * archivo. Antes era «Entera, en el archivo de arriba» con solo mirar que hubiera ruta
+ * (delante) o que la linea del trabajo dijera algo (`informe`, que con «no se pudo
+ * guardar» mandaba a un archivo que no existe) [medido, 08-11]. `fallo` antes que
+ * `lleno`, como en la primera linea.
+ */
+export function dondeVerLoRecortado(entera: Pick<ArchivoDeSalida, "ruta" | "lleno" | "fallo">): string | undefined {
+  if (entera.ruta === null) return undefined;
+  if (entera.fallo) return "Lo que se alcanzo a guardar, en el archivo de arriba";
+  if (entera.lleno) return "Hasta donde se paro, en el archivo de arriba";
+  return "Entera, en el archivo de arriba";
+}
+
 /** Las lineas que tiene ya el archivo, para pedir un trozo con `desde`. */
 const cuantasLineas = (entera: Pick<ArchivoDeSalida, "lineas">): string =>
   `${entera.lineas.toLocaleString("es")} ${entera.lineas === 1 ? "linea" : "lineas"}`;
@@ -704,7 +718,7 @@ export class Ejecutor {
     const completa = desvios[0].propio.texto + (errores ? `\n--- stderr ---\n${errores}` : "");
     // Con la raya de stderr puede no caber lo que el escritor aun tenia en memoria: tambien va al archivo.
     if (completa.length > TOPE_SALIDA_COMANDO) entera.crear();
-    const salida = recortarPorElMedio(completa, TOPE_SALIDA_COMANDO, entera.ruta ? "el archivo de arriba" : undefined).trim();
+    const salida = recortarPorElMedio(completa, TOPE_SALIDA_COMANDO, dondeVerLoRecortado(entera)).trim();
     // Lo de una linea que acabo ya no crece; lo que paso a segundo plano, si: lo cierra su trabajo.
     if (!alFondo) entera.cerrar();
     const dondeEsta = this.dondeEstaEntera(entera, alFondo !== null, completa.length > TOPE_SALIDA_COMANDO);
@@ -1292,7 +1306,7 @@ export class Ejecutor {
     if (trabajo.acabado) this.trabajos.delete(trabajo.numero);
     const dondeVa = this.dondeVa(trabajo);
     return `[${trabajo.numero}] ${estado}: ${trabajo.texto}${dondeVa}\n` +
-      `${nuevo ? recortarPorElMedio(nuevo, tope, dondeVa ? "el archivo de arriba" : undefined) : "(no ha impreso nada desde la ultima vez)"}\n`;
+      `${nuevo ? recortarPorElMedio(nuevo, tope, dondeVerLoRecortado(trabajo.entera)) : "(no ha impreso nada desde la ultima vez)"}\n`;
   }
 
   /** `%1`, o `%%`/`%+` para el ultimo. Un PID suelto no: podria ser de cualquiera. */

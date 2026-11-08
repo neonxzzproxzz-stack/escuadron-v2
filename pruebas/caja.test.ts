@@ -14,11 +14,12 @@ import { z } from "zod";
 
 import { CajaDePrueba, ModeloDeMentira, PathDePrueba, contesta, llamada } from "./banco.js";
 import { Caja, PERMITIDOS, banderasDeCaja, caracterQueWindowsNoAdmite, entornoSinClaves } from "../src/caja.js";
-import { carpetasDeProgramasDeUnix, comoLanzar, nuloDeWindows, resolverEjecutable } from "../src/comando.js";
+import { carpetasDeProgramasDeUnix, comoLanzar, nuloDeWindows, recortarPorElMedio, resolverEjecutable } from "../src/comando.js";
 import { banderaQueApaga } from "../src/jaula.js";
 import { Conversacion, verificaAlgo } from "../src/bucle.js";
 import {
-  PLAZO_MAXIMO, dondeVaElTrabajo, dondeVaLoQuePasoAlFondo, pasoASegundoPlano, queHacerConLoEsperado, queHacerTrasElPlazo,
+  PLAZO_MAXIMO, dondeVaElTrabajo, dondeVaLoQuePasoAlFondo, dondeVerLoRecortado, pasoASegundoPlano, queHacerConLoEsperado,
+  queHacerTrasElPlazo,
 } from "../src/ejecutor.js";
 import type { Evento } from "../src/eventos.js";
 import { HERRAMIENTAS, ejecutarHerramienta } from "../src/herramientas.js";
@@ -2173,6 +2174,50 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
     expect(readFileSync(ruta!, "utf8")).not.toContain("EL FINAL");
   }, 20_000);
 
+  it("el recorte del medio no dice «Entera» si el archivo se paro: delante, en `wait` y al pasar por el plazo", async () => {
+    // Decia «Entera, en el archivo de arriba» con solo mirar que hubiera ruta [medido, 08-11].
+    const topes = conTopes({ archivo: 20 * 1024 });
+    const imprimir = "for (let i = 0; i < 5000; i++) console.log('linea ' + i);\n";
+    topes.escribirArchivo("rapido.js", imprimir);
+    topes.escribirArchivo("lento.js", `${imprimir}setTimeout(() => console.log('EL FINAL'), 4000);\n`);
+    const recorte = (texto: string): string => {
+      const linea = texto.split("\n").find((l) => l.includes("recortados del medio"));
+      expect(linea, texto.slice(0, 400)).toBeDefined();
+      return linea!;
+    };
+    const delante = await topes.correr("node rapido.js");
+    await topes.correr("node rapido.js &");
+    const esperado = await topes.correr("wait %1", undefined, undefined, 20);
+    // `plazo` 3: lo de antes tiene que haber llegado al pasar (un `node` lento no llega en 1 s).
+    const alFondo = await topes.correr("node lento.js", undefined, undefined, 3);
+    expect(alFondo).toContain("sigue en segundo plano como [");
+    for (const [cual, texto] of [["delante", delante], ["wait", esperado], ["plazo", alFondo]] as const) {
+      const linea = recorte(texto);
+      expect(linea, cual).not.toMatch(/Entera/);
+      expect(linea, cual).toContain("archivo de arriba");
+      expect(linea, cual).toMatch(/se paro/);
+    }
+  }, 30_000);
+
+  it("si no se pudo crear el archivo, el recorte de `wait` no manda a un archivo de arriba", async () => {
+    // La carpeta de salidas, debajo de un archivo: `mkdir` falla y no hay archivo. `informe`
+    // ponia la pista si la linea del trabajo decia algo, y dice «no se pudo guardar entero».
+    const estorbo = path.join(prueba.base, "estorbo.txt");
+    writeFileSync(estorbo, "x", "utf8");
+    const sinArchivo = new Caja(path.join(prueba.base, "sin-archivo"), { salidas: { carpeta: path.join(estorbo, "salidas") } });
+    otras.push(sinArchivo);
+    sinArchivo.escribirArchivo("rapido.js", "for (let i = 0; i < 5000; i++) console.log('linea ' + i);\n");
+    const delante = await sinArchivo.correr("node rapido.js");
+    expect(delante.split("\n")[0]).toContain("no se pudo guardar");
+    await sinArchivo.correr("node rapido.js &");
+    const esperado = await sinArchivo.correr("wait %1", undefined, undefined, 20);
+    expect(esperado).toContain("no se pudo guardar entero");
+    for (const texto of [delante, esperado]) {
+      expect(texto).toContain("recortados del medio");
+      expect(texto).not.toContain("archivo de arriba");
+    }
+  }, 20_000);
+
   it("lo que se dice junto a un trabajo: entero solo si el archivo lo esta", () => {
     // Que falle `writeSync` con el archivo ya creado no se provoca desde una caja de
     // verdad sin tocar `fs`: por eso la frase es una funcion pura.
@@ -2195,6 +2240,23 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
     }
     expect(dondeVaElTrabajo({ ruta: null, lleno: false, fallo: "EACCES" }, tope)).toContain("no se pudo guardar entero: EACCES");
     expect(dondeVaElTrabajo({ ruta: null, lleno: false, fallo: null }, tope)).toBe("");
+  });
+
+  it("lo que dice el recorte del medio: «Entera» solo si el archivo lo esta, y nada si no hay archivo", () => {
+    // Como las de abajo: que falle `writeSync` con el archivo creado no se provoca desde una caja.
+    const ruta = path.join(prueba.salidas, "1.txt");
+    const recortado = (pista: string | undefined): string => recortarPorElMedio("x".repeat(10_000), 6_000, pista);
+    expect(recortado(dondeVerLoRecortado({ ruta, lleno: false, fallo: null }))).toContain("Entera, en el archivo de arriba");
+    const lleno = recortado(dondeVerLoRecortado({ ruta, lleno: true, fallo: null }));
+    expect(lleno).not.toMatch(/Entera/);
+    expect(lleno).toMatch(/se paro, en el archivo de arriba/);
+    for (const llenoTambien of [false, true]) {
+      const amedias = recortado(dondeVerLoRecortado({ ruta, lleno: llenoTambien, fallo: "ENOSPC" }));
+      expect(amedias).not.toMatch(/Entera|se paro/);
+      expect(amedias).toMatch(/alcanzo a guardar, en el archivo de arriba/);
+    }
+    expect(dondeVerLoRecortado({ ruta: null, lleno: false, fallo: "ENOTDIR" })).toBeUndefined();
+    expect(recortado(undefined)).not.toContain("archivo de arriba");
   });
 
   it("lo que se dice al pasar a segundo plano por el plazo: «todo va a» solo si el archivo sigue creciendo", () => {
