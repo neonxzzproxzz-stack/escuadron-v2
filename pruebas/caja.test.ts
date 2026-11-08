@@ -6,10 +6,11 @@
  * auditarlo. Las medidas que se citan son de esa auditoria.
  */
 
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import { CajaDePrueba, ModeloDeMentira, PathDePrueba, contesta, llamada } from "./banco.js";
 import { Caja, PERMITIDOS, banderasDeCaja, caracterQueWindowsNoAdmite, entornoSinClaves } from "../src/caja.js";
@@ -470,7 +471,8 @@ describe("correr es un shell: tuberias, &&, cd, variables y segundo plano", () =
       const salida = await ejecutarHerramienta(caja(), "correr", { comando: "sleep 0", plazo });
       expect(salida).toMatch(/^ERROR/);
       expect(salida).toContain("no tiene plazo");
-      expect(salida).toContain("2>&1 &");
+      // Lo largo, con `&` desde el principio; ya sin `> log.txt 2>&1`, que dejaba logs en el proyecto (paso A).
+      expect(salida).toContain("`npm install &`");
     }
   });
 
@@ -1477,7 +1479,7 @@ describe("correr no deja cabos sueltos", () => {
 
   /** Un `npm start` que arranca un nieto y se queda: el arbol que hay que matar. */
   function npmQueNoAcaba(carpeta: string): Caja {
-    const lenta = new Caja(path.join(prueba.base, carpeta), { esperaComando: 12_000 });
+    const lenta = new Caja(path.join(prueba.base, carpeta), { esperaComando: 12_000, salidas: { carpeta: prueba.salidas } });
     const guion =
       "const c = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });" +
       "console.log('NIETO=' + c.pid);" +
@@ -1547,7 +1549,7 @@ describe("correr no deja cabos sueltos", () => {
     // El Ctrl+C del chat corta el turno y NO el programa: si `correr` siguiera
     // hasta su plazo (dos minutos), el agente pareceria colgado justo despues
     // de que la persona pidiera parar, y el nieto seguiria vivo con su puerto.
-    const larga = new Caja(path.join(prueba.base, "cortada"), { esperaComando: 60_000 });
+    const larga = new Caja(path.join(prueba.base, "cortada"), { esperaComando: 60_000, salidas: { carpeta: prueba.salidas } });
     const guion =
       "const c = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });" +
       "require('fs').writeFileSync('nieto.pid', String(c.pid));" +
@@ -1929,8 +1931,10 @@ describe("la salida de un comando conserva el final", () => {
     expect(salida).toContain("LA CAUSA REAL DEL FALLO");
     expect(salida).toContain("recortados del medio");
     expect(salida).toContain("linea de log 0"); // y queda algo del principio
-    // Y como verla entera, que no es pedir un tope mas alto: a un archivo.
-    expect(salida).toContain("2>&1");
+    // Y donde esta entera, que no es pedir un tope mas alto: en un archivo, con la
+    // ruta delante (paso A, 07-11). Antes, «mandala a un archivo (`> salida.txt 2>&1`)».
+    expect(salida.split("\n")[0]).toMatch(/\d+\.txt/);
+    expect(salida).not.toContain("2>&1");
     expect(salida.length).toBeLessThan(9_000);
   });
 
@@ -1939,6 +1943,248 @@ describe("la salida de un comando conserva el final", () => {
     const salida = await caja().correr("node corto.js");
     expect(salida).toContain("codigo de salida: 0");
     expect(salida).not.toContain("recortados");
+  });
+});
+
+/**
+ * El paso A del plan de `correr` (07-11): lo que no cabe en el resultado se guarda
+ * entero en un archivo de la carpeta de datos de escuadron, nunca del proyecto, y
+ * el resultado empieza por su ruta. Antes se perdia lo de en medio, y el esquema
+ * aconsejaba `> log.txt 2>&1`, que deja logs en el proyecto de la persona.
+ */
+describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
+  /** La ruta de la salida que da un texto, o null. */
+  const rutaDe = (texto: string): string | null => /(\S+[\\/]\d+\.txt)\b/.exec(texto)?.[1] ?? null;
+  /** Lo que queda de un resultado viejo al encogerlo (`RESTO_DE_RESULTADO`, `src/historial.ts`). */
+  const RESTO = 400;
+  /** Otra caja con los topes pequenos, para probarlos sin escribir gigas; lo que deje, parado al acabar. */
+  const otras: Caja[] = [];
+  const conTopes = (topes: { archivo?: number; matar?: number }): Caja => {
+    const otra = new Caja(path.join(prueba.base, `otra-${otras.length}`), { salidas: { carpeta: prueba.salidas, ...topes } });
+    otras.push(otra);
+    return otra;
+  };
+  afterEach(async () => {
+    for (const otra of otras.splice(0)) await otra.pararSegundoPlano();
+  });
+
+  it("lo que pasa de 6.000 va entero a un archivo de fuera, y su ruta es la primera linea", async () => {
+    // `exitCode` y no `process.exit(1)`: fuera de Windows, escribir a una tuberia es
+    // asincrono, y `exit` tira lo que aun no salio [medido, CI run 143: 680 y 1350
+    // lineas de 2001 en Linux; en Windows, todas].
+    caja().escribirArchivo(
+      "ruidoso.js",
+      "for (let i = 0; i < 2000; i++) console.log('linea ' + i);\nconsole.error('LA CAUSA'); process.exitCode = 1;\n",
+    );
+    const salida = await caja().correr("node ruidoso.js");
+    const ruta = rutaDe(salida.split("\n")[0]!);
+    expect(ruta, salida.slice(0, 300)).not.toBeNull();
+    // Los resultados viejos se encogen a sus primeros 400 caracteres: la ruta, dentro.
+    expect(salida.slice(0, RESTO)).toContain(ruta!);
+    expect(salida).toContain("codigo de salida: 1");
+    expect(salida).toContain(`${(2001).toLocaleString("es")} lineas`);
+    const entera = readFileSync(ruta!, "utf8");
+    expect(entera.match(/^linea \d+$/gm)?.length).toBe(2000);
+    expect(entera).toContain("LA CAUSA");
+    // Fuera del proyecto, en la carpeta de salidas; en la de trabajo, nada nuevo.
+    expect(path.resolve(ruta!).startsWith(prueba.salidas + path.sep)).toBe(true);
+    expect(readdirSync(caja().raiz)).toEqual(["ruidoso.js"]);
+  });
+
+  it("falle o no; y lo que cabe no crea nada", async () => {
+    expect(rutaDe(await caja().correr(`node -e "console.log('hola')"`))).toBeNull();
+    expect(existsSync(prueba.salidas)).toBe(false);
+    const bien = await caja().correr(`node -e "console.log('x'.repeat(7000))"`);
+    expect(bien).toContain("codigo de salida: 0");
+    expect(readFileSync(rutaDe(bien)!, "utf8")).toBe(`${"x".repeat(7000)}\n`);
+  });
+
+  it("`leer_archivo` la lee, con `desde`; escribir, editar, mover, borrar y `>` siguen fuera", async () => {
+    caja().escribirArchivo("a.txt", "mio\n");
+    const ruta = rutaDe(await caja().correr(`node -e "for (let i = 1; i <= 3000; i++) console.log('L' + i)"`))!;
+    const antes = readFileSync(ruta, "utf8");
+    const leido = await ejecutarHerramienta(caja(), "leer_archivo", { ruta, desde: 2990 });
+    expect(leido).not.toMatch(/^ERROR/);
+    expect(leido).toContain("L2990");
+    expect(leido).toContain("L3000");
+    const nuevo = path.join(path.dirname(ruta), "nuevo.txt");
+    const intentos: Array<[string, Record<string, unknown>]> = [
+      ["escribir_archivo", { ruta, contenido: "pisado" }],
+      ["escribir_archivo", { ruta: nuevo, contenido: "puesto" }],
+      ["editar_archivo", { ruta, ediciones: [{ viejo: "L1\n", nuevo: "X\n" }] }],
+      ["mover", { origen: ruta, destino: "robada.txt" }],
+      ["mover", { origen: "a.txt", destino: nuevo }],
+      ["borrar", { ruta }],
+      ["correr", { comando: `echo pisado > ${ruta}` }],
+      ["correr", { comando: `echo pisado >> ${ruta}` }],
+      ["correr", { comando: `echo puesto > ${nuevo}` }],
+    ];
+    for (const [nombre, args] of intentos) {
+      expect(await ejecutarHerramienta(caja(), nombre, args), `${nombre} ${JSON.stringify(args)}`).toMatch(/^ERROR/);
+    }
+    expect(readFileSync(ruta, "utf8")).toBe(antes);
+    expect(existsSync(nuevo)).toBe(false);
+    expect(existsSync(dentro("robada.txt"))).toBe(false);
+    expect(readFileSync(dentro("a.txt"), "utf8")).toBe("mio\n");
+  });
+
+  it("`buscar` con una salida en `en` dice como buscar en ella, y lo que dice funciona", async () => {
+    // [medido, 07-11, la prueba corta con Nemotron] Vio la ruta y fue a `buscar` con
+    // `en: <la ruta>`; «Ningun archivo casa con en… Prueba con listar» no le dijo como,
+    // y se quedo sin pasos.
+    const ruta = rutaDe(await caja().correr(`node -e "for (let i = 1; i <= 3000; i++) console.log('L' + i)"`))!;
+    const buscado = await ejecutarHerramienta(caja(), "buscar", { patron: "L2990", en: ruta });
+    expect(buscado).toMatch(/^ERROR/);
+    expect(buscado).toContain("`correr`");
+    const orden = /`(grep -n [^`]+)`/.exec(buscado)?.[1];
+    expect(orden, buscado).toBeDefined();
+    expect(await caja().correr(orden!)).toContain("2990:L2990");
+    // Y la linea de la ruta lo dice desde el principio.
+    expect((await caja().correr(`node -e "console.log('w'.repeat(7000))"`)).split("\n")[0]).toContain("`grep -n` con `correr`");
+  });
+
+  it("lo de fuera se pregunta, pero una salida guardada no: la suya se lee sin mas, y escribir se dice que no", async () => {
+    // Desde `carpetas-con-permiso`, salir de la carpeta de trabajo se le pregunta a la
+    // persona (`queHayQuePedirFuera`). Sin esto, leer la salida propia preguntaba (y sin
+    // nadie que conteste, el banco, se rechazaba), y escribir en ella se podia aprobar.
+    const ruta = rutaDe(await caja().correr(`node -e "console.log('p'.repeat(7000))"`))!;
+    expect(caja().queHayQuePedirFuera("leer_archivo", { ruta })).toBeNull();
+    expect(caja().queHayQuePedirFuera("buscar", { patron: "p", en: ruta })).toBeNull();
+    const intentos: Array<[string, Record<string, unknown>]> = [
+      ["escribir_archivo", { ruta, contenido: "x" }],
+      ["editar_archivo", { ruta, ediciones: [{ viejo: "p", nuevo: "x" }] }],
+      ["borrar", { ruta }],
+      ["mover", { origen: ruta, destino: "x.txt" }],
+      ["correr", { comando: `echo x > ${ruta}` }],
+    ];
+    for (const [nombre, args] of intentos) {
+      expect(caja().queHayQuePedirFuera(nombre, args), nombre).toMatchObject({ error: expect.stringContaining("salida guardada") });
+    }
+  });
+
+  it("solo las de ESTA conversacion: ni otra de la carpeta, ni la de otra caja, ni las de antes de reiniciar", async () => {
+    const mia = rutaDe(await caja().correr(`node -e "console.log('m'.repeat(7000))"`))!;
+    // Puesta a mano junto a la suya: no se la dieron, no se lee.
+    const puesta = path.join(path.dirname(mia), "99.txt");
+    writeFileSync(puesta, "secreto", "utf8");
+    expect(await ejecutarHerramienta(caja(), "leer_archivo", { ruta: puesta })).toMatch(/^ERROR.*no es de esta conversacion/);
+    // La de otra conversacion abierta a la vez, con la misma carpeta de salidas.
+    const otra = conTopes({});
+    const ajena = rutaDe(await otra.correr(`node -e "console.log('o'.repeat(7000))"`))!;
+    expect(await ejecutarHerramienta(caja(), "leer_archivo", { ruta: ajena })).toMatch(/^ERROR.*no es de esta conversacion/);
+    expect(await ejecutarHerramienta(otra, "leer_archivo", { ruta: ajena })).toContain("oooo");
+    // Otra conversacion en esta caja: las de antes se borran, y ya no se leen.
+    caja().reiniciarShell();
+    expect(existsSync(mia)).toBe(false);
+    expect(await ejecutarHerramienta(caja(), "leer_archivo", { ruta: mia })).toMatch(/^ERROR/);
+  });
+
+  it("lo de segundo plano con `&` tiene su archivo desde que arranca, y `wait` da la ruta", async () => {
+    const lanzado = await caja().correr(`node -e "setTimeout(() => console.log('TARDE'), 300)" &`);
+    const ruta = rutaDe(lanzado);
+    expect(ruta, lanzado).not.toBeNull();
+    expect(existsSync(ruta!)).toBe(true); // ya, sin haber impreso nada
+    const esperado = await caja().correr("wait %1", undefined, undefined, 10);
+    expect(esperado).toContain("TARDE");
+    expect(esperado).toContain(ruta!);
+    expect(readFileSync(ruta!, "utf8")).toBe("TARDE\n");
+  }, 20_000);
+
+  it("lo que pasa a segundo plano por el plazo, tambien: con lo de antes de pasar y lo de despues", async () => {
+    caja().escribirArchivo(
+      "avance.js",
+      "let n = 0; const t = setInterval(() => console.log('AVANCE ' + n++), 100);" +
+        "setTimeout(() => { clearInterval(t); console.log('FIN'); }, 2500);",
+    );
+    const salida = await caja().correr("node avance.js", undefined, undefined, 1);
+    expect(salida).toContain("sigue en segundo plano como [1]");
+    const ruta = rutaDe(salida.split("\n")[0]!);
+    expect(ruta, salida.slice(0, 300)).not.toBeNull();
+    expect(salida.slice(0, RESTO)).toContain(ruta!);
+    await caja().correr("wait %1", undefined, undefined, 10);
+    const entera = readFileSync(ruta!, "utf8");
+    expect(entera).toMatch(/^AVANCE 0\n/);
+    expect(entera).toContain("FIN\n");
+  }, 20_000);
+
+  it("el archivo deja de crecer en su tope, lo dice, y el final sigue en el resultado", async () => {
+    const salida = await conTopes({ archivo: 20 * 1024 }).correr(
+      `node -e "for (let i = 0; i < 5000; i++) console.log('linea ' + i); console.log('EL FINAL')"`,
+    );
+    const ruta = rutaDe(salida)!;
+    const entera = readFileSync(ruta, "utf8");
+    expect(Buffer.byteLength(entera)).toBeLessThan(20 * 1024 + 200);
+    expect(entera).toContain("linea 0\n");
+    expect(entera).not.toContain("EL FINAL");
+    expect(entera).toContain("20 KiB");
+    expect(salida.split("\n")[0]).toContain("20 KiB");
+    expect(salida).toContain("EL FINAL");
+  });
+
+  it("lo que pasa del tope de salida se mata, delante y en segundo plano", async () => {
+    // Escribe sin parar, cediendo entre escrituras: `while (true)` no dejaria salir nada en macOS.
+    const sinFin = (letra: string): string =>
+      `node -e "const f = () => process.stdout.write('${letra}'.repeat(10000) + '\\n', f); f()"`;
+    const topes = conTopes({ matar: 300 * 1024 });
+    const delante = await topes.correr(sinFin("x"));
+    expect(delante).toMatch(/^ERROR/);
+    expect(delante).toContain("300 KiB");
+    await topes.correr(`${sinFin("y")} &`);
+    const esperado = await topes.correr("wait %1", undefined, undefined, 20);
+    expect(esperado).toContain("[1] acabo");
+    expect(esperado).toContain("300 KiB");
+  }, 30_000);
+
+  it("un `ERROR` con lo de antes ya impreso sigue empezando por ERROR, y la ruta va en su primera linea", async () => {
+    // Detras de la razon no: el «queda fuera…» de `carpetas-con-permiso` es largo, y la
+    // ruta caia mas alla de los 400 caracteres que quedan al encoger [medido, 07-11].
+    const salida = await caja().correr(`node -e "console.log('q'.repeat(7000))" && echo x > ../fuera.txt`);
+    expect(salida).toMatch(/^ERROR: /);
+    const ruta = rutaDe(salida.split("\n")[0]!);
+    expect(ruta, salida.slice(0, 500)).not.toBeNull();
+    expect(salida.slice(0, RESTO)).toContain(ruta!);
+    expect(readFileSync(ruta!, "utf8")).toBe(`${"q".repeat(7000)}\n`);
+  });
+
+  it("un `wait` de dos trabajos que imprimen mucho no se recorta otra vez ni guarda otro archivo", async () => {
+    const salida = await caja().correr(
+      `node -e "console.log('a'.repeat(5000))" & node -e "console.log('b'.repeat(5000))" & wait`, undefined, undefined, 20,
+    );
+    expect(salida).toContain("[1] acabo con codigo 0");
+    expect(salida).toContain("[2] acabo con codigo 0");
+    // Cada trabajo tiene el suyo; la linea del `wait` no guarda otro con lo ya recortado.
+    expect(salida.split("\n")[0]).toBe("codigo de salida: 0");
+    const [carpeta] = readdirSync(prueba.salidas);
+    expect(readdirSync(path.join(prueba.salidas, carpeta!))).toHaveLength(2);
+  }, 20_000);
+
+  it("aunque la carpeta de trabajo tenga dentro la de salidas, en ellas no se escribe", async () => {
+    const encima = new Caja(prueba.base, { salidas: { carpeta: prueba.salidas } });
+    otras.push(encima);
+    const ruta = rutaDe(await encima.correr(`node -e "console.log('z'.repeat(7000))"`))!;
+    const relativa = path.relative(prueba.base, path.resolve(ruta)).split(path.sep).join("/");
+    const intentos: Array<[string, Record<string, unknown>]> = [
+      ["escribir_archivo", { ruta: relativa, contenido: "x" }],
+      ["borrar", { ruta: relativa }],
+      ["correr", { comando: `echo x > ${relativa}` }],
+    ];
+    for (const [nombre, args] of intentos) {
+      expect(await ejecutarHerramienta(encima, nombre, args), `${nombre} ${JSON.stringify(args)}`).toMatch(/^ERROR/);
+    }
+    expect(await ejecutarHerramienta(encima, "leer_archivo", { ruta })).toContain("zzzz");
+  });
+
+  it("el esquema ya no aconseja mandar la salida a un archivo del proyecto", async () => {
+    const textos = [
+      HERRAMIENTAS.correr.descripcion,
+      HERRAMIENTAS.correr.sinPermiso,
+      JSON.stringify(z.toJSONSchema(HERRAMIENTAS.correr.args)),
+      await ejecutarHerramienta(caja(), "correr", { comando: "node a.js", plazo: 0 }),
+    ];
+    for (const texto of textos) {
+      expect(texto).not.toMatch(/log\.txt|build\.log|2>&1 &/);
+    }
+    expect(HERRAMIENTAS.correr.descripcion).toContain("leer_archivo");
   });
 });
 

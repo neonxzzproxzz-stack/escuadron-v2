@@ -32,7 +32,8 @@ afterEach(() => {
   rmSync(deLaApp, { recursive: true, force: true });
   throw new Error(
     `Esta prueba escribio en la carpeta de datos de la app, que fuera de las pruebas es la del usuario: ${dejado.join(", ")}. ` +
-      "Dile donde escribir: `guardar` o `carpetaDeHilos` los hilos, `almacenes` los puntos, `carpetaDeComandos` los comandos.",
+      "Dile donde escribir: `guardar` o `carpetaDeHilos` los hilos, `almacenes` los puntos, `carpetaDeComandos` los comandos, " +
+      "`salidas` de la caja (`new Caja(raiz, { salidas: { carpeta } })`) lo que imprime un comando que no cabe.",
   );
 });
 

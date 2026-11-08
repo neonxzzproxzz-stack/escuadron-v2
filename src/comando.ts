@@ -28,16 +28,19 @@ export function nombreDelPrograma(primeraParte: string): string {
  * queda porque cuando el fallo es al arrancar (un import que no va) el error
  * sale al principio y no hay cola que valga.
  */
-export function recortarPorElMedio(salida: string, tope: number): string {
+export function recortarPorElMedio(salida: string, tope: number, dondeEstaEntera?: string): string {
   if (salida.length <= tope) return salida;
   const cola = Math.floor((tope * 2) / 3);
   const cabeza = tope - cola;
   const quitados = salida.length - tope;
+  // Antes decia «mandala a un archivo (`> salida.txt 2>&1`)», que dejaba logs en el
+  // proyecto de la persona. Desde el paso A (07-11) la entera ya esta en un archivo
+  // de fuera, y se dice cual (`src/salidas.ts`).
   return (
     salida.slice(0, cabeza) +
     `\n... (${quitados} caracteres recortados del medio; se conservan el ` +
-    `principio y el final, que es donde cae el error. Para verla entera, mandala a un archivo ` +
-    `(\`> salida.txt 2>&1\`) y mirala con \`grep\` o \`tail\`) ...\n` +
+    `principio y el final, que es donde cae el error` +
+    `${dondeEstaEntera ? `. Entera, en ${dondeEstaEntera}` : ""}) ...\n` +
     salida.slice(-cola)
   );
 }

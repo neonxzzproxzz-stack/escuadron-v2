@@ -236,7 +236,10 @@ describe("shell", () => {
 
   it("una solucion hecha con el shell de verdad aprueba", async () => {
     const dir = copia(t);
-    const caja = new Caja(dir);
+    // Lo de segundo plano guarda su salida desde que arranca (`src/salidas.ts`): aqui, no en los datos de la app.
+    const salidas = mkdtempSync(path.join(tmpdir(), "escuadron-juez-salidas-"));
+    copias.push(salidas);
+    const caja = new Caja(dir, { salidas: { carpeta: salidas } });
     await caja.correr("LOTE_SEGUNDOS=2 node proceso_lote.js > lote.log 2>&1 &");
     await caja.correr("ls > durante.txt");
     const codigo = /acabo con codigo (\d+)/.exec(await caja.correr("wait %1"))?.[1];

@@ -136,8 +136,10 @@ lo estrecho, en el panel.
   `node`. **Es asíncrono y al cortar se lleva el ÁRBOL** (con `spawnSync` el nieto
   de `npm start` quedaba vivo); lo de `&` y lo que pasa del plazo (sigue como `[N]`,
   salvo si empieza por `sleep`, en un `wait` o con 5 ya), no: muere con la `Conversacion`. Sin
-  las variables con claves (`entornoSinClaves`). El porqué de cada desvío de sh, en
-  `src/ejecutor.ts` y `docs/porque.md`.
+  las variables con claves (`entornoSinClaves`). Lo que no cabe en 6.000 va entero a un
+  archivo de `salidas` en la carpeta de datos (`src/salidas.ts`), con la ruta en la primera
+  línea; solo `leer_archivo` lo lee, y solo los de esa conversación. El porqué de cada
+  desvío de sh, en `src/ejecutor.ts` y `docs/porque.md`.
 - **Lo que escribe el modelo corre METIDO en la caja**: `node` con `--permission
   --allow-fs-read=* --allow-fs-write=<raiz>` y una más por carpeta aprobada (`banderasDeCaja`), sujeto por el
   runtime. No se le dejan pasar `--allow-*` (se sumarían), y al hijo se le

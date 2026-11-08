@@ -89,9 +89,12 @@ export interface OpcionesDeCorrida {
 
 export async function correrEnCopia(tarea: TareaDelBanco, o: OpcionesDeCorrida): Promise<Corrida> {
   const dir = mkdtempSync(path.join(tmpdir(), `escuadron-afinar-${tarea.nombre}-`));
+  // La salida que no cabe (`src/salidas.ts`), al lado de la copia y no en los datos de
+  // la persona: es de una corrida de usar y tirar, y se borra con ella.
+  const salidas = mkdtempSync(path.join(tmpdir(), `escuadron-afinar-salidas-`));
   const eventos: Evento[] = [];
   const arranque = Date.now();
-  const caja = new Caja(dir);
+  const caja = new Caja(dir, { salidas: { carpeta: salidas } });
   try {
     cpSync(tarea.carpeta, dir, { recursive: true });
     const texto = o.oficio ? textoParaElSistema(o.oficio) : "";
@@ -144,6 +147,7 @@ export async function correrEnCopia(tarea: TareaDelBanco, o: OpcionesDeCorrida):
     await caja.pararSegundoPlano();
     caja.cerrarVision();
     await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).catch(() => {});
+    await rm(salidas, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).catch(() => {});
   }
 }
 

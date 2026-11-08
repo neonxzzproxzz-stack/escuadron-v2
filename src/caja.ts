@@ -46,6 +46,7 @@ import type { Fallo } from "./vision/lenguaje.js";
 import { Vision, visionApagada, type OpcionesDeVision, type QueVer } from "./vision/vision.js";
 import { carpetasDeProgramasDeUnix, comoLanzar, nombreDelPrograma, nuloDeWindows, resolverEjecutable } from "./comando.js";
 import { Ejecutor, INTERNOS, PLAZO_MAXIMO, Rechazo, type Preparado } from "./ejecutor.js";
+import { rutaParaElModelo, type OpcionesDeSalidas } from "./salidas.js";
 import { analizar, expandir, literal, programasDe, type Linea } from "./shell.js";
 import { MARCA, banderaQueApaga, entornoDeJaula } from "./jaula.js";
 import { banderaQueLanza, banderasFijas } from "./buscadores.js";
@@ -165,6 +166,11 @@ export interface OpcionesDeCaja {
   anadidas?: string[];
   /** Lo mismo para el analizador de `ver_codigo`. */
   vision?: OpcionesDeVision;
+  /**
+   * Donde guardar la salida que no cabe (`src/salidas.ts`), y sus topes. Por defecto,
+   * la carpeta de datos de escuadron; las pruebas dicen la suya (`pruebas/aislar.ts`).
+   */
+  salidas?: OpcionesDeSalidas;
 }
 
 /**
@@ -342,7 +348,7 @@ export class Caja {
       carpeta: (ruta, desde) => this.carpetaDeCd(ruta, desde),
       abrir: (ruta, desde, modo) => this.abrirRedireccion(ruta, desde, modo),
       entorno: () => entornoSinClaves(),
-    });
+    }, opciones.salidas);
   }
 
   /**
@@ -366,6 +372,11 @@ export class Caja {
       );
     }
     const destino = path.resolve(this.raiz, expandirCasa(ruta));
+    // Las salidas guardadas (`src/salidas.ts`) solo se leen, y solo con `leer_archivo`
+    // (que no pasa por aqui): ni aunque la carpeta de trabajo, o una aprobada, las tenga dentro.
+    if (this.shell.esDeLasSalidas(destino)) {
+      throw new Error(`'${ruta}' es una salida guardada de un comando: solo se lee, con \`leer_archivo\``);
+    }
     if (this.dentroDeLaDeTrabajo(destino)) return destino;
     // Fuera, solo lo aprobado, y por la ruta REAL: un enlace de una carpeta aprobada
     // que apunta a otra no la abre.
@@ -485,6 +496,13 @@ export class Caja {
     for (const { escrita, destino, acceso, debeExistir } of pedidas) {
       // Un nombre que Windows no admite lo explica la herramienta, con su mensaje.
       if (process.platform === "win32" && caracterQueWindowsNoAdmite(escrita) !== null) continue;
+      // Las salidas guardadas (`src/salidas.ts`) no se piden: las de esta conversacion
+      // se leen sin preguntar (lo decide `leer_archivo`; `buscar` dice como, con `grep`),
+      // y escribir en ellas no se haria aunque dijera que si.
+      if (this.shell.esDeLasSalidas(destino)) {
+        if (acceso === "leer") continue;
+        return { error: `${escrita} es una salida guardada de un comando: solo se lee, con \`leer_archivo\`.` };
+      }
       const real = rutaReal(destino);
       if (this.dentroDeLaDeTrabajo(destino) || this.permitidas().some((c) => dentroDe(c, real))) continue;
 
@@ -630,7 +648,15 @@ export class Caja {
     ruta: string,
     opciones: { desde?: number; hasta?: number; esquema?: boolean } = {},
   ): string {
-    const destino = this.resolver(ruta);
+    // La salida entera de un comando de ESTA conversacion (paso A, 07-11): esta fuera
+    // de la caja y es la unica excepcion, solo para leer. Escribir, editar, mover,
+    // borrar y `>` siguen pasando por `resolver`, que la deja fuera.
+    const salida = this.shell.salidaPropia(ruta);
+    if (salida === null && this.shell.esDeLasSalidas(ruta)) {
+      return `ERROR: ${ruta} no es de esta conversacion (o ya se borro): de las salidas guardadas solo se leen ` +
+        "las de los comandos de esta conversacion. Si te hace falta, vuelve a correr el comando.";
+    }
+    const destino = salida ?? this.resolver(ruta);
     if (!existsSync(destino) || !statSync(destino).isFile()) return `ERROR: no existe ${ruta}`;
 
     // Se pregunta ANTES de leer, y por eso solo mira los primeros 8 KB: cargar
@@ -729,7 +755,8 @@ export class Caja {
     // ensena va tapado, asi que no lo ha visto. Si contara, `escribirArchivo`
     // le dejaria reescribirlo y escribiria los valores TAPADOS encima de las
     // claves de verdad -- una fuga no: algo peor, perderlas.
-    if (!secreto) this.apuntarLeido(destino, arranque, ultima);
+    // Una salida guardada tampoco: no hay nada que se pueda escribir encima de ella.
+    if (!secreto && salida === null) this.apuntarLeido(destino, arranque, ultima);
 
     const avisoSecreto = secreto
       ? `(Este archivo guarda claves: los valores van TAPADOS, asi que no los has ` +
@@ -982,6 +1009,16 @@ export class Caja {
     patron: string,
     opciones: { en?: string; regex?: boolean; ignorarMayusculas?: boolean } = {},
   ): Promise<string> {
+    // `buscar` recorre el proyecto: una salida guardada (`src/salidas.ts`) no esta en
+    // el. [medido, 07-11, la prueba corta con Nemotron] Vio la ruta y fue a buscar ahi
+    // con `en`; «Ningun archivo casa con en» no le dijo como, y se quedo sin pasos.
+    if (opciones.en !== undefined && this.shell.esDeLasSalidas(opciones.en)) {
+      const ruta = rutaParaElModelo(opciones.en);
+      const texto = patron.replace(/["\\$`]/g, (c) => `\\${c}`);
+      return `ERROR: \`buscar\` solo mira los archivos del proyecto, y ${ruta} es la salida guardada de un ` +
+        `comando. Para buscar en ella, \`correr\` con \`grep -n "${texto}" ${ruta}\`; para leer un trozo, ` +
+        "`leer_archivo` con esa ruta y `desde`.";
+    }
     try {
       // `en` con una ruta de fuera (`~/Downloads`, `C:/x/*.md`): se busca ALLI, y las
       // rutas salen absolutas para pasarlas tal cual a `leer_archivo`.

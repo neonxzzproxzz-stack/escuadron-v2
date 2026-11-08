@@ -88,12 +88,15 @@ export class ModeloDeMentira {
  */
 export class Banco {
   readonly carpeta: string;
+  /** Donde guarda la caja la salida que no cabe: fuera de la carpeta, y fuera de los datos de la app. */
+  readonly salidas: string;
   readonly caja: Caja;
   readonly eventos: Evento[] = [];
 
   constructor() {
     this.carpeta = mkdtempSync(path.join(tmpdir(), "escuadron-"));
-    this.caja = new Caja(this.carpeta);
+    this.salidas = mkdtempSync(path.join(tmpdir(), "escuadron-salidas-"));
+    this.caja = new Caja(this.carpeta, { salidas: { carpeta: this.salidas } });
   }
 
   conversacion(modelo: ModeloDeMentira): Conversacion {
@@ -113,6 +116,7 @@ export class Banco {
 
   cerrar(): void {
     rmSync(this.carpeta, { recursive: true, force: true });
+    rmSync(this.salidas, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 
@@ -123,11 +127,14 @@ export class Banco {
  */
 export class CajaDePrueba {
   readonly base: string;
+  /** Donde guarda la caja la salida que no cabe: al lado de la carpeta de trabajo, no dentro. */
+  readonly salidas: string;
   readonly caja: Caja;
 
   constructor() {
     this.base = mkdtempSync(path.join(tmpdir(), "escuadron-caja-"));
-    this.caja = new Caja(path.join(this.base, "trabajo"));
+    this.salidas = path.join(this.base, "salidas");
+    this.caja = new Caja(path.join(this.base, "trabajo"), { salidas: { carpeta: this.salidas } });
   }
 
   get canario(): string {
