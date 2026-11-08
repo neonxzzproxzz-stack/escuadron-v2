@@ -74,16 +74,6 @@ export function queHacerTrasElPlazo(numero: number): string {
     "final desde el principio (`npm run dev &`).";
 }
 
-/**
- * Si el resultado de `correr` es el de una linea que paso a segundo plano por el
- * plazo: no ha fallado ni demostrado nada (`src/bucle.ts`). Se mira solo lo de
- * antes de lo que imprimio, que podria traer cualquier texto.
- */
-export function pasoASegundoPlano(resultado: string): boolean {
-  const cabeza = resultado.split("\nLo que alcanzo a imprimir")[0] ?? "";
-  return /^(?:en .* -- )?no acabo en [\d.]+ s y sigue en segundo plano como \[\d+\] /m.test(cabeza);
-}
-
 /** Que hacer cuando el plazo corta una linea que empieza por `sleep`. */
 const SLEEP_SE_CORTA =
   "Una linea que empieza por `sleep` se corta al plazo en vez de pasar a segundo plano: para esperar a lo " +

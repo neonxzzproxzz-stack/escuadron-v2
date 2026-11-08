@@ -1568,6 +1568,43 @@ describe("lo que pasa a segundo plano por el plazo", () => {
     }
   }, 30_000);
 
+  /** La frase de B al principio de una linea de lo IMPRESO: vitest la imprime asi al fallar una prueba de B. */
+  const FRASE_DE_B = "no acabo en 1 s y sigue en segundo plano como [1] node lento.js: no se ha cortado nada.";
+  const imprimeLaFrase = (codigo: number): string =>
+    `console.log('x'); console.log(${JSON.stringify(FRASE_DE_B)}); process.exitCode = ${codigo};\n`;
+
+  it("un `correr` que acabo con 1 es un fallo, aunque lo impreso traiga la frase de B", async () => {
+    // [visto al revisar A y B, 07-11] Se buscaba en cualquier linea antes de «Lo que
+    // alcanzo a imprimir», y en un resultado normal eso es lo impreso.
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: imprimeLaFrase(1) })]),
+      contesta("", [llamada("correr", { comando: "node a.js" })]),
+      contesta("", [llamada("terminar", { resumen: "a.js corre." })]),
+      contesta("", [llamada("terminar", { resumen: "a.js corre." })]),
+    );
+    await banco.turno("escribe a.js", modelo, 10);
+    const corrida = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "correr")!;
+    expect(corrida.texto).toMatch(/^codigo de salida: 1\n/);
+    expect(corrida.texto).toContain(`\n${FRASE_DE_B}`);
+    expect(corrida.fallo).toBe(true);
+  }, 30_000);
+
+  it("y uno que acabo con 0 verifica, aunque lo impreso traiga la frase de B", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: imprimeLaFrase(0) })]),
+      contesta("", [llamada("correr", { comando: "node a.js" })]),
+      contesta("", [llamada("terminar", { resumen: "a.js corre." })]),
+      contesta("", [llamada("terminar", { resumen: "a.js corre." })]),
+    );
+    await banco.turno("escribe a.js", modelo, 10);
+    const corrida = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "correr")!;
+    expect(corrida.texto).toMatch(/^codigo de salida: 0\n/);
+    expect(corrida.fallo).toBe(false);
+    // El freno de `terminar` no salta: el `correr` cuenta como haberlo corrido.
+    expect(deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar")).toEqual([]);
+    expect(banco.tipos()).toContain("fin");
+  }, 30_000);
+
   it("que acabo se le dice en el resultado de otra herramienta, sin pintarlo como fallo", async () => {
     writeFileSync(path.join(banco.carpeta, "a.txt"), "hola\n", "utf8");
     const modelo = new ModeloDeMentira(

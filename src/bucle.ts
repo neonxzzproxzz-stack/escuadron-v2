@@ -26,7 +26,6 @@ import type { Caja, RutaDeFuera } from "./caja.js";
 import { PERMITIDOS } from "./caja.js";
 import { ejecutarHerramienta, soloLee } from "./herramientas.js";
 import { nombreDelPrograma } from "./comando.js";
-import { pasoASegundoPlano } from "./ejecutor.js";
 import { ErrorDeShell, analizar, programasDe } from "./shell.js";
 import { leerNotas, paraElSistema } from "./notas.js";
 import type { FuenteDeOficio } from "./oficio/oficio.js";
@@ -38,7 +37,7 @@ import type { UsoDelTurno } from "./eventos.js";
 import { TOPE_RUTAS, describirCambios } from "./puntos.js";
 import { visionApagada } from "./vision/vision.js";
 import type { RedDeSeguridad } from "./puntos.js";
-import { codigoDeSalida } from "./ventana/salida.js";
+import { codigoDeSalida, pasoASegundoPlano } from "./ventana/salida.js";
 
 export const MAX_PASOS = 24;
 /**

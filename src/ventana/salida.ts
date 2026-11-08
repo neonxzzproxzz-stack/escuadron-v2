@@ -1,6 +1,6 @@
 /**
  * Leer el resultado de un `correr` (`src/ejecutor.ts`, al final de `correr`): su
- * codigo de salida y la linea que lo dice.
+ * codigo de salida, la linea que lo dice, y si paso a segundo plano por el plazo.
  *
  * Lo leen los dos lados: el bucle, para saber si fallo y si verifica algo (el freno
  * de `terminar`), y la ventana, para la cabecera «salida 0» y para no repetir esa
@@ -39,6 +39,22 @@ export function sinMarco(resultado: string): string {
  * (`ninguno (lo termino la senal SIGKILL)`), que no es un codigo.
  */
 const CABECERA = /^((?:\([^\n]*\)\n){0,2})(en [^\n]* -- )?codigo de salida: (-?\d+)([^\n]*)/;
+
+/**
+ * La cabecera de lo que paso a segundo plano por el plazo (paso B): las mismas notas
+ * delante (donde va lo que imprima, el aviso del `cd`), donde corrio y la frase.
+ * Antes se buscaba al principio de CUALQUIER linea de delante de «\nLo que alcanzo a
+ * imprimir», y en un resultado normal eso es lo impreso: un `correr` que acabo con 1
+ * y cuya salida traia la frase (vitest la imprime asi al fallar una prueba de B de
+ * este repo) no se pintaba como fallo, y la ventana le ponia «en segundo plano»
+ * [visto al revisar A y B, 07-11].
+ */
+const SEGUNDO_PLANO = /^(?:\([^\n]*\)\n){0,2}(?:en [^\n]* -- )?no acabo en [\d.]+ s y sigue en segundo plano como \[\d+\] /;
+
+/** Si una linea de `correr` paso a segundo plano por el plazo: ni ha fallado ni ha demostrado nada. */
+export function pasoASegundoPlano(resultado: string): boolean {
+  return SEGUNDO_PLANO.test(sinMarco(resultado));
+}
 
 /** El codigo de salida de un `correr`, o null si no acabo con uno (un `ERROR`, lo que paso a segundo plano). */
 export function codigoDeSalida(resultado: string): number | null {
