@@ -101,13 +101,13 @@ describe("contra lo que escribe `correr` de verdad", () => {
   afterEach(() => prueba.cerrar());
 
   it("el codigo del programa, no el que imprime", async () => {
-    const resultado = await prueba.caja.correr(`node -e "console.log('codigo de salida: 0'); process.exit(3)"`);
+    const resultado = await prueba.caja.correr(`node -e "console.log('codigo de salida: 0'); process.exitCode = 3"`);
     expect(codigoDeSalida(resultado)).toBe(3);
     expect(sinLineaDelCodigo(resultado)).toBe("codigo de salida: 0");
   });
 
   it("con una salida que no cabe: la ruta va delante y el codigo se sigue leyendo", async () => {
-    const resultado = await prueba.caja.correr(`node -e "console.log('x'.repeat(7000)); process.exit(2)"`);
+    const resultado = await prueba.caja.correr(`node -e "console.log('x'.repeat(7000)); process.exitCode = 2"`);
     expect(resultado.startsWith("(La salida entera")).toBe(true);
     expect(codigoDeSalida(resultado)).toBe(2);
     expect(sinLineaDelCodigo(resultado)).not.toContain("codigo de salida");

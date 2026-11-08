@@ -1953,9 +1953,12 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
   });
 
   it("lo que pasa de 6.000 va entero a un archivo de fuera, y su ruta es la primera linea", async () => {
+    // `exitCode` y no `process.exit(1)`: fuera de Windows, escribir a una tuberia es
+    // asincrono, y `exit` tira lo que aun no salio [medido, CI run 143: 680 y 1350
+    // lineas de 2001 en Linux; en Windows, todas].
     caja().escribirArchivo(
       "ruidoso.js",
-      "for (let i = 0; i < 2000; i++) console.log('linea ' + i);\nconsole.error('LA CAUSA'); process.exit(1);\n",
+      "for (let i = 0; i < 2000; i++) console.log('linea ' + i);\nconsole.error('LA CAUSA'); process.exitCode = 1;\n",
     );
     const salida = await caja().correr("node ruidoso.js");
     const ruta = rutaDe(salida.split("\n")[0]!);
