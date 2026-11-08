@@ -2009,6 +2009,21 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
     expect(readFileSync(dentro("a.txt"), "utf8")).toBe("mio\n");
   });
 
+  it("`buscar` con una salida en `en` dice como buscar en ella, y lo que dice funciona", async () => {
+    // [medido, 07-11, la prueba corta con Nemotron] Vio la ruta y fue a `buscar` con
+    // `en: <la ruta>`; «Ningun archivo casa con en… Prueba con listar» no le dijo como,
+    // y se quedo sin pasos.
+    const ruta = rutaDe(await caja().correr(`node -e "for (let i = 1; i <= 3000; i++) console.log('L' + i)"`))!;
+    const buscado = await ejecutarHerramienta(caja(), "buscar", { patron: "L2990", en: ruta });
+    expect(buscado).toMatch(/^ERROR/);
+    expect(buscado).toContain("`correr`");
+    const orden = /`(grep -n [^`]+)`/.exec(buscado)?.[1];
+    expect(orden, buscado).toBeDefined();
+    expect(await caja().correr(orden!)).toContain("2990:L2990");
+    // Y la linea de la ruta lo dice desde el principio.
+    expect((await caja().correr(`node -e "console.log('w'.repeat(7000))"`)).split("\n")[0]).toContain("`grep -n` con `correr`");
+  });
+
   it("solo las de ESTA conversacion: ni otra de la carpeta, ni la de otra caja, ni las de antes de reiniciar", async () => {
     const mia = rutaDe(await caja().correr(`node -e "console.log('m'.repeat(7000))"`))!;
     // Puesta a mano junto a la suya: no se la dieron, no se lee.

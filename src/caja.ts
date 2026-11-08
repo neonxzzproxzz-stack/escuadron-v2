@@ -43,7 +43,7 @@ import type { Fallo } from "./vision/lenguaje.js";
 import { Vision, visionApagada, type OpcionesDeVision, type QueVer } from "./vision/vision.js";
 import { carpetasDeProgramasDeUnix, comoLanzar, nombreDelPrograma, nuloDeWindows, resolverEjecutable } from "./comando.js";
 import { Ejecutor, INTERNOS, PLAZO_MAXIMO, Rechazo, type Preparado } from "./ejecutor.js";
-import type { OpcionesDeSalidas } from "./salidas.js";
+import { rutaParaElModelo, type OpcionesDeSalidas } from "./salidas.js";
 import { analizar, expandir, literal, programasDe } from "./shell.js";
 import { MARCA, banderaQueApaga, entornoDeJaula } from "./jaula.js";
 import { banderaQueLanza, banderasFijas } from "./buscadores.js";
@@ -717,6 +717,16 @@ export class Caja {
     patron: string,
     opciones: { en?: string; regex?: boolean; ignorarMayusculas?: boolean } = {},
   ): Promise<string> {
+    // `buscar` recorre el proyecto: una salida guardada (`src/salidas.ts`) no esta en
+    // el. [medido, 07-11, la prueba corta con Nemotron] Vio la ruta y fue a buscar ahi
+    // con `en`; «Ningun archivo casa con en» no le dijo como, y se quedo sin pasos.
+    if (opciones.en !== undefined && this.shell.esDeLasSalidas(opciones.en)) {
+      const ruta = rutaParaElModelo(opciones.en);
+      const texto = patron.replace(/["\\$`]/g, (c) => `\\${c}`);
+      return `ERROR: \`buscar\` solo mira los archivos del proyecto, y ${ruta} es la salida guardada de un ` +
+        `comando. Para buscar en ella, \`correr\` con \`grep -n "${texto}" ${ruta}\`; para leer un trozo, ` +
+        "`leer_archivo` con esa ruta y `desde`.";
+    }
     try {
       const resultado = await lectura.buscar(this.raiz, patron, opciones);
       return await lectura.formatear(resultado, patron, this.raiz, opciones);

@@ -725,7 +725,10 @@ export class Ejecutor {
       return entera.fallo ? `(La salida entera no se pudo guardar: ${entera.fallo}. Aqui va recortada por el medio.)\n` : "";
     }
     const ruta = rutaParaElModelo(entera.ruta);
-    const leerla = "`leer_archivo` con esa ruta (y `desde` para un trozo), o `grep -n` con ella";
+    // «o `grep -n` con ella» no bastaba: Nemotron fue a buscar con `buscar`, que solo
+    // mira el proyecto [medido, 07-11, la prueba corta].
+    const leerla = "`leer_archivo` con esa ruta (y `desde` para un trozo); para buscar en ella, `grep -n` con " +
+      "`correr` (`buscar` solo mira el proyecto)";
     if (enSegundoPlano) return `(Todo lo que imprima, desde que empezo, va a ${ruta}: ${leerla}.)\n`;
     const lineas = `${entera.lineas.toLocaleString("es")} ${entera.lineas === 1 ? "linea" : "lineas"}`;
     if (entera.fallo) {
