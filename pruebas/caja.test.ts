@@ -6,7 +6,8 @@
  * auditarlo. Las medidas que se citan son de esa auditoria.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -1723,6 +1724,21 @@ describe.skipIf(resolverEjecutable("python") === null)(
       expect(salida).toContain("caja");
     });
 
+    it("python escribe en lo aprobado fuera de la carpeta (usuario, 02-11), y en lo demas sigue sin poder", async () => {
+      const aprobada = path.join(prueba.base, "aprobada");
+      mkdirSync(aprobada);
+      caja().aprobarCarpetas([aprobada]);
+      const dentroDeAprobada = path.join(aprobada, "py.txt").replace(/\\/g, "/");
+      const canario = path.join(prueba.base, "canario-py-aprobada.txt").replace(/\\/g, "/");
+      writeFileSync(canario, "intacto", "utf8");
+      caja().escribirArchivo("dos.py", `open(r'${dentroDeAprobada}','w').write('hola')\nopen(r'${canario}','w').write('PISADO')\n`);
+
+      await caja().correr("python dos.py");
+
+      expect(readFileSync(dentroDeAprobada, "utf8")).toBe("hola");
+      expect(readFileSync(canario, "utf8")).toBe("intacto");
+    });
+
     it("ni con un guion .py, que es como el modelo escribe de verdad", async () => {
       const fuera = path.join(prueba.base, "canario-py-guion.txt").replace(/\\/g, "/");
       writeFileSync(fuera, "intacto", "utf8");
@@ -2025,6 +2041,25 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
     expect(await caja().correr(orden!)).toContain("2990:L2990");
     // Y la linea de la ruta lo dice desde el principio.
     expect((await caja().correr(`node -e "console.log('w'.repeat(7000))"`)).split("\n")[0]).toContain("`grep -n` con `correr`");
+  });
+
+  it("lo de fuera se pregunta, pero una salida guardada no: la suya se lee sin mas, y escribir se dice que no", async () => {
+    // Desde `carpetas-con-permiso`, salir de la carpeta de trabajo se le pregunta a la
+    // persona (`queHayQuePedirFuera`). Sin esto, leer la salida propia preguntaba (y sin
+    // nadie que conteste, el banco, se rechazaba), y escribir en ella se podia aprobar.
+    const ruta = rutaDe(await caja().correr(`node -e "console.log('p'.repeat(7000))"`))!;
+    expect(caja().queHayQuePedirFuera("leer_archivo", { ruta })).toBeNull();
+    expect(caja().queHayQuePedirFuera("buscar", { patron: "p", en: ruta })).toBeNull();
+    const intentos: Array<[string, Record<string, unknown>]> = [
+      ["escribir_archivo", { ruta, contenido: "x" }],
+      ["editar_archivo", { ruta, ediciones: [{ viejo: "p", nuevo: "x" }] }],
+      ["borrar", { ruta }],
+      ["mover", { origen: ruta, destino: "x.txt" }],
+      ["correr", { comando: `echo x > ${ruta}` }],
+    ];
+    for (const [nombre, args] of intentos) {
+      expect(caja().queHayQuePedirFuera(nombre, args), nombre).toMatchObject({ error: expect.stringContaining("salida guardada") });
+    }
   });
 
   it("solo las de ESTA conversacion: ni otra de la carpeta, ni la de otra caja, ni las de antes de reiniciar", async () => {
@@ -2691,5 +2726,232 @@ describe("lo de fuera de la lista, con permiso: la caja deja pasar ESOS y nada m
     const salida = await caja().correr("docker run x > log.txt 2>&1 & wait %1", undefined, undefined, undefined, new Set(["docker"]));
     expect(salida).toContain("codigo de salida: 0");
     expect(corridos()).toEqual(["docker run x"]);
+  });
+});
+
+/**
+ * [usuario, 02-11] «Escuadron tiene que hacer lo que hace Claude Code»: fuera de la
+ * carpeta de trabajo, con el permiso de la persona. La caja dice QUE hay que pedir
+ * (`queHayQuePedirFuera`, la ruta REAL y si es para leer o escribir) y deja pasar lo
+ * aprobado: para siempre en esta conversacion (`aprobarCarpetas`), o solo durante una
+ * llamada (`conPermisoEstaVez`). Lo que tampoco se haria dentro se rechaza sin preguntar.
+ */
+describe("fuera de la carpeta de trabajo, con permiso", () => {
+  const real = (ruta: string) => realpathSync.native(ruta);
+  const otra = () => {
+    const carpeta = path.join(prueba.base, "otra");
+    mkdirSync(carpeta, { recursive: true });
+    return carpeta;
+  };
+
+  it("dentro no hay nada que pedir; fuera, la ruta real, si es para leer o escribir, y su carpeta", () => {
+    expect(caja().queHayQuePedirFuera("leer_archivo", { ruta: "dentro.txt" })).toBeNull();
+    expect(caja().queHayQuePedirFuera("leer_archivo", { ruta: prueba.canario })).toEqual({
+      rutas: [{ ruta: real(prueba.canario), acceso: "leer" }],
+      carpetas: [real(prueba.base)],
+      guardable: true,
+    });
+    expect(caja().queHayQuePedirFuera("escribir_archivo", { ruta: "../nuevo.md", contenido: "x" })).toMatchObject({
+      rutas: [{ ruta: path.join(real(prueba.base), "nuevo.md"), acceso: "escribir" }],
+    });
+    // Una carpeta que se lista es ELLA la que se aprueba, no la de encima.
+    expect(caja().queHayQuePedirFuera("listar", { carpeta: otra() })).toMatchObject({ carpetas: [real(otra())] });
+  });
+
+  it("todas las herramientas con rutas lo piden, y `correr` por su carpeta, su `cd`, su `<` y su `>`", () => {
+    writeFileSync(path.join(otra(), "a.ts"), "export const a = 1;\n");
+    const fueraTs = path.join(otra(), "a.ts");
+    const casos: Array<[string, Record<string, unknown>, Array<[string, string]>]> = [
+      ["ver_codigo", { que: "simbolos", ruta: fueraTs }, [[fueraTs, "leer"]]],
+      ["buscar", { patron: "a", en: otra() }, [[otra(), "leer"]]],
+      ["editar_archivo", { ruta: fueraTs, ediciones: [] }, [[fueraTs, "escribir"]]],
+      ["mover", { origen: fueraTs, destino: "a.ts" }, [[fueraTs, "escribir"]]],
+      ["borrar", { ruta: fueraTs }, [[fueraTs, "escribir"]]],
+      ["correr", { comando: "ls", carpeta: otra() }, [[otra(), "leer"]]],
+      ["correr", { comando: `cd ${otra()} && cat < a.ts > ../copia.ts` }, [
+        [otra(), "leer"], [fueraTs, "leer"], [path.join(prueba.base, "copia.ts"), "escribir"],
+      ]],
+    ];
+    for (const [nombre, args, esperadas] of casos) {
+      const pedido = caja().queHayQuePedirFuera(nombre, args);
+      expect(pedido, nombre).not.toBeNull();
+      expect(pedido && "rutas" in pedido ? pedido.rutas : pedido, nombre).toEqual(
+        esperadas.map(([ruta, acceso]) => ({ ruta: real(path.dirname(ruta)) + path.sep + path.basename(ruta), acceso })),
+      );
+    }
+    expect(caja().queHayQuePedirFuera("correr", { comando: "echo hola > dentro.txt" })).toBeNull();
+    expect(caja().queHayQuePedirFuera("correr", { comando: "echo hola > /dev/null" })).toBeNull();
+  });
+
+  it("un enlace de dentro que apunta fuera se pregunta, ensenando adonde va de verdad", () => {
+    symlinkSync(otra(), dentro("puerta"), "junction");
+    expect(caja().queHayQuePedirFuera("leer_archivo", { ruta: "puerta" })).toBeTruthy();
+    expect(caja().queHayQuePedirFuera("escribir_archivo", { ruta: "puerta/x.md", contenido: "x" })).toMatchObject({
+      rutas: [{ ruta: path.join(real(otra()), "x.md"), acceso: "escribir" }],
+    });
+  });
+
+  it("`~` es la carpeta personal", () => {
+    expect(caja().queHayQuePedirFuera("listar", { carpeta: "~" })).toMatchObject({
+      rutas: [{ ruta: real(homedir()), acceso: "leer" }],
+    });
+  });
+
+  it("aprobada la carpeta, se lee y se escribe en ella sin pedir nada; en otra, no", () => {
+    caja().aprobarCarpetas([real(otra())]);
+    expect(caja().queHayQuePedirFuera("escribir_archivo", { ruta: path.join(otra(), "n.md"), contenido: "x" })).toBeNull();
+    expect(caja().escribirArchivo(path.join(otra(), "n.md"), "hola")).toMatch(/^Escrito/);
+    expect(readFileSync(path.join(otra(), "n.md"), "utf8")).toBe("hola");
+    expect(caja().leerArchivo(path.join(otra(), "n.md"))).toContain("hola");
+    expect(caja().queHayQuePedirFuera("leer_archivo", { ruta: prueba.canario })).toBeTruthy();
+    expect(() => caja().leerArchivo(prueba.canario)).toThrow(/fuera de/);
+    // Otra conversacion empieza sin nada aprobado.
+    caja().olvidarAprobadas();
+    expect(() => caja().leerArchivo(path.join(otra(), "n.md"))).toThrow(/fuera de/);
+  });
+
+  it("lo escrito fuera dice que no hay deshacer", () => {
+    caja().aprobarCarpetas([real(otra())]);
+    expect(caja().escribirArchivo(path.join(otra(), "n.md"), "hola")).toMatch(/no hay deshacer/);
+    expect(caja().escribirArchivo("dentro.md", "hola")).not.toMatch(/deshacer/);
+  });
+
+  it("el si de esta vez vale solo durante la llamada", async () => {
+    const nuevo = path.join(otra(), "una-vez.md");
+    const escrito = await caja().conPermisoEstaVez([real(otra())], async () => caja().escribirArchivo(nuevo, "x"));
+    expect(escrito).toMatch(/^Escrito/);
+    expect(() => caja().escribirArchivo(nuevo, "y")).toThrow(/fuera de/);
+    expect(caja().queHayQuePedirFuera("leer_archivo", { ruta: nuevo })).toBeTruthy();
+  });
+
+  it("las carpetas anadidas al arrancar valen como la de trabajo, y no se olvidan con la conversacion", () => {
+    const anadida = otra();
+    const conAnadida = new Caja(path.join(prueba.base, "trabajo2"), { anadidas: [anadida] });
+    conAnadida.olvidarAprobadas();
+    expect(conAnadida.queHayQuePedirFuera("escribir_archivo", { ruta: path.join(anadida, "x.md"), contenido: "x" })).toBeNull();
+    expect(conAnadida.escribirArchivo(path.join(anadida, "x.md"), "x")).toMatch(/^Escrito/);
+    expect(conAnadida.carpetasPermitidas).toEqual([real(anadida)]);
+  });
+
+  it("fuera vale lo mismo que dentro: `.git` no se toca, y un `.env` no se escribe, mueve ni borra; no se pregunta", () => {
+    mkdirSync(path.join(otra(), ".git"));
+    writeFileSync(path.join(otra(), ".git", "HEAD"), "ref");
+    writeFileSync(path.join(otra(), ".env"), "CLAVE=secreta\n");
+    for (const [nombre, args] of [
+      ["escribir_archivo", { ruta: path.join(otra(), ".git", "HEAD"), contenido: "x" }],
+      ["borrar", { ruta: path.join(otra(), ".git", "HEAD") }],
+      ["mover", { origen: path.join(otra(), ".git"), destino: "git" }],
+      ["correr", { comando: `echo x > ${path.join(otra(), ".git", "HEAD")}` }],
+    ] as const) {
+      expect(caja().queHayQuePedirFuera(nombre, args), nombre).toMatchObject({ error: expect.stringContaining("no se toca") });
+    }
+    for (const [nombre, args] of [
+      ["escribir_archivo", { ruta: path.join(otra(), ".env"), contenido: "x" }],
+      ["borrar", { ruta: path.join(otra(), ".env") }],
+      ["mover", { origen: path.join(otra(), ".env"), destino: "env" }],
+      ["correr", { comando: `echo x >> ${path.join(otra(), ".env")}` }],
+    ] as const) {
+      expect(caja().queHayQuePedirFuera(nombre, args), nombre).toMatchObject({ error: expect.stringContaining("claves") });
+    }
+    // Leerlo si se puede preguntar, y sale tapado.
+    expect(caja().queHayQuePedirFuera("leer_archivo", { ruta: path.join(otra(), ".env") })).toMatchObject({ rutas: expect.any(Array) });
+    caja().aprobarCarpetas([real(otra())]);
+    const leido = caja().leerArchivo(path.join(otra(), ".env"));
+    expect(leido).not.toContain("secreta");
+    expect(caja().borrar(path.join(otra(), ".git", "HEAD"))).toMatch(/ERROR.*no se toca/);
+    expect(existsSync(path.join(otra(), ".git", "HEAD"))).toBe(true);
+  });
+
+  it("`Descargas` que no existe, con `Downloads` al lado: se le dice cual es, sin crear otra", () => {
+    mkdirSync(path.join(prueba.base, "Downloads"));
+    const pedido = caja().queHayQuePedirFuera("escribir_archivo", { ruta: path.join(prueba.base, "Descargas", "notas.md"), contenido: "hola" });
+    expect(pedido).toMatchObject({ error: expect.stringContaining(path.join(real(prueba.base), "Downloads")) });
+    // Sin la de ingles al lado, es una carpeta nueva como cualquiera: se pregunta.
+    expect(caja().queHayQuePedirFuera("escribir_archivo", { ruta: path.join(prueba.base, "Documentos", "a.md"), contenido: "x" }))
+      .toMatchObject({ rutas: expect.any(Array) });
+  });
+
+  it("lo que no existe no se pregunta: se dice", () => {
+    for (const [nombre, args] of [
+      ["leer_archivo", { ruta: path.join(prueba.base, "no-hay.md") }],
+      ["listar", { carpeta: path.join(prueba.base, "no-hay") }],
+      ["borrar", { ruta: path.join(prueba.base, "no-hay.md") }],
+      ["correr", { comando: `cd ${path.join(prueba.base, "no-hay")}` }],
+    ] as const) {
+      expect(caja().queHayQuePedirFuera(nombre, args), nombre).toMatchObject({ error: expect.stringContaining("no existe") });
+    }
+  });
+
+  it("una carpeta aprobada no se borra ni se mueve entera, como la de trabajo", () => {
+    caja().aprobarCarpetas([real(otra())]);
+    expect(caja().borrar(otra(), true)).toMatch(/^ERROR/);
+    expect(caja().mover(otra(), "otra2")).toMatch(/^ERROR/);
+    expect(existsSync(otra())).toBe(true);
+  });
+
+  it("`listar` y `buscar` fuera dan rutas absolutas, que se pueden pasar tal cual", async () => {
+    writeFileSync(path.join(otra(), "notas.md"), "una aguja aqui\n");
+    caja().aprobarCarpetas([real(otra())]);
+    const listado = caja().listar(otra());
+    const absoluta = path.join(real(otra()), "notas.md").split(path.sep).join("/");
+    expect(listado).toContain(absoluta);
+    const encontrado = await caja().buscar("aguja", { en: otra() });
+    expect(encontrado).toContain(absoluta);
+    expect(caja().leerArchivo(absoluta)).toContain("aguja");
+  });
+
+  it("`correr` escribe con `>` en lo aprobado, y lo que corre en la caja de node tambien", async () => {
+    caja().aprobarCarpetas([real(otra())]);
+    const salida = await caja().correr(`echo hola > ${path.join(otra(), "eco.txt")}`);
+    expect(salida).toMatch(/codigo de salida: 0/);
+    expect(readFileSync(path.join(otra(), "eco.txt"), "utf8").trim()).toBe("hola");
+    // Por la ruta real, la que ve el modelo; la que se escribio al preguntar, en «otro camino», abajo.
+    writeFileSync(dentro("escribe.js"), `require('fs').writeFileSync(${JSON.stringify(path.join(real(otra()), "node.txt"))}, 'x')`);
+    expect(await caja().correr("node escribe.js")).toMatch(/codigo de salida: 0/);
+    expect(existsSync(path.join(otra(), "node.txt"))).toBe(true);
+    // Lo no aprobado sigue cerrado para node.
+    writeFileSync(dentro("escribe2.js"), `require('fs').writeFileSync(${JSON.stringify(prueba.canario)}, 'roto')`);
+    await caja().correr("node escribe2.js");
+    expect(readFileSync(prueba.canario, "utf8")).toBe("intacto");
+  });
+
+  /**
+   * [CI run 123, Windows, 02-11] El temporal del CI es `C:\Users\RUNNER~1\...` y su ruta
+   * real `C:\Users\runneradmin\...`: el permiso de node compara la ruta TAL CUAL, y con
+   * solo la real aprobada, un guion que escribia por la otra forma se quedaba sin
+   * permiso; `buscar` daba la forma escrita. Aqui, lo mismo con un enlace.
+   */
+  describe("una carpeta aprobada a la que se llega por otro camino (un enlace; en Windows, un nombre corto)", () => {
+    const conAtajo = (): { otraReal: string; atajo: string } => {
+      const atajo = path.join(prueba.base, "atajo");
+      symlinkSync(otra(), atajo, "junction");
+      return { otraReal: real(otra()), atajo };
+    };
+
+    it("node escribe por la ruta con la que se pregunto", async () => {
+      const { atajo } = conAtajo();
+      const pedido = caja().queHayQuePedirFuera("escribir_archivo", { ruta: path.join(atajo, "x.md"), contenido: "x" });
+      if (!pedido || !("rutas" in pedido)) throw new Error("tenia que preguntar");
+      caja().aprobarCarpetas(pedido.carpetas);
+      writeFileSync(dentro("por-atajo.js"), `require('fs').writeFileSync(${JSON.stringify(path.join(atajo, "node.txt"))}, 'x')`);
+
+      expect(await caja().correr("node por-atajo.js")).toMatch(/codigo de salida: 0/);
+      expect(existsSync(path.join(otra(), "node.txt"))).toBe(true);
+    });
+
+    it("`buscar` da la ruta real, como `listar`", async () => {
+      const { otraReal, atajo } = conAtajo();
+      writeFileSync(path.join(otra(), "notas.md"), "una aguja aqui\n");
+      caja().aprobarCarpetas([otraReal]);
+      const absoluta = path.join(otraReal, "notas.md").split(path.sep).join("/");
+      expect(caja().listar(atajo)).toContain(absoluta);
+      expect(await caja().buscar("aguja", { en: atajo })).toContain(absoluta);
+    });
+  });
+
+  it("`banderasDeCaja` deja escribir en cada carpeta permitida", () => {
+    expect(banderasDeCaja("/r", "22.13.0", ["/a", "/b"])).toEqual([
+      "--permission", "--allow-fs-read=*", "--allow-fs-write=/r", "--allow-fs-write=/a", "--allow-fs-write=/b",
+    ]);
   });
 });

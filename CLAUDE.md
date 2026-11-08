@@ -116,11 +116,16 @@ lo estrecho, en el panel.
   arranca `correr`, solo en parte**: `node` por el runtime, `python` a medias, el
   resto de la lista nada, y lo aprobado fuera de ella, nada A PROPÓSITO (se le dice a la
   persona). Protege de accidentes, no de un agente dirigido. Cambios, con prueba antes en `caja.test.ts`.
-- **`resolver` mira la ruta REAL** (enlaces y uniones resueltos) y rechaza el
-  primer tramo `..`, no el prefijo (`..foo.txt` es de dentro). En Windows
-  rechaza un nombre con `< > : " | ? *` o un carácter de control diciendo CUÁL
-  (`caracterQueWindowsNoAdmite`; los dos puntos de `C:\` no cuentan, los de
-  `a:b.txt` sí), porque el error de Windows no lo decía; fuera de Windows valen.
+- **Fuera de la carpeta de trabajo, con el sí de la persona** (usuario, 02-11: «más
+  libre, como Claude Code»): toda herramienta con rutas y el `cd`/`<`/`>` de `correr`
+  se preguntan (`queHayQuePedirFuera`, en el bucle tras el `deny`) con la ruta REAL y si
+  es leer o escribir. «Sí», esa llamada (`conPermisoEstaVez`); «siempre», esa carpeta
+  hasta que acaba la conversación (`aprobarCarpetas`, sin guardar); `--add-dir`, todas.
+  Fuera vale lo de dentro (`.git`, `.env`, `deny`, plan) y no hay deshacer: se dice.
+  Sin nadie, se rechaza. **`resolver` mira la ruta REAL** (enlaces y uniones resueltos),
+  rechaza el primer tramo `..`, no el prefijo (`..foo.txt` es de dentro), y `~` es la
+  carpeta personal. En Windows, un nombre con `< > : " | ? *` o un control se rechaza
+  diciendo CUÁL (`caracterQueWindowsNoAdmite`; los dos puntos de `C:\` no cuentan).
 - **`correr` es un shell sin shell debajo** (`src/shell.ts` lee la línea como sh,
   `src/ejecutor.ts` la ejecuta, `Caja.preparar` decide): `|`, `&&`, un `cd` que se
   queda, `$X`, `*`, `>`, `2>&1` y `&` con `jobs` y `wait`. **Nunca `exec()` ni `bash -c`**:
@@ -136,7 +141,7 @@ lo estrecho, en el panel.
   línea; solo `leer_archivo` lo lee, y solo los de esa conversación. El porqué de cada
   desvío de sh, en `src/ejecutor.ts` y `docs/porque.md`.
 - **Lo que escribe el modelo corre METIDO en la caja**: `node` con `--permission
-  --allow-fs-read=* --allow-fs-write=<raiz>` (`banderasDeCaja`), sujeto por el
+  --allow-fs-read=* --allow-fs-write=<raiz>` y una más por carpeta aprobada (`banderasDeCaja`), sujeto por el
   runtime. No se le dejan pasar `--allow-*` (se sumarían), y al hijo se le
   quita `NODE_OPTIONS` (con `--allow-fs-write=*` ahí, la caja se abría). Pide
   **Node 22.13+**, donde `--permission` es estable; por debajo no hay caja y
@@ -751,12 +756,8 @@ su número, o no vale.
   nieto muere aunque nadie mate el árbol [medido, 27-09]. El nieto de la prueba
   va con `detached` en Windows, y sin él fuera, donde `matarArbol` mata el
   grupo (ver `pruebas/piloto-proceso.test.ts`).
-- **El banco no mide si el equipo se suspende**: una corrida de 3 tareas × 5
-  duró 57 horas y 10 de las 15 murieron con `Connection error.` [medido, 14-09].
-  Antes de medir, deja el equipo despierto y la tapa abierta: con la suspensión por
-  inactividad en 0, cerrarla o pulsar el botón cortó otra (evento 42 de
-  Kernel-Power, «Button or Lid») [medido, 31-10]. Mira ese evento antes de culpar
-  al proveedor.
+- **El banco no mide si el equipo se suspende** (`Connection error.` en masa): equipo
+  despierto y tapa abierta; antes de culpar al proveedor, el evento 42 de Kernel-Power.
 - **Un error del proveedor no es un fallo del agente**: una fila `NO NO 14` con
   un motivo detrás (`403`, `401`) no llegó a hablar con el modelo.
 

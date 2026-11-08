@@ -941,10 +941,7 @@ function preguntarCorrer(linea: string, correr: { programas: string[]; guardable
   if (despues === undefined) aviso.textContent = correr.aviso;
   else aviso.append(antes ?? "", el("strong", undefined, "fuera"), despues);
 
-  const comando = el("div", "pregunta-linea");
-  const codigo = el("code", undefined, linea);
-  const copiar = botonCopiar(linea, "Copiar la línea", "Copiada", "pregunta-icono");
-  comando.append(codigo, copiar);
+  const comando = lineaCopiable(linea, "Copiar la línea", "Copiada");
 
   const botones = el("div", "pregunta-botones");
   const si = el("button", "boton-ejecutar");
@@ -955,7 +952,7 @@ function preguntarCorrer(linea: string, correr: { programas: string[]; guardable
     : null;
   const no = el("button", "boton-sobrio boton-no", "No ejecutar");
   const todos = [si, ...(siempre ? [siempre] : []), no, cerrar];
-  for (const boton of [...todos, copiar]) boton.type = "button";
+  for (const boton of todos) boton.type = "button";
   const contestar = (valor: boolean | "siempre"): void => {
     for (const boton of todos) boton.disabled = true;
     const frase =
@@ -978,6 +975,98 @@ function preguntarCorrer(linea: string, correr: { programas: string[]; guardable
   turno.pregunta = caja;
   anadir(caja);
   // El foco va al boton que no ejecuta: un Enter distraido no corre nada.
+  no.focus();
+}
+
+/**
+ * Un texto que se aprueba tal cual (la linea de `correr`, una ruta de fuera), en su
+ * caja y con su boton de copiar: puede ser largo, y copiarlo es la forma de mirarlo
+ * con calma en otra parte.
+ */
+function lineaCopiable(texto: string, rotulo: string, hecho: string): HTMLDivElement {
+  const linea = el("div", "pregunta-linea");
+  linea.append(el("code", undefined, texto), botonCopiar(texto, rotulo, hecho, "pregunta-icono"));
+  return linea;
+}
+
+/**
+ * La pregunta antes de salir de la carpeta de trabajo (usuario, 02-11): que se hace,
+ * con la ruta REAL, el aviso (alli no hay deshacer, o lo leido va al modelo) y tres
+ * botones: «Si», «Si, y no volver a preguntar por esa carpeta» (en esta conversacion;
+ * no si es una raiz de disco) y «No», con el foco en «No».
+ *
+ * Con el diseno de la de `correr` (usuario, 02-11: «que vaya igual que correr»): su
+ * clase y sus piezas. La X contesta «No», como alli.
+ */
+function preguntarFuera(fuera: {
+  herramienta: string;
+  rutas: Array<{ ruta: string; acceso: "leer" | "escribir" }>;
+  carpetas: string[];
+  guardable: boolean;
+  aviso: string;
+  comando?: string;
+}): void {
+  const caja = el("div", "pregunta pregunta-correr pregunta-fuera");
+  caja.setAttribute("role", "alertdialog");
+  caja.setAttribute("aria-label", "Pregunta antes de salir de la carpeta de trabajo");
+  const cabecera = el("div", "pregunta-cabecera");
+  const rotulo = el("p", "pregunta-rotulo", "Permiso fuera de la carpeta de trabajo");
+  const cerrar = el("button", "pregunta-icono pregunta-cerrar");
+  cerrar.setAttribute("aria-label", "No");
+  cerrar.title = "No";
+  cerrar.append(icono(...ICONOS.cerrar));
+  cabecera.append(rotulo, cerrar);
+
+  // «fuera», resaltado como en la de `correr`; si el motor cambia el texto, sale tal cual.
+  const aviso = el("p", "pregunta-aviso");
+  const [antes, despues] = fuera.aviso.split("fuera", 2);
+  if (despues === undefined) aviso.textContent = fuera.aviso;
+  else aviso.append(antes ?? "", el("strong", undefined, "fuera"), despues);
+
+  const verbo = (acceso: "leer" | "escribir"): string => {
+    if (acceso === "leer") return fuera.herramienta === "listar" || fuera.herramienta === "correr" ? "Entrar en" : "Leer";
+    if (fuera.herramienta === "borrar") return "Borrar";
+    if (fuera.herramienta === "mover") return "Mover";
+    return "Escribir en";
+  };
+  const rutas = fuera.rutas.flatMap((r) => [
+    el("p", "pregunta-aviso", verbo(r.acceso)),
+    lineaCopiable(r.ruta, "Copiar la ruta", "Copiada"),
+  ]);
+  const linea = fuera.comando === undefined ? [] : [lineaCopiable(fuera.comando, "Copiar la línea", "Copiada")];
+
+  const botones = el("div", "pregunta-botones");
+  const si = el("button", "boton-ejecutar");
+  si.append(icono(...ICONOS.hecho), el("span", undefined, "Sí"));
+  const carpetas = fuera.carpetas.join(", ");
+  const siempre = fuera.guardable
+    ? el("button", "boton-sobrio boton-siempre", `Sí, y no volver a preguntar por ${carpetas} en esta conversación`)
+    : null;
+  const no = el("button", "boton-sobrio boton-no", "No");
+  const todos = [si, ...(siempre ? [siempre] : []), no, cerrar];
+  for (const boton of todos) boton.type = "button";
+  const contestar = (valor: boolean | "siempre"): void => {
+    for (const boton of todos) boton.disabled = true;
+    const frase =
+      valor === "siempre" ? `Permitido; no vuelvo a preguntar por ${carpetas} en esta conversación.` : valor ? "Permitido." : "No se toca.";
+    caja.dataset["frase"] = frase;
+    llamar("/api/permiso", { si: valor }).then(
+      () => cerrarPregunta(caja, frase),
+      () => {
+        delete caja.dataset["frase"];
+        for (const boton of todos) boton.disabled = false;
+      },
+    );
+  };
+  si.addEventListener("click", () => contestar(true));
+  siempre?.addEventListener("click", () => contestar("siempre"));
+  no.addEventListener("click", () => contestar(false));
+  cerrar.addEventListener("click", () => contestar(false));
+  botones.append(si, ...(siempre ? [siempre] : []), no);
+  caja.append(cabecera, aviso, ...linea, ...rutas, botones);
+  turno.pregunta = caja;
+  anadir(caja);
+  // El foco va al que no toca nada: un Enter distraido no sale de la carpeta.
   no.focus();
 }
 
@@ -1326,6 +1415,7 @@ function pintar(evento: EventoDeVentana): void {
     }
     case "permiso":
       if (evento.correr) preguntarCorrer(evento.detalle, evento.correr);
+      else if (evento.fuera) preguntarFuera(evento.fuera);
       else preguntar(evento.detalle);
       break;
     case "listo":

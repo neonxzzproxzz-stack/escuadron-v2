@@ -13,7 +13,8 @@
  * pieza que hay que montar en un proyecto asi -- antes que el bucle mismo.
  */
 
-import { readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 
 import type { AlEvento, CambioDeArchivo, EventoDeSesion, PasoDelPlan, ResumenDeCambios } from "./eventos.js";
@@ -21,7 +22,7 @@ import { alVacio } from "./eventos.js";
 import { diferencia } from "./diferencia.js";
 import type { LlamadaDeHerramienta, Mensaje } from "./historial.js";
 import { encogerResultadosViejos, historialRoto, podar } from "./historial.js";
-import type { Caja } from "./caja.js";
+import type { Caja, RutaDeFuera } from "./caja.js";
 import { PERMITIDOS } from "./caja.js";
 import { ejecutarHerramienta, soloLee } from "./herramientas.js";
 import { nombreDelPrograma } from "./comando.js";
@@ -113,10 +114,28 @@ export type Pedir = (
 
 /**
  * Lo que se le pregunta a la persona: antes de algo que no tiene vuelta atras
- * (`borrar`), o de una linea de `correr` con programas de fuera de la lista, que
- * corren fuera de la caja.
+ * (`borrar`), de una linea de `correr` con programas de fuera de la lista, que
+ * corren fuera de la caja, o de una herramienta que sale de la carpeta de trabajo
+ * (`fuera`, usuario 02-11: «mas libre, como Claude Code»).
  */
 export type PeticionDePermiso =
+  | {
+      herramienta: "fuera";
+      /** La herramienta que sale: `leer_archivo`, `correr`... */
+      nombre: string;
+      /** Las rutas REALES de fuera, y si es para leer o escribir. */
+      rutas: RutaDeFuera[];
+      /** Lo que se aprueba con «no volver a preguntar por esta carpeta» (en esta conversacion). */
+      carpetas: string[];
+      /** Si se puede contestar eso (no, si es una raiz de disco). */
+      guardable: boolean;
+      /** Lo que tiene que saber quien aprueba: que alli no hay deshacer, o que lo leido va al modelo. */
+      aviso: string;
+      /** La linea, si es `correr`. */
+      comando?: string;
+      /** Dicho en una linea: "escribir C:\Users\x\Downloads\notas.md". */
+      detalle: string;
+    }
   | {
       herramienta: "borrar";
       ruta: string;
@@ -143,7 +162,20 @@ export type PeticionDePermiso =
  * banco, una tuberia--: `borrar` se hace sin preguntar, y lo de fuera de la lista
  * de `correr` se rechaza, como antes de que se pudiera pedir.
  */
-export type Permiso = (peticion: PeticionDePermiso) => Promise<boolean>;
+export type Permiso = (peticion: PeticionDePermiso) => Promise<RespuestaDePermiso>;
+
+/**
+ * Lo que contesta la persona. `"siempre"`: en `correr`, no volver a preguntar por esos
+ * programas en esta carpeta (lo guarda la sesion); en `fuera`, por esas carpetas en
+ * esta conversacion (lo aprueba el bucle en la caja). En `borrar` es un si.
+ */
+export type RespuestaDePermiso = boolean | "siempre";
+
+/** [usuario, 02-11] Lo que tiene que saber quien deja escribir fuera de la carpeta de trabajo. */
+export const AVISO_FUERA_ESCRIBIR =
+  "Esto es fuera de la carpeta de trabajo, y ahí no hay deshacer: el punto de retorno solo cubre la carpeta de trabajo.";
+/** Y quien deja leer: lo leido viaja al proveedor del modelo. */
+export const AVISO_FUERA_LEER = "Esto es fuera de la carpeta de trabajo: lo que lea se le manda al modelo.";
 
 /** [usuario, 02-11] Lo que tiene que saber quien aprueba una linea de fuera de la lista. */
 export const AVISO_FUERA_DE_LA_CAJA =
@@ -400,6 +432,37 @@ function peticionDeCorrer(caja: Caja, args: Record<string, unknown>): { pedir: P
     pedir: {
       herramienta: "correr", comando, programas: pedido.programas, guardable: pedido.guardable,
       aviso: AVISO_FUERA_DE_LA_CAJA, detalle: comando,
+    },
+  };
+}
+
+/** El verbo de cada ruta, dicho para una persona. */
+function verboDe(nombre: string, ruta: RutaDeFuera): string {
+  if (ruta.acceso === "leer") return nombre === "listar" || nombre === "correr" ? "entrar en" : "leer";
+  if (nombre === "borrar") return "borrar";
+  if (nombre === "mover") return "mover";
+  return "escribir en";
+}
+
+/**
+ * La pregunta de una herramienta que sale de la carpeta de trabajo, el error que la
+ * hace innecesaria, o null si no sale. Lo mira la caja (`queHayQuePedirFuera`).
+ */
+function peticionDeFuera(
+  caja: Caja,
+  nombre: string,
+  args: Record<string, unknown>,
+): { pedir: Extract<PeticionDePermiso, { herramienta: "fuera" }> } | { error: string } | null {
+  const pedido = caja.queHayQuePedirFuera(nombre, args);
+  if (pedido === null) return null;
+  if ("error" in pedido) return { error: pedido.error };
+  const comando = nombre === "correr" && typeof args["comando"] === "string" ? args["comando"] : undefined;
+  return {
+    pedir: {
+      herramienta: "fuera", nombre, rutas: pedido.rutas, carpetas: pedido.carpetas, guardable: pedido.guardable,
+      aviso: pedido.rutas.some((r) => r.acceso === "escribir") ? AVISO_FUERA_ESCRIBIR : AVISO_FUERA_LEER,
+      ...(comando !== undefined ? { comando } : {}),
+      detalle: pedido.rutas.map((r) => `${verboDe(nombre, r)} ${r.ruta}`).join("; "),
     },
   };
 }
@@ -781,8 +844,10 @@ export class Conversacion {
   ) {
     this.mensajes = [{ role: "system", content: sistemaBase() }];
     // La app tiene una caja por carpeta y una conversacion nueva cada vez: lo que
-    // dejo en segundo plano la anterior, y su `cd`, no son de esta.
+    // dejo en segundo plano la anterior, y su `cd`, no son de esta. Ni lo que la
+    // persona dejo tocar fuera «sin volver a preguntar»: era para aquella.
     caja.reiniciarShell();
+    caja.olvidarAprobadas();
   }
 
   private get empezada(): boolean {
@@ -987,7 +1052,7 @@ export class Conversacion {
    * [medido por el usuario, 24 y 25-09] Sin esto Nemotron dijo ser "Claude 3.5
    * Sonnet de Anthropic" y luego "de NVIDIA", y GLM 5.3, "Claude".
    */
-  private sistemaDelTurno(maxPasos: number, soloPlan: boolean): void {
+  private sistemaDelTurno(maxPasos: number, soloPlan: boolean, conPermiso = false): void {
     this.mensajes[0] = {
       role: "system",
       content:
@@ -1016,11 +1081,32 @@ export class Conversacion {
             `tocarias y como se comprobaria que funciona. El usuario lo ejecutara despues, ` +
             `fuera del modo plan.`
           : "") +
+        (conPermiso ? this.dondeEsta() : "") +
         // Detras de quien es y de sus reglas, y antes de las notas: lo aprendido no
         // pasa por encima de nada, y lo del proyecto sigue siendo lo ultimo que lee.
         this.oficio +
         (this.notas ?? ""),
     };
+  }
+
+  /**
+   * Donde esta, solo con alguien que conteste (sin nadie no puede salir, y el banco
+   * sigue midiendo el mismo sistema). [usuario, 02-11] Pidio un `.md` en sus Descargas
+   * y el modelo no sabia donde estaba su carpeta personal: cambia de un equipo a otro,
+   * asi que va aqui y no en el esquema, que solo dice que se puede.
+   */
+  private dondeEsta(): string {
+    const casa = homedir();
+    const descargas = ["Downloads", "Descargas"].find((d) => existsSync(path.join(casa, d)));
+    const permitidas = this.caja.carpetasPermitidas;
+    return (
+      `\n\nLa carpeta de trabajo es ${this.caja.raiz}. La carpeta personal del usuario es ${casa} (\`~\`)` +
+      (descargas ? `, y sus Descargas estan en ${path.join(casa, descargas)}` : "") +
+      "." +
+      (permitidas.length
+        ? ` Tambien puedes leer y escribir sin preguntar en: ${permitidas.join(", ")}.`
+        : "")
+    );
   }
 
   /** Un turno del usuario. Devuelve el resumen final, o null si no cerro. */
@@ -1095,7 +1181,7 @@ export class Conversacion {
     }
 
     const enModoPlan = Boolean(opciones.soloPlan);
-    this.sistemaDelTurno(maxPasos, enModoPlan);
+    this.sistemaDelTurno(maxPasos, enModoPlan, Boolean(opciones.permiso));
 
     const primero = !this.empezada;
     // "Mensaje del usuario" y no "Tarea": la palabra que se elija aqui decide
@@ -1553,6 +1639,55 @@ export class Conversacion {
           continue;
         }
 
+        // Fuera de la carpeta de trabajo (usuario, 02-11): detras de las reglas del
+        // proyecto, y delante de lo demas, porque sin este si no se toca nada. Sin
+        // nadie que conteste se rechaza, como siempre se rechazo: el banco y el piloto
+        // no cambian. Lo que no se haria aunque dijera que si --el `.git` de fuera, un
+        // archivo de claves, lo que no existe-- se dice sin preguntar.
+        let estaVez: string[] | null = null;
+        let fueraPreguntado = false;
+        const fuera = peticionDeFuera(this.caja, nombre, crudos);
+        if (fuera !== null) {
+          let negado: string | null = null;
+          if (!opciones.permiso) {
+            const rutas = "pedir" in fuera ? fuera.pedir.rutas.map((r) => r.ruta).join(", ") : "esa ruta";
+            negado =
+              `ERROR: ${rutas} queda fuera de la carpeta de trabajo (${this.caja.raiz}), y fuera de ella hace falta el ` +
+              "permiso de la persona; aqui no hay nadie que lo de, asi que no se ha tocado nada. Trabaja dentro de la " +
+              "carpeta, y si de verdad hace falta salir, diselo al usuario en tu resumen.";
+          } else if ("error" in fuera) {
+            negado = `ERROR: ${fuera.error}`;
+          } else {
+            let respuesta: RespuestaDePermiso = false;
+            try {
+              respuesta = await hastaElCorte(opciones.permiso(fuera.pedir), opciones.senal);
+            } catch (error) {
+              if (!cortado()) throw error;
+            }
+            if (cortado()) break;
+            if (respuesta === false) {
+              negado =
+                `ERROR: el usuario no ha dado permiso para ${fuera.pedir.detalle}, fuera de la carpeta de trabajo, ` +
+                "asi que no se ha tocado nada. No insistas ni lo intentes por otra via (tampoco con `correr`): sigue con " +
+                "el resto del trabajo y dilo en tu resumen.";
+            } else if (respuesta === "siempre" && fuera.pedir.guardable) {
+              this.caja.aprobarCarpetas(fuera.pedir.carpetas);
+            } else {
+              estaVez = fuera.pedir.carpetas;
+            }
+            fueraPreguntado = true;
+          }
+          if (negado !== null) {
+            alEvento({ tipo: "herramienta", paso, nombre, pista });
+            alEvento({ tipo: "resultado", paso, nombre, texto: negado, fallo: true });
+            responder(llamada.id, negado);
+            continue;
+          }
+        }
+        /** Lo de la caja con el si de esta vez puesto, si lo hay: lo de dentro de la llamada lo ve. */
+        const conEstaVez = <T>(hacer: () => Promise<T>): Promise<T> =>
+          estaVez ? this.caja.conPermisoEstaVez(estaVez, hacer) : hacer();
+
         // Lo de fuera de la lista de `correr`, ANTES de la red como `borrar`, y
         // solo con alguien que conteste: sin nadie, la caja lo rechaza como
         // siempre, y el banco y el piloto miden lo mismo que antes. Lo que no se
@@ -1560,7 +1695,7 @@ export class Conversacion {
         // se dice sin preguntar: un si que despues no vale es una pregunta de mas.
         let aprobados: ReadonlySet<string> | undefined;
         if (nombre === "correr" && opciones.permiso) {
-          const pedido = peticionDeCorrer(this.caja, crudos);
+          const pedido = await conEstaVez(async () => peticionDeCorrer(this.caja, crudos));
           if (pedido !== null && "error" in pedido) {
             const negado = `ERROR: ${pedido.error}`;
             alEvento({ tipo: "herramienta", paso, nombre, pista });
@@ -1572,7 +1707,7 @@ export class Conversacion {
             const peticion = pedido.pedir;
             let permitido = false;
             try {
-              permitido = await hastaElCorte(opciones.permiso(peticion), opciones.senal);
+              permitido = (await hastaElCorte(opciones.permiso(peticion), opciones.senal)) !== false;
             } catch (error) {
               if (!cortado()) throw error;
             }
@@ -1594,11 +1729,13 @@ export class Conversacion {
 
         // Lo que no tiene vuelta atras se pregunta ANTES de la red: si la
         // persona dice que no, no se va a tocar nada y el punto sobraria.
-        if (nombre === "borrar" && opciones.permiso && crudos["ruta"]) {
+        // Fuera ya se pregunto, y esa pregunta dice que es borrar: dos seguidas por lo
+        // mismo ensenan a contestar sin leer.
+        if (nombre === "borrar" && opciones.permiso && crudos["ruta"] && !fueraPreguntado) {
           const peticion = peticionDeBorrar(this.caja, crudos);
           let permitido = false;
           try {
-            permitido = await hastaElCorte(opciones.permiso(peticion), opciones.senal);
+            permitido = (await hastaElCorte(opciones.permiso(peticion), opciones.senal)) !== false;
           } catch (error) {
             if (!cortado()) throw error;
           }
@@ -1649,7 +1786,7 @@ export class Conversacion {
         enCurso.pudoTocar ||= !soloLee(nombre);
         // Uno de otra llamada no puede salir con esta (un `correr` no deja ninguno).
         if (escribe) this.caja.tomarCambio();
-        const resultado = await ejecutarHerramienta(this.caja, nombre, args, opciones.senal, aprobados);
+        const resultado = await conEstaVez(() => ejecutarHerramienta(this.caja, nombre, args, opciones.senal, aprobados));
         // Lo que paso a segundo plano por el plazo sigue corriendo: ni ha fallado ni
         // ha demostrado nada. Lo demuestra el `wait %N` que acabe con 0 (paso B, 02-11).
         const enSegundoPlano = nombre === "correr" && pasoASegundoPlano(resultado);

@@ -98,7 +98,10 @@ import sys
 
 RAIZ = os.environ.get("${VARIABLE_RAIZ}")
 if RAIZ:
-    RAIZ = os.path.realpath(RAIZ)
+    # La carpeta de trabajo y, detras, las que la persona dejo tocar (separadas
+    # como en el PATH): dentro de cualquiera se escribe.
+    RAICES = [os.path.realpath(r) for r in RAIZ.split(os.pathsep) if r]
+    RAIZ = RAICES[0]
     MARCA = "${MARCA}"
 
     def _dentro(p):
@@ -108,7 +111,7 @@ if RAIZ:
             rp = os.path.realpath(os.fspath(p))
         except Exception:
             return False
-        return rp == RAIZ or rp.startswith(RAIZ + os.sep)
+        return any(rp == r or rp.startswith(r + os.sep) for r in RAICES)
 
     def _hook(event, args):
         if event == "open":
@@ -211,6 +214,8 @@ process.on("exit", () => {
 export function entornoDeJaula(
   raiz: string,
   entorno: NodeJS.ProcessEnv,
+  /** Las de fuera que la persona dejo tocar (`Caja.carpetasPermitidas`): tambien se escribe en ellas. */
+  otras: string[] = [],
 ): NodeJS.ProcessEnv | null {
   const guard = carpetaDeJaula();
   if (!guard) return null;
@@ -218,6 +223,6 @@ export function entornoDeJaula(
   return {
     ...entorno,
     PYTHONPATH: suyo ? `${guard}${path.delimiter}${suyo}` : guard,
-    [VARIABLE_RAIZ]: raiz,
+    [VARIABLE_RAIZ]: [raiz, ...otras].join(path.delimiter),
   };
 }

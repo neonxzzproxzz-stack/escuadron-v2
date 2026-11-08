@@ -15,7 +15,9 @@ import {
   INICIO_DEL_CAMBIO, INICIO_DEL_DESHACER, INICIO_DEL_MODO, TRAS_UN_CORTE, loEscribioElBucle, normalizarPlan, pistaDe,
   resumenRepiteElTexto,
 } from "./bucle.js";
-import type { Conversacion, EstadoDeConversacion, OpcionesDeTurno, Permiso, PeticionDePermiso, Vuelta } from "./bucle.js";
+import type {
+  Conversacion, EstadoDeConversacion, OpcionesDeTurno, Permiso, PeticionDePermiso, RespuestaDePermiso, Vuelta,
+} from "./bucle.js";
 import { aprobadosEn, aprobarParaSiempre, estanAprobados, leerAprobados, rutaDeAprobados } from "./aprobados.js";
 import { PERMITIDOS, banderasDeCaja } from "./caja.js";
 import { carpetaDeComandos, expandir, leerComando, noExiste, nombreInvocado } from "./comandos.js";
@@ -29,11 +31,14 @@ import type { Adjunto } from "./ventana/adjuntos.js";
 
 /** Lo unico que cuenta como "si" al preguntar en una linea. Lo demas, un Enter incluido, es no. */
 export const SI = /^s[ií]?$/i;
-/** «Si, y no vuelvas a preguntar por estos programas en esta carpeta», escrito en la terminal. */
+/**
+ * «Si, y no vuelvas a preguntar», escrito en la terminal: por estos programas en esta
+ * carpeta (`correr`), o por esta carpeta de fuera en esta conversacion (`fuera`).
+ */
 export const SIEMPRE = /^siempre$/i;
 
-/** Lo que contesta la persona: `"siempre"` solo vale para una linea de `correr` que se pueda guardar. */
-export type Contestacion = boolean | "siempre";
+/** Lo que contesta la persona: `"siempre"` solo vale en `correr` y `fuera`, si la pregunta lo admite. */
+export type Contestacion = RespuestaDePermiso;
 
 /** Quien le pregunta a la persona. La sesion lo envuelve en el `Permiso` del bucle. */
 export type Pregunta = (peticion: PeticionDePermiso) => Promise<Contestacion>;
@@ -319,12 +324,23 @@ export class Sesion {
    */
   private readonly preguntar: Pregunta = (peticion) => {
     if (this.cerrada) return Promise.resolve(false);
-    const guardable = peticion.herramienta === "correr" && peticion.guardable;
-    this.opciones.alEvento(
-      peticion.herramienta === "correr"
-        ? { tipo: "permiso", detalle: peticion.comando, correr: { programas: peticion.programas, guardable, aviso: peticion.aviso } }
-        : { tipo: "permiso", detalle: peticion.detalle },
-    );
+    const guardable = (peticion.herramienta === "correr" || peticion.herramienta === "fuera") && peticion.guardable;
+    if (peticion.herramienta === "correr") {
+      this.opciones.alEvento({
+        tipo: "permiso", detalle: peticion.comando, correr: { programas: peticion.programas, guardable, aviso: peticion.aviso },
+      });
+    } else if (peticion.herramienta === "fuera") {
+      this.opciones.alEvento({
+        tipo: "permiso",
+        detalle: peticion.detalle,
+        fuera: {
+          herramienta: peticion.nombre, rutas: peticion.rutas, carpetas: peticion.carpetas, guardable, aviso: peticion.aviso,
+          ...(peticion.comando !== undefined ? { comando: peticion.comando } : {}),
+        },
+      });
+    } else {
+      this.opciones.alEvento({ tipo: "permiso", detalle: peticion.detalle });
+    }
     return new Promise((listo) => (this.esperaRespuesta = { listo, guardable }));
   };
 
@@ -336,6 +352,9 @@ export class Sesion {
    */
   private conLoGuardado(pregunta: Pregunta): Permiso {
     return async (peticion) => {
+      // Fuera, «siempre» lo aprueba el bucle en la caja, solo para esta conversacion:
+      // no se guarda en disco. Borrar no tiene «siempre».
+      if (peticion.herramienta === "fuera") return await pregunta(peticion);
       if (peticion.herramienta !== "correr") return (await pregunta(peticion)) === true;
       const archivo = this.opciones.permisosGuardados ?? rutaDeAprobados();
       if (peticion.guardable) {

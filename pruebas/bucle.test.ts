@@ -6,7 +6,8 @@
  * minutos de espera y dinero, y entonces se comprueba poco.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -1470,6 +1471,29 @@ describe("que cuenta como verificar", () => {
     expect(banco.tipos()).toContain("fin");
   }, 30_000);
 
+  it("leer la salida guardada en un turno de verdad no le pregunta nada a nadie (paso A)", async () => {
+    // Sin nadie que conteste (el banco), lo de fuera de la carpeta se rechaza: la salida
+    // propia no es «de fuera» para esto, o el modelo no podria leerla nunca alli.
+    const respuestas: Array<(mensajes: Mensaje[]) => Respuesta> = [
+      () => contesta("", [llamada("correr", { comando: `node -e "console.log('q'.repeat(7000))"` })]),
+      (mensajes) => {
+        const ultimo = mensajes.filter((m) => m.role === "tool").at(-1);
+        const ruta = /(\S+[\\/]\d+\.txt)\b/.exec(String(ultimo?.content ?? ""))?.[1] ?? "(sin ruta)";
+        return contesta("", [llamada("leer_archivo", { ruta })]);
+      },
+      () => contesta("Hecho."),
+    ];
+    const pedir: Pedir = async (mensajes) => respuestas.shift()!(mensajes);
+    await new Conversacion(banco.caja, pedir, "(de mentira)").turno("mira la salida", {
+      maxPasos: 6,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+    const leido = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "leer_archivo");
+    expect(leido?.texto).not.toMatch(/^ERROR/);
+    expect(leido?.texto).toContain("qqqq");
+    expect(banco.tipos()).not.toContain("permiso");
+  }, 30_000);
+
   it("el de un resultado enmarcado (trae texto que da ordenes) se sigue leyendo de su cabecera", async () => {
     // El marco de `enmarcarSiDaOrdenes` va DELANTE: leer solo desde el principio
     // sin quitarlo pintaria como fallo un `correr` que acabo con 0.
@@ -2485,6 +2509,228 @@ describe("cambiar de modo entre turnos (el selector Auto / Plan de la ventana)",
     expect(rechazo.texto).toContain("MODO PLAN");
     expect(rechazo.texto).not.toContain("--plan");
     expect(sistemaDe(modelo, 0)).not.toContain("--plan");
+  });
+});
+
+/**
+ * [usuario, 02-11] Fuera de la carpeta de trabajo, como Claude Code: se le pregunta a
+ * la persona antes de tocar nada, con la ruta REAL y si es para leer o escribir. «Si»
+ * vale para esa llamada; «siempre», para esa carpeta en esta conversacion; «no», nada.
+ * Sin nadie que conteste (banco, piloto, tuberia), se rechaza como antes.
+ */
+describe("fuera de la carpeta de trabajo, con permiso de la persona", () => {
+  let fuera: string;
+  let fuera2: string;
+  beforeEach(() => {
+    fuera = realpathSync.native(mkdtempSync(path.join(tmpdir(), "escuadron-fuera-")));
+    fuera2 = realpathSync.native(mkdtempSync(path.join(tmpdir(), "escuadron-fuera2-")));
+    writeFileSync(path.join(fuera, "a.txt"), "linea de fuera\n");
+    writeFileSync(path.join(fuera, "otro.txt"), "otra de fuera\n");
+    writeFileSync(path.join(fuera, "a.ts"), "export function deFuera(): number {\n  return 1;\n}\n");
+    writeFileSync(path.join(fuera2, "z.txt"), "zeta\n");
+  });
+  afterEach(() => {
+    rmSync(fuera, { recursive: true, force: true });
+    rmSync(fuera2, { recursive: true, force: true });
+  });
+
+  type Respuesta = boolean | "siempre";
+  /** Un turno con esas llamadas, una por paso, y un `terminar`; `respuestas`, por orden (null: nadie contesta). */
+  const turnoCon = async (llamadas: ReturnType<typeof llamada>[], respuestas: Respuesta[] | null, conversacion?: Conversacion) => {
+    const peticiones: PeticionDePermiso[] = [];
+    const modelo = new ModeloDeMentira(
+      ...llamadas.map((l) => contesta("", [l])),
+      contesta("", [llamada("terminar", { resumen: "Listo." })]),
+    );
+    const conv = conversacion ?? banco.conversacion(modelo);
+    if (conversacion) (conv as unknown as { pedir: Pedir }).pedir = modelo.pedir;
+    await conv.turno("haz eso", {
+      maxPasos: 20,
+      alEvento: (e) => banco.eventos.push(e),
+      ...(respuestas
+        ? {
+            permiso: async (peticion: PeticionDePermiso) => {
+              peticiones.push(peticion);
+              return respuestas[peticiones.length - 1] ?? false;
+            },
+          }
+        : {}),
+    });
+    return { peticiones, conversacion: conv, resultados: deTipo(banco.eventos, "resultado") };
+  };
+
+  /** Cada herramienta con rutas: las llamadas (la ultima es la que se prueba) y si quedo hecha. */
+  const casos: Array<{ nombre: string; llamadas: () => ReturnType<typeof llamada>[]; hecho: (ultimo: string) => boolean }> = [
+    {
+      nombre: "leer_archivo",
+      llamadas: () => [llamada("leer_archivo", { ruta: path.join(fuera, "a.txt") })],
+      hecho: (r) => r.includes("linea de fuera"),
+    },
+    {
+      nombre: "listar",
+      llamadas: () => [llamada("listar", { carpeta: fuera })],
+      hecho: (r) => r.includes("a.txt") && !r.startsWith("ERROR"),
+    },
+    {
+      nombre: "buscar",
+      llamadas: () => [llamada("buscar", { patron: "linea de fuera", en: fuera })],
+      hecho: (r) => r.includes(path.join(fuera, "a.txt").split(path.sep).join("/")),
+    },
+    {
+      nombre: "ver_codigo",
+      llamadas: () => [llamada("ver_codigo", { que: "simbolos", ruta: path.join(fuera, "a.ts") })],
+      hecho: (r) => r.includes("deFuera"),
+    },
+    {
+      nombre: "escribir_archivo",
+      llamadas: () => [llamada("escribir_archivo", { ruta: path.join(fuera, "nuevo.md"), contenido: "hola" })],
+      hecho: () => existsSync(path.join(fuera, "nuevo.md")),
+    },
+    {
+      nombre: "editar_archivo",
+      llamadas: () => [
+        llamada("leer_archivo", { ruta: path.join(fuera, "a.txt") }),
+        llamada("editar_archivo", { ruta: path.join(fuera, "a.txt"), ediciones: [{ viejo: "linea", nuevo: "LINEA" }] }),
+      ],
+      hecho: () => readFileSync(path.join(fuera, "a.txt"), "utf8").includes("LINEA"),
+    },
+    {
+      nombre: "mover",
+      llamadas: () => [llamada("mover", { origen: path.join(fuera, "a.txt"), destino: path.join(fuera, "b.txt") })],
+      hecho: () => existsSync(path.join(fuera, "b.txt")),
+    },
+    {
+      nombre: "borrar",
+      llamadas: () => [llamada("borrar", { ruta: path.join(fuera, "a.txt") })],
+      hecho: () => !existsSync(path.join(fuera, "a.txt")),
+    },
+    {
+      nombre: "correr",
+      llamadas: () => [llamada("correr", { comando: `echo hola > ${path.join(fuera, "eco.txt")}` })],
+      hecho: () => existsSync(path.join(fuera, "eco.txt")),
+    },
+  ];
+  const ultimo = (resultados: Array<{ nombre: string; texto: string }>, nombre: string): string =>
+    resultados.filter((r) => r.nombre === nombre).at(-1)?.texto ?? "";
+
+  for (const caso of casos) {
+    describe(caso.nombre, () => {
+      it("sin nadie que conteste se rechaza, diciendo que hace falta el permiso de la persona", async () => {
+        const { resultados } = await turnoCon(caso.llamadas(), null);
+        const texto = ultimo(resultados, caso.nombre);
+        expect(texto).toMatch(/^ERROR/);
+        expect(texto).toContain("permiso de la persona");
+        expect(caso.hecho(texto)).toBe(false);
+      });
+
+      it("con un no no se hace nada, y le dice que no insista", async () => {
+        const { peticiones, resultados } = await turnoCon(caso.llamadas(), [...caso.llamadas().slice(1).map(() => true), false]);
+        const texto = ultimo(resultados, caso.nombre);
+        expect(peticiones.at(-1)?.herramienta).toBe("fuera");
+        expect(texto).toMatch(/^ERROR/);
+        expect(texto).toContain("fuera de la carpeta de trabajo");
+        expect(texto).toContain("No insistas");
+        expect(caso.hecho(texto)).toBe(false);
+      });
+
+      it("con un si se hace, y la pregunta ensena la ruta real y para que", async () => {
+        const { peticiones, resultados, conversacion } = await turnoCon(caso.llamadas(), caso.llamadas().map(() => true));
+        const texto = ultimo(resultados, caso.nombre);
+        expect(caso.hecho(texto)).toBe(true);
+        const ultima = peticiones.at(-1);
+        expect(ultima?.herramienta).toBe("fuera");
+        if (ultima?.herramienta === "fuera") {
+          expect(ultima.nombre).toBe(caso.nombre);
+          expect(ultima.rutas.every((r) => r.ruta.startsWith(fuera))).toBe(true);
+          expect(ultima.aviso).toContain("fuera de la carpeta de trabajo");
+        }
+        invariantes(conversacion);
+      });
+
+      it("con «no volver a preguntar», lo siguiente en esa carpeta no pregunta, y en otra si", async () => {
+        const { peticiones, resultados } = await turnoCon(
+          [
+            ...caso.llamadas(),
+            llamada("leer_archivo", { ruta: path.join(fuera, "otro.txt") }),
+            llamada("leer_archivo", { ruta: path.join(fuera2, "z.txt") }),
+          ],
+          ["siempre", "siempre"],
+        );
+        // El de la herramienta del caso, no el de las lecturas de despues.
+        const suyos = resultados.filter((r) => r.nombre === caso.nombre);
+        const delCaso = suyos[caso.llamadas().filter((l) => l.function.name === caso.nombre).length - 1]?.texto ?? "";
+        expect(caso.hecho(delCaso)).toBe(true);
+        expect(peticiones).toHaveLength(2);
+        expect(peticiones[1]?.herramienta === "fuera" ? peticiones[1].rutas[0]?.ruta : "").toBe(path.join(fuera2, "z.txt"));
+        expect(ultimo(resultados, "leer_archivo")).toContain("zeta");
+      });
+    });
+  }
+
+  it("con alguien que conteste, el sistema le dice donde estan la carpeta de trabajo y la personal; sin nadie, nada", async () => {
+    const sistema = async (permiso: boolean) => {
+      const modelo = new ModeloDeMentira(contesta("", [llamada("terminar", { resumen: "Listo." })]));
+      await banco.conversacion(modelo).turno("hola", {
+        maxPasos: 5, alEvento: () => {}, ...(permiso ? { permiso: async () => true } : {}),
+      });
+      return String(modelo.vistos[0]?.[0]?.content ?? "");
+    };
+    const conAlguien = await sistema(true);
+    expect(conAlguien).toContain(homedir());
+    expect(conAlguien).toContain(banco.caja.raiz);
+    expect(await sistema(false)).not.toContain(homedir());
+  });
+
+  it("escribir fuera dice, en la pregunta y en el resultado, que alli no hay deshacer", async () => {
+    const { peticiones, resultados } = await turnoCon(casos[4]!.llamadas(), [true]);
+    expect(peticiones[0]?.herramienta === "fuera" ? peticiones[0].aviso : "").toContain("no hay deshacer");
+    expect(ultimo(resultados, "escribir_archivo")).toContain("no hay deshacer");
+  });
+
+  it("borrar fuera se pregunta UNA vez: la pregunta de fuera ya dice que es borrar", async () => {
+    const { peticiones } = await turnoCon(casos[7]!.llamadas(), [true, true]);
+    expect(peticiones).toHaveLength(1);
+    expect(peticiones[0]?.detalle).toContain("borrar");
+  });
+
+  it("otra conversacion sobre la misma caja vuelve a preguntar", async () => {
+    await turnoCon(casos[0]!.llamadas(), ["siempre"]);
+    const { peticiones } = await turnoCon(casos[0]!.llamadas(), [true], new Conversacion(banco.caja, async () => contesta(""), "(de mentira)"));
+    expect(peticiones).toHaveLength(1);
+  });
+
+  it("en modo plan, leer fuera se pregunta y escribir se rechaza sin preguntar", async () => {
+    const peticiones: PeticionDePermiso[] = [];
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("leer_archivo", { ruta: path.join(fuera, "a.txt") })]),
+      contesta("", [llamada("escribir_archivo", { ruta: path.join(fuera, "n.md"), contenido: "x" })]),
+      contesta("", [llamada("terminar", { resumen: "Listo." })]),
+    );
+    await banco.conversacion(modelo).turno("mira", {
+      maxPasos: 10, soloPlan: true, alEvento: (e) => banco.eventos.push(e),
+      permiso: async (p) => (peticiones.push(p), true),
+    });
+    expect(peticiones).toHaveLength(1);
+    expect(existsSync(path.join(fuera, "n.md"))).toBe(false);
+    expect(ultimo(deTipo(banco.eventos, "resultado"), "escribir_archivo")).toContain("MODO PLAN");
+  });
+
+  it("lo que el `escuadron.json` prohibe, y el `.git` de fuera, no llegan a preguntarse", async () => {
+    writeFileSync(path.join(banco.carpeta, "escuadron.json"), JSON.stringify({ permisos: { deny: ["borrar(*)"] } }));
+    mkdirSync(path.join(fuera, ".git"));
+    writeFileSync(path.join(fuera, ".git", "HEAD"), "ref");
+    const { peticiones, resultados } = await turnoCon(
+      [
+        llamada("borrar", { ruta: path.join(fuera, "a.txt") }),
+        llamada("escribir_archivo", { ruta: path.join(fuera, ".git", "HEAD"), contenido: "x" }),
+      ],
+      [true, true],
+    );
+    expect(peticiones).toHaveLength(0);
+    expect(existsSync(path.join(fuera, "a.txt"))).toBe(true);
+    expect(readFileSync(path.join(fuera, ".git", "HEAD"), "utf8")).toBe("ref");
+    expect(ultimo(resultados, "borrar")).toContain("escuadron.json");
+    expect(ultimo(resultados, "escribir_archivo")).toContain("no se toca");
   });
 });
 
