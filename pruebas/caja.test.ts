@@ -17,10 +17,11 @@ import { Caja, PERMITIDOS, banderasDeCaja, caracterQueWindowsNoAdmite, entornoSi
 import { carpetasDeProgramasDeUnix, comoLanzar, nuloDeWindows, resolverEjecutable } from "../src/comando.js";
 import { banderaQueApaga } from "../src/jaula.js";
 import { Conversacion, verificaAlgo } from "../src/bucle.js";
-import { PLAZO_MAXIMO, queHacerConLoEsperado, queHacerTrasElPlazo } from "../src/ejecutor.js";
+import { PLAZO_MAXIMO, dondeVaElTrabajo, queHacerConLoEsperado, queHacerTrasElPlazo } from "../src/ejecutor.js";
 import type { Evento } from "../src/eventos.js";
 import { HERRAMIENTAS, ejecutarHerramienta } from "../src/herramientas.js";
 import { FIN_DEL_CONTENIDO } from "../src/notas.js";
+import { rutaParaElModelo } from "../src/salidas.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEA_LECTURA } from "../src/lectura.js";
 
 /** Si un proceso sigue vivo. `kill` con la senal 0 no mata: solo pregunta. */
@@ -2119,6 +2120,54 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
     expect(entera).toContain("20 KiB");
     expect(salida.split("\n")[0]).toContain("20 KiB");
     expect(salida).toContain("EL FINAL");
+  });
+
+  it("si el archivo de un trabajo de segundo plano se para en su tope, `wait` no lo da por entero", async () => {
+    // Lo de delante ya lo decia (`dondeEstaEntera`); `jobs` y `wait` decian siempre
+    // «entero, desde que empezo»: el modelo creeria que el final esta en el archivo.
+    // `exitCode` y no `process.exit()`: fuera de Windows, `exit` tira lo que aun no salio.
+    const topes = conTopes({ archivo: 20 * 1024 });
+    topes.escribirArchivo(
+      "mucho.js",
+      "for (let i = 0; i < 5000; i++) console.log('linea ' + i);\nconsole.log('EL FINAL'); process.exitCode = 0;\n",
+    );
+    const lanzado = await topes.correr("node mucho.js &");
+    const ruta = rutaDe(lanzado);
+    expect(ruta, lanzado).not.toBeNull();
+    const esperado = await topes.correr("wait %1", undefined, undefined, 20);
+    expect(esperado).toContain("[1] acabo con codigo 0");
+    expect(readFileSync(ruta!, "utf8")).not.toContain("EL FINAL");
+    const cabecera = esperado.split("\n").find((l) => l.startsWith("[1] "))!;
+    expect(cabecera).not.toContain("entero");
+    expect(cabecera).toContain(ruta!);
+    expect(cabecera).toContain("20 KiB");
+    expect(cabecera).toMatch(/se paro/);
+    // El final sigue en lo que da el `wait`.
+    expect(esperado).toContain("EL FINAL");
+  }, 20_000);
+
+  it("lo que se dice junto a un trabajo: entero solo si el archivo lo esta", () => {
+    // Que falle `writeSync` con el archivo ya creado no se provoca desde una caja de
+    // verdad sin tocar `fs`: por eso la frase es una funcion pura.
+    const tope = 64 * 1024 * 1024;
+    const ruta = path.join(prueba.salidas, "1.txt");
+    const entero = dondeVaElTrabajo({ ruta, lleno: false, fallo: null }, tope);
+    expect(entero).toContain("entero");
+    expect(entero).toContain(rutaParaElModelo(ruta));
+    const lleno = dondeVaElTrabajo({ ruta, lleno: true, fallo: null }, tope);
+    expect(lleno).not.toContain("entero");
+    expect(lleno).toContain(rutaParaElModelo(ruta));
+    expect(lleno).toContain("64 MiB");
+    expect(lleno).toMatch(/se paro/);
+    for (const llenoTambien of [false, true]) {
+      const amedias = dondeVaElTrabajo({ ruta, lleno: llenoTambien, fallo: "ENOSPC: no space left on device" }, tope);
+      expect(amedias).not.toContain("entero");
+      expect(amedias).toContain(rutaParaElModelo(ruta));
+      expect(amedias).toContain("a medias");
+      expect(amedias).toContain("ENOSPC");
+    }
+    expect(dondeVaElTrabajo({ ruta: null, lleno: false, fallo: "EACCES" }, tope)).toContain("no se pudo guardar entero: EACCES");
+    expect(dondeVaElTrabajo({ ruta: null, lleno: false, fallo: null }, tope)).toBe("");
   });
 
   it("lo que pasa del tope de salida se mata, delante y en segundo plano", async () => {

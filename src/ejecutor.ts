@@ -100,6 +100,26 @@ export function queHacerConLoEsperado(numeros: string, plazo?: number): string {
   return `Para esperarlo, \`wait ${numeros}\`${otraVez}; como va, con \`jobs\`; para pararlo, \`kill ${numeros}\`.`;
 }
 
+/**
+ * Donde va la salida entera de un trabajo, para decirlo junto a el en `jobs`, en
+ * `wait` y en su «[N] en segundo plano»; "" si no hay archivo ni fallo. Corta: `jobs`
+ * la repite en cada trabajo. Como `dondeEstaEntera` para lo de delante: un archivo
+ * parado en su tope o que se quedo a medias no es «entero», o el modelo creeria que
+ * el final esta en el. `fallo` antes que `lleno`: si fallo escribiendo el aviso del
+ * tope, el archivo no lo trae.
+ */
+export function dondeVaElTrabajo(
+  entera: Pick<ArchivoDeSalida, "ruta" | "lleno" | "fallo">,
+  topeDelArchivo: number,
+): string {
+  const { ruta, lleno, fallo } = entera;
+  if (ruta === null) return fallo ? ` (no se pudo guardar entero: ${fallo})` : "";
+  const donde = rutaParaElModelo(ruta);
+  if (fallo) return ` (se empezo a guardar en ${donde}, pero se quedo a medias: ${fallo})`;
+  if (lleno) return ` (sus primeros ${enUnidades(topeDelArchivo)}, en ${donde}: ahi se paro el archivo)`;
+  return ` (entero, desde que empezo, en ${donde})`;
+}
+
 /** Lo que hace el propio shell, sin lanzar nada. Lo demas, de la lista blanca. */
 export const INTERNOS = new Set([
   "cd", "pwd", "echo", "export", "unset", "true", "false", "sleep", "jobs", "kill", "wait",
@@ -750,11 +770,9 @@ export class Ejecutor {
     return `(La salida entera, ${lineas}, esta en ${ruta}: aqui va recortada por el medio. ${leerla}.)\n`;
   }
 
-  /** Donde va la salida entera de un trabajo, para decirlo junto a el; "" si no se pudo guardar. */
+  /** Donde va la salida entera de un trabajo (`dondeVaElTrabajo`). */
   private dondeVa(trabajo: Trabajo): string {
-    const { ruta, fallo } = trabajo.entera;
-    if (ruta !== null) return ` (entero, desde que empezo, en ${rutaParaElModelo(ruta)})`;
-    return fallo ? ` (no se pudo guardar entero: ${fallo})` : "";
+    return dondeVaElTrabajo(trabajo.entera, this.salidas.topeDelArchivo);
   }
 
   /**
