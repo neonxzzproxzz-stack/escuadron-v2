@@ -18,9 +18,10 @@ import { carpetasDeProgramasDeUnix, comoLanzar, nuloDeWindows, recortarPorElMedi
 import { banderaQueApaga } from "../src/jaula.js";
 import { Conversacion, verificaAlgo } from "../src/bucle.js";
 import {
-  PLAZO_MAXIMO, dondeVaElTrabajo, dondeVaLoQuePasoAlFondo, dondeVerLoRecortado, pasoASegundoPlano, queHacerConLoEsperado,
+  PLAZO_MAXIMO, dondeVaElTrabajo, dondeVaLoQuePasoAlFondo, dondeVerLoRecortado, queHacerConLoEsperado,
   queHacerTrasElPlazo,
 } from "../src/ejecutor.js";
+import { pasoASegundoPlano } from "../src/ventana/salida.js";
 import type { Evento } from "../src/eventos.js";
 import { HERRAMIENTAS, ejecutarHerramienta } from "../src/herramientas.js";
 import { FIN_DEL_CONTENIDO } from "../src/notas.js";
@@ -1986,13 +1987,36 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
     // Los resultados viejos se encogen a sus primeros 400 caracteres: la ruta, dentro.
     expect(salida.slice(0, RESTO)).toContain(ruta!);
     expect(salida).toContain("codigo de salida: 1");
-    expect(salida).toContain(`${(2001).toLocaleString("es")} lineas`);
+    // 2.001 lineas de salida y el salto final: `leer_archivo` cuenta 2.002, y la ruta dice lo mismo.
+    expect(salida).toContain(`${(2002).toLocaleString("es")} lineas`);
     const entera = readFileSync(ruta!, "utf8");
     expect(entera.match(/^linea \d+$/gm)?.length).toBe(2000);
     expect(entera).toContain("LA CAUSA");
     // Fuera del proyecto, en la carpeta de salidas; en la de trabajo, nada nuevo.
     expect(path.resolve(ruta!).startsWith(prueba.salidas + path.sep)).toBe(true);
     expect(readdirSync(caja().raiz)).toEqual(["ruidoso.js"]);
+  });
+
+  it("las lineas que dice la ruta son las que cuenta `leer_archivo`: con salto final, sin el, y con el archivo parado", async () => {
+    // [visto al revisar A y B, 07-11] La ruta contaba como un editor y `leer_archivo`
+    // cuenta el salto final como otra linea: «2000 lineas» y «de 2001». Se cambia lo que
+    // dice la ruta, no `leer_archivo`.
+    const casos: Array<[Caja, string]> = [
+      [caja(), `node -e "for (let i = 0; i < 2000; i++) console.log('linea ' + i)"`],
+      [caja(), `node -e "process.stdout.write('x\\n'.repeat(3000) + 'sin salto')"`],
+      [conTopes({ archivo: 20 * 1024 }), `node -e "for (let i = 0; i < 5000; i++) console.log('linea ' + i)"`],
+    ];
+    const numero = (texto: string | undefined): number => Number(texto?.replace(/\./g, ""));
+    for (const [donde, comando] of casos) {
+      const primera = (await donde.correr(comando)).split("\n")[0]!;
+      const ruta = rutaDe(primera);
+      expect(ruta, primera).not.toBeNull();
+      const dice = numero(/([\d.]+) lineas?\b/.exec(primera)?.[1]);
+      const leido = await ejecutarHerramienta(donde, "leer_archivo", { ruta, desde: 1, hasta: 1 });
+      const total = numero(/ de ([\d.]+)\n/.exec(leido)?.[1]);
+      expect(total, leido.slice(0, 200)).toBeGreaterThan(0);
+      expect(dice, `${comando}\n${primera}\n${leido.slice(0, 200)}`).toBe(total);
+    }
   });
 
   it("falle o no; y lo que cabe no crea nada", async () => {
@@ -2045,6 +2069,25 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
     expect(await caja().correr(orden!)).toContain("2990:L2990");
     // Y la linea de la ruta lo dice desde el principio.
     expect((await caja().correr(`node -e "console.log('w'.repeat(7000))"`)).split("\n")[0]).toContain("`grep -n` con `correr`");
+  });
+
+  it("la orden de `grep` que da `buscar` vale con un espacio en la ruta (un usuario «Juan Perez»), y con una `'`", async () => {
+    // [visto al revisar A y B, 07-11] Sin comillas, `grep` tomaba «C:/Users/Juan» y
+    // «Perez/…» por dos archivos y salia con 2.
+    for (const [n, usuario] of ["Juan Perez", "Ana O'Brien"].entries()) {
+      const carpeta = path.join(prueba.base, usuario, "salidas");
+      const otra = new Caja(path.join(prueba.base, `trabajo-${n}`), { salidas: { carpeta } });
+      otras.push(otra);
+      const corrida = await otra.correr(`node -e "for (let i = 1; i <= 3000; i++) console.log('L' + i)"`);
+      const ruta = /esta en (.+?[\\/]\d+\.txt): /.exec(corrida)?.[1];
+      expect(ruta, corrida.slice(0, 300)).toContain(usuario);
+      const buscado = await ejecutarHerramienta(otra, "buscar", { patron: "L2990", en: ruta });
+      const orden = /`(grep -n [^`]+)`/.exec(buscado)?.[1];
+      expect(orden, buscado).toBeDefined();
+      const encontrado = await otra.correr(orden!);
+      expect(encontrado, orden).toContain("codigo de salida: 0");
+      expect(encontrado).toContain("2990:L2990");
+    }
   });
 
   it("lo de fuera se pregunta, pero una salida guardada no: la suya se lee sin mas, y escribir se dice que no", async () => {
@@ -2286,6 +2329,25 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
     }
   });
 
+  it("sin poder crear el archivo, «recortada» solo si lo esta: no en lo corto que pasa a segundo plano", async () => {
+    // [visto al revisar A y B, 07-11] Lo de segundo plano decia «Aqui va recortada por
+    // el medio» aunque cupiera entero en el resultado.
+    writeFileSync(path.join(prueba.base, "tapon"), "", "utf8");
+    const otra = new Caja(path.join(prueba.base, "trabajo-tapon"), {
+      salidas: { carpeta: path.join(prueba.base, "tapon", "salidas") },
+    });
+    otras.push(otra);
+    const corto = await otra.correr(`node -e "console.log('POCO'); setTimeout(() => {}, 2500)"`, undefined, undefined, 1);
+    expect(corto).toContain("sigue en segundo plano como [1]");
+    expect(corto.split("\n")[0]).toContain("no se pudo guardar");
+    expect(corto).not.toContain("recortad");
+    expect(corto).toContain("POCO");
+    // Lo que no cabe si va recortado, y se dice.
+    const largo = await otra.correr(`node -e "console.log('x'.repeat(7000))"`);
+    expect(largo.split("\n")[0]).toContain("no se pudo guardar");
+    expect(largo.split("\n")[0]).toContain("recortada por el medio");
+  }, 30_000);
+
   it("lo que pasa del tope de salida se mata, delante y en segundo plano", async () => {
     // Escribe sin parar, cediendo entre escrituras: `while (true)` no dejaria salir nada en macOS.
     const sinFin = (letra: string): string =>
@@ -2299,6 +2361,42 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
     expect(esperado).toContain("[1] acabo");
     expect(esperado).toContain("300 KiB");
   }, 30_000);
+
+  it("lo que escuadron dice de un trabajo (su `ERROR`, que se paro por imprimir de mas) va tambien a su archivo", async () => {
+    // [visto al revisar A y B, 07-11] El archivo dice tener «todo lo que imprima», y
+    // eso iba solo a `jobs`/`wait`: leyendolo, el trabajo parecia acabar sin mas.
+    const sinFin = (letra: string, espera: number): string =>
+      `node -e "const f = () => process.stdout.write('${letra}'.repeat(10000) + '\\n', f); setTimeout(f, ${espera})"`;
+    const SE_PARO = "se paro al pasar de 300 KiB";
+    /** Lo lanza, mira que va a segundo plano, lo espera y devuelve lo del `wait` y lo de su archivo. */
+    const enElArchivo = async (topes: Caja, comando: string, plazo?: number): Promise<[string, string]> => {
+      const lanzado = await topes.correr(comando, undefined, undefined, plazo);
+      expect(lanzado).toMatch(/sigue en segundo plano como \[1\]|\[1\] en segundo plano/);
+      const ruta = rutaDe(lanzado);
+      expect(ruta, lanzado.slice(0, 500)).not.toBeNull();
+      const esperado = await topes.correr("wait %1", undefined, undefined, 20);
+      expect(esperado).toContain("[1] acabo");
+      return [esperado, readFileSync(ruta!, "utf8")];
+    };
+    // Por el plazo: el aviso de que se paro por imprimir de mas.
+    const [esperadoP, archivoP] = await enElArchivo(conTopes({ matar: 300 * 1024 }), sinFin("p", 1500), 1);
+    expect(esperadoP).toContain(SE_PARO);
+    expect(archivoP).toContain(SE_PARO);
+    // Por el plazo: el `ERROR` de lo que quedaba de la linea.
+    const [esperadoE, archivoE] = await enElArchivo(
+      conTopes({}), `node -e "setTimeout(() => console.log('ANTES'), 1500)" && echo x > .git/x`, 1,
+    );
+    expect(esperadoE).toContain("ERROR: ");
+    expect(archivoE).toContain("ANTES");
+    expect(archivoE).toContain("ERROR: ");
+    // Con `&`: el aviso de que se paro, y el `ERROR` (que ya entraba).
+    const [esperadoA, archivoA] = await enElArchivo(conTopes({ matar: 300 * 1024 }), `${sinFin("a", 0)} &`);
+    expect(esperadoA).toContain(SE_PARO);
+    expect(archivoA).toContain(SE_PARO);
+    const [, archivoAE] = await enElArchivo(conTopes({}), `node -e "console.log('ANTES')" && echo x > .git/x &`);
+    expect(archivoAE).toContain("ANTES");
+    expect(archivoAE).toContain("ERROR: ");
+  }, 60_000);
 
   it("un `ERROR` con lo de antes ya impreso sigue empezando por ERROR, y la ruta va en su primera linea", async () => {
     // Detras de la razon no: el «queda fuera…» de `carpetas-con-permiso` es largo, y la

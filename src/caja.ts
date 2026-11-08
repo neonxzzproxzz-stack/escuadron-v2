@@ -1015,8 +1015,12 @@ export class Caja {
     if (opciones.en !== undefined && this.shell.esDeLasSalidas(opciones.en)) {
       const ruta = rutaParaElModelo(opciones.en);
       const texto = patron.replace(/["\\$`]/g, (c) => `\\${c}`);
+      // La ruta entre comillas simples, que el shell de `correr` respeta: con un espacio
+      // (un usuario «Juan Perez» en Windows), `grep` la tomaba por dos y salia con 2
+      // [visto al revisar A y B, 07-11]. Una `'` dentro, como en sh: `'\''`.
+      const citada = `'${ruta.replace(/'/g, "'\\''")}'`;
       return `ERROR: \`buscar\` solo mira los archivos del proyecto, y ${ruta} es la salida guardada de un ` +
-        `comando. Para buscar en ella, \`correr\` con \`grep -n "${texto}" ${ruta}\`; para leer un trozo, ` +
+        `comando. Para buscar en ella, \`correr\` con \`grep -n "${texto}" ${citada}\`; para leer un trozo, ` +
         "`leer_archivo` con esa ruta y `desde`.";
     }
     try {

@@ -718,6 +718,32 @@ describe("repintar un hilo guardado", () => {
   });
 });
 
+describe("repintar un hilo guardado: cada resultado falla o no como en vivo", () => {
+  // [visto al revisar A y B, 07-11] `repasar` decidia `fallo` solo con
+  // `startsWith("ERROR")`; en vivo tambien cuenta el codigo de un `correr` (sin lo que
+  // paso a segundo plano). Al reabrir, un `correr` que acabo con 1 salia pintado como bien.
+  it("un `correr` que acabo con 1 sale como fallo; con 0, o en segundo plano, no; y un `ERROR`, si", async () => {
+    const correr = (comando: string, plazo?: number) =>
+      contesta("", [llamada("correr", { comando, ...(plazo ? { plazo } : {}) })]);
+    const modelo = new ModeloDeMentira(
+      correr(`node -e "process.exitCode = 1"`),
+      correr(`node -e "console.log('ok')"`),
+      correr(`node -e "setTimeout(() => {}, 2500)"`, 1),
+      contesta("", [llamada("leer_archivo", { ruta: "no-esta.txt" })]),
+      contesta("Hecho."),
+    );
+    try {
+      await sesion(modelo.pedir).turno("corre eso");
+    } finally {
+      await banco.caja.pararSegundoPlano();
+    }
+    const fallos = (de: EventoDeSesion[]) => de.flatMap((e) => (e.tipo === "resultado" ? [[e.nombre, e.fallo]] : []));
+    const enVivo = fallos(eventos);
+    expect(enVivo).toEqual([["correr", true], ["correr", false], ["correr", false], ["leer_archivo", true]]);
+    expect(fallos(repasar(guardados.at(-1)!.estado.mensajes))).toEqual(enVivo);
+  }, 30_000);
+});
+
 describe("repintar un hilo guardado: el cierre sale las mismas veces que en vivo", () => {
   // [medido, 28-09-2026, en la ventana con un proveedor de mentira] Un texto y
   // un `terminar` con ese mismo resumen salian una vez en vivo (`a578e1a`) y

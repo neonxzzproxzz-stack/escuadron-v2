@@ -26,7 +26,7 @@ import { colocar } from "./menus.js";
 import { bloques } from "./marcado.js";
 import type { Bloque, Parte } from "./marcado.js";
 import { Seguimiento } from "./seguir.js";
-import { codigoDeSalida, sinLineaDelCodigo } from "./salida.js";
+import { codigoDeSalida, pasoASegundoPlano, sinLineaDelCodigo } from "./salida.js";
 
 // ── Lo que hay en la pagina ────────────────────────────────────
 
@@ -2673,12 +2673,6 @@ app.addEventListener("click", (e) => {
 
 function nombreDe(ruta: string): string {
   return ruta.split(/[\\/]/).filter(Boolean).at(-1) ?? ruta;
-}
-
-/** Si una linea de `correr` paso a segundo plano por el plazo. La misma lectura que `pasoASegundoPlano` de `ejecutor.ts`. */
-function pasoASegundoPlano(resultado: string): boolean {
-  const cabeza = resultado.split("\nLo que alcanzo a imprimir")[0] ?? "";
-  return /^(?:en .* -- )?no acabo en [\d.]+ s y sigue en segundo plano como \[\d+\] /m.test(cabeza);
 }
 
 ponerEstado("conectando", "Conectando…");

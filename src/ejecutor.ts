@@ -74,16 +74,6 @@ export function queHacerTrasElPlazo(numero: number): string {
     "final desde el principio (`npm run dev &`).";
 }
 
-/**
- * Si el resultado de `correr` es el de una linea que paso a segundo plano por el
- * plazo: no ha fallado ni demostrado nada (`src/bucle.ts`). Se mira solo lo de
- * antes de lo que imprimio, que podria traer cualquier texto.
- */
-export function pasoASegundoPlano(resultado: string): boolean {
-  const cabeza = resultado.split("\nLo que alcanzo a imprimir")[0] ?? "";
-  return /^(?:en .* -- )?no acabo en [\d.]+ s y sigue en segundo plano como \[\d+\] /m.test(cabeza);
-}
-
 /** Que hacer cuando el plazo corta una linea que empieza por `sleep`. */
 const SLEEP_SE_CORTA =
   "Una linea que empieza por `sleep` se corta al plazo en vez de pasar a segundo plano: para esperar a lo " +
@@ -800,7 +790,10 @@ export class Ejecutor {
   private dondeEstaEntera(entera: ArchivoDeSalida, enSegundoPlano: boolean, recortada: boolean): string {
     if (!enSegundoPlano && !recortada) return "";
     if (entera.ruta === null) {
-      return entera.fallo ? `(La salida entera no se pudo guardar: ${entera.fallo}. Aqui va recortada por el medio.)\n` : "";
+      if (!entera.fallo) return "";
+      // «Recortada» solo si lo esta: lo corto que pasa a segundo plano cabe entero
+      // [visto al revisar A y B, 07-11].
+      return `(La salida entera no se pudo guardar: ${entera.fallo}.${recortada ? " Aqui va recortada por el medio." : ""})\n`;
     }
     if (enSegundoPlano) return dondeVaLoQuePasoAlFondo(entera.ruta, entera, this.salidas.topeDelArchivo);
     const ruta = rutaParaElModelo(entera.ruta);
@@ -873,14 +866,21 @@ export class Ejecutor {
     // Lo de segundo plano tiene su archivo desde que arranca: con lo de antes de pasar, y lo
     // que siga (el `Desvio` lo sigue mandando ahi). Se va a mirar despues, no cuando cabe.
     entera.crear();
-    // Las dos salidas juntas, como las de `&`.
+    // Las dos salidas juntas, como las de `&`. Lo que imprime ya va a su archivo por el
+    // `Desvio`; lo que dice escuadron (un `ERROR`, que se paro por imprimir de mas), por
+    // `decir`, que lo manda a los dos: el archivo dice tener todo, y sin eso, leyendolo,
+    // el trabajo parecia acabar sin mas [visto al revisar A y B, 07-11].
     const sumidero: Sumidero = { anadir: (t) => trabajo.nuevo.anadir(t) };
     for (const desvio of desvios) desvio.desviar(sumidero);
+    const decir = (texto: string): void => {
+      entera.anadir(texto);
+      sumidero.anadir(texto);
+    };
     // Desde aqui es de segundo plano: un `wait` de lo que queda se esperaria a si mismo.
     ctx.deFondo = true;
     this.trabajos.set(trabajo.numero, trabajo);
     const fallo = (mensaje: string): void => {
-      sumidero.anadir(`\nERROR: ${mensaje}\n`);
+      decir(`\nERROR: ${mensaje}\n`);
       ctx.ultimo = 1;
     };
     trabajo.fin = ejecucion
@@ -889,7 +889,8 @@ export class Ejecutor {
       })
       .catch((error: unknown) => fallo((error as Error).message))
       .finally(() => {
-        if (estado.porSalida) sumidero.anadir(this.matadoPorSalida());
+        // Antes de cerrar el archivo: despues, lo que llega se ignora.
+        if (estado.porSalida) decir(this.matadoPorSalida());
         entera.cerrar();
         trabajo.acabado = true;
         trabajo.codigo = ctx.ultimo;
@@ -1005,7 +1006,8 @@ export class Ejecutor {
         suyo.ultimo = 1;
       })
       .finally(() => {
-        if (porSalida) trabajo.nuevo.anadir(this.matadoPorSalida());
+        // Al archivo tambien, como el `ERROR` de arriba, y antes de cerrarlo.
+        if (porSalida) sumidero.anadir(this.matadoPorSalida());
         entera.cerrar();
         trabajo.acabado = true;
         trabajo.codigo = suyo.ultimo;

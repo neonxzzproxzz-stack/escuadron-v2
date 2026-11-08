@@ -109,6 +109,13 @@ process.on("exit", () => {
   for (const salidas of abiertas) salidas.borrarTodo();
 });
 
+/** Los saltos de linea de unos bytes, sin pasarlos otra vez a texto: un `\n` en UTF-8 es siempre el byte 10. */
+function saltosEn(bytes: Buffer): number {
+  let saltos = 0;
+  for (let i = bytes.indexOf(10); i !== -1; i = bytes.indexOf(10, i + 1)) saltos++;
+  return saltos;
+}
+
 /**
  * Lo que imprime una linea o un trabajo, entero: en memoria hasta `enMemoria`
  * caracteres y, desde ahi, en su archivo. Recibe las dos salidas juntas, en el
@@ -129,8 +136,6 @@ export class ArchivoDeSalida {
   private fd: number | null = null;
   private cerrado = false;
   private saltos = 0;
-  private algo = false;
-  private terminaEnSalto = false;
 
   constructor(
     private readonly dueno: Salidas,
@@ -138,9 +143,15 @@ export class ArchivoDeSalida {
     private readonly alPasarse: () => void,
   ) {}
 
-  /** Lineas que hay en el archivo, contadas como un editor: para pedir un trozo con `desde`. */
+  /**
+   * Lineas que hay en el archivo, contadas como `leer_archivo` (los saltos mas uno: el
+   * salto final abre otra, vacia), para pedir un trozo con `desde`. Contaba como un
+   * editor, y la ruta decia «2000 lineas» de un archivo del que `leer_archivo` decia
+   * «de 2001» [visto al revisar A y B, 07-11]. El aviso del tope tambien cuenta: esta en
+   * el archivo.
+   */
   get lineas(): number {
-    return this.saltos + (this.algo && !this.terminaEnSalto ? 1 : 0);
+    return this.saltos + 1;
   }
 
   anadir(texto: string): void {
@@ -204,15 +215,12 @@ export class ArchivoDeSalida {
     try {
       if (trozo.length) writeSync(this.fd, trozo);
       this.escritos += trozo.length;
-      // En los bytes, sin pasarlo otra vez a texto: un `\n` en UTF-8 es siempre el byte 10.
-      for (let i = trozo.indexOf(10); i !== -1; i = trozo.indexOf(10, i + 1)) this.saltos++;
-      if (trozo.length) {
-        this.algo = true;
-        this.terminaEnSalto = trozo[trozo.length - 1] === 10;
-      }
+      this.saltos += saltosEn(trozo);
       if (this.lleno) {
-        writeSync(this.fd, `\n[escuadron: el archivo se paro aqui, en ${enUnidades(this.topes.archivo)}; ` +
-          "el programa siguio imprimiendo]\n");
+        const aviso = Buffer.from(`\n[escuadron: el archivo se paro aqui, en ${enUnidades(this.topes.archivo)}; ` +
+          "el programa siguio imprimiendo]\n", "utf8");
+        writeSync(this.fd, aviso);
+        this.saltos += saltosEn(aviso);
         closeSync(this.fd);
         this.fd = null;
       }
