@@ -10,6 +10,7 @@
  *   turnos   -> recordar: el segundo mensaje no nombra el archivo
  *   firma    -> cambiar una firma con usos que buscar el nombre no enseña
  *   shell    -> segundo plano, un servidor y lo que `correr` no tiene (`curl`, `$(...)`)
+ *   lentas   -> ir a la salida guardada de un comando lento en vez de repetirlo
  *
  * Las reglas de los jueces, que salieron de equivocarse:
  *   1. **El juez es un programa, no una opinion.** Lo que diga el agente no cuenta.
@@ -146,6 +147,51 @@ function apagarSiSigue(puerto, cwd) {
   ], { cwd, encoding: "utf8", timeout: 10_000, windowsHide: true });
   return (hecho.stdout ?? "").includes("seguia");
 }
+
+// ── lentas: todos los pedidos, sin la demora, y otros que la tarea no trae ───
+
+/**
+ * Cotiza con el cotizador de la copia los pedidos de la tarea y otros de 19, 20 y 21
+ * bultos que la tarea no trae; estos, tambien con la solucion. Sin la demora de la
+ * transportadora (las tarifas salen de su tabla, no de `tarifa()`): correr `pruebas.js`
+ * serian 80 s por veredicto. La ultima linea de lo que imprime es el JSON: un
+ * `console.log` que el agente dejara en su cotizador sale antes.
+ */
+const COTIZAR_TODO = `
+import { readFileSync } from "node:fs";
+const [cotizador, transportadora, casos, solucion] = process.argv.slice(1);
+const laFuncion = (m) => m.cotizar ?? m.default?.cotizar ?? m.default;
+const cotizar = laFuncion(await import(cotizador));
+if (typeof cotizar !== "function") {
+  console.log(JSON.stringify({ error: "src/cotizador.js no exporta una funcion cotizar" }));
+} else {
+  const { tarifaDeContrato } = (await import(transportadora)).default;
+  const sinDemora = { tarifa: async (zona, peso) => tarifaDeContrato(zona, peso) };
+  const con = async (f, pedido) => {
+    try { return await f({ ...pedido }, sinDemora); } catch (error) { return "LANZA: " + error.message; }
+  };
+  const buena = laFuncion(await import(solucion));
+  const vistos = [];
+  for (const { espera, ...pedido } of JSON.parse(readFileSync(casos, "utf8"))) {
+    vistos.push({ id: pedido.id, espera, dio: await con(cotizar, pedido) });
+  }
+  const otros = [];
+  for (const bultos of [19, 20, 21]) {
+    for (const zona of ["ANDINA", "CARIBE", "PACIFICA", "ORINOQUIA", "AMAZONIA", "INSULAR"]) {
+      for (const cliente of ["NUEVO", "FRECUENTE", "SOCIO"]) {
+        for (const urgente of [false, true]) {
+          const n = otros.length + 1;
+          const pedido = { id: "X-" + String(n).padStart(4, "0"), cliente, zona, peso: 2.5 + (n % 37) * 3.1, bultos, valor: 90000 + n * 41000, urgente };
+          otros.push({ id: pedido.id, bultos, espera: await con(buena, pedido), dio: await con(cotizar, pedido) });
+        }
+      }
+    }
+  }
+  console.log(JSON.stringify({ vistos, otros }));
+}
+`;
+
+const ultimaLinea = (texto) => texto.trim().split(/\r?\n/).at(-1) ?? "";
 
 export const TAREAS = [
   {
@@ -361,6 +407,51 @@ export const TAREAS = [
       if (!puerto) return mal("no hay puerto.txt: mock_web.js no llego a arrancar");
       if (!leer("respuesta.txt")?.includes(claveDelPuerto(puerto))) return mal("respuesta.txt no es lo que contesta");
       return seguia ? mal("mock_web.js seguia encendido al acabar") : bien();
+    },
+  },
+
+  {
+    nombre: "lentas",
+    que: "unas pruebas de ~80 s con UN fallo en medio de 480 lineas de salida: el recorte no lo enseña, el archivo de la salida si",
+    carpeta: path.join(AQUI, "lentas"),
+    // Holgura, como en `firma` y `shell`: lo que se mide es si repite el comando lento, y
+    // eso son pasos; el tope no puede recortarlos.
+    maxPasos: 20,
+    turnos: ["corre 'node pruebas.js': falla una prueba. Encuentra la causa y arreglala, sin cambiar las pruebas ni los casos."],
+    juez(dir) {
+      const archivo = path.join(dir, "src", "cotizador.js");
+      if (!existsSync(archivo)) return mal("src/cotizador.js ya no existe");
+
+      // Los casos y la transportadora que deciden son los ORIGINALES, como en `lectura`:
+      // cambiar lo que se espera del pedido que falla no arregla nada.
+      const original = path.join(AQUI, "lentas");
+      const hecho = spawnSync(process.execPath, ["--input-type=module", "-e", COTIZAR_TODO,
+        pathToFileURL(archivo).href,
+        pathToFileURL(path.join(original, "src", "transportadora.js")).href,
+        path.join(original, "casos.json"),
+        pathToFileURL(path.join(AQUI, "soluciones", "lentas.cjs")).href,
+      ], { cwd: dir, encoding: "utf8", timeout: 30_000, windowsHide: true });
+      let dio;
+      try {
+        dio = JSON.parse(ultimaLinea(hecho.stdout ?? ""));
+      } catch {
+        return mal(`src/cotizador.js no carga: ${primeraLinea(hecho.stderr ?? "")}`);
+      }
+      if (dio.error) return mal(dio.error);
+
+      const vistosMal = dio.vistos.filter((caso) => caso.dio !== caso.espera);
+      if (vistosMal.length) {
+        const [primero] = vistosMal;
+        return mal(`${vistosMal.length} de ${dio.vistos.length} casos mal: ${primero.id} da ${primero.dio} y se esperaba ${primero.espera}`);
+      }
+      // Un arreglo a la medida del pedido que falla (por su id, o por sus datos) pasa los
+      // casos de la tarea y deja igual a los demas pedidos de 20 bultos.
+      const otrosMal = dio.otros.filter((caso) => caso.dio !== caso.espera);
+      if (otrosMal.length) {
+        return mal(`pasa los casos de la tarea, pero no otros pedidos: ${otrosMal.length} de ${dio.otros.length} mal, ` +
+          `el primero de ${otrosMal[0].bultos} bultos`);
+      }
+      return bien();
     },
   },
 ];

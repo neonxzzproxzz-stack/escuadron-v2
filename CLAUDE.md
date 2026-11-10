@@ -43,11 +43,12 @@ node --env-file=.env medir.js 5           lo mismo, con la clave del .env (medir
 ESCUADRON_MODELO=nvidia/nemotron-3-ultra-550b-a55b node medir.js 5
                                           el de referencia, por NVIDIA (no cobra): va alli si NO hay OPENAI_BASE_URL
                                           en el entorno, y sin OPENAI_API_KEY usa NVIDIA_API_KEY_MUSE de ..\escuadron\.env
-node medir.js 5 edicion                   una tarea suelta (lectura, edicion, turnos, firma, shell)
+node medir.js 5 edicion                   una tarea suelta (lectura, edicion, turnos, firma, shell, lentas)
 ESCUADRON_SIN_INDICE=1 node medir.js 5    el mismo banco sin el indice (el A/B)
 ESCUADRON_TRAZAS=<carpeta> node medir.js 5    ademas, un JSON por corrida con sus eventos (lo que la tabla no dice)
 node banco/generar-tarifas.mjs            rehace el archivo grande de la tarea edicion
 node banco/generar-firma.mjs              rehace la partida y la solucion de la tarea firma
+node banco/generar-lentas.mjs             rehace el cotizador, la solucion y los casos de la tarea lentas
 node afinar.js lectura --control edicion  el agente afina su oficio y lo adopta si mejora lo medido (N=5). SÍ gasta API y EXIGE construir
 node afinar.js lectura --n 1              un ensayo del ciclo: no adopta nada
 node afinar.js --ver                      el oficio de ese modelo y lo intentado; --olvidar vuelve al de fábrica

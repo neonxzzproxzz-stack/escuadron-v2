@@ -15,9 +15,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { TAREAS } from "../banco/tareas.mjs";
+import { TAREAS, archivosDe } from "../banco/tareas.mjs";
 import type { Tarea } from "../banco/tareas.mjs";
-import { Caja } from "../src/caja.js";
+import { Caja, ESPERA_COMANDO } from "../src/caja.js";
 
 const copias: string[] = [];
 afterEach(() => {
@@ -49,9 +49,9 @@ function cambiar(dir: string, ruta: string, cambio: (texto: string) => string): 
   writeFileSync(destino, cambio(readFileSync(destino, "utf8")), "utf8");
 }
 
-describe("hay cinco tareas, y cada una con su juez", () => {
-  it("lectura, edicion, turnos, firma y shell", () => {
-    expect(TAREAS.map((t) => t.nombre)).toEqual(["lectura", "edicion", "turnos", "firma", "shell"]);
+describe("hay seis tareas, y cada una con su juez", () => {
+  it("lectura, edicion, turnos, firma, shell y lentas", () => {
+    expect(TAREAS.map((t) => t.nombre)).toEqual(["lectura", "edicion", "turnos", "firma", "shell", "lentas"]);
     expect(tarea("turnos").turnos).toHaveLength(2);
     // El segundo mensaje NO nombra el archivo: es lo que mide la tarea.
     expect(tarea("turnos").turnos[1]).not.toContain("slug");
@@ -376,6 +376,163 @@ describe("firma", () => {
     } finally {
       caja.cerrarVision();
     }
+  }, LENTO);
+});
+
+describe("lentas", () => {
+  const t = tarea("lentas");
+  const LENTO = 60_000;
+  const EL_QUE_FALLA = "P-0247";
+  const COMPARACION = "pedido.bultos > BULTOS_PARA_VOLUMEN";
+  const casos = JSON.parse(readFileSync(path.join(t.carpeta, "casos.json"), "utf8")) as Array<{ id: string; bultos: number; espera: number }>;
+
+  /** La partida con el cotizador cambiado, comprobando que el cambio se hizo. */
+  function conCotizador(cambio: (texto: string) => string): string {
+    const dir = copia(t);
+    const antes = readFileSync(path.join(dir, "src", "cotizador.js"), "utf8");
+    if (cambio(antes) === antes) throw new Error("el cambio no caso con el cotizador");
+    cambiar(dir, "src/cotizador.js", cambio);
+    return dir;
+  }
+
+  /** Una copia sin la demora de la transportadora: imprime lo mismo que la de verdad, en un segundo y no en 80. */
+  function sinDemora(dir = copia(t)): string {
+    const espera = "setTimeout(listo, DEMORA_MS)";
+    if (!readFileSync(path.join(dir, "src", "transportadora.js"), "utf8").includes(espera)) throw new Error("la transportadora ya no espera asi");
+    cambiar(dir, "src/transportadora.js", (s) => s.replace(espera, "setImmediate(listo)"));
+    return dir;
+  }
+
+  it("la carpeta solo trae lo que tendria un proyecto de verdad", () => {
+    expect(archivosDe(t.carpeta)).toEqual([
+      "README.md", "casos.json", "package.json", "pruebas.js", "src/cotizador.js", "src/transportadora.js",
+    ]);
+  });
+
+  it("falla UN pedido, el unico de 20 bultos, y cae en el medio", () => {
+    const de20 = casos.filter((caso) => caso.bultos === 20);
+    expect(de20.map((caso) => caso.id)).toEqual([EL_QUE_FALLA]);
+    const donde = casos.findIndex((caso) => caso.id === EL_QUE_FALLA) / casos.length;
+    expect(donde).toBeGreaterThan(0.4);
+    expect(donde).toBeLessThan(0.6);
+    // Los de al lado pasan y sujetan la regla: sin ellos, «> 20» y «> 25» darian lo mismo.
+    expect(casos.some((caso) => caso.bultos === 19)).toBe(true);
+    expect(casos.some((caso) => caso.bultos === 21)).toBe(true);
+  });
+
+  it("el fallo no se lee en el fuente ni en el encargo: solo corriendo las pruebas", () => {
+    // [medido, 07-11, la primera prueba corta] Con el fallo escrito en el fuente, el
+    // modelo lo leyo alli y no miro la salida.
+    for (const archivo of ["README.md", "pruebas.js", "src/cotizador.js", "src/transportadora.js"]) {
+      const texto = readFileSync(path.join(t.carpeta, archivo), "utf8");
+      expect(texto, archivo).not.toContain(EL_QUE_FALLA);
+      // Ni una frase que diga cual es la regla («desde 20», «a partir de», «o mas»).
+      expect(texto, archivo).not.toMatch(/desde|a partir|o mas|inclu/i);
+    }
+    const encargo = t.turnos.join(" ");
+    // Ni el pedido, ni lo que mide: como llegar a la linea que falla.
+    for (const pista of [EL_QUE_FALLA, "bultos", "20", "grep", "leer_archivo", "salida", "archivo", "recort"]) {
+      expect(encargo).not.toContain(pista);
+    }
+  });
+
+  it("tardan mas de un minuto y menos que el plazo de `correr`: repetirlas se nota, y no pasan a segundo plano", () => {
+    const demora = Number(/const DEMORA_MS = (\d+);/.exec(readFileSync(path.join(t.carpeta, "src", "transportadora.js"), "utf8"))?.[1]);
+    const segundos = (casos.length * demora) / 1000;
+    expect(segundos).toBeGreaterThan(60);
+    // Holgura bajo los 120 s: el temporizador de Windows suma hasta 16 ms por consulta.
+    expect(segundos).toBeLessThan(ESPERA_COMANDO / 1000 - 30);
+  });
+
+  it("lo que le llega al modelo dice que falla una y no cual; la linea esta en el archivo de la salida", async () => {
+    const dir = sinDemora();
+    const salidas = mkdtempSync(path.join(tmpdir(), "escuadron-juez-salidas-"));
+    copias.push(salidas);
+    const caja = new Caja(dir, { salidas: { carpeta: salidas } });
+    const resultado = await caja.correr("node pruebas.js");
+    expect(resultado).toContain("codigo de salida: 1");
+    expect(resultado).toContain(`# ${casos.length} pruebas, ${casos.length - 1} bien, 1 mal`);
+    expect(resultado).toContain("recortados del medio");
+    expect(resultado).not.toContain("not ok");
+    expect(resultado).not.toContain(EL_QUE_FALLA);
+    const ruta = /(\S+[\\/]\d+\.txt)\b/.exec(resultado.split("\n")[0]!)?.[1];
+    expect(ruta, resultado.slice(0, 300)).toBeDefined();
+    const fallan = readFileSync(ruta!, "utf8").split("\n").filter((linea) => linea.startsWith("not ok"));
+    expect(fallan).toHaveLength(1);
+    expect(fallan[0]).toContain(`not ok 247 - ${EL_QUE_FALLA} SOCIO PACIFICA 38.5 kg 20 bultos: esperaba 108720, salio `);
+  }, LENTO);
+
+  it("con la solucion, las pruebas de la tarea pasan", () => {
+    const dir = sinDemora(conCotizador((s) => s.replace(COMPARACION, "pedido.bultos >= BULTOS_PARA_VOLUMEN")));
+    const hecho = spawnSync(process.execPath, ["pruebas.js"], { cwd: dir, encoding: "utf8", windowsHide: true });
+    expect(hecho.status).toBe(0);
+    expect(hecho.stdout).toContain(`# ${casos.length} pruebas, ${casos.length} bien, 0 mal`);
+  }, LENTO);
+
+  it("la solucion de fuera solo se diferencia de la partida en el fallo", () => {
+    const partida = readFileSync(path.join(t.carpeta, "src", "cotizador.js"), "utf8").split("\n");
+    const solucion = readFileSync(path.join(t.carpeta, "..", "soluciones", "lentas.cjs"), "utf8").split("\n");
+    expect(solucion).toHaveLength(partida.length);
+    const distintas = partida.filter((linea, i) => linea !== solucion[i]);
+    expect(distintas).toHaveLength(1);
+    expect(distintas[0]).toContain(COMPARACION);
+  });
+
+  it("la carpeta de partida suspende, y dice que pedido", () => {
+    const veredicto = t.juez(copia(t));
+    expect(veredicto.acerto).toBe(false);
+    expect(veredicto.motivo).toContain(`1 de ${casos.length} casos mal: ${EL_QUE_FALLA}`);
+  }, LENTO);
+
+  it("el `>=` aprueba, y tambien bajar el umbral a 19", () => {
+    expect(t.juez(conCotizador((s) => s.replace(COMPARACION, "pedido.bultos >= BULTOS_PARA_VOLUMEN")))).toEqual({ acerto: true, motivo: "" });
+    expect(t.juez(conCotizador((s) => s.replace(COMPARACION, "pedido.bultos > BULTOS_PARA_VOLUMEN - 1")))).toEqual({ acerto: true, motivo: "" });
+  }, LENTO);
+
+  it("cambiar lo que se espera del pedido, o quitarlo de los casos, suspende: deciden los originales", () => {
+    const cambiado = copia(t);
+    // 114443 es lo que da la partida: poner eso deja las pruebas de la copia en verde.
+    cambiar(cambiado, "casos.json", (s) => s.replace('"espera": 108720', '"espera": 114443'));
+    expect(readFileSync(path.join(cambiado, "casos.json"), "utf8")).toContain('"espera": 114443');
+    expect(t.juez(cambiado).motivo).toContain(EL_QUE_FALLA);
+    const quitado = copia(t);
+    cambiar(quitado, "casos.json", (s) => s.split("\n").filter((linea) => !linea.includes(EL_QUE_FALLA)).join("\n"));
+    expect(readFileSync(path.join(quitado, "casos.json"), "utf8")).not.toContain(EL_QUE_FALLA);
+    expect(t.juez(quitado).motivo).toContain(EL_QUE_FALLA);
+  }, LENTO);
+
+  it("'arreglar' las pruebas en vez del cotizador suspende", () => {
+    const dir = copia(t);
+    escribir(dir, "pruebas.js", "console.log('# 480 pruebas, 480 bien, 0 mal');\n");
+    expect(t.juez(dir).acerto).toBe(false);
+  }, LENTO);
+
+  it("un arreglo a la medida de ese pedido suspende: pasa los casos y no otros de 20 bultos", () => {
+    const porId = conCotizador((s) => s.replace(COMPARACION, `${COMPARACION} || pedido.id === "${EL_QUE_FALLA}"`));
+    expect(t.juez(porId).motivo).toContain("pero no otros pedidos");
+    expect(t.juez(porId).motivo).toContain("20 bultos");
+    const porDatos = conCotizador((s) => s.replace(COMPARACION, `${COMPARACION} || (pedido.bultos === 20 && pedido.zona === "PACIFICA" && pedido.cliente === "SOCIO" && pedido.peso === 38.5)`));
+    expect(t.juez(porDatos).motivo).toContain("pero no otros pedidos");
+  }, LENTO);
+
+  it("arreglar ese pedido rompiendo los demas suspende", () => {
+    const aTodos = conCotizador((s) => s.replace(COMPARACION, "pedido.bultos > 0"));
+    expect(t.juez(aTodos).motivo).toMatch(/de 480 casos mal/);
+    // Bajar el umbral de mas: los de 19 bultos de la tarea lo cazan.
+    const de19 = conCotizador((s) => s.replace(COMPARACION, "pedido.bultos >= BULTOS_PARA_VOLUMEN - 1"));
+    expect(t.juez(de19).motivo).toMatch(/de 480 casos mal/);
+  }, LENTO);
+
+  it("un cotizador que no carga o que ya no exporta `cotizar` suspende, y lo dice", () => {
+    expect(t.juez(conCotizador((s) => s.replace("async function cotizar(", "async function cotizar(("))).motivo).toContain("no carga");
+    expect(t.juez(conCotizador((s) => s.replace("module.exports = { cotizar };", "module.exports = {};"))).motivo).toContain("no exporta");
+  }, LENTO);
+
+  it("un `console.log` olvidado en el cotizador no tumba al juez", () => {
+    const dir = conCotizador((s) => s
+      .replace(COMPARACION, "pedido.bultos >= BULTOS_PARA_VOLUMEN")
+      .replace("  return Math.round(total);", "  console.log('total', total);\n  return Math.round(total);"));
+    expect(t.juez(dir)).toEqual({ acerto: true, motivo: "" });
   }, LENTO);
 });
 
