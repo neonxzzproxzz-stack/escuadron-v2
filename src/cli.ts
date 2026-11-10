@@ -28,6 +28,7 @@ import { Conversacion, MAX_PASOS } from "./bucle.js";
 import type { PeticionDePermiso } from "./bucle.js";
 import { crearPedir } from "./modelo.js";
 import { fuenteDeOficio } from "./oficio/oficio.js";
+import { resultadoEnPantalla } from "./pantalla.js";
 import { Puntos } from "./puntos.js";
 import type { Evento, EventoDeSesion } from "./eventos.js";
 import { carpetaDeHilos, hilosDe, leerHilo, mismaCarpeta } from "./hilos.js";
@@ -44,8 +45,8 @@ const negrita = (t: string) => (COLOR ? `\x1b[1m${t}\x1b[0m` : t);
 
 const MARCAS = { pendiente: "○", haciendo: "◐", hecho: "●" } as const;
 
-/** Cuanto de un resultado se ensena en la terminal. El modelo ve mas. */
-const TOPE_EN_PANTALLA = 400;
+/** El resultado de una herramienta va sangrado bajo su nombre, linea a linea. */
+const sangrar = (texto: string): string => texto.split("\n").map((l) => `     ${l}`).join("\n");
 
 let enTexto = false;
 /** Lo mismo para el razonamiento, que va en su propio parrafo. */
@@ -152,12 +153,11 @@ export function pintarEnTerminal(evento: Evento): void {
       console.log(`   ${negrita(evento.nombre)} ${gris(evento.pista)}`);
       break;
     case "resultado": {
-      const recortado =
-        evento.texto.length > TOPE_EN_PANTALLA
-          ? evento.texto.slice(0, TOPE_EN_PANTALLA) + gris(" …")
-          : evento.texto;
-      const sangrado = recortado.split("\n").map((l) => `     ${l}`).join("\n");
-      console.log(evento.fallo ? rojo(sangrado) : gris(sangrado));
+      // Cuanto se ensena y en que orden lo decide `pantalla.ts`; aqui solo se pinta.
+      const { texto, notas } = resultadoEnPantalla(evento.nombre, evento.texto);
+      console.log(evento.fallo ? rojo(sangrar(texto)) : gris(sangrar(texto)));
+      // Donde esta la salida entera, en gris aunque el comando fallara: no es el fallo.
+      for (const nota of notas) console.log(gris(sangrar(nota)));
       break;
     }
     case "aviso":
