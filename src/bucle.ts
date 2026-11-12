@@ -59,6 +59,18 @@ export const TOPE_PASOS_PLAN = 12;
  * mismo dia el index.html se corto 3 veces y a la cuarta cupo.
  */
 export const CORTADAS_SEGUIDAS_MAX = 4;
+/**
+ * Respuestas seguidas sin texto, sin herramientas y sin cortar, tras las que se
+ * para el turno: el `EMPUJE` no tiene tope, y cada vuelta gasta un paso.
+ *
+ * [12-11-2026, banco `firma` con Nemotron ultra por NVIDIA] Cuatro corridas de 40
+ * pasos sin una sola herramienta, de 242.660 a 242.729 tokens cada una y a 1,5 s
+ * por paso, y la fila salio como un fallo del agente. [SUPUESTO: que eran vacias
+ * se deduce de esas cifras; la tabla no guarda las respuestas.] Minutos despues,
+ * la misma tarea con el mismo montaje trabajaba normal. Un modelo que se calla una
+ * vez sale con el empujon; cuatro seguidas, como las cortadas, ya no son el modelo.
+ */
+export const VACIAS_SEGUIDAS_MAX = 4;
 
 /** Lo que se puede ejecutar tal cual con la lista blanca, sin configurar nada. */
 const EJECUTABLES_A_MANO = new Set([".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py"]);
@@ -1532,6 +1544,8 @@ export class Conversacion {
     let pendientesDelPlan: string[] = [];
     /** Ver `CORTADAS_SEGUIDAS_MAX`. */
     let cortadasSeguidas = 0;
+    /** Ver `VACIAS_SEGUIDAS_MAX`. */
+    let vaciasSeguidas = 0;
 
     // El punto de retorno de ESTE turno. Se crea en diferido --justo antes del
     // primer cambio del disco-- y una sola vez. [medido, v1] Crearlo al empezar
@@ -1614,6 +1628,27 @@ export class Conversacion {
       return null;
     };
 
+    /**
+     * Para el turno tras `VACIAS_SEGUIDAS_MAX` respuestas vacias seguidas. Como
+     * `frenar`: historial valido, y lo mismo que un cierre. El texto empieza por
+     * lo que paso: es lo que sale en la fila del banco (`medir.js`, 90 caracteres).
+     */
+    const pararPorVacias = (): null => {
+      alEvento({
+        tipo: "error",
+        texto:
+          `Turno parado: ${VACIAS_SEGUIDAS_MAX} respuestas seguidas llegaron vacias, sin texto ni herramientas, ` +
+          `aun pidiendole al modelo que siguiera. Eso suele ser el proveedor (saturado, o cortando sin ` +
+          `decirlo), no el encargo: prueba otra vez en un rato, o con otro modelo.` +
+          (enCurso.pudoTocar ? " Lo que escribio antes sigue en el disco." : ""),
+        tocados: this.caja.listaTocados(),
+        pasosUsados: gastados,
+        ...gasto(),
+        ...deshacer(),
+      });
+      return null;
+    };
+
     for (let vuelta = 0; vuelta < maxPasos + gratis; vuelta++) {
       if (cortado()) return cancelar(false);
       const paso = gastados + 1;
@@ -1657,6 +1692,9 @@ export class Conversacion {
       // Una tanda que aun hizo algo es un modelo que avanza, y pone la cuenta a 0.
       const perdida = respuesta.cortada === true && respuesta.llamadas.every((ll) => !argumentosEnteros(ll));
       cortadasSeguidas = perdida ? cortadasSeguidas + 1 : 0;
+      // Una cortada no cuenta: tiene su freno y su texto, y es otro fallo (no cabe).
+      const vacia = !respuesta.cortada && !respuesta.llamadas.length && !respuesta.texto.trim();
+      vaciasSeguidas = vacia ? vaciasSeguidas + 1 : 0;
 
       // Las llamadas de una misma respuesta son una tanda, sin orden entre
       // ellas, y `terminar` va la ULTIMA. Delante cerraba el turno con lo de
@@ -1759,6 +1797,8 @@ export class Conversacion {
           this.mensajes.push({ role: "user", content: freno });
           continue;
         }
+        // Antes que el tope de pasos: si coinciden, esto dice mas que «se agotaron».
+        if (vaciasSeguidas >= VACIAS_SEGUIDAS_MAX) return pararPorVacias();
         if (gastados >= maxPasos) break;
         this.mensajes.push({
           role: "user",
