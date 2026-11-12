@@ -2990,6 +2990,91 @@ describe("el aviso de un turno cortado dice de quien era y si llego a tocar algo
   });
 });
 
+/**
+ * [revision del 10-11, con el modelo de mentira] Un turno que agotaba los pasos acababa
+ * con el `error` «Se agotaron...» sin dejarle nada al siguiente: el modelo veia «AVISO:
+ * te quedan 1 pasos de 4. Cierra ya con `terminar`... No empieces nada nuevo.» justo
+ * delante del «sigue» de la persona, sin una palabra de que su turno se quedo sin pasos.
+ */
+describe("tras agotar los pasos, el turno siguiente lo sabe", () => {
+  const escribir = (n: number): Respuesta => contesta("", [llamada("escribir_archivo", { ruta: `n${n}.txt`, contenido: String(n) })]);
+  const mirar = (): Respuesta => contesta("", [llamada("listar", {})]);
+  const agotar = [escribir(1), escribir(2), escribir(3), escribir(4)];
+  const ultimoDelUsuario = (m: ModeloDeMentira): string => {
+    const ultimo = m.vistos.at(-1)?.at(-1);
+    return ultimo?.role === "user" ? ultimo.content : "";
+  };
+  const turno = (conversacion: Conversacion, texto: string): Promise<string | null> =>
+    conversacion.turno(texto, { maxPasos: 4, alEvento: (e) => banco.eventos.push(e) });
+
+  it("se le dice que su turno se quedo sin pasos, que lo hecho sigue en el disco y que el «cierra ya» era de aquel", async () => {
+    const modelo = new ModeloDeMentira(...agotar, contesta("Sigo con ello."));
+    const conversacion = banco.conversacion(modelo);
+    expect(await turno(conversacion, "crea las notas")).toBeNull();
+    expect(deTipo(banco.eventos, "error").at(-1)?.texto).toContain("Se agotaron los 4 pasos");
+
+    await turno(conversacion, "sigue");
+
+    expect(ultimoDelUsuario(modelo)).toBe(`${TRAS_UN_CORTE.pasos}\n\nsigue`);
+    expect(TRAS_UN_CORTE.pasos).toContain("se quedo sin pasos");
+    expect(TRAS_UN_CORTE.pasos).toContain("sigue en el disco, sin cerrar ni verificar");
+    expect(TRAS_UN_CORTE.pasos).toContain("no para este mensaje");
+    // El aviso de aquel turno se queda donde estaba: es lo que vio y a lo que siguio
+    // trabajando. La nota va detras, en el mensaje nuevo, y el historial sigue valido.
+    const vistos = modelo.vistos.at(-1)!;
+    const aviso = vistos.findIndex((m) => m.role === "user" && m.content.startsWith("AVISO: te quedan 1 pasos"));
+    expect(aviso).toBeGreaterThan(1);
+    expect(aviso).toBeLessThan(vistos.length - 1);
+    invariantes(conversacion);
+  });
+
+  it("sin haber tocado nada, dice eso", async () => {
+    const modelo = new ModeloDeMentira(mirar(), mirar(), mirar(), mirar(), contesta("Sigo."));
+    const conversacion = banco.conversacion(modelo);
+    await turno(conversacion, "mira que hay");
+    await turno(conversacion, "sigue");
+    expect(ultimoDelUsuario(modelo)).toBe(`${TRAS_UN_CORTE.pasosSinTocar}\n\nsigue`);
+    expect(TRAS_UN_CORTE.pasosSinTocar).toContain("No llegaste a tocar nada");
+  });
+
+  it("una vez: el turno de despues ya no lo lleva", async () => {
+    const modelo = new ModeloDeMentira(...agotar, contesta("Sigo con ello."), contesta("Vale."));
+    const conversacion = banco.conversacion(modelo);
+    await turno(conversacion, "crea las notas");
+    await turno(conversacion, "sigue");
+    await turno(conversacion, "y ahora?");
+    expect(ultimoDelUsuario(modelo)).toBe("y ahora?");
+  });
+
+  it("si el siguiente va con otro modelo, le dice que aquel turno no era suyo", async () => {
+    const a = new ModeloDeMentira(...agotar);
+    const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
+    await turno(conversacion, "crea las notas");
+    const b = new ModeloDeMentira(contesta("Sigo yo."));
+    conversacion.cambiarModelo("modelo-b", b.pedir);
+    await turno(conversacion, "sigue");
+    expect(ultimoDelUsuario(b)).toBe(`${notaDeCambioDeModelo("modelo-a", "modelo-b")}\n\n${TRAS_UN_CORTE.pasosDeOtro}\n\nsigue`);
+  });
+
+  it("vale tambien al retomar el hilo guardado, y al repintarlo no sale como escrito por la persona", async () => {
+    const conversacion = banco.conversacion(new ModeloDeMentira(...agotar));
+    await turno(conversacion, "crea las notas");
+    const estado = conversacion.estado()!;
+    // Aparte de `corte`: una version de antes que lea el hilo lo ignora, en vez de rechazarlo entero.
+    expect(estado.corte).toBeNull();
+    expect(estado.sinPasos).toEqual({ modelo: "(de mentira)", pudoTocar: true });
+
+    const modelo = new ModeloDeMentira(contesta("Sigo con ello."));
+    const otra = banco.conversacion(modelo);
+    otra.retomar(JSON.parse(JSON.stringify(estado)) as typeof estado);
+    await turno(otra, "sigue");
+    expect(ultimoDelUsuario(modelo)).toBe(`${TRAS_UN_CORTE.pasos}\n\nsigue`);
+
+    const escrito = repasar(otra.estado()!.mensajes).flatMap((e) => (e.tipo === "usuario" ? [e.texto] : []));
+    expect(escrito).toEqual(["crea las notas", "sigue"]);
+  });
+});
+
 describe("cambiar de modo entre turnos (el selector Auto / Plan de la ventana)", () => {
   /**
    * [usuario, 25-09-2026] Un selector «Auto / Plan» junto al del modelo, que se

@@ -150,6 +150,9 @@ const HILO = z.object({
     // lo quitaria al leer y retomar volveria a decirle al modelo que el turno
     // muerto de otro era suyo. Los hilos de antes del 27-09 no lo traen.
     turnoCortado: z.object({ modelo: z.string().regex(NOMBRE_DE_MODELO), pudoTocar: z.boolean() }).optional(),
+    // El ultimo turno se quedo sin pasos: lo mismo que `turnoCortado`, y por lo mismo.
+    // Desde el 11-11; los de antes no lo traen y se retoman como siempre.
+    sinPasos: z.object({ modelo: z.string().regex(NOMBRE_DE_MODELO), pudoTocar: z.boolean() }).optional(),
     // Acaba dentro de un aviso al modelo (`notaDeCambioDeModelo`): una sola
     // linea y corta, o un hilo editado a mano le colaria parrafos enteros.
     modelo: z.string().regex(NOMBRE_DE_MODELO).optional(),

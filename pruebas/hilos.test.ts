@@ -87,6 +87,16 @@ describe("guardar y leer un hilo", () => {
     expect(leerHilo(guardado.id, carpeta)).toEqual({ hilo: guardado });
   });
 
+  it("con el turno que se quedo sin pasos, de quien era y si toco algo: retomarlo se lo dice al modelo", () => {
+    // Sin esto en el esquema, zod lo quitaria al leer y el turno siguiente no sabria
+    // que el anterior se quedo sin pasos (revision del 10-11).
+    const guardado = hilo({
+      estado: { mensajes: conversacion(), corte: null, sinPasos: { modelo: "z-ai/glm-5.3", pudoTocar: true } },
+    });
+    guardarHilo(guardado, carpeta);
+    expect(leerHilo(guardado.id, carpeta)).toEqual({ hilo: guardado });
+  });
+
   it("con el modelo que lo escribio: retomarlo con otro se le dice al nuevo", () => {
     const guardado = hilo({ estado: { mensajes: conversacion(), corte: null, modelo: "z-ai/glm-5.3" } });
     guardarHilo(guardado, carpeta);

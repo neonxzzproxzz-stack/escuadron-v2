@@ -741,10 +741,41 @@ export const TRAS_UN_CORTE = {
     "(El principio de este mensaje, hasta el primer aviso entre parentesis, se lo mando el " +
     "usuario a otro modelo, que se corto por un fallo antes de contestar: no llego a responder " +
     "ni a tocar nada en el disco.)",
+  // [revision del 10-11, con el modelo de mentira] Tras agotar los pasos, el turno
+  // siguiente no decia nada: el modelo veia su «AVISO: te quedan 1 pasos... Cierra ya»
+  // justo delante del «sigue» de la persona, y lo podia tomar por una orden para este.
+  pasos:
+    "(Tu turno anterior se quedo sin pasos antes de que lo cerraras con `terminar`. Lo que " +
+    "llegaste a hacer sigue en el disco, sin cerrar ni verificar: no lo des por hecho. Si en ese " +
+    "turno se te pidio que cerraras ya, era para aquel turno, no para este mensaje: en este " +
+    "tienes pasos nuevos.)",
+  pasosSinTocar:
+    "(Tu turno anterior se quedo sin pasos antes de que lo cerraras con `terminar`. No llegaste " +
+    "a tocar nada en el disco. Si en ese turno se te pidio que cerraras ya, era para aquel turno, " +
+    "no para este mensaje: en este tienes pasos nuevos.)",
+  pasosDeOtro:
+    "(El turno anterior no era tuyo: lo llevaba otro modelo, y se quedo sin pasos antes de " +
+    "cerrarlo con `terminar`. Lo que llego a hacer sigue en el disco, sin cerrar ni verificar: no " +
+    "lo des por hecho. Si en ese turno se le pidio que cerrara ya, era para aquel turno, no para " +
+    "este mensaje: en este tienes pasos nuevos.)",
+  pasosDeOtroSinTocar:
+    "(El turno anterior no era tuyo: lo llevaba otro modelo, y se quedo sin pasos antes de " +
+    "cerrarlo con `terminar`. No llego a tocar nada en el disco. Si en ese turno se le pidio que " +
+    "cerrara ya, era para aquel turno, no para este mensaje: en este tienes pasos nuevos.)",
+  // Solo con un tope de 0 pasos: sin una sola peticion, el otro no llego a contestar.
+  pasosDeOtroSinContestar:
+    "(El principio de este mensaje, hasta el primer aviso entre parentesis, se lo mando el " +
+    "usuario a otro modelo, y el turno se quedo sin pasos antes de que contestara: ese modelo " +
+    "no llego a responder ni a tocar nada en el disco.)",
 } as const;
 
 /** Como acabo un turno que no acabo bien: lo corto la persona, o fallo al hablar con el modelo. */
 export type ComoSeCorto = "usuario" | "error";
+/**
+ * Lo mismo, y ademas un turno que agoto los pasos sin cerrar. Ese va en el hilo
+ * aparte (`EstadoDeConversacion.sinPasos`), no como un valor mas de `corte`.
+ */
+type ComoAcabo = ComoSeCorto | "pasos";
 
 /** De quien era un turno cortado y si llego a ejecutar algo que no solo lee (`pudoTocar`). */
 export interface TurnoCortado {
@@ -754,7 +785,7 @@ export interface TurnoCortado {
 
 /** Lo que el turno siguiente sabe de uno cortado. `turno` es null en un hilo guardado antes del 27-09. */
 interface Corte {
-  como: ComoSeCorto;
+  como: ComoAcabo;
   turno: TurnoCortado | null;
 }
 
@@ -894,6 +925,14 @@ export interface EstadoDeConversacion {
    * avisando como entonces.
    */
   turnoCortado?: TurnoCortado;
+  /**
+   * El ultimo turno se quedo sin pasos antes de cerrar: de quien era y si llego a
+   * tocar algo. El siguiente se lo dice al modelo (`TRAS_UN_CORTE.pasos...`), tambien
+   * al retomar. Aparte de `corte`, y no como un valor mas suyo, para que una version
+   * de antes del 11-11 que lea el hilo lo ignore (zod quita lo que no conoce) en vez de
+   * rechazarlo entero por un `corte` que no sabe leer. Va sin `corte`.
+   */
+  sinPasos?: TurnoCortado;
   /**
    * Quien escribio la ultima respuesta del asistente, que no siempre es el que
    * estaba puesto: si el ultimo turno murio sin contestar, es el de antes.
@@ -1158,10 +1197,15 @@ export class Conversacion {
       const cambio = this.cambioDe.get(mensaje);
       return cambio ? [{ mensaje: i, cambio }] : [];
     });
+    // Agotar los pasos va aparte de `corte` (ver `sinPasos`).
+    const como = this.corte?.como ?? null;
+    const corte = como === "usuario" || como === "error" ? como : null;
+    const turno = this.corte?.turno ?? null;
     return structuredClone({
       mensajes,
-      corte: this.corte?.como ?? null,
-      ...(this.corte?.turno ? { turnoCortado: this.corte.turno } : {}),
+      corte,
+      ...(corte !== null && turno ? { turnoCortado: turno } : {}),
+      ...(como === "pasos" && turno ? { sinPasos: turno } : {}),
       ...(this.ultimoQueContesto !== null ? { modelo: this.ultimoQueContesto } : {}),
       ...(this.ultimoModo !== null ? { soloPlan: this.ultimoModo } : {}),
       ...(puntos.length ? { puntos } : {}),
@@ -1190,7 +1234,9 @@ export class Conversacion {
     // Sin `turnoCortado` (un hilo de antes del 27-09), el aviso de siempre.
     this.corte = estado.corte
       ? { como: estado.corte, turno: estado.turnoCortado ? { ...estado.turnoCortado } : null }
-      : null;
+      : estado.sinPasos
+        ? { como: "pasos", turno: { ...estado.sinPasos } }
+        : null;
     // Si es otro que el de ahora, el turno siguiente se lo dice.
     this.ultimoQueContesto = estado.modelo ?? null;
     if (estado.soloPlan !== undefined) this.ultimoModo = estado.soloPlan;
@@ -2129,7 +2175,10 @@ export class Conversacion {
     }
 
     // Se agoto el presupuesto. Lo que escribio SIGUE EN EL DISCO, asi que este
-    // evento lleva lo mismo que el de cierre normal.
+    // evento lleva lo mismo que el de cierre normal. Y el turno siguiente se lo
+    // dice al modelo (`TRAS_UN_CORTE.pasos`): sin esto veia su «Cierra ya» delante
+    // del mensaje nuevo, sin saber que era de este turno.
+    this.corte = { como: "pasos", turno: { modelo: this.modelo, pudoTocar: enCurso.pudoTocar } };
     alEvento({
       tipo: "error",
       texto:
