@@ -13,7 +13,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Banco, ModeloDeMentira, PathDePrueba, contesta, deTipo, llamada } from "./banco.js";
 import { eventosRotos } from "../src/eventos.js";
-import { LIMITE_HISTORIAL, historialRoto } from "../src/historial.js";
+import { LIMITE_HISTORIAL, historialRoto, tamano } from "../src/historial.js";
+import { repasar } from "../src/sesion.js";
 import {
   CORTADA,
   CORTADAS_SEGUIDAS_MAX,
@@ -1258,6 +1259,37 @@ describe("una llamada que llega como texto no se ejecuta: se le dice que la mand
     expect(salida).toBe("Hecho de verdad.");
     expect(deTipo(banco.eventos, "fin")).toHaveLength(1);
     invariantes(conversacion);
+  });
+});
+
+describe("dentro del turno tambien se encoge lo escrito", () => {
+  it("14 escrituras de 20.000 caracteres: ninguna peticion pasa del limite, y el hilo se repinta igual", async () => {
+    // [revision del 10-11] Solo se recortaban los `tool`: el historial se quedaba en
+    // 283.683 con el limite en 240.000, y cada paso se reenviaba entero.
+    const contenido = "y".repeat(20_000);
+    const guion = Array.from({ length: 14 }, (_, i) =>
+      contesta("", [llamada("escribir_archivo", { ruta: `f${i}.txt`, contenido })]),
+    );
+    const modelo = new ModeloDeMentira(...guion, contesta("", [llamada("terminar", { resumen: "Hecha." })]));
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("haz la web", { maxPasos: 20, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(salida).toBe("Hecha.");
+    for (const visto of modelo.vistos) expect(tamano(visto)).toBeLessThanOrEqual(LIMITE_HISTORIAL);
+    // Lo escrito sigue entero en el disco, y la ultima escritura, entera en el historial.
+    expect(readFileSync(path.join(banco.carpeta, "f0.txt"), "utf8")).toBe(contenido);
+    const llamadas = conversacion.mensajes.flatMap((m) => (m.role === "assistant" ? (m.tool_calls ?? []) : []));
+    expect(JSON.parse(llamadas.at(-2)!.function.arguments)).toEqual({ ruta: "f13.txt", contenido });
+    expect(JSON.parse(llamadas[0]!.function.arguments)).toMatchObject({ ruta: "f0.txt" });
+    invariantes(conversacion);
+
+    // Al reabrir, cada escritura sale con su ruta y su cuenta, como en vivo.
+    const estado = conversacion.estado()!;
+    expect(estado.cambios).toHaveLength(14);
+    const filas = repasar(estado.mensajes, estado.puntos, estado.cambios).flatMap((e) =>
+      e.tipo === "herramienta" ? [e.pista] : [],
+    );
+    expect(filas).toEqual(Array.from({ length: 14 }, (_, i) => `f${i}.txt`));
   });
 });
 

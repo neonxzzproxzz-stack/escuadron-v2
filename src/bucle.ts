@@ -1322,7 +1322,8 @@ export class Conversacion {
     if (!aviso) return;
     const { mensaje, desde, texto } = aviso;
     // Nada toca el contenido de un mensaje del usuario a mitad de turno (`podar`
-    // quita turnos enteros y `encogerResultadosViejos` solo recorta `tool`), asi
+    // quita turnos enteros y `encogerResultadosViejos` solo recorta `tool` y los
+    // argumentos de las escrituras), asi
     // que sigue donde se puso. Si no, no se toca: podria ser texto de la persona.
     if (!mensaje.content.startsWith(texto, desde)) return;
     mensaje.content = mensaje.content.slice(0, desde) + mensaje.content.slice(desde + texto.length);
