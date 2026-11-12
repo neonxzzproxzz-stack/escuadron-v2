@@ -855,10 +855,10 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    tarea del piloto, una de (a), (b) o (c) (§4), sin la frase «`echo` no está
    permitido»; la noche (van 5 tareas de día bien juzgadas; decide él);
    `git merge-base` en `PERMITIDAS`.
-6. **`CLAUDE.md` tiene 852 líneas**, más del doble de su propia regla de 400: una
+6. **`CLAUDE.md` tiene 853 líneas**, más del doble de su propia regla de 400: una
    pasada que junte reglas o lleve la historia a `docs/porque.md`. El 31-10 creció 24
    líneas, todas dentro de reglas y comandos que ya estaban; el 02-11, ninguna; el
-   12-11, 9, dentro de cinco reglas del motor que ya estaban (ninguna regla nueva).
+   12-11, 10, dentro de cinco reglas del motor que ya estaban (ninguna regla nueva).
 7. **`ver_codigo`, lo que queda fuera a propósito** (si se pide, y mejor con un
    banco que lo mida): `leer_archivo` con `esquema: true` en Python con el `ast`
    en vez de la regex; tipos en Python; referencias que sigan los `import`; una
