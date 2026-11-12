@@ -6,7 +6,9 @@
  * auditarlo. Las medidas que se citan son de esa auditoria.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -2793,6 +2795,62 @@ describe("editar: todo o nada, y por texto exacto", () => {
     expect(salida).toMatch(/^ERROR/);
     expect(salida).toContain("indentacion");
     expect(readFileSync(dentro("sangrado.ts"), "utf8")).toContain("return 1");
+  });
+
+  /**
+   * [revision del 10-11, con el modelo de mentira] `viejo` igual a `nuevo` decia
+   * «Editado app.ts: 1 sustitucion(es)» y reescribia el archivo: el modelo creia
+   * que habia arreglado algo, y la fila salia como un cambio hecho.
+   */
+  describe("una edicion que no cambia nada es un ERROR y no escribe", () => {
+    /** El archivo con una fecha vieja: si se reescribe, la fecha cambia aunque el texto no. */
+    const conFechaVieja = (nombre: string): number => {
+      const viejo = new Date("2020-01-01T00:00:00Z");
+      utimesSync(dentro(nombre), viejo, viejo);
+      return statSync(dentro(nombre)).mtimeMs;
+    };
+
+    it("con `viejo` igual a `nuevo`, dice que edicion es y no toca el disco", () => {
+      const fecha = conFechaVieja("app.ts");
+      caja().tocados.clear(); // el `beforeEach` lo escribio
+      const salida = caja().editarArchivo("app.ts", [{ viejo: "const b = 2", nuevo: "const b = 2" }]);
+      expect(salida).toMatch(/^ERROR/);
+      expect(salida).toContain("edicion 1 no cambia nada");
+      expect(statSync(dentro("app.ts")).mtimeMs).toBe(fecha);
+      // Ni diff para la ventana ni archivo tocado: no paso nada.
+      expect(caja().tomarCambio()).toBeNull();
+      expect(caja().listaTocados()).toEqual([]);
+    });
+
+    it("tambien si solo cambia el final de linea, que el archivo no ve", () => {
+      writeFileSync(dentro("windows.ts"), "uno\r\ndos\r\n", "utf8");
+      caja().leerArchivo("windows.ts");
+      const fecha = conFechaVieja("windows.ts");
+      const salida = caja().editarArchivo("windows.ts", [{ viejo: "uno\r\ndos", nuevo: "uno\ndos" }]);
+      expect(salida).toMatch(/^ERROR/);
+      expect(statSync(dentro("windows.ts")).mtimeMs).toBe(fecha);
+    });
+
+    it("una que no cambia nada entre otras que si: todo o nada, y dice cual", () => {
+      const salida = caja().editarArchivo("app.ts", [
+        { viejo: "const b = 2", nuevo: "const b = 3" },
+        { viejo: "const a2 = 1", nuevo: "const a2 = 1", todas: true },
+      ]);
+      expect(salida).toMatch(/^ERROR/);
+      expect(salida).toContain("edicion 2 no cambia nada");
+      expect(readFileSync(dentro("app.ts"), "utf8")).toContain("const b = 2");
+    });
+
+    it("unas que se anulan entre si dejan el archivo como estaba: tampoco se escribe", () => {
+      const fecha = conFechaVieja("app.ts");
+      const salida = caja().editarArchivo("app.ts", [
+        { viejo: "const b = 2", nuevo: "const b = 3" },
+        { viejo: "const b = 3", nuevo: "const b = 2" },
+      ]);
+      expect(salida).toMatch(/^ERROR/);
+      expect(salida).toContain("se anulan");
+      expect(statSync(dentro("app.ts")).mtimeMs).toBe(fecha);
+    });
   });
 
   it("conserva CRLF: sin esto el diff sale de mil lineas", () => {

@@ -21,10 +21,10 @@ import type { AlEvento, CambioDeArchivo, EventoDeSesion, PasoDelPlan, ResumenDeC
 import { alVacio } from "./eventos.js";
 import { diferencia } from "./diferencia.js";
 import type { LlamadaDeHerramienta, Mensaje } from "./historial.js";
-import { encogerResultadosViejos, historialRoto, podar } from "./historial.js";
+import { LIMITE_HISTORIAL, encogerResultadosViejos, historialRoto, podar } from "./historial.js";
 import type { Caja, RutaDeFuera } from "./caja.js";
 import { PERMITIDOS } from "./caja.js";
-import { ejecutarHerramienta, soloLee } from "./herramientas.js";
+import { ejecutarHerramienta, nombresParaElModelo, soloLee } from "./herramientas.js";
 import { nombreDelPrograma } from "./comando.js";
 import { ErrorDeShell, analizar, literal } from "./shell.js";
 import type { Comando } from "./shell.js";
@@ -360,7 +360,7 @@ export const TURNO_CERRADO = "Turno cerrado.";
 export const PISTA_DEL_FRENO = "sin ejecutar";
 
 /** Lo que se le dice al modelo que contesta con texto a mitad de un trabajo. */
-export const EMPUJE ="Usa las herramientas para hacer el trabajo, o llama a `terminar` si ya esta.";
+export const EMPUJE = "Usa las herramientas para hacer el trabajo, o llama a `terminar` si ya esta.";
 const AVISO_DEL_FINAL = "AVISO: te quedan ";
 
 /**
@@ -479,6 +479,45 @@ function planPendiente(pasos: string[]): string {
 }
 
 /**
+ * La herramienta que el modelo escribio como TEXTO en vez de llamarla, o null.
+ *
+ * [revision del 10-11, con el modelo de mentira] Un `<tool_call>{...}</tool_call>`
+ * que el proveedor no convierte en llamada llega como texto sin llamadas, y el bucle
+ * lo tomaba por la respuesta: el turno se cerraba con esa linea. Con que frecuencia
+ * lo hace un proveedor de verdad no se ha medido.
+ *
+ * Solo las formas tipicas (la de Hermes y Qwen, `<function=nombre>`, y un JSON con
+ * `name` y `arguments` o `parameters`) y con el nombre de una herramienta que se le
+ * ofrece: nombrarla al hablar no es llamarla. Lo encontrado NUNCA se ejecuta: es
+ * texto, puede venir de algo leido, y la ambiguedad se rechaza. Solo se le dice.
+ */
+export function llamadaEnTexto(texto: string): string | null {
+  const existen = new Set<string>(nombresParaElModelo());
+  const nombres: string[] = [];
+  // Tambien sin cerrar: una respuesta cortada, o un proveedor que no pone el cierre.
+  for (const [, dentro] of texto.matchAll(/<tool_call>([\s\S]*?)(?:<\/tool_call>|$)/g)) {
+    const nombre = /"name"\s*:\s*"([^"\\]+)"/.exec(dentro ?? "")?.[1];
+    if (nombre) nombres.push(nombre);
+  }
+  for (const [, nombre] of texto.matchAll(/<function=([^>\s]+)>/g)) nombres.push(nombre!);
+  for (const [, nombre] of texto.matchAll(/\{\s*"name"\s*:\s*"([^"\\]+)"\s*,\s*"(?:arguments|parameters)"\s*:/g)) {
+    nombres.push(nombre!);
+  }
+  return nombres.find((nombre) => existen.has(nombre)) ?? null;
+}
+
+/** Lo que se le dice cuando su llamada llego como texto (`llamadaEnTexto`). */
+const PREFIJO_LLAMADA_EN_TEXTO = "ERROR: tu llamada a `";
+const LLEGO_COMO_TEXTO = "` llego como TEXTO dentro de tu respuesta";
+function llamadaComoTexto(nombre: string): string {
+  return (
+    `${PREFIJO_LLAMADA_EN_TEXTO}${nombre}${LLEGO_COMO_TEXTO}, no como una llamada de herramienta, asi que ` +
+    "NO se ha ejecutado nada. Si querias usarla, mandala como llamada de herramienta (tool call), con sus " +
+    "argumentos; si no, contesta sin escribirla."
+  );
+}
+
+/**
  * Si un mensaje de usuario del historial lo escribio el bucle y no la persona.
  * Para repintar un hilo guardado sin ensenarle como suyo lo que no dijo.
  */
@@ -488,7 +527,8 @@ export function loEscribioElBucle(contenido: string): boolean {
     contenido === CORTADA ||
     contenido.startsWith(AVISO_DEL_FINAL) ||
     contenido.startsWith(PREFIJO_SIN_CORRER) ||
-    contenido.startsWith(PREFIJO_PLAN_PENDIENTE)
+    contenido.startsWith(PREFIJO_PLAN_PENDIENTE) ||
+    (contenido.startsWith(PREFIJO_LLAMADA_EN_TEXTO) && contenido.includes(LLEGO_COMO_TEXTO))
   );
 }
 
@@ -701,10 +741,41 @@ export const TRAS_UN_CORTE = {
     "(El principio de este mensaje, hasta el primer aviso entre parentesis, se lo mando el " +
     "usuario a otro modelo, que se corto por un fallo antes de contestar: no llego a responder " +
     "ni a tocar nada en el disco.)",
+  // [revision del 10-11, con el modelo de mentira] Tras agotar los pasos, el turno
+  // siguiente no decia nada: el modelo veia su «AVISO: te quedan 1 pasos... Cierra ya»
+  // justo delante del «sigue» de la persona, y lo podia tomar por una orden para este.
+  pasos:
+    "(Tu turno anterior se quedo sin pasos antes de que lo cerraras con `terminar`. Lo que " +
+    "llegaste a hacer sigue en el disco, sin cerrar ni verificar: no lo des por hecho. Si en ese " +
+    "turno se te pidio que cerraras ya, era para aquel turno, no para este mensaje: en este " +
+    "tienes pasos nuevos.)",
+  pasosSinTocar:
+    "(Tu turno anterior se quedo sin pasos antes de que lo cerraras con `terminar`. No llegaste " +
+    "a tocar nada en el disco. Si en ese turno se te pidio que cerraras ya, era para aquel turno, " +
+    "no para este mensaje: en este tienes pasos nuevos.)",
+  pasosDeOtro:
+    "(El turno anterior no era tuyo: lo llevaba otro modelo, y se quedo sin pasos antes de " +
+    "cerrarlo con `terminar`. Lo que llego a hacer sigue en el disco, sin cerrar ni verificar: no " +
+    "lo des por hecho. Si en ese turno se le pidio que cerrara ya, era para aquel turno, no para " +
+    "este mensaje: en este tienes pasos nuevos.)",
+  pasosDeOtroSinTocar:
+    "(El turno anterior no era tuyo: lo llevaba otro modelo, y se quedo sin pasos antes de " +
+    "cerrarlo con `terminar`. No llego a tocar nada en el disco. Si en ese turno se le pidio que " +
+    "cerrara ya, era para aquel turno, no para este mensaje: en este tienes pasos nuevos.)",
+  // Solo con un tope de 0 pasos: sin una sola peticion, el otro no llego a contestar.
+  pasosDeOtroSinContestar:
+    "(El principio de este mensaje, hasta el primer aviso entre parentesis, se lo mando el " +
+    "usuario a otro modelo, y el turno se quedo sin pasos antes de que contestara: ese modelo " +
+    "no llego a responder ni a tocar nada en el disco.)",
 } as const;
 
 /** Como acabo un turno que no acabo bien: lo corto la persona, o fallo al hablar con el modelo. */
 export type ComoSeCorto = "usuario" | "error";
+/**
+ * Lo mismo, y ademas un turno que agoto los pasos sin cerrar. Ese va en el hilo
+ * aparte (`EstadoDeConversacion.sinPasos`), no como un valor mas de `corte`.
+ */
+type ComoAcabo = ComoSeCorto | "pasos";
 
 /** De quien era un turno cortado y si llego a ejecutar algo que no solo lee (`pudoTocar`). */
 export interface TurnoCortado {
@@ -714,7 +785,7 @@ export interface TurnoCortado {
 
 /** Lo que el turno siguiente sabe de uno cortado. `turno` es null en un hilo guardado antes del 27-09. */
 interface Corte {
-  como: ComoSeCorto;
+  como: ComoAcabo;
   turno: TurnoCortado | null;
 }
 
@@ -854,6 +925,14 @@ export interface EstadoDeConversacion {
    * avisando como entonces.
    */
   turnoCortado?: TurnoCortado;
+  /**
+   * El ultimo turno se quedo sin pasos antes de cerrar: de quien era y si llego a
+   * tocar algo. El siguiente se lo dice al modelo (`TRAS_UN_CORTE.pasos...`), tambien
+   * al retomar. Aparte de `corte`, y no como un valor mas suyo, para que una version
+   * de antes del 11-11 que lea el hilo lo ignore (zod quita lo que no conoce) en vez de
+   * rechazarlo entero por un `corte` que no sabe leer. Va sin `corte`.
+   */
+  sinPasos?: TurnoCortado;
   /**
    * Quien escribio la ultima respuesta del asistente, que no siempre es el que
    * estaba puesto: si el ultimo turno murio sin contestar, es el de antes.
@@ -1118,10 +1197,15 @@ export class Conversacion {
       const cambio = this.cambioDe.get(mensaje);
       return cambio ? [{ mensaje: i, cambio }] : [];
     });
+    // Agotar los pasos va aparte de `corte` (ver `sinPasos`).
+    const como = this.corte?.como ?? null;
+    const corte = como === "usuario" || como === "error" ? como : null;
+    const turno = this.corte?.turno ?? null;
     return structuredClone({
       mensajes,
-      corte: this.corte?.como ?? null,
-      ...(this.corte?.turno ? { turnoCortado: this.corte.turno } : {}),
+      corte,
+      ...(corte !== null && turno ? { turnoCortado: turno } : {}),
+      ...(como === "pasos" && turno ? { sinPasos: turno } : {}),
       ...(this.ultimoQueContesto !== null ? { modelo: this.ultimoQueContesto } : {}),
       ...(this.ultimoModo !== null ? { soloPlan: this.ultimoModo } : {}),
       ...(puntos.length ? { puntos } : {}),
@@ -1150,7 +1234,9 @@ export class Conversacion {
     // Sin `turnoCortado` (un hilo de antes del 27-09), el aviso de siempre.
     this.corte = estado.corte
       ? { como: estado.corte, turno: estado.turnoCortado ? { ...estado.turnoCortado } : null }
-      : null;
+      : estado.sinPasos
+        ? { como: "pasos", turno: { ...estado.sinPasos } }
+        : null;
     // Si es otro que el de ahora, el turno siguiente se lo dice.
     this.ultimoQueContesto = estado.modelo ?? null;
     if (estado.soloPlan !== undefined) this.ultimoModo = estado.soloPlan;
@@ -1282,7 +1368,8 @@ export class Conversacion {
     if (!aviso) return;
     const { mensaje, desde, texto } = aviso;
     // Nada toca el contenido de un mensaje del usuario a mitad de turno (`podar`
-    // quita turnos enteros y `encogerResultadosViejos` solo recorta `tool`), asi
+    // quita turnos enteros y `encogerResultadosViejos` solo recorta `tool` y los
+    // argumentos de las escrituras), asi
     // que sigue donde se puso. Si no, no se toca: podria ser texto de la persona.
     if (!mensaje.content.startsWith(texto, desde)) return;
     mensaje.content = mensaje.content.slice(0, desde) + mensaje.content.slice(desde + texto.length);
@@ -1363,7 +1450,7 @@ export class Conversacion {
     // lo que quito: los puntos se mueven con sus mensajes. [medido, prueba en
     // rojo, 28-09-2026] Sin esto, al retomar el hilo cada boton salia bajo otro
     // mensaje o se perdia, y el de un turno ya podado, bajo el de uno que sigue.
-    const quitados = podar(this.mensajes);
+    const quitados = podar(this.mensajes, LIMITE_HISTORIAL, loEscribioElBucle);
     for (const de of this.puntosPropios.values()) de.mensaje -= quitados;
     // El mensaje del usuario de este turno, contado como en `estado` (sin el
     // sistema): de el colgara el punto. Siempre el ultimo, nuevo o juntado, y
@@ -1424,6 +1511,8 @@ export class Conversacion {
      * una edicion fallida al principio dejaba sin freno el codigo escrito despues.
      */
     let frenadoTrasUnFallo = false;
+    /** Si ya se le dijo en este turno que una llamada suya llego como texto (`llamadaEnTexto`). */
+    let dichoQueLlegoComoTexto = false;
 
     // `gastados` es el presupuesto de verdad y `regalados` el cupo de planes de
     // balde. El bucle va sobre la SUMA: aunque la contabilidad de abajo se
@@ -1608,6 +1697,19 @@ export class Conversacion {
           });
           if (gastados >= maxPasos) break;
           this.mensajes.push({ role: "user", content: CORTADA });
+          continue;
+        }
+        // Una llamada escrita como texto no es la respuesta ni el cierre: se le dice,
+        // una vez por turno y si le quedan pasos (si no, cierra como siempre), y no
+        // se ejecuta nunca (`llamadaEnTexto`).
+        const enTexto = !dichoQueLlegoComoTexto && gastados < maxPasos ? llamadaEnTexto(respuesta.texto) : null;
+        if (enTexto !== null) {
+          dichoQueLlegoComoTexto = true;
+          alEvento({
+            tipo: "aviso",
+            texto: `El modelo escribio una llamada a «${enTexto}» como texto: no se ha ejecutado, y se le pide que la mande como herramienta.`,
+          });
+          this.mensajes.push({ role: "user", content: llamadaComoTexto(enTexto) });
           continue;
         }
         // Si en todo el turno solo ha mirado, esto no es un agente distraido: es
@@ -2073,7 +2175,10 @@ export class Conversacion {
     }
 
     // Se agoto el presupuesto. Lo que escribio SIGUE EN EL DISCO, asi que este
-    // evento lleva lo mismo que el de cierre normal.
+    // evento lleva lo mismo que el de cierre normal. Y el turno siguiente se lo
+    // dice al modelo (`TRAS_UN_CORTE.pasos`): sin esto veia su «Cierra ya» delante
+    // del mensaje nuevo, sin saber que era de este turno.
+    this.corte = { como: "pasos", turno: { modelo: this.modelo, pudoTocar: enCurso.pudoTocar } };
     alEvento({
       tipo: "error",
       texto:

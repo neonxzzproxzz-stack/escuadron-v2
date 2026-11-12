@@ -172,10 +172,31 @@ export function aplicar(archivo: Archivo, ediciones: Edicion[]): {
       );
     }
 
+    const antes = contenido;
     contenido = edicion.todas
       ? contenido.split(viejo).join(nuevo)
       : contenido.replace(viejo, () => nuevo);
+    // [revision del 10-11, con el modelo de mentira] `viejo` igual a `nuevo` decia
+    // «Editado: 1 sustitucion(es)» y reescribia el archivo: el modelo creia que habia
+    // arreglado algo. Una sola que no cambia nada tumba todas, como cualquier otro
+    // fallo: el modelo cree que hizo algo que no hizo.
+    if (contenido === antes) {
+      throw new EdicionImposible(
+        `La edicion ${indice + 1} no cambia nada: \`viejo\` y \`nuevo\` son el mismo texto` +
+        `${edicion.viejo === edicion.nuevo ? "" : " (solo cambia el final de linea, y el archivo conserva el suyo)"}. ` +
+        `NO se ha tocado nada. Si querias cambiar algo, \`nuevo\` tiene que traer el texto ya ` +
+        `cambiado; si el archivo ya esta como lo quieres, no hace falta editarlo.`,
+      );
+    }
     veces.push(edicion.todas ? cuantas : 1);
+  }
+
+  // Cada una cambia algo, pero juntas se deshacen: el archivo quedaria como estaba.
+  if (contenido === archivo.contenido) {
+    throw new EdicionImposible(
+      `Las ${ediciones.length} ediciones se anulan entre si: el archivo quedaria exactamente como ` +
+      `estaba. NO se ha tocado nada. Vuelve a leer la zona y manda solo el cambio que quieres.`,
+    );
   }
 
   return { contenido, veces };

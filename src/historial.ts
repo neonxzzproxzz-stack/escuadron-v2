@@ -85,9 +85,18 @@ export function historialRoto(mensajes: Mensaje[]): string {
 /**
  * Tira turnos viejos ENTEROS si el historial se pasa del presupuesto.
  *
- * Se corta siempre en un mensaje de usuario, nunca en medio de un turno.
+ * Se corta siempre en un mensaje de la PERSONA, nunca en medio de un turno.
  * Perder un turno completo es feo; dejar el historial invalido rompe la
  * conversacion entera.
+ *
+ * De la persona, no cualquier `user`: el bucle mete los suyos a mitad de turno
+ * (el aviso de pasos, el empujon, los frenos), y cuales son lo sabe el
+ * (`loEscribioElBucle`, en `bucle.ts`, que importa este archivo: por eso se
+ * pasa). [revision del 10-11, con el modelo de mentira] Cortando en el primer
+ * `user`, el historial podado empezaba por «AVISO: te quedan 3 pasos», sin el
+ * encargo, y `historialRoto` no lo ve. Un mensaje de la persona con notas
+ * delante (cambio de modelo, de modo, un deshacer, un corte) sigue siendo suyo.
+ * Obligatorio a proposito: un valor por defecto aqui seria el fallo de antes.
  *
  * Solo vale ENTRE turnos. Dentro de uno, el unico turno que queda es el que se
  * esta dando y cortarlo se llevaria el encargo: para eso esta la de abajo.
@@ -98,12 +107,17 @@ export function historialRoto(mensajes: Mensaje[]): string {
  * el hilo el boton de un turno salia bajo el mensaje de otro [medido, prueba
  * en rojo, 28-09-2026].
  */
-export function podar(mensajes: Mensaje[], limite = LIMITE_HISTORIAL): number {
+export function podar(
+  mensajes: Mensaje[],
+  limite: number,
+  loEscribioElBucle: (contenido: string) => boolean,
+): number {
   let quitados = 0;
   while (tamano(mensajes) > limite) {
     let corte = -1;
     for (let i = 2; i < mensajes.length; i++) {
-      if (mensajes[i]!.role === "user") {
+      const mensaje = mensajes[i]!;
+      if (mensaje.role === "user" && !loEscribioElBucle(mensaje.content)) {
         corte = i;
         break;
       }
@@ -127,6 +141,11 @@ export function podar(mensajes: Mensaje[], limite = LIMITE_HISTORIAL): number {
  * No se BORRA ningun mensaje, se recorta su contenido. Un `tool` que
  * desaparece deja su `tool_call` huerfano: el mismo 400 que `podar` lleva
  * evitando desde el principio.
+ *
+ * Y no solo lo leido: lo escrito va en los ARGUMENTOS de las llamadas
+ * (`argumentosEncogidos`). [revision del 10-11, con el modelo de mentira] Con
+ * solo los `tool`, 14 escrituras de 20.000 caracteres dejaban el historial en
+ * 283.683 con el limite en 240.000, igual antes y despues de encoger.
  */
 export function encogerResultadosViejos(
   mensajes: Mensaje[],
@@ -137,37 +156,111 @@ export function encogerResultadosViejos(
 
   // Primero lo viejo de verdad. Si con eso basta --y casi siempre basta-- el
   // modelo conserva entero todo el contexto reciente.
-  queda = encogerHasta(mensajes, queda, limite, mensajes.length - RECIENTES_INTOCABLES);
+  const recientes = mensajes.length - RECIENTES_INTOCABLES;
+  queda = encogerHasta(mensajes, queda, limite, recientes, recientes);
   if (queda <= limite) return;
 
   // No basto: un solo archivo enorme puede llenar el presupuesto el. Entonces
   // se encoge tambien lo reciente, MENOS el ultimo resultado, que es el que el
-  // modelo tiene que leer para decidir el paso siguiente.
-  let ultimo = 0;
+  // modelo tiene que leer para decidir el paso siguiente, y la ultima tanda de
+  // llamadas, que es lo que acaba de hacer y a lo que contesta ese resultado.
+  let ultimoResultado = 0;
+  let ultimaTanda = 0;
   for (let i = 0; i < mensajes.length; i++) {
-    if (mensajes[i]!.role === "tool") ultimo = i;
+    const mensaje = mensajes[i]!;
+    if (mensaje.role === "tool") ultimoResultado = i;
+    if (mensaje.role === "assistant" && mensaje.tool_calls?.length) ultimaTanda = i;
   }
-  encogerHasta(mensajes, queda, limite, ultimo);
+  encogerHasta(mensajes, queda, limite, ultimoResultado, ultimaTanda);
 }
 
+/** Encoge los `tool` de antes de `hastaResultado` y las llamadas de antes de `hastaLlamada`, de lo mas viejo a lo nuevo. */
 function encogerHasta(
   mensajes: Mensaje[],
   queda: number,
   limite: number,
-  hasta: number,
+  hastaResultado: number,
+  hastaLlamada: number,
 ): number {
-  for (let i = 1; i < Math.max(1, hasta); i++) {
+  for (let i = 1; i < Math.max(hastaResultado, hastaLlamada); i++) {
     const mensaje = mensajes[i]!;
-    if (mensaje.role !== "tool") continue;
-    const contenido = mensaje.content;
-    if (contenido.length <= RESTO_DE_RESULTADO * 2) continue; // encogerlo no daria sitio
+    if (mensaje.role === "tool" && i < hastaResultado) {
+      const contenido = mensaje.content;
+      if (contenido.length <= RESTO_DE_RESULTADO * 2) continue; // encogerlo no daria sitio
 
-    mensaje.content =
-      contenido.slice(0, RESTO_DE_RESULTADO) +
-      `\n[...recortado para hacer sitio: eran ${contenido.length} caracteres. ` +
-      `Si te hace falta entero, vuelve a pedirlo.]`;
-    queda -= contenido.length - mensaje.content.length;
+      mensaje.content =
+        contenido.slice(0, RESTO_DE_RESULTADO) +
+        `\n[...recortado para hacer sitio: eran ${contenido.length} caracteres. ` +
+        `Si te hace falta entero, vuelve a pedirlo.]`;
+      queda -= contenido.length - mensaje.content.length;
+    } else if (mensaje.role === "assistant" && i < hastaLlamada && mensaje.tool_calls) {
+      // En su sitio, sin sustituir la llamada: su id y su orden no cambian.
+      for (const llamada of mensaje.tool_calls) {
+        const encogidos = argumentosEncogidos(llamada.function);
+        if (encogidos === null) continue;
+        // Como lo cuenta `tamano`: los argumentos van dentro del JSON como texto, escapados.
+        queda -= JSON.stringify(llamada.function.arguments).length - JSON.stringify(encogidos).length;
+        llamada.function.arguments = encogidos;
+      }
+    } else {
+      continue;
+    }
     if (queda <= limite) break;
   }
   return queda;
+}
+
+/** Lo que queda de un texto escrito que ya no cabe. El archivo, como este ahora, esta en el disco. */
+function notaDeLoEscrito(largo: number): string {
+  return (
+    `[recortado para hacer sitio: eran ${largo} caracteres. El archivo esta en el disco: si te ` +
+    `hace falta, leelo con leer_archivo.]`
+  );
+}
+
+/**
+ * Los argumentos de una escritura o una edicion vieja con lo escrito cambiado por
+ * una nota (`notaDeLoEscrito`), o null si no hay nada que ganar.
+ *
+ * JSON valido y con la misma forma, porque se reenvian al proveedor y los leen
+ * otros: `ruta` intacta (de ella sale la pista de la fila al reabrir un hilo,
+ * `repasar`), `contenido` una cadena, y `ediciones` una lista de tantas como
+ * habia, con su `todas` y sus textos cortos tal cual. El «+10 −13» y el diff de
+ * la ventana no salen de aqui: van en `cambios`, colgados del `tool`.
+ *
+ * Unos argumentos que no son JSON (llegaron cortados) no se tocan: no tienen
+ * forma que conservar, y su `tool` ya dice que no se ejecuto nada.
+ */
+function argumentosEncogidos(funcion: { name: string; arguments: string }): string | null {
+  if (funcion.name !== "escribir_archivo" && funcion.name !== "editar_archivo") return null;
+  if (funcion.arguments.length <= RESTO_DE_RESULTADO * 2) return null;
+  let crudos: unknown;
+  try {
+    crudos = JSON.parse(funcion.arguments);
+  } catch {
+    return null;
+  }
+  // Con `=== null`, que estrecha tambien sin `strictNullChecks` (`ver_codigo`).
+  if (typeof crudos !== "object" || crudos === null || Array.isArray(crudos)) return null;
+  const args = crudos as Record<string, unknown>;
+  const encoger = (texto: unknown): unknown =>
+    typeof texto === "string" && texto.length > RESTO_DE_RESULTADO ? notaDeLoEscrito(texto.length) : texto;
+
+  let nuevos: Record<string, unknown>;
+  if (funcion.name === "escribir_archivo") {
+    nuevos = { ...args, contenido: encoger(args["contenido"]) };
+  } else {
+    const ediciones = args["ediciones"];
+    if (!Array.isArray(ediciones)) return null;
+    nuevos = {
+      ...args,
+      ediciones: ediciones.map((edicion: unknown) => {
+        if (typeof edicion !== "object" || edicion === null || Array.isArray(edicion)) return edicion;
+        const una = edicion as Record<string, unknown>;
+        return { ...una, viejo: encoger(una["viejo"]), nuevo: encoger(una["nuevo"]) };
+      }),
+    };
+  }
+  const texto = JSON.stringify(nuevos);
+  return texto.length < funcion.arguments.length ? texto : null;
 }
