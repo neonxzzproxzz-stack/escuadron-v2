@@ -806,6 +806,94 @@ describe("repintar un hilo guardado: el cierre sale las mismas veces que en vivo
   });
 });
 
+describe("repintar un hilo guardado: un `terminar` que no cerro sale como en vivo", () => {
+  // [bug (b) del handoff, desde el 28-09; arreglado el 11-11] En vivo, un `terminar`
+  // frenado pinta su fila con el freno, y su resumen no sale; al reabrir, `repasar`
+  // ensenaba ese resumen como prosa --«Arreglado.», escrito a ciegas-- y no el freno.
+
+  /** Lo que se ve, en orden: la prosa, el resumen de «Hecho» si no esta ya arriba, y cada fila con lo que dijo. */
+  const pintado = (de: EventoDeSesion[]): string[] =>
+    de.flatMap((e) => {
+      if (e.tipo === "textoFin") return [`texto: ${e.texto}`];
+      if (e.tipo === "fin" && !e.resumenYaEnsenado) return [`texto: ${e.resumen.trim()}`];
+      if (e.tipo === "herramienta") return [`fila: ${e.nombre} ${e.pista}`];
+      if (e.tipo === "resultado") return [`${e.fallo ? "falla" : "bien"}: ${e.texto}`];
+      return [];
+    });
+  const alReabrir = (): string[] => pintado(repasar(guardados.at(-1)!.estado.mensajes));
+
+  it.each([
+    [
+      "el de «sin correr»",
+      [
+        contesta("", [llamada("escribir_archivo", { ruta: "x.js", contenido: "1\n" })]),
+        contesta("", [llamada("terminar", { resumen: "Hecho y probado." })]),
+        contesta("", [llamada("terminar", { resumen: "Lo dejo sin correr." })]),
+      ],
+      "Hecho y probado.",
+    ],
+    [
+      "el de una herramienta que fallo en la misma respuesta",
+      [
+        contesta("", [llamada("escribir_archivo", { ruta: "c.txt", contenido: "uno\n" })]),
+        contesta("", [
+          llamada("editar_archivo", { ruta: "c.txt", ediciones: [{ viejo: "no esta aqui", nuevo: "dos" }] }),
+          llamada("terminar", { resumen: "Arreglado." }),
+        ]),
+        contesta("", [llamada("terminar", { resumen: "No pude: el texto no estaba." })]),
+      ],
+      "Arreglado.",
+    ],
+  ])("frenado (%s): la fila del freno, y su resumen no sale", async (_, guion, aCiegas) => {
+    await sesion(new ModeloDeMentira(...guion).pedir).turno("hazlo");
+
+    // Que la prueba no sea vacia: en vivo hay freno, y su resumen no se ve.
+    expect(pintado(eventos)).toContain("fila: terminar sin ejecutar");
+    expect(pintado(eventos)).not.toContain(`texto: ${aCiegas}`);
+    expect(alReabrir()).toEqual(pintado(eventos));
+  }, 30_000);
+
+  it("dos `terminar` en la misma respuesta: al reabrir sale solo el resumen del que cerro", async () => {
+    await sesion(
+      new ModeloDeMentira(
+        contesta("", [llamada("escribir_archivo", { ruta: "x.md", contenido: "# x\n" })]),
+        contesta("", [llamada("terminar", { resumen: "Uno." }), llamada("terminar", { resumen: "Dos." })]),
+      ).pedir,
+    ).turno("hazlo");
+
+    expect(pintado(eventos)).toContain("texto: Uno.");
+    expect(alReabrir()).toEqual(pintado(eventos));
+  });
+
+  // Guardian: ya pasaba con el codigo viejo. El cierre de siempre sigue saliendo.
+  it("el `terminar` que cierra sigue ensenando su resumen", async () => {
+    await sesion(
+      new ModeloDeMentira(
+        contesta("", [llamada("escribir_archivo", { ruta: "x.md", contenido: "# x\n" })]),
+        contesta("", [llamada("terminar", { resumen: "Creado x.md." })]),
+      ).pedir,
+    ).turno("hazlo");
+
+    expect(alReabrir()).toContain("texto: Creado x.md.");
+    expect(alReabrir()).toEqual(pintado(eventos));
+  });
+
+  // Guardian de los hilos ya guardados: llevan «Turno cerrado.» escrito tal cual, y si
+  // la frase del bucle cambiara, su cierre dejaria de salir.
+  it("un hilo de antes, escrito a mano, sigue ensenando su cierre", () => {
+    const repintado = repasar([
+      { role: "user", content: "Carpeta de trabajo: C:\\trabajo\n\nMensaje del usuario: hazlo" },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [{ id: "c1", type: "function", function: { name: "terminar", arguments: JSON.stringify({ resumen: "Hecho." }) } }],
+      },
+      { role: "tool", tool_call_id: "c1", content: "Turno cerrado." },
+    ]);
+    expect(repintado.flatMap((e) => (e.tipo === "textoFin" ? [e.texto] : []))).toEqual(["Hecho."]);
+  });
+});
+
 describe("el modo (Auto / Plan) se cambia entre turnos", () => {
   // [usuario, 25-09-2026] El selector «Auto / Plan» de la ventana. La sesion es
   // quien lleva el turno: el modo es suyo, como la cola y el corte.

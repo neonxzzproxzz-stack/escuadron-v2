@@ -12,8 +12,8 @@
  */
 
 import {
-  INICIO_DEL_CAMBIO, INICIO_DEL_DESHACER, INICIO_DEL_MODO, TRAS_UN_CORTE, loEscribioElBucle, normalizarPlan, pistaDe,
-  resumenRepiteElTexto,
+  INICIO_DEL_CAMBIO, INICIO_DEL_DESHACER, INICIO_DEL_MODO, PISTA_DEL_FRENO, TRAS_UN_CORTE, TURNO_CERRADO,
+  loEscribioElBucle, normalizarPlan, pistaDe, resumenRepiteElTexto,
 } from "./bucle.js";
 import type {
   Conversacion, EstadoDeConversacion, OpcionesDeTurno, Permiso, PeticionDePermiso, RespuestaDePermiso, Vuelta,
@@ -445,6 +445,11 @@ export class Sesion {
  * Los puntos (`EstadoDeConversacion.puntos`) salen detras de su mensaje, como
  * en vivo: la ventana cuelga de ahi el boton de volver. Y cada escritura, con su
  * cambio (`cambios`): el «+10 −13» y el diff, y la de un archivo nuevo, como nueva.
+ *
+ * Un `terminar` sale segun lo que recibio, como en vivo (`loQuePintaUnTerminar`):
+ * el que cerro, su resumen; el frenado, su fila con el freno. [bug (b) del handoff,
+ * arreglado el 11-11] Antes salia el resumen de todos, y el de uno frenado era un
+ * «Arreglado.» escrito a ciegas que en vivo nunca se vio.
  */
 export function repasar(
   mensajes: Mensaje[],
@@ -455,6 +460,8 @@ export function repasar(
   const eventos: EventoDeSesion[] = [];
   /** Las llamadas que esperan su respuesta, para pintar cada una justo delante de ella. */
   const pendientes = new Map<string, { nombre: string; pista: string }>();
+  /** Los `terminar` que esperan la suya: lo que recibieron dice si cerraron o se frenaron. */
+  const cierres = new Map<string, { resumen: string; texto: string | null }>();
   let abierto = false;
   for (const [i, mensaje] of mensajes.entries()) {
     if (mensaje.role === "user") {
@@ -477,19 +484,20 @@ export function repasar(
           const pasos = normalizarPlan(args["pasos"]);
           if (pasos) eventos.push({ tipo: "plan", paso: 0, pasos });
         } else if (nombre === "terminar") {
-          const resumen = String(args["resumen"] ?? "").trim();
-          // Si repite el texto de esta misma respuesta, ya salio arriba: en vivo
-          // tampoco se repite (`resumenYaEnsenado`), y con la misma funcion.
-          if (resumen && !resumenRepiteElTexto(resumen, mensaje.content)) {
-            eventos.push({ tipo: "textoFin", paso: 0, texto: resumen });
-          }
+          cierres.set(llamada.id, { resumen: String(args["resumen"] ?? "").trim(), texto: mensaje.content });
         } else {
           pendientes.set(llamada.id, { nombre, pista: pistaDe(args) });
         }
       }
     } else if (mensaje.role === "tool") {
+      const cierre = cierres.get(mensaje.tool_call_id);
+      if (cierre) {
+        cierres.delete(mensaje.tool_call_id);
+        eventos.push(...loQuePintaUnTerminar(cierre.resumen, cierre.texto, mensaje.content));
+        continue;
+      }
       const llamada = pendientes.get(mensaje.tool_call_id);
-      if (!llamada) continue; // la de `plan` o `terminar`: en vivo tampoco se pintan
+      if (!llamada) continue; // la de `plan`: en vivo tampoco se pinta
       pendientes.delete(mensaje.tool_call_id);
       const cambio = cambioEn.get(i);
       eventos.push({ tipo: "herramienta", paso: 0, ...llamada, ...(cambio?.creado ? { archivoNuevo: true } : {}) });
@@ -506,6 +514,25 @@ export function repasar(
   }
   if (abierto) eventos.push({ tipo: "listo", hilo: null });
   return eventos;
+}
+
+/**
+ * Lo que se pinta de un `terminar` al reabrir, segun lo que recibio, como en vivo:
+ * - el que cerro el turno (`TURNO_CERRADO`): su resumen, salvo que repita el texto
+ *   de su misma respuesta, que ya salio arriba (`resumenYaEnsenado`, con la misma funcion);
+ * - uno frenado (su `ERROR`): su fila con el freno, como la pinta el bucle;
+ * - el de detras de un cierre o de un corte («No ejecutado»): nada, en vivo tampoco.
+ * Sale donde su respuesta, detras de lo demas de la tanda: en vivo, el cierre va el ultimo.
+ */
+function loQuePintaUnTerminar(resumen: string, texto: string | null, recibido: string): EventoDeSesion[] {
+  if (recibido === TURNO_CERRADO) {
+    return resumen && !resumenRepiteElTexto(resumen, texto) ? [{ tipo: "textoFin", paso: 0, texto: resumen }] : [];
+  }
+  if (!esFallo("terminar", recibido)) return [];
+  return [
+    { tipo: "herramienta", paso: 0, nombre: "terminar", pista: PISTA_DEL_FRENO },
+    { tipo: "resultado", paso: 0, nombre: "terminar", texto: recibido, fallo: true },
+  ];
 }
 
 /** Lo que la persona escribio en un mensaje de usuario, sin el encuadre ni las notas que le pone el bucle. */

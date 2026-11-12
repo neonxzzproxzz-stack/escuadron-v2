@@ -619,6 +619,189 @@ describe("no se cierra afirmando lo que no se ha visto correr", () => {
   });
 });
 
+/**
+ * [revision del 10-11, con el modelo de mentira] El freno solo sabia «escrito y sin un
+ * 0 despues»: un `correr` que salia con 1 no dejaba rastro. Tras `node a.js` con codigo
+ * 1, `terminar` recibia «Escribiste a.js y no lo has ejecutado» --falso: lo ejecuto y
+ * fallo--, y el segundo `terminar` cerraba con «funciona» sin que nada mas lo dijera.
+ */
+describe("el freno dice lo que paso, y si aun asi se cierra sin verificar, lo dice la maquina", () => {
+  const FALLA = "console.log('arrancando'); process.exitCode = 1;\n";
+  const frenos = () => deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar");
+  /** Los avisos que salen justo delante del `fin`: lo que la persona lee del cierre sin fiarse del resumen. */
+  const avisosDelCierre = (): string[] => {
+    const cierre = banco.eventos.findIndex((e) => e.tipo === "fin");
+    const antes = cierre > 0 ? banco.eventos[cierre - 1] : undefined;
+    return antes?.tipo === "aviso" ? [antes.texto] : [];
+  };
+  const turno = async (...guion: Respuesta[]) => {
+    const modelo = new ModeloDeMentira(...guion);
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("escribe a.js", { maxPasos: 10, alEvento: (e) => banco.eventos.push(e) });
+    return { modelo, conversacion, salida };
+  };
+
+  it("si lo corrio y fallo, `terminar` rebota diciendo que comando y con que codigo", async () => {
+    const { conversacion, salida } = await turno(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: FALLA })]),
+      contesta("", [llamada("correr", { comando: "node a.js" })]),
+      contesta("", [llamada("terminar", { resumen: "a.js funciona." })]),
+      contesta("", [llamada("terminar", { resumen: "a.js funciona." })]),
+    );
+
+    const corrida = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "correr")!;
+    expect(corrida.texto).toMatch(/^codigo de salida: 1\n/);
+    expect(frenos()).toHaveLength(1);
+    expect(frenos()[0]?.fallo).toBe(true);
+    expect(frenos()[0]?.texto).toMatch(/^ERROR: todavia no\. /);
+    expect(frenos()[0]?.texto).toContain("a.js");
+    expect(frenos()[0]?.texto).toContain("`node a.js`");
+    expect(frenos()[0]?.texto).toContain("codigo 1");
+    expect(frenos()[0]?.texto).not.toContain("no lo has ejecutado");
+    // El freno sigue siendo de una vez: el segundo `terminar` cierra.
+    expect(salida).toBe("a.js funciona.");
+    invariantes(conversacion);
+  }, 30_000);
+
+  it("y si cierra igualmente, un aviso justo antes del `fin` dice que lo ultimo que corrio fallo", async () => {
+    await turno(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: FALLA })]),
+      contesta("", [llamada("correr", { comando: "node a.js" })]),
+      contesta("", [llamada("terminar", { resumen: "a.js funciona." })]),
+      contesta("", [llamada("terminar", { resumen: "a.js funciona." })]),
+    );
+
+    expect(banco.tipos().at(-1)).toBe("fin");
+    expect(avisosDelCierre()).toHaveLength(1);
+    expect(avisosDelCierre()[0]).toContain("escribio a.js");
+    // Con «» y no con comillas de codigo: es para la persona, y la ventana lo pinta sin marcado.
+    expect(avisosDelCierre()[0]).toContain("«node a.js»");
+    expect(avisosDelCierre()[0]).toContain("codigo 1");
+  }, 30_000);
+
+  it("en el cierre con texto, lo mismo: el rebote lo dice, y `repasar` lo reconoce como del bucle", async () => {
+    const { modelo, conversacion, salida } = await turno(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: FALLA })]),
+      contesta("", [llamada("correr", { comando: "node a.js" })]),
+      contesta("Listo, a.js funciona."),
+      contesta("Listo, a.js funciona."),
+    );
+
+    const dicho = modelo.vistos[3]?.at(-1);
+    expect(dicho?.role).toBe("user");
+    expect(dicho?.content).toContain("`node a.js`");
+    expect(dicho?.content).toContain("codigo 1");
+    expect(dicho?.content).not.toContain("no lo has ejecutado");
+    expect(loEscribioElBucle(String(dicho?.content))).toBe(true);
+    expect(salida).toBe("Listo, a.js funciona.");
+    expect(avisosDelCierre()).toHaveLength(1);
+    expect(avisosDelCierre()[0]).toContain("codigo 1");
+    invariantes(conversacion);
+  }, 30_000);
+
+  it("cambiar el archivo despues del fallo sin volver a correrlo no lo arregla: el freno sigue diciendo el fallo", async () => {
+    await turno(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: FALLA })]),
+      contesta("", [llamada("correr", { comando: "node a.js" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "a.js", ediciones: [{ viejo: "arrancando", nuevo: "arrancado" }] })]),
+      contesta("", [llamada("terminar", { resumen: "a.js funciona." })]),
+      contesta("", [llamada("terminar", { resumen: "a.js funciona." })]),
+    );
+
+    expect(frenos()).toHaveLength(1);
+    expect(frenos()[0]?.texto).toContain("`node a.js`");
+    expect(frenos()[0]?.texto).toContain("codigo 1");
+  }, 30_000);
+
+  it("un 0 despues del fallo lo borra: cierra a la primera y sin aviso", async () => {
+    const { salida } = await turno(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: FALLA })]),
+      contesta("", [llamada("correr", { comando: "node a.js" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "a.js", ediciones: [{ viejo: "process.exitCode = 1;", nuevo: "" }] })]),
+      contesta("", [llamada("correr", { comando: "node a.js" })]),
+      contesta("", [llamada("terminar", { resumen: "a.js corre con 0." })]),
+    );
+
+    expect(salida).toBe("a.js corre con 0.");
+    expect(frenos()).toEqual([]);
+    expect(avisosDelCierre()).toEqual([]);
+  }, 30_000);
+
+  it("si cierra con codigo que nunca corrio, el aviso dice cual", async () => {
+    // El caso de «el freno NO es un bucle»: rebota una vez y el segundo `terminar` cierra.
+    // Hasta ahora, de eso solo quedaba el resumen del modelo.
+    const { salida } = await turno(
+      contesta("", [llamada("escribir_archivo", { ruta: "x.js", contenido: "1" })]),
+      contesta("", [llamada("terminar", { resumen: "Uno." })]),
+      contesta("", [llamada("terminar", { resumen: "Dos, insisto." })]),
+    );
+
+    expect(salida).toBe("Dos, insisto.");
+    expect(frenos()[0]?.texto).toContain("no lo has ejecutado");
+    expect(avisosDelCierre()).toHaveLength(1);
+    expect(avisosDelCierre()[0]).toContain("x.js");
+    expect(avisosDelCierre()[0]).not.toContain("codigo");
+  }, 30_000);
+
+  it("sin pasos para frenar tambien se dice: el aviso no depende de que el freno haya saltado", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "x.js", contenido: "1" })]),
+      contesta("", [llamada("terminar", { resumen: "Hecho." })]),
+    );
+    // Con 2 pasos, `terminar` llega en el ultimo: frenarlo mataria el turno sin cierre.
+    const salida = await banco.turno("escribe x.js", modelo, 2);
+
+    expect(salida).toBe("Hecho.");
+    expect(frenos()).toEqual([]);
+    expect(avisosDelCierre()).toHaveLength(1);
+    expect(avisosDelCierre()[0]).toContain("x.js");
+  }, 30_000);
+
+  it("si lo ultimo que corrio fallo, se dice aunque no haya escrito nada; el freno ahi no salta", async () => {
+    // «Corre las pruebas y dime que falla» no es un cierre a ciegas: no se le frena. Pero
+    // que lo ultimo que corrio salio con 3 lo dice tambien la maquina, por si el resumen no.
+    const { salida, modelo } = await turno(
+      contesta("", [llamada("correr", { comando: `node -e "process.exit(3)"` })]),
+      contesta("Todo en orden."),
+    );
+
+    expect(salida).toBe("Todo en orden.");
+    expect(modelo.llamadas).toBe(2);
+    expect(avisosDelCierre()).toHaveLength(1);
+    expect(avisosDelCierre()[0]).toContain("process.exit(3)");
+    expect(avisosDelCierre()[0]).toContain("codigo 3");
+  }, 30_000);
+
+  it("un cierre limpio no lleva aviso: escrito, corrido con 0 y cerrado", async () => {
+    const { salida } = await turno(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: "console.log(2 + 3)\n" })]),
+      contesta("", [llamada("correr", { comando: "node a.js" })]),
+      contesta("", [llamada("terminar", { resumen: "a.js imprime 5." })]),
+    );
+
+    expect(salida).toBe("a.js imprime 5.");
+    expect(frenos()).toEqual([]);
+    expect(avisosDelCierre()).toEqual([]);
+    expect(banco.tipos()).not.toContain("aviso");
+  }, 30_000);
+
+  it("un comando largo o de varias lineas llega al freno en una linea y recortado", async () => {
+    const largo = `node -e "process.exitCode = 4; const relleno = '${"x".repeat(300)}'"`;
+    await turno(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: FALLA })]),
+      contesta("", [llamada("correr", { comando: largo })]),
+      contesta("", [llamada("terminar", { resumen: "a.js funciona." })]),
+      contesta("", [llamada("terminar", { resumen: "a.js funciona." })]),
+    );
+
+    const freno = frenos()[0]?.texto ?? "";
+    expect(freno).toContain("codigo 4");
+    expect(freno).toContain("`node -e ");
+    expect(freno).not.toContain("x".repeat(200));
+    expect(freno.length).toBeLessThan(600);
+  }, 30_000);
+});
+
 describe("se le devuelve al trabajo, pero solo si ya estaba trabajando", () => {
   it("si se distrae a mitad, con pasos del plan sin hacer, se le dicen cuales", async () => {
     // "Trabajando" es haber hecho algo que no sea mirar. Hasta el 14-09 bastaba
@@ -995,6 +1178,154 @@ describe("`terminar` en la misma tanda que otras herramientas", () => {
     await conversacion.turno("cierra", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
     invariantes(conversacion);
   });
+});
+
+/**
+ * [revision del 10-11, con el modelo de mentira] Un `editar_archivo` que no encontro su
+ * texto y `terminar` con «Arreglado» en la MISMA respuesta cerraban el turno: el resumen
+ * se escribio antes de ver el resultado. Igual con un `correr` que sale con 1.
+ */
+describe("`terminar` en la misma respuesta que una herramienta que falla", () => {
+  const frenos = () => deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar");
+  const escribeC = () => contesta("", [llamada("escribir_archivo", { ruta: "c.txt", contenido: "uno\n" })]);
+  const editaMal = () => llamada("editar_archivo", { ruta: "c.txt", ediciones: [{ viejo: "no esta aqui", nuevo: "dos" }] });
+  const turno = async (maxPasos: number, ...guion: Respuesta[]) => {
+    const modelo = new ModeloDeMentira(...guion);
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("arregla c.txt", { maxPasos, alEvento: (e) => banco.eventos.push(e) });
+    return { modelo, conversacion, salida };
+  };
+
+  it("no cierra: le dice cual fallo y que lea su resultado, con sus dos eventos en orden", async () => {
+    const { modelo, conversacion, salida } = await turno(
+      8,
+      escribeC(),
+      contesta("", [editaMal(), llamada("terminar", { resumen: "Arreglado." })]),
+      contesta("", [llamada("terminar", { resumen: "No pude: el texto no estaba en c.txt." })]),
+    );
+
+    const edicion = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "editar_archivo")!;
+    expect(edicion.texto).toMatch(/^ERROR: /);
+    expect(salida).toBe("No pude: el texto no estaba en c.txt.");
+    expect(modelo.llamadas).toBe(3);
+    expect(frenos()).toHaveLength(1);
+    expect(frenos()[0]?.fallo).toBe(true);
+    expect(frenos()[0]?.texto).toMatch(/^ERROR: todavia no\. /);
+    expect(frenos()[0]?.texto).toContain("`editar_archivo c.txt`");
+    expect(frenos()[0]?.texto).toContain("lee");
+    // Su `herramienta` justo delante, como el freno de «sin correr»: la ventana tira el
+    // `resultado` que llega sin ella.
+    const donde = banco.eventos.findIndex((e) => e.tipo === "resultado" && e.nombre === "terminar");
+    expect(banco.eventos[donde - 1]).toMatchObject({ tipo: "herramienta", nombre: "terminar" });
+    // Lo que lee el modelo es el `tool` de su `terminar`.
+    const visto = modelo.vistos[2]?.at(-1);
+    expect(visto?.role).toBe("tool");
+    expect(visto?.content).toBe(frenos()[0]?.texto);
+    expect(deTipo(banco.eventos, "fin")).toHaveLength(1);
+    expect(deTipo(banco.eventos, "fin")[0]?.resumen).not.toContain("Arreglado");
+    invariantes(conversacion);
+  });
+
+  it("igual con un `correr` que sale con 1, aunque no haya nada escrito sin verificar", async () => {
+    const { conversacion, salida } = await turno(
+      8,
+      contesta("", [llamada("correr", { comando: `node -e "process.exit(1)"` }), llamada("terminar", { resumen: "Todo en orden." })]),
+      contesta("", [llamada("terminar", { resumen: "Sale con 1." })]),
+    );
+
+    expect(salida).toBe("Sale con 1.");
+    expect(frenos()).toHaveLength(1);
+    expect(frenos()[0]?.texto).toContain("`correr node -e ");
+    expect(frenos()[0]?.texto).toContain("process.exit(1)");
+    invariantes(conversacion);
+  }, 30_000);
+
+  it("una tanda en la que todo fue bien cierra como siempre, sin un paso de mas", async () => {
+    const { modelo, salida } = await turno(
+      8,
+      contesta("", [
+        llamada("escribir_archivo", { ruta: "nota.md", contenido: "# hola\n" }),
+        llamada("leer_archivo", { ruta: "nota.md" }),
+        llamada("terminar", { resumen: "Escrita nota.md." }),
+      ]),
+    );
+
+    expect(salida).toBe("Escrita nota.md.");
+    expect(modelo.llamadas).toBe(1);
+    expect(frenos()).toEqual([]);
+  });
+
+  it("frena una vez por turno: si vuelve a cerrar junto a otro fallo, cierra", async () => {
+    const { salida } = await turno(
+      8,
+      escribeC(),
+      contesta("", [editaMal(), llamada("terminar", { resumen: "Uno." })]),
+      contesta("", [editaMal(), llamada("terminar", { resumen: "Dos." })]),
+    );
+
+    expect(salida).toBe("Dos.");
+    expect(frenos()).toHaveLength(1);
+  });
+
+  it("en el ultimo paso no frena: mataria el turno sin cierre", async () => {
+    const { salida } = await turno(
+      2,
+      escribeC(),
+      contesta("", [editaMal(), llamada("terminar", { resumen: "Cierro." })]),
+    );
+
+    expect(salida).toBe("Cierro.");
+    expect(frenos()).toEqual([]);
+  });
+
+  it("un `plan` mal formado en la tanda no cuenta: es el plan de la pantalla, no el trabajo", async () => {
+    // Decidido el 10-11: su error ni se pinta (el `plan` no tiene fila), y frenar por el
+    // costaria un paso sin que el resumen hable de nada que fallara.
+    const { modelo, salida } = await turno(
+      8,
+      contesta("", [
+        llamada("plan", { pasos: "escribir la nota" }),
+        llamada("escribir_archivo", { ruta: "nota.md", contenido: "# hola\n" }),
+        llamada("terminar", { resumen: "Escrita nota.md." }),
+      ]),
+    );
+
+    expect(salida).toBe("Escrita nota.md.");
+    expect(modelo.llamadas).toBe(1);
+    expect(frenos()).toEqual([]);
+  });
+
+  it("no gasta el freno de «sin correr»: el codigo que escriba despues tambien se frena", async () => {
+    // Por eso lleva su propia marca de «una vez» y no la de «sin correr».
+    const { salida } = await turno(
+      10,
+      escribeC(),
+      contesta("", [editaMal(), llamada("terminar", { resumen: "Uno." })]),
+      contesta("", [llamada("escribir_archivo", { ruta: "x.js", contenido: "1\n" })]),
+      contesta("", [llamada("terminar", { resumen: "Dos." })]),
+      contesta("", [llamada("terminar", { resumen: "Tres." })]),
+    );
+
+    expect(salida).toBe("Tres.");
+    expect(frenos()).toHaveLength(2);
+    expect(frenos()[0]?.texto).toContain("`editar_archivo c.txt`");
+    expect(frenos()[1]?.texto).toContain("x.js");
+    expect(frenos()[1]?.texto).toContain("no lo has ejecutado");
+  }, 30_000);
+
+  it("si en esa respuesta tambien vale el de «sin correr», rebota UNA vez, no dos", async () => {
+    const { salida } = await turno(
+      10,
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: "process.exitCode = 1;\n" })]),
+      contesta("", [llamada("correr", { comando: "node a.js" }), llamada("terminar", { resumen: "Funciona." })]),
+      contesta("", [llamada("terminar", { resumen: "Funciona." })]),
+    );
+
+    expect(salida).toBe("Funciona.");
+    expect(frenos()).toHaveLength(1);
+    expect(frenos()[0]?.texto).toContain("`node a.js`");
+    expect(frenos()[0]?.texto).toContain("codigo 1");
+  }, 30_000);
 });
 
 describe("unos argumentos cortados no se ejecutan como `{}`", () => {
@@ -1438,6 +1769,54 @@ describe("que cuenta como verificar", () => {
     expect(verificaAlgo("node suma.js")).toBe(true);
     expect(verificaAlgo("npm test")).toBe(true);
   });
+
+  // [revision del 10-11, con el modelo de mentira] Escribio un `a.js` roto, corrio
+  // `node --version` y `terminar` cerro a la primera con «Hecho y verificado»: todo
+  // programa fuera de `NO_VERIFICAN` valia, y un 0 vaciaba lo pendiente entero.
+  it("preguntarle al interprete por si mismo no verifica: su version o su ayuda, en node y en python", () => {
+    for (const linea of [
+      "node --version", "node -v", "node --help", "node -h",
+      "python --version", "python -V", "python -VV", "python --help", "python3 --version", "py -V",
+      "C:/Python312/python.exe --version", "node.exe -v",
+      "node --version && git status", "node -v > version.txt 2>&1", "cd web && node --version",
+    ]) {
+      expect(verificaAlgo(linea), linea).toBe(false);
+    }
+  });
+
+  // Guardian, estrecho a proposito: ya pasaba con el codigo viejo.
+  it("pero ejecutar codigo sigue verificando, tambien con una de esas banderas DETRAS del guion", () => {
+    for (const linea of [
+      "node a.js", `node -e "require('./a')"`, "python -m pytest", "python a.py", "npm test",
+      "node a.js --version", "python a.py -V", "node --version && node a.js", "docker ps", "node $GUION",
+    ]) {
+      expect(verificaAlgo(linea), linea).toBe(true);
+    }
+  });
+
+  // Guardian: ya pasaba con el codigo viejo, que saltaba los comandos sin programa.
+  it("una linea sin programa, solo una asignacion o un `>`, no ejecuta nada", () => {
+    expect(verificaAlgo("GUION=a.js")).toBe(false);
+    expect(verificaAlgo("> vacio.txt")).toBe(false);
+    expect(verificaAlgo("GUION=a.js && node --version")).toBe(false);
+  });
+
+  it("un `node --version` con codigo 0 no abre el freno de `terminar`", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: "const = ;\n" })]),
+      contesta("", [llamada("correr", { comando: "node --version" })]),
+      contesta("", [llamada("terminar", { resumen: "Hecho y verificado." })]),
+      contesta("", [llamada("terminar", { resumen: "Hecho y verificado." })]),
+    );
+    await banco.turno("escribe a.js", modelo, 10);
+
+    const corrida = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "correr")!;
+    expect(corrida.texto).toMatch(/^codigo de salida: 0\n/);
+    const frenos = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar");
+    expect(frenos).toHaveLength(1);
+    expect(frenos[0]?.texto).toContain("a.js");
+    expect(frenos[0]?.texto).toContain("no lo has ejecutado");
+  }, 30_000);
 
   it("un `correr` que acaba en ERROR no verifica, aunque lo impreso traiga «codigo de salida: 0»", async () => {
     // [visto al hacer el paso B, 02-11] El codigo se buscaba en TODO el texto: un
