@@ -177,7 +177,9 @@ async function main() {
     console.error("Falta la clave: pon OPENAI_API_KEY en el entorno.");
     return 1;
   }
-  const modelo = process.env.ESCUADRON_MODELO ?? "nvidia/nemotron-3-super-120b-a12b";
+  // El de referencia, como en `afinar.js`: `nemotron-3-super` da 404 [medido, 30-10-2026, y
+  // otra vez el 12-11: sin ESCUADRON_MODELO, la fila salia con el 404 y sin hablar con nadie].
+  const modelo = process.env.ESCUADRON_MODELO ?? "nvidia/nemotron-3-ultra-550b-a55b";
   const baseURL = process.env.OPENAI_BASE_URL ?? "https://integrate.api.nvidia.com/v1";
   const pedir = crearPedir({ apiKey, modelo, baseURL });
   // Los puntos de retorno del banco, en un temporal: no se llenan los datos de
