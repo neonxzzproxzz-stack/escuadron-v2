@@ -360,7 +360,7 @@ export const TURNO_CERRADO = "Turno cerrado.";
 export const PISTA_DEL_FRENO = "sin ejecutar";
 
 /** Lo que se le dice al modelo que contesta con texto a mitad de un trabajo. */
-export const EMPUJE ="Usa las herramientas para hacer el trabajo, o llama a `terminar` si ya esta.";
+export const EMPUJE = "Usa las herramientas para hacer el trabajo, o llama a `terminar` si ya esta.";
 const AVISO_DEL_FINAL = "AVISO: te quedan ";
 
 /**
