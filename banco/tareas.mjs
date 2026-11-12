@@ -293,7 +293,12 @@ export const TAREAS = [
     carpeta: path.join(AQUI, "firma"),
     // Holgura sobre los 24 de la app: lo que se mide es si ve los usos, no si le da tiempo.
     // [medido, 31-10, dos corridas] Acaba en 27 y en 31: con 30, el tope recortaba el coste.
-    maxPasos: 40,
+    // 41 y no 40 [medido, 12-11, Nemotron ultra por NVIDIA, cortando tras 2-3 pasos]: con
+    // «tienes 40 pasos», la frase de la zona en el esquema y este encargo, el modelo empezaba
+    // por «)» y no salia de ahi (3 de 3; en el banco, 6 corridas sin acertar, 5 sin una herramienta);
+    // con 39, 41, 24 o sin la frase, trabajaba normal. Es ese mensaje exacto, no la tarea:
+    // si vuelve a pasar, lo dice el tope de respuestas vacias (`VACIAS_SEGUIDAS_MAX`).
+    maxPasos: 41,
     turnos: [
       "src/facturacion.ts pinta todos los montos en pesos colombianos, pero cada Documento y cada Lote ya " +
         "traen su campo moneda. Haz que formatearPrecio reciba la moneda como segundo argumento obligatorio, " +

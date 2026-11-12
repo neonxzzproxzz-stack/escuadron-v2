@@ -22,6 +22,7 @@ import {
   EMPUJE,
   INICIO_DEL_MODO,
   TRAS_UN_CORTE,
+  VACIAS_SEGUIDAS_MAX,
   loEscribioElBucle,
   normalizarPlan,
   notaDeCambioDeModelo,
@@ -1105,6 +1106,93 @@ describe("una respuesta que el proveedor corto por el tope de tokens", () => {
     expect(salida).toBe("Hecho.");
     expect(deTipo(banco.eventos, "error")).toEqual([]);
     invariantes(conversacion);
+  });
+});
+
+/**
+ * [12-11-2026, banco `firma` con Nemotron ultra por NVIDIA] Cuatro corridas de 40 pasos
+ * sin una sola herramienta, de 242.660 a 242.729 tokens cada una y a 1,5 s por paso:
+ * respuestas vacias, y cada `EMPUJE` gastaba un paso mas hasta el tope. La fila salio
+ * como un fallo del agente, con el motivo del juez. [SUPUESTO: lo de vacias se deduce
+ * de esas cifras, la tabla no guarda las respuestas.] Minutos despues, la misma tarea
+ * con el mismo montaje trabajaba normal.
+ */
+describe("respuestas vacias seguidas: se para el turno y se dice que es el proveedor", () => {
+  const varias = (n: number, hacer: (i: number) => Respuesta): Respuesta[] => Array.from({ length: n }, (_, i) => hacer(i));
+
+  it("tras unas pocas seguidas para, sin gastar los 40 pasos, y lo dice", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.md", contenido: "# a\n" })]),
+      ...varias(39, () => contesta("")),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("haz a.md", { maxPasos: 40, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(salida).toBeNull();
+    const [error] = deTipo(banco.eventos, "error");
+    // `medir.js` pone en la fila el texto de un error que no empiece por «Se agotaron».
+    expect(error?.texto).toMatch(/^Turno parado: \d+ respuestas seguidas llegaron vacias/);
+    expect(error?.texto).toContain("proveedor");
+    expect(error?.texto).toContain("sigue en el disco");
+    expect(error?.tocados).toEqual([expect.stringContaining("a.md")]);
+    expect(modelo.llamadas).toBe(1 + VACIAS_SEGUIDAS_MAX);
+    expect(error?.pasosUsados).toBe(1 + VACIAS_SEGUIDAS_MAX);
+    invariantes(conversacion);
+  });
+
+  it("vacias desde el principio, como en `firma`: para igual, y sin nada escrito no dice que lo haya", async () => {
+    const modelo = new ModeloDeMentira(...varias(40, () => contesta("")));
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("haz a.md", { maxPasos: 40, alEvento: (e) => banco.eventos.push(e) });
+
+    const [error] = deTipo(banco.eventos, "error");
+    expect(error?.texto).toMatch(/^Turno parado: \d+ respuestas seguidas llegaron vacias/);
+    expect(error?.texto).not.toContain("sigue en el disco");
+    expect(modelo.llamadas).toBe(VACIAS_SEGUIDAS_MAX);
+    invariantes(conversacion);
+  });
+
+  it("una sola vacia sigue con el empujon de siempre, y una con algo dentro pone la cuenta a cero", async () => {
+    // Un modelo que se queda callado una vez sale con el empujon: parar ahi tiraria el turno.
+    expect(VACIAS_SEGUIDAS_MAX).toBeGreaterThan(1);
+    const modelo = new ModeloDeMentira(
+      ...varias(VACIAS_SEGUIDAS_MAX - 1, () => contesta("")),
+      contesta("", [llamada("escribir_archivo", { ruta: "LEEME.md", contenido: "# uno\n" })]),
+      ...varias(VACIAS_SEGUIDAS_MAX - 1, () => contesta("")),
+      contesta("", [llamada("terminar", { resumen: "Hecho." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("haz el leeme", { maxPasos: 40, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(salida).toBe("Hecho.");
+    expect(deTipo(banco.eventos, "error")).toEqual([]);
+    expect(conversacion.mensajes.filter((m) => m.role === "user" && m.content === EMPUJE)).toHaveLength(2 * (VACIAS_SEGUIDAS_MAX - 1));
+    invariantes(conversacion);
+  });
+
+  it("las cortadas tienen su propio freno: no cuentan como vacias", async () => {
+    // Una cortada vacia es otro fallo (el tope de tokens), con su texto: mezclarlas
+    // diria «proveedor» de lo que es un archivo que no cabe.
+    const modelo = new ModeloDeMentira(...varias(40, () => ({ texto: "", llamadas: [], cortada: true })));
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("haz los estilos", { maxPasos: 40, alEvento: (e) => banco.eventos.push(e) });
+
+    const [error] = deTipo(banco.eventos, "error");
+    expect(error?.texto).toContain("tope de tokens");
+    expect(error?.texto).not.toContain("vacias");
+    invariantes(conversacion);
+
+    // Y unas cortadas seguidas de una vacia no suman: la vacia es la primera.
+    banco.eventos.length = 0;
+    const mezcla = new ModeloDeMentira(
+      ...varias(VACIAS_SEGUIDAS_MAX - 1, () => ({ texto: "", llamadas: [], cortada: true })),
+      contesta(""),
+      contesta("", [llamada("terminar", { resumen: "Hecho." })]),
+    );
+    const otra = banco.conversacion(mezcla);
+    expect(await otra.turno("haz los estilos", { maxPasos: 40, alEvento: (e) => banco.eventos.push(e) })).toBe("Hecho.");
+    expect(deTipo(banco.eventos, "error")).toEqual([]);
+    invariantes(otra);
   });
 });
 
