@@ -603,6 +603,26 @@ describe("no se cierra afirmando lo que no se ha visto correr", () => {
     invariantes(conversacion);
   });
 
+  it("una edicion que no cambia nada sale como fallo, y no cuenta como codigo sin correr", async () => {
+    // [revision del 10-11] Con «Editado» la fila salia como un cambio hecho, y el
+    // archivo, ya verificado, volvia a la lista de lo escrito sin correr.
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "z.js", contenido: "console.log(1)\n" })]),
+      contesta("", [llamada("correr", { comando: "node z.js" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "z.js", ediciones: [{ viejo: "log(1)", nuevo: "log(1)" }] })]),
+      contesta("", [llamada("terminar", { resumen: "Listo." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("arregla z.js", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    const edicion = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "editar_archivo");
+    expect(edicion).toMatchObject({ fallo: true });
+    expect(edicion?.texto).toMatch(/^ERROR/);
+    expect(salida).toBe("Listo.");
+    expect(deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar")).toHaveLength(0);
+    invariantes(conversacion);
+  });
+
   it("un `.md` no necesita ejecutarse: no frena", async () => {
     const modelo = new ModeloDeMentira(
       contesta("", [llamada("escribir_archivo", { ruta: "LEEME.md", contenido: "# hola" })]),
