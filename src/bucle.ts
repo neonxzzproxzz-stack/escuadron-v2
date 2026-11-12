@@ -349,8 +349,18 @@ function argumentosEnteros(llamada: LlamadaDeHerramienta): boolean {
   }
 }
 
+/**
+ * Lo que recibe el `terminar` que cierra el turno. Con esto `repasar` (`sesion.ts`)
+ * sabe, al reabrir un hilo, que ese resumen es el del cierre: un `terminar` frenado
+ * recibe su `ERROR`, y el de detras de un cierre, «No ejecutado». Fijo: lo llevan
+ * los hilos guardados desde el principio.
+ */
+export const TURNO_CERRADO = "Turno cerrado.";
+/** La pista de la fila de un `terminar` frenado, igual en vivo y al reabrir un hilo. */
+export const PISTA_DEL_FRENO = "sin ejecutar";
+
 /** Lo que se le dice al modelo que contesta con texto a mitad de un trabajo. */
-export const EMPUJE = "Usa las herramientas para hacer el trabajo, o llama a `terminar` si ya esta.";
+export const EMPUJE ="Usa las herramientas para hacer el trabajo, o llama a `terminar` si ya esta.";
 const AVISO_DEL_FINAL = "AVISO: te quedan ";
 
 /**
@@ -1738,14 +1748,14 @@ export class Conversacion {
             // Los dos eventos, y en este orden: la interfaz tira el `resultado`
             // que no traiga su `herramienta` delante, y un agente que se frena
             // sin que se vea es un agente que parece colgado.
-            alEvento({ tipo: "herramienta", paso, nombre: "terminar", pista: "sin ejecutar" });
+            alEvento({ tipo: "herramienta", paso, nombre: "terminar", pista: PISTA_DEL_FRENO });
             alEvento({ tipo: "resultado", paso, nombre: "terminar", texto: freno, fallo: true });
             continue;
           }
           // Su `tool` se anade aunque el turno acabe aqui: el historial se
           // manda entero en el turno siguiente, y un `tool_call` sin respuesta
           // detras es justo lo que hace que la API devuelva 400.
-          responder(llamada.id, "Turno cerrado.");
+          responder(llamada.id, TURNO_CERRADO);
           cerro = resumen;
           break;
         }
