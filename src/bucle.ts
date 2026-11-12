@@ -322,16 +322,62 @@ export const CORTADA =
   "se perdio: no se ha ejecutado nada. Si era un archivo grande, no cabe en una respuesta: escribe " +
   "una primera parte con escribir_archivo y anade el resto por trozos con editar_archivo.";
 
+/** La ultima linea de `correr` que ejecutaba codigo y acabo con un codigo que no es 0. */
+interface CorridaFallida {
+  comando: string;
+  codigo: number;
+}
+
+/** Lo que cabe de un comando dentro de una frase: un `node -e "..."` puede traer un archivo entero. */
+const TOPE_COMANDO_EN_FRASE = 120;
+function enCorto(comando: string): string {
+  const linea = comando.replace(/\s+/g, " ").trim();
+  return linea.length > TOPE_COMANDO_EN_FRASE ? `${linea.slice(0, TOPE_COMANDO_EN_FRASE)}...` : linea;
+}
+
 /**
  * Lo que se le dice cuando da el turno por acabado --con `terminar` o con un
- * texto-- habiendo escrito codigo que no ha corrido.
+ * texto-- habiendo escrito codigo que no ha demostrado que corre: que no lo ha
+ * ejecutado o, si lo ultimo que corrio fallo, que comando fue y con que codigo.
+ *
+ * [revision del 10-11, con el modelo de mentira] Con una sola frase, a quien lo
+ * habia corrido y le habia salido un 1 se le decia «no lo has ejecutado»: falso,
+ * y le mandaba a correr lo que ya habia visto fallar. La primera frase no cambia:
+ * es la que se ha medido.
  */
 const PREFIJO_SIN_CORRER = "ERROR: todavia no. Escribiste ";
-function frenoSinCorrer(archivos: string[]): string {
+function frenoSinCorrer(archivos: string[], fallida: CorridaFallida | null): string {
+  const escritos = archivos.slice(0, 5).join(", ");
+  if (fallida) {
+    return (
+      `${PREFIJO_SIN_CORRER}${escritos} y lo ultimo que corriste, \`${enCorto(fallida.comando)}\`, salio con ` +
+      `codigo ${fallida.codigo}: eso es un fallo, no una comprobacion. Lee su salida, arregla la causa y vuelve a ` +
+      "correrlo; si no lo vas a arreglar, tu resumen tiene que decir que falla y con que codigo."
+    );
+  }
   return (
-    `${PREFIJO_SIN_CORRER}${archivos.slice(0, 5).join(", ")} y no lo has ejecutado. Correlo con ` +
+    `${PREFIJO_SIN_CORRER}${escritos} y no lo has ejecutado. Correlo con ` +
     "`correr` y mira el codigo de salida; si falla, arreglalo. Un cambio sin correr no esta terminado."
   );
+}
+
+/**
+ * Lo que se le dice a la PERSONA, justo antes del cierre, cuando el turno acaba
+ * sin haber visto funcionar lo que hizo; null si no hay nada que decir.
+ *
+ * El freno es de una vez (rebotar siempre mataria el turno sin cierre), asi que a
+ * la segunda el modelo cierra con su resumen, y de un «funciona» sin respaldo solo
+ * quedaba su palabra. Esto lo dice la maquina, con lo que ella vio. Con «» y no con
+ * comillas de codigo: la ventana lo pinta como texto, sin marcado.
+ */
+function avisoAlCerrar(sinVerificar: string[], fallida: CorridaFallida | null): string | null {
+  const corrida = fallida ? `«${enCorto(fallida.comando)}» salio con codigo ${fallida.codigo}` : "";
+  if (!sinVerificar.length) return fallida ? `El turno cierra con lo ultimo que corrio en fallo: ${corrida}.` : null;
+  const escritos =
+    sinVerificar.slice(0, 5).join(", ") + (sinVerificar.length > 5 ? ` y ${sinVerificar.length - 5} mas` : "");
+  return fallida
+    ? `El turno cierra sin verificar: escribio ${escritos}, y lo ultimo que corrio fallo: ${corrida}.`
+    : `El turno cierra sin verificar: escribio ${escritos} y no lo ejecuto.`;
 }
 
 /** Lo que se le dice cuando cierra con texto y su plan aun tiene pasos sin hacer. */
@@ -1276,6 +1322,12 @@ export class Conversacion {
     /** Lo escrito que todavia no ha demostrado que corre. */
     const sinVerificar: string[] = [];
     const verificado: string[] = [];
+    /**
+     * Lo ultimo que corrio, si ejecutaba codigo y no acabo con 0; un 0 despues lo
+     * borra. Sin esto, haberlo corrido y que fallara no dejaba rastro: el freno
+     * decia «no lo has ejecutado», y el cierre, nada.
+     */
+    let ultimaFallida: CorridaFallida | null = null;
     let frenadoUnaVez = false;
 
     // `gastados` es el presupuesto de verdad y `regalados` el cupo de planes de
@@ -1325,6 +1377,17 @@ export class Conversacion {
       if (!punto || !this.red) return {};
       const cambios = this.red.cambiosDesde(punto);
       return { punto, cambios: { ...cambios, texto: describirCambios(cambios) } };
+    };
+
+    /**
+     * Justo antes de cada `fin`: si cierra con codigo sin ejecutar o con lo ultimo
+     * que corrio en fallo, la persona se entera por la maquina y no solo por el
+     * resumen del modelo (`avisoAlCerrar`). Un `aviso`, que ya pintan las dos caras
+     * y va a `registro.log`.
+     */
+    const avisarDelCierre = (): void => {
+      const texto = avisoAlCerrar(sinVerificar, ultimaFallida);
+      if (texto !== null) alEvento({ tipo: "aviso", texto });
     };
 
     const cortado = (): boolean => opciones.senal?.aborted === true;
@@ -1478,10 +1541,11 @@ export class Conversacion {
             freno = planPendiente(pendientesDelPlan);
           } else if (sinVerificar.length && !frenadoUnaVez && maxPasos - paso >= 2) {
             frenadoUnaVez = true;
-            freno = frenoSinCorrer(sinVerificar);
+            freno = frenoSinCorrer(sinVerificar, ultimaFallida);
           }
           if (freno === null) {
             const resumen = respuesta.texto.trim();
+            avisarDelCierre();
             alEvento({
               tipo: "fin",
               resumen,
@@ -1569,7 +1633,7 @@ export class Conversacion {
           // ultimo mataria el turno sin cierre, y eso es peor.
           if (sinVerificar.length && !frenadoUnaVez && maxPasos - paso >= 2) {
             frenadoUnaVez = true;
-            const freno = frenoSinCorrer(sinVerificar);
+            const freno = frenoSinCorrer(sinVerificar, ultimaFallida);
             responder(llamada.id, freno);
             // Los dos eventos, y en este orden: la interfaz tira el `resultado`
             // que no traiga su `herramienta` delante, y un agente que se frena
@@ -1806,9 +1870,15 @@ export class Conversacion {
         const comando = String(crudos["comando"] ?? "");
         const ruta = String(crudos["ruta"] ?? "");
         if (nombre === "correr" && verificaAlgo(comando)) {
-          if (!enSegundoPlano && codigoDeSalida(resultado) === 0) {
+          // Sin codigo no se apunta nada: lo que paso a segundo plano sigue corriendo,
+          // y un `ERROR` (un rechazo, un corte) o una senal no dicen con cual acabo.
+          const codigo = enSegundoPlano ? null : codigoDeSalida(resultado);
+          if (codigo === 0) {
             if (!verificado.includes(comando)) verificado.push(comando);
             sinVerificar.length = 0;
+            ultimaFallida = null;
+          } else if (codigo !== null) {
+            ultimaFallida = { comando, codigo };
           }
         } else if (
           (nombre === "escribir_archivo" || nombre === "editar_archivo") &&
@@ -1829,6 +1899,7 @@ export class Conversacion {
         for (const llamada of llamadas) {
           if (!respondidas.has(llamada.id)) responder(llamada.id, "No ejecutado: el turno ya estaba cerrado.");
         }
+        avisarDelCierre();
         alEvento({
           tipo: "fin",
           resumen: cerro,
