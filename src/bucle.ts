@@ -403,6 +403,44 @@ function frenoSinCorrer(archivos: string[], fallida: CorridaFallida | null): str
 }
 
 /**
+ * Las llamadas de la tanda que fallaron, con la regla de la ventana (`esFallo`) y
+ * dichas como su fila: el nombre y su pista, en una linea. `contenidos` es lo que
+ * recibio cada una, por su id; sin `plan` (decidido el 10-11: su error ni se pinta,
+ * y no es el trabajo) ni `terminar`.
+ */
+function fallidasEn(llamadas: LlamadaDeHerramienta[], contenidos: ReadonlyMap<string, string>): string[] {
+  const fallidas = llamadas.flatMap((llamada) => {
+    const nombre = llamada.function.name;
+    const contenido = contenidos.get(llamada.id);
+    if (nombre === "plan" || nombre === "terminar" || contenido === undefined || !esFallo(nombre, contenido)) return [];
+    let pista = "";
+    try {
+      pista = pistaDe(JSON.parse(llamada.function.arguments || "{}") as Record<string, unknown>);
+    } catch {
+      // Unos argumentos cortados: va el nombre solo.
+    }
+    return [enCorto(pista ? `${nombre} ${pista}` : nombre)];
+  });
+  return [...new Set(fallidas)];
+}
+
+/**
+ * Lo que se le dice cuando llama a `terminar` en la misma respuesta que una
+ * herramienta que falla: su resumen se escribio sin ver ese resultado.
+ * [revision del 10-11, con el modelo de mentira] Un `editar_archivo` que no
+ * encontro su texto y «Arreglado» en la misma respuesta cerraban el turno.
+ */
+function frenoTrasUnFallo(fallidas: string[]): string {
+  const cuales =
+    fallidas.slice(0, 3).map((f) => `\`${f}\``).join(", ") + (fallidas.length > 3 ? ` y ${fallidas.length - 3} mas` : "");
+  return (
+    `ERROR: todavia no. En esta misma respuesta ${fallidas.length > 1 ? "fallaron" : "fallo"} ${cuales}, y ` +
+    "llamaste a `terminar` sin haber visto ese resultado: tu resumen se escribio a ciegas. Antes de cerrar, lee lo " +
+    "que devolvio; si se puede arreglar, arreglalo, y si no, vuelve a llamar a `terminar` diciendo que fallo y por que."
+  );
+}
+
+/**
  * Lo que se le dice a la PERSONA, justo antes del cierre, cuando el turno acaba
  * sin haber visto funcionar lo que hizo; null si no hay nada que decir.
  *
@@ -1370,6 +1408,12 @@ export class Conversacion {
      */
     let ultimaFallida: CorridaFallida | null = null;
     let frenadoUnaVez = false;
+    /**
+     * El freno de `terminar` junto a una herramienta que falla (`frenoTrasUnFallo`),
+     * tambien de una vez. Aparte del de «sin correr» a proposito: con una sola marca,
+     * una edicion fallida al principio dejaba sin freno el codigo escrito despues.
+     */
+    let frenadoTrasUnFallo = false;
 
     // `gastados` es el presupuesto de verdad y `regalados` el cupo de planes de
     // balde. El bucle va sobre la SUMA: aunque la contabilidad de abajo se
@@ -1626,8 +1670,11 @@ export class Conversacion {
       let planUtil = false;
       let cerro: string | null = null;
       const respondidas = new Set<string>();
+      /** Lo que recibio cada llamada de la tanda: `terminar` mira si algo fallo (`fallidasEn`). */
+      const contenidos = new Map<string, string>();
       const responder = (id: string, contenido: string): Mensaje => {
         respondidas.add(id);
+        contenidos.set(id, contenido);
         const respuesta: Mensaje = { role: "tool", tool_call_id: id, content: contenido };
         this.mensajes.push(respuesta);
         return respuesta;
@@ -1669,12 +1716,24 @@ export class Conversacion {
 
         if (nombre === "terminar") {
           const resumen = String((args as { resumen?: unknown }).resumen ?? "(sin resumen)");
-          // No se cierra afirmando que algo funciona sin haberlo visto correr.
+          // No se cierra afirmando que algo funciona sin haberlo visto correr, ni
+          // con un resumen escrito antes de ver que algo de esta misma respuesta
+          // fallo (`terminar` va la ultima: todo lo demas ya tiene su resultado).
           // Solo se frena si le quedan pasos para arreglarlo: frenar en el
-          // ultimo mataria el turno sin cierre, y eso es peor.
+          // ultimo mataria el turno sin cierre, y eso es peor. Si valen los dos,
+          // rebota una vez: el de «sin correr», que ya dice que comando fallo.
+          let freno: string | null = null;
           if (sinVerificar.length && !frenadoUnaVez && maxPasos - paso >= 2) {
             frenadoUnaVez = true;
-            const freno = frenoSinCorrer(sinVerificar, ultimaFallida);
+            freno = frenoSinCorrer(sinVerificar, ultimaFallida);
+          } else if (!frenadoTrasUnFallo && maxPasos - paso >= 2) {
+            const fallidas = fallidasEn(llamadas, contenidos);
+            if (fallidas.length) {
+              frenadoTrasUnFallo = true;
+              freno = frenoTrasUnFallo(fallidas);
+            }
+          }
+          if (freno !== null) {
             responder(llamada.id, freno);
             // Los dos eventos, y en este orden: la interfaz tira el `resultado`
             // que no traiga su `herramienta` delante, y un agente que se frena
