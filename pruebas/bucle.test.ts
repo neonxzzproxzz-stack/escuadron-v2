@@ -1165,6 +1165,102 @@ describe("una herramienta que no existe no revienta el turno", () => {
   });
 });
 
+/**
+ * [revision del 10-11, con el modelo de mentira] Un `<tool_call>{...}</tool_call>`
+ * que el proveedor no convirtio en llamada llegaba como texto, sin llamadas: el
+ * bucle lo tomaba por la respuesta, salia como `charla` y el turno devolvia ese
+ * texto. Con que frecuencia lo hace un proveedor de verdad no se ha medido.
+ */
+describe("una llamada que llega como texto no se ejecuta: se le dice que la mande bien", () => {
+  const FUGA = '<tool_call>{"name": "leer_archivo", "arguments": {"ruta": "a.js"}}</tool_call>';
+  const turno = async (modelo: ModeloDeMentira, texto = "lee a.js y dime que hace") => {
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno(texto, { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+    return { conversacion, salida };
+  };
+
+  it("no cierra el turno: le dice en un mensaje suyo que llego como texto, y la de verdad se ejecuta", async () => {
+    writeFileSync(path.join(banco.carpeta, "a.js"), "console.log('hola')\n");
+    const modelo = new ModeloDeMentira(
+      contesta(FUGA),
+      contesta("", [llamada("leer_archivo", { ruta: "a.js" })]),
+      contesta("Imprime hola."),
+    );
+    const { conversacion, salida } = await turno(modelo);
+
+    expect(salida).toBe("Imprime hola.");
+    expect(modelo.llamadas).toBe(3);
+    const dicho = modelo.vistos[1]!.at(-1)!;
+    expect(dicho.role).toBe("user");
+    expect(dicho.content).toContain("`leer_archivo`");
+    expect(dicho.content).toContain("como TEXTO");
+    expect(dicho.content).toContain("NO se ha ejecutado");
+    // Al reabrir el hilo no sale como escrito por la persona.
+    expect(loEscribioElBucle(String(dicho.content))).toBe(true);
+    // Solo se ejecuto la llamada de verdad, y la persona ve por que hubo un paso de mas.
+    expect(deTipo(banco.eventos, "herramienta").map((e) => e.nombre)).toEqual(["leer_archivo"]);
+    expect(deTipo(banco.eventos, "aviso").some((e) => e.texto.includes("como texto"))).toBe(true);
+    expect(deTipo(banco.eventos, "charla")).toHaveLength(1);
+    invariantes(conversacion);
+  });
+
+  it.each([
+    ["`<function=nombre>`", "<function=borrar>\n<parameter=ruta>\na.js\n</parameter>\n</function>"],
+    ["un JSON con `name` y `arguments`", 'Voy a borrarlo:\n```json\n{"name": "borrar", "arguments": {"ruta": "a.js"}}\n```'],
+    ["un JSON con `name` y `parameters`", '{"name": "borrar", "parameters": {"ruta": "a.js"}}'],
+    ["un `<tool_call>` sin cerrar", '<tool_call>\n{"name": "borrar", "arguments": {"ruta": "a.js"'],
+    // Solo el `<tool_call>` lo delata: el `name` no va delante de los argumentos.
+    ["un `<tool_call>` con los argumentos delante", '<tool_call>{"arguments": {"ruta": "a.js"}, "name": "borrar"}</tool_call>'],
+  ])("tambien con %s, y nunca lo ejecuta aunque lo pida", async (_forma, texto) => {
+    writeFileSync(path.join(banco.carpeta, "a.js"), "1\n");
+    const modelo = new ModeloDeMentira(contesta(texto), contesta("Mejor no lo borro."));
+    const { conversacion, salida } = await turno(modelo, "borra a.js");
+
+    expect(salida).toBe("Mejor no lo borro.");
+    expect(modelo.llamadas).toBe(2);
+    expect(modelo.vistos[1]!.at(-1)!.content).toContain("`borrar`");
+    expect(existsSync(path.join(banco.carpeta, "a.js"))).toBe(true);
+    expect(deTipo(banco.eventos, "herramienta")).toHaveLength(0);
+    invariantes(conversacion);
+  });
+
+  it("una vez por turno: si vuelve a pasar, cierra como siempre", async () => {
+    const modelo = new ModeloDeMentira(contesta(FUGA), contesta(FUGA));
+    const { conversacion, salida } = await turno(modelo);
+
+    expect(modelo.llamadas).toBe(2);
+    expect(salida).toBe(FUGA);
+    expect(deTipo(banco.eventos, "charla")).toHaveLength(1);
+    invariantes(conversacion);
+  });
+
+  it("el nombre tiene que ser de una herramienta que existe, y nombrarla al hablar no es llamarla", async () => {
+    for (const texto of [
+      '<tool_call>{"name": "buscar_en_internet", "arguments": {"q": "x"}}</tool_call>',
+      "Con `leer_archivo` vi que a.js imprime hola; el campo `name` de package.json es otro.",
+    ]) {
+      banco.eventos.length = 0;
+      const modelo = new ModeloDeMentira(contesta(texto));
+      const { salida } = await turno(modelo);
+      expect(salida).toBe(texto);
+      expect(modelo.llamadas).toBe(1);
+    }
+  });
+
+  it("tras trabajar tampoco cierra: el `terminar` escrito como texto no da el trabajo por hecho", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "LEEME.md", contenido: "# hola\n" })]),
+      contesta('<tool_call>{"name": "terminar", "arguments": {"resumen": "Hecho."}}</tool_call>'),
+      contesta("", [llamada("terminar", { resumen: "Hecho de verdad." })]),
+    );
+    const { conversacion, salida } = await turno(modelo, "escribe el leeme");
+
+    expect(salida).toBe("Hecho de verdad.");
+    expect(deTipo(banco.eventos, "fin")).toHaveLength(1);
+    invariantes(conversacion);
+  });
+});
+
 describe("`terminar` en la misma tanda que otras herramientas", () => {
   /**
    * Las llamadas de una misma respuesta no tienen orden: son una tanda. Antes,

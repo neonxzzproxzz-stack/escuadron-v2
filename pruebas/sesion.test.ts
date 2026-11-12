@@ -689,6 +689,18 @@ describe("repintar un hilo guardado", () => {
     expect(escrito).toEqual(["hola", "eres nemotron?", "y ahora", "sigue"]);
   });
 
+  it("lo que se le dice cuando su llamada llega como texto tampoco", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta('<tool_call>{"name": "listar", "arguments": {}}</tool_call>'),
+      contesta("No hay nada."),
+    );
+    const conversacion = new Conversacion(banco.caja, modelo.pedir, "modelo-a");
+    await conversacion.turno("que hay aqui?", { maxPasos: 8 });
+
+    const eventos = repasar(conversacion.estado()!.mensajes);
+    expect(eventos.flatMap((e) => (e.tipo === "usuario" ? [e.texto] : []))).toEqual(["que hay aqui?"]);
+  });
+
   it("el aviso de un turno cortado tampoco, sea de quien sea el turno y haya tocado o no", async () => {
     // El aviso lo escribe el bucle, no esta prueba: si un dia se arma con otro
     // texto, `repasar` tiene que seguir reconociendolo.

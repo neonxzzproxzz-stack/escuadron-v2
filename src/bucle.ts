@@ -24,7 +24,7 @@ import type { LlamadaDeHerramienta, Mensaje } from "./historial.js";
 import { encogerResultadosViejos, historialRoto, podar } from "./historial.js";
 import type { Caja, RutaDeFuera } from "./caja.js";
 import { PERMITIDOS } from "./caja.js";
-import { ejecutarHerramienta, soloLee } from "./herramientas.js";
+import { ejecutarHerramienta, nombresParaElModelo, soloLee } from "./herramientas.js";
 import { nombreDelPrograma } from "./comando.js";
 import { ErrorDeShell, analizar, literal } from "./shell.js";
 import type { Comando } from "./shell.js";
@@ -479,6 +479,45 @@ function planPendiente(pasos: string[]): string {
 }
 
 /**
+ * La herramienta que el modelo escribio como TEXTO en vez de llamarla, o null.
+ *
+ * [revision del 10-11, con el modelo de mentira] Un `<tool_call>{...}</tool_call>`
+ * que el proveedor no convierte en llamada llega como texto sin llamadas, y el bucle
+ * lo tomaba por la respuesta: el turno se cerraba con esa linea. Con que frecuencia
+ * lo hace un proveedor de verdad no se ha medido.
+ *
+ * Solo las formas tipicas (la de Hermes y Qwen, `<function=nombre>`, y un JSON con
+ * `name` y `arguments` o `parameters`) y con el nombre de una herramienta que se le
+ * ofrece: nombrarla al hablar no es llamarla. Lo encontrado NUNCA se ejecuta: es
+ * texto, puede venir de algo leido, y la ambiguedad se rechaza. Solo se le dice.
+ */
+export function llamadaEnTexto(texto: string): string | null {
+  const existen = new Set<string>(nombresParaElModelo());
+  const nombres: string[] = [];
+  // Tambien sin cerrar: una respuesta cortada, o un proveedor que no pone el cierre.
+  for (const [, dentro] of texto.matchAll(/<tool_call>([\s\S]*?)(?:<\/tool_call>|$)/g)) {
+    const nombre = /"name"\s*:\s*"([^"\\]+)"/.exec(dentro ?? "")?.[1];
+    if (nombre) nombres.push(nombre);
+  }
+  for (const [, nombre] of texto.matchAll(/<function=([^>\s]+)>/g)) nombres.push(nombre!);
+  for (const [, nombre] of texto.matchAll(/\{\s*"name"\s*:\s*"([^"\\]+)"\s*,\s*"(?:arguments|parameters)"\s*:/g)) {
+    nombres.push(nombre!);
+  }
+  return nombres.find((nombre) => existen.has(nombre)) ?? null;
+}
+
+/** Lo que se le dice cuando su llamada llego como texto (`llamadaEnTexto`). */
+const PREFIJO_LLAMADA_EN_TEXTO = "ERROR: tu llamada a `";
+const LLEGO_COMO_TEXTO = "` llego como TEXTO dentro de tu respuesta";
+function llamadaComoTexto(nombre: string): string {
+  return (
+    `${PREFIJO_LLAMADA_EN_TEXTO}${nombre}${LLEGO_COMO_TEXTO}, no como una llamada de herramienta, asi que ` +
+    "NO se ha ejecutado nada. Si querias usarla, mandala como llamada de herramienta (tool call), con sus " +
+    "argumentos; si no, contesta sin escribirla."
+  );
+}
+
+/**
  * Si un mensaje de usuario del historial lo escribio el bucle y no la persona.
  * Para repintar un hilo guardado sin ensenarle como suyo lo que no dijo.
  */
@@ -488,7 +527,8 @@ export function loEscribioElBucle(contenido: string): boolean {
     contenido === CORTADA ||
     contenido.startsWith(AVISO_DEL_FINAL) ||
     contenido.startsWith(PREFIJO_SIN_CORRER) ||
-    contenido.startsWith(PREFIJO_PLAN_PENDIENTE)
+    contenido.startsWith(PREFIJO_PLAN_PENDIENTE) ||
+    (contenido.startsWith(PREFIJO_LLAMADA_EN_TEXTO) && contenido.includes(LLEGO_COMO_TEXTO))
   );
 }
 
@@ -1424,6 +1464,8 @@ export class Conversacion {
      * una edicion fallida al principio dejaba sin freno el codigo escrito despues.
      */
     let frenadoTrasUnFallo = false;
+    /** Si ya se le dijo en este turno que una llamada suya llego como texto (`llamadaEnTexto`). */
+    let dichoQueLlegoComoTexto = false;
 
     // `gastados` es el presupuesto de verdad y `regalados` el cupo de planes de
     // balde. El bucle va sobre la SUMA: aunque la contabilidad de abajo se
@@ -1608,6 +1650,19 @@ export class Conversacion {
           });
           if (gastados >= maxPasos) break;
           this.mensajes.push({ role: "user", content: CORTADA });
+          continue;
+        }
+        // Una llamada escrita como texto no es la respuesta ni el cierre: se le dice,
+        // una vez por turno y si le quedan pasos (si no, cierra como siempre), y no
+        // se ejecuta nunca (`llamadaEnTexto`).
+        const enTexto = !dichoQueLlegoComoTexto && gastados < maxPasos ? llamadaEnTexto(respuesta.texto) : null;
+        if (enTexto !== null) {
+          dichoQueLlegoComoTexto = true;
+          alEvento({
+            tipo: "aviso",
+            texto: `El modelo escribio una llamada a «${enTexto}» como texto: no se ha ejecutado, y se le pide que la mande como herramienta.`,
+          });
+          this.mensajes.push({ role: "user", content: llamadaComoTexto(enTexto) });
           continue;
         }
         // Si en todo el turno solo ha mirado, esto no es un agente distraido: es

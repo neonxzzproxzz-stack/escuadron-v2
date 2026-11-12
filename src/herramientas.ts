@@ -495,7 +495,7 @@ export type NombreDeHerramienta = keyof typeof HERRAMIENTAS;
 export const NOMBRES = Object.keys(HERRAMIENTAS) as NombreDeHerramienta[];
 
 /** Las que se le ofrecen ahora: sin `ver_codigo` con `ESCUADRON_SIN_VISION=1`. */
-function nombresParaElModelo(): NombreDeHerramienta[] {
+export function nombresParaElModelo(): NombreDeHerramienta[] {
   return visionApagada() ? NOMBRES.filter((n) => n !== "ver_codigo") : NOMBRES;
 }
 
