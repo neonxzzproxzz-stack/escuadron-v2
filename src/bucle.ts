@@ -26,7 +26,8 @@ import type { Caja, RutaDeFuera } from "./caja.js";
 import { PERMITIDOS } from "./caja.js";
 import { ejecutarHerramienta, soloLee } from "./herramientas.js";
 import { nombreDelPrograma } from "./comando.js";
-import { ErrorDeShell, analizar, programasDe } from "./shell.js";
+import { ErrorDeShell, analizar, literal } from "./shell.js";
+import type { Comando } from "./shell.js";
 import { leerNotas, paraElSistema } from "./notas.js";
 import type { FuenteDeOficio } from "./oficio/oficio.js";
 import { NOMBRE_REGLAS, leerReglas, reglaQueBloquea } from "./permisos.js";
@@ -79,6 +80,26 @@ const NO_VERIFICAN = new Set([
   "grep", "head", "tail", "wc", "sort", "uniq", "jq", "rg", "fd",
   "cd", "pwd", "export", "unset", "true", "false", "sleep", "jobs", "kill",
 ]);
+
+/**
+ * Lo que se le pregunta a un interprete sobre si mismo --su version, su ayuda--:
+ * no ejecuta una linea del proyecto. [revision del 10-11, con el modelo de mentira]
+ * Tras escribir un `a.js` roto, `node --version` con 0 abria el freno de
+ * `terminar`, y cerraba con «Hecho y verificado».
+ *
+ * Estrecho a proposito: solo cuando TODOS los argumentos son de esta lista. Con un
+ * guion delante (`node a.js --version`) la bandera es del guion y si se ejecuta;
+ * `-e`, `-c` y `-m` ejecutan. Solo los interpretes: un programa de fuera aprobado
+ * por la persona que sale con 0 abre el freno (usuario, 02-11).
+ */
+const DE_NODE = new Set(["-v", "--version", "-h", "--help", "--v8-options"]);
+const DE_PYTHON = new Set(["-V", "-VV", "--version", "-h", "-?", "--help", "--help-env", "--help-xoptions", "--help-all"]);
+const SOBRE_SI_MISMO: Readonly<Record<string, ReadonlySet<string>>> = {
+  node: DE_NODE,
+  python: DE_PYTHON,
+  python3: DE_PYTHON,
+  py: DE_PYTHON,
+};
 
 export interface Respuesta {
   texto: string;
@@ -282,11 +303,31 @@ export function esCodigo(ruta: string): boolean {
 export function verificaAlgo(comando: string): boolean {
   try {
     const delante = analizar(comando).filter((cadena) => !cadena.fondo);
-    return programasDe(delante).some((p) => !NO_VERIFICAN.has(nombreDelPrograma(p)));
+    return delante.some((cadena) => cadena.tuberias.some((t) => t.comandos.some(ejecutaCodigo)));
   } catch (error) {
     if (error instanceof ErrorDeShell) return false;
     throw error;
   }
+}
+
+/**
+ * Si ese comando de la linea ejecuta algo: ni es de mirar (`NO_VERIFICAN`) ni le
+ * pregunta al interprete por si mismo (`SOBRE_SI_MISMO`). Uno con solo asignaciones
+ * no ejecuta nada. Un argumento en una variable no se sabe cual es: cuenta como
+ * ejecutar, como antes.
+ */
+function ejecutaCodigo(comando: Comando): boolean {
+  const programa = comando.palabras[0];
+  if (!programa) return false;
+  const nombre = nombreDelPrograma(literal(programa) ?? "");
+  if (NO_VERIFICAN.has(nombre)) return false;
+  const banderas = SOBRE_SI_MISMO[nombre];
+  const argumentos = comando.palabras.slice(1);
+  if (!banderas || !argumentos.length) return true;
+  return !argumentos.every((palabra) => {
+    const valor = literal(palabra);
+    return valor !== null && banderas.has(valor);
+  });
 }
 
 /** Lo que se ensena junto al nombre de una herramienta: su ruta, su comando o su patron. */

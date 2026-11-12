@@ -1622,6 +1622,54 @@ describe("que cuenta como verificar", () => {
     expect(verificaAlgo("npm test")).toBe(true);
   });
 
+  // [revision del 10-11, con el modelo de mentira] Escribio un `a.js` roto, corrio
+  // `node --version` y `terminar` cerro a la primera con «Hecho y verificado»: todo
+  // programa fuera de `NO_VERIFICAN` valia, y un 0 vaciaba lo pendiente entero.
+  it("preguntarle al interprete por si mismo no verifica: su version o su ayuda, en node y en python", () => {
+    for (const linea of [
+      "node --version", "node -v", "node --help", "node -h",
+      "python --version", "python -V", "python -VV", "python --help", "python3 --version", "py -V",
+      "C:/Python312/python.exe --version", "node.exe -v",
+      "node --version && git status", "node -v > version.txt 2>&1", "cd web && node --version",
+    ]) {
+      expect(verificaAlgo(linea), linea).toBe(false);
+    }
+  });
+
+  // Guardian, estrecho a proposito: ya pasaba con el codigo viejo.
+  it("pero ejecutar codigo sigue verificando, tambien con una de esas banderas DETRAS del guion", () => {
+    for (const linea of [
+      "node a.js", `node -e "require('./a')"`, "python -m pytest", "python a.py", "npm test",
+      "node a.js --version", "python a.py -V", "node --version && node a.js", "docker ps", "node $GUION",
+    ]) {
+      expect(verificaAlgo(linea), linea).toBe(true);
+    }
+  });
+
+  // Guardian: ya pasaba con el codigo viejo, que saltaba los comandos sin programa.
+  it("una linea sin programa, solo una asignacion o un `>`, no ejecuta nada", () => {
+    expect(verificaAlgo("GUION=a.js")).toBe(false);
+    expect(verificaAlgo("> vacio.txt")).toBe(false);
+    expect(verificaAlgo("GUION=a.js && node --version")).toBe(false);
+  });
+
+  it("un `node --version` con codigo 0 no abre el freno de `terminar`", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: "const = ;\n" })]),
+      contesta("", [llamada("correr", { comando: "node --version" })]),
+      contesta("", [llamada("terminar", { resumen: "Hecho y verificado." })]),
+      contesta("", [llamada("terminar", { resumen: "Hecho y verificado." })]),
+    );
+    await banco.turno("escribe a.js", modelo, 10);
+
+    const corrida = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "correr")!;
+    expect(corrida.texto).toMatch(/^codigo de salida: 0\n/);
+    const frenos = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar");
+    expect(frenos).toHaveLength(1);
+    expect(frenos[0]?.texto).toContain("a.js");
+    expect(frenos[0]?.texto).toContain("no lo has ejecutado");
+  }, 30_000);
+
   it("un `correr` que acaba en ERROR no verifica, aunque lo impreso traiga «codigo de salida: 0»", async () => {
     // [visto al hacer el paso B, 02-11] El codigo se buscaba en TODO el texto: un
     // rechazo a media linea, con lo de antes ya corrido, abria el freno de `terminar`.
