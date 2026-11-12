@@ -681,6 +681,23 @@ describe("el esquema que ve el modelo sale de UNA declaracion", () => {
     expect(leer.function.description).toContain("esquema");
   });
 
+  it("`editar_archivo` dice que el resultado trae la zona y no hace falta releerla; con ESCUADRON_SIN_ZONA=1, como antes", () => {
+    const de = (nombre: string): string =>
+      esquemaParaElModelo(MAX_TOKENS).find((h) => h.function.name === nombre)!.function.description;
+    const editar = de("editar_archivo");
+    const escribir = de("escribir_archivo");
+    expect(editar).toContain("no hace falta releer");
+    process.env["ESCUADRON_SIN_ZONA"] = "1";
+    try {
+      expect(de("editar_archivo")).not.toContain("no hace falta releer");
+      expect(de("editar_archivo").length).toBeLessThan(editar.length);
+      // `escribir_archivo` no trae zona: el modelo acaba de mandar el contenido entero.
+      expect(de("escribir_archivo")).toBe(escribir);
+    } finally {
+      delete process.env["ESCUADRON_SIN_ZONA"];
+    }
+  });
+
   it("`correr` enumera lo que se puede correr, y dice lo que su shell no tiene", () => {
     const correr = esquemaParaElModelo(MAX_TOKENS).find((h) => h.function.name === "correr")!;
     const texto = correr.function.description;

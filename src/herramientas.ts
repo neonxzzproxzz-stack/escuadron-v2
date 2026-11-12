@@ -21,6 +21,7 @@
 import { z } from "zod";
 
 import { Caja, ESPERA_COMANDO, PERMITIDOS, PLAZO_MAXIMO, TOPE_SALIDA_COMANDO } from "./caja.js";
+import { zonaApagada } from "./edicion.js";
 import { EN_FONDO_MAX, INTERNOS } from "./ejecutor.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEAS_LECTURA } from "./lectura.js";
 import { FIN_DEL_CONTENIDO, enmarcarSiDaOrdenes } from "./notas.js";
@@ -71,6 +72,14 @@ export const NOTA_TRAS_EDITAR =
   "\nEn TypeScript, JavaScript y Python, si el cambio deja en ese archivo errores que antes no tenia " +
   "(de sintaxis, y en TS y JS tambien de tipos), te los dice al final del resultado, sin correr nada. " +
   "No sustituye a correrlo.";
+
+/**
+ * Lo que trae el resultado de `editar_archivo` (`zona`, en `edicion.ts`), dicho en el
+ * esquema, que lee justo antes de llamar: si no lo sabe, relee igual.
+ */
+const NOTA_ZONA =
+  "\nSi sale bien, el resultado trae como queda cada zona cambiada, con sus numeros de linea y unas lineas de " +
+  "alrededor, como `leer_archivo`: para la edicion siguiente ahi no hace falta releerla.";
 
 /** Lo que dice un `plazo` que no vale: que no hay infinito, y donde va lo largo. */
 const PLAZO_FUERA =
@@ -528,8 +537,9 @@ export function esquemaParaElModelo(maxTokens: number, conPermiso = false): Arra
         : typeof herramienta.descripcion === "function"
           ? herramienta.descripcion(maxTokens)
           : herramienta.descripcion;
-    let descripcion =
-      conAviso && (nombre === "editar_archivo" || nombre === "escribir_archivo") ? propia + NOTA_TRAS_EDITAR : propia;
+    let descripcion = propia;
+    if (nombre === "editar_archivo" && !zonaApagada()) descripcion += NOTA_ZONA;
+    if (conAviso && (nombre === "editar_archivo" || nombre === "escribir_archivo")) descripcion += NOTA_TRAS_EDITAR;
     if (conPermiso && CON_RUTAS.has(nombre)) {
       descripcion += FUERA_CON_PERMISO + (nombre === "buscar" ? FUERA_EN_BUSCAR : "");
     }

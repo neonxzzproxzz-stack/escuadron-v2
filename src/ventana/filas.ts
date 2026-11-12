@@ -66,9 +66,17 @@ export function cuentas(cambio: CambioDeArchivo): { texto: [string | null, strin
 }
 
 /**
+ * La linea que abre la zona editada en el resultado de `editar_archivo` (`zona`, en
+ * `src/edicion.ts`). Aqui y no alli porque la ventana no puede importar lo de Node, y
+ * tiene que reconocerla para no repetir bajo el diff lo que el diff ya ensena.
+ */
+export const ZONA_EDITADA = "Asi queda, con su alrededor (para seguir editando ahi no hace falta releerlo):";
+
+/**
  * Las lineas de resumen que la caja le da al modelo y que el diff ya dice, por
- * herramienta (`escribirArchivo` y `editarArchivo`, en `caja.ts`). Lo demas se
- * queda: el aviso de los finales de linea, los errores nuevos tras editar.
+ * herramienta (`escribirArchivo` y `editarArchivo`, en `caja.ts`), y la zona editada
+ * (`ZONA_EDITADA`). Lo demas se queda: el aviso de los finales de linea, lo de fuera
+ * de la carpeta, los errores nuevos tras editar.
  */
 const YA_LO_DICE_EL_DIFF: Record<string, RegExp[]> = {
   escribir_archivo: [/^Escrito .* \(\d+ caracteres\)$/],
@@ -78,6 +86,16 @@ const YA_LO_DICE_EL_DIFF: Record<string, RegExp[]> = {
 /** Lo que se ensena bajo el diff: el resultado sin lo que el diff ya cuenta, o "" si no queda nada. */
 export function restoDelResultado(nombre: string, texto: string): string {
   const lineas = texto.split("\n");
+  // La zona va de su linea de entrada a la primera vacia: los errores nuevos vienen
+  // detras de una linea en blanco, y ninguna linea de la zona esta vacia (cada una
+  // lleva su numero).
+  if (nombre === "editar_archivo") {
+    const desde = lineas.indexOf(ZONA_EDITADA);
+    if (desde !== -1) {
+      const vacia = lineas.indexOf("", desde);
+      lineas.splice(desde, (vacia === -1 ? lineas.length : vacia) - desde);
+    }
+  }
   // Solo la primera de cada una: un error de debajo podria parecerse.
   for (const patron of YA_LO_DICE_EL_DIFF[nombre] ?? []) {
     const i = lineas.findIndex((linea) => patron.test(linea));

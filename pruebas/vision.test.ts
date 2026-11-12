@@ -553,6 +553,15 @@ describe("los errores tras editar, sin pedirlos: como un servidor de lenguaje", 
     expect(dicho).toContain("1  TS2322");
   }, LENTO);
 
+  it("los errores nuevos van DETRAS de la zona editada: lo ultimo que lee es lo que tiene que arreglar", async () => {
+    const { caja } = proyecto({ "a.ts": "export const n: number = 1;\nexport const m = n + 1;\n" });
+    const dicho = await editar(caja, "a.ts", "= 1;", '= "uno";');
+    const zona = dicho.indexOf('\n    1|export const n: number = "uno";\n');
+    expect(zona).toBeGreaterThan(0);
+    expect(dicho.indexOf("que antes no tenia")).toBeGreaterThan(zona);
+    expect(dicho).toContain("1  TS2322");
+  }, LENTO);
+
   it("lo que ya estaba roto no se repite, y una edicion limpia no anade nada", async () => {
     const { caja } = proyecto({ "a.ts": 'export const roto: number = "x";\nexport const n = 1;\n' });
     const dicho = await editar(caja, "a.ts", "n = 1", "n = 2");

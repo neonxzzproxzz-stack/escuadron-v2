@@ -99,6 +99,17 @@ describe("lo que queda del resultado bajo el diff", () => {
     expect(restoDelResultado("escribir_archivo", conErrores)).toBe("Tras este cambio, c.ts tiene 1 error(es) que antes no tenia");
   });
 
+  it("la zona editada tampoco: el diff ya la ensena; lo de alrededor se queda", () => {
+    writeFileSync(path.join(carpeta, "d.txt"), "uno\r\ndos\nTres\r\n");
+    caja.leerArchivo("d.txt");
+    const editado = caja.editarArchivo("d.txt", [{ viejo: "dos", nuevo: "DOS" }]);
+    const conErrores = `${editado}\n\nTras este cambio, d.txt tiene 1 error(es) que antes no tenia`;
+    expect(restoDelResultado("editar_archivo", conErrores)).toBe(
+      "Aviso: el archivo mezclaba finales de linea; ahora son todos CRLF.\n\n" +
+      "Tras este cambio, d.txt tiene 1 error(es) que antes no tenia",
+    );
+  });
+
   it("un texto que no conoce se ensena entero: mejor de mas que comerse algo", () => {
     expect(restoDelResultado("editar_archivo", "otra cosa")).toBe("otra cosa");
   });

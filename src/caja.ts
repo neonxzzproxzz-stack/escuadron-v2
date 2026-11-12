@@ -871,7 +871,7 @@ export class Caja {
     }
 
     let archivo: edicion.Archivo;
-    let cambio: { contenido: string; veces: number[] };
+    let cambio: ReturnType<typeof edicion.aplicar>;
     try {
       archivo = edicion.cargar(destino);
       cambio = edicion.aplicar(archivo, ediciones);
@@ -889,8 +889,13 @@ export class Caja {
       ? `\nAviso: el archivo mezclaba finales de linea; ahora son todos ` +
         `${archivo.eol === "\r\n" ? "CRLF" : "LF"}.`
       : "";
+    // La zona va la ultima: lo de antes no se mueve, y los errores nuevos que anade
+    // `conErroresNuevos` quedan detras, que es lo que tiene que arreglar.
+    const zona = edicion.zonaApagada()
+      ? ""
+      : `\n${edicion.zona(ruta, cambio.contenido, cambio.tramos, lectura.esSecreto(ruta) ? lectura.ocultar : undefined)}`;
     return `Editado ${ruta}: ${total} sustitucion(es) en ${cambio.veces.length} ` +
-      `edicion(es).${aviso}${this.deFuera(destino) ? SIN_DESHACER : ""}\n${edicion.resumen(archivo.contenido, cambio.contenido)}`;
+      `edicion(es).${aviso}${this.deFuera(destino) ? SIN_DESHACER : ""}\n${edicion.resumen(archivo.contenido, cambio.contenido)}${zona}`;
   }
 
   // ── mover y borrar ─────────────────────────────────────────────────────────
