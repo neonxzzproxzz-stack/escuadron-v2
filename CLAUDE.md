@@ -246,10 +246,12 @@ lo estrecho, en el panel.
 ### El motor
 
 - **Lo que entra al contexto lleva tope en los tres ejes** (líneas, caracteres,
-  largo de línea). Entre turnos, `podar` quita turnos enteros; DENTRO del turno
-  se encogen resultados viejos y **nunca se borra un mensaje**: un `tool` sin su
-  `tool_call` es un 400 seguro. `historialRoto()` para todo mensaje que se meta
-  a mitad del bucle.
+  largo de línea). Entre turnos, `podar` quita turnos enteros, cortando solo en
+  un mensaje de la persona (el bucle mete `user` a mitad de turno:
+  `loEscribioElBucle`); DENTRO del turno se encogen resultados viejos y lo escrito
+  en llamadas viejas (JSON con su forma, `ruta` intacta), y **nunca se borra un
+  mensaje**: un `tool` sin su `tool_call` es un 400 seguro. `historialRoto()`
+  para todo mensaje que se meta a mitad del bucle.
 - **Toda llamada de una tanda lleva su `tool`**, y `terminar` va la ÚLTIMA.
   Unos argumentos que no son JSON no se ejecutan como `{}`: se dice que
   llegaron cortados.
@@ -289,8 +291,9 @@ lo estrecho, en el panel.
   autor**, junto al modelo que lo mueve: son dos preguntas (usuario, 25-09).
 - **Lo que cambia sin que el modelo lo vea se le dice en el mensaje siguiente,
   con una nota que `repasar` quita al repintar**: el modo (`notaDeCambioDeModo`),
-  el modelo (`notaDeCambioDeModelo`), un deshacer (`notaDeDeshacer`) y un corte
-  (`notaTrasUnCorte`); también al retomar un hilo en el otro modo o con otro
+  el modelo (`notaDeCambioDeModelo`), un deshacer (`notaDeDeshacer`), un corte
+  (`notaTrasUnCorte`) y un turno que agotó los pasos (`TRAS_UN_CORTE.pasos…`; en
+  el hilo, `sinPasos`); también al retomar un hilo en el otro modo o con otro
   modelo. Sin aviso, el nuevo modelo toma como suyas las respuestas del otro
   [medido por el usuario, 25-09].
 - **La nota de modelo nombra a quien escribió DE VERDAD la última respuesta**
@@ -299,7 +302,8 @@ lo estrecho, en el panel.
   sin respuesta se retira (`retirarAvisoSinContestar`): si no, atribuía
   respuestas a un modelo que murió sin contestar (`9b27677`).
 - **Editar por texto exacto, jamás por número de línea**: si aparece dos veces,
-  no se toca nada. Todo o nada, escritura atómica, respetando CRLF y BOM.
+  no se toca nada, y una edición que no cambia nada es un `ERROR`. Todo o nada,
+  escritura atómica, respetando CRLF y BOM.
 - **Los tramos leídos, no un booleano**: pisar un archivo entero exige haberlo
   visto entero. Un `.env` se lee TAPADO y no cuenta como leído (se escribirían
   los asteriscos encima de las claves); tampoco se borra ni se mueve.
@@ -362,7 +366,8 @@ lo estrecho, en el panel.
 - **Nunca dos mensajes de usuario seguidos**: si el turno anterior murió sin
   respuesta del modelo, el nuevo se junta con el suyo y se le dice qué pasó.
 - **Un texto sin herramientas cierra el turno** (`bucle.ts`, la rama sin
-  `llamadas`), con lo gastado:
+  `llamadas`), con lo gastado, salvo una llamada escrita como TEXTO
+  (`llamadaEnTexto`): nunca se ejecuta, y se le dice una vez por turno:
   - **Si solo se ha MIRADO** (`trabajando` apagado), como `charla`. Leer no
     cuenta como trabajo, o una pregunta que pide leer costaría un paso de más
     [medido por el usuario, 14-09]; **ni `plan`** (usuario, 25-09), que empujaba
@@ -373,7 +378,12 @@ lo estrecho, en el panel.
     en vez del empujón a ciegas: pasos del plan sin hacer (`planPendiente`) y
     código sin correr (`frenoSinCorrer`, con el texto y el límite de `terminar`:
     una vez, si le quedan pasos). Sin esto, «Listo…» costaba una petición más
-    solo para llamar a `terminar` (`ed8146e`).
+    solo para llamar a `terminar` (`ed8146e`). El freno dice el comando que
+    falló y su código, si lo hubo (`ultimaFallida`); preguntarle a `node` o
+    `python` por su versión o su ayuda no verifica (`SOBRE_SI_MISMO`); `terminar`
+    junto a algo que falló en su misma respuesta rebota, también una vez
+    (`frenoTrasUnFallo`); y si aun así cierra sin verificar, lo dice un `aviso`
+    antes del `fin` (`avisoAlCerrar`) [revisión del 10-11, con el modelo de mentira].
   - Un mensaje que el bucle meta como `user` lo tiene que reconocer
     `loEscribioElBucle`, o al repintar el hilo sale como escrito por la persona.
 - **Un error es un paso perdido**: cada mensaje de error lleva lo necesario para

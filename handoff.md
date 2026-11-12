@@ -1,5 +1,42 @@
 # Handoff — escuadron v2 (TypeScript)
 
+> **10 al 12-11, en el equipo del usuario: una revisión del bucle y los ocho fallos que encontró, arreglados en dos ramas, ya fusionadas y subidas.** El usuario pidió ver «en qué se equivoca el agente» y cómo subirlo de nivel. La revisión (10-11, sobre `42f19f8`) corrió el bucle con `ModeloDeMentira` de `pruebas/banco.ts`, sin API, y confirmó ocho fallos; el usuario pidió arreglarlos en sesiones aparte. Cada fallo, un commit con su prueba vista en rojo antes del arreglo y roturas a propósito, todas en rojo.
+>
+> - **El cierre del turno** (rama `claude/cierre-del-bucle-ac3583`, fusionada por el usuario en `d65cb70`; el agente podía cerrar con «hecho y verificado» sin que fuera verdad):
+>   1. **El freno decía «no lo has ejecutado» a quien lo corrió y le salió un 1** (`81929bf`), y el segundo `terminar` cerraba con «funciona». Ahora el bucle apunta la última línea que ejecutaba código y no acabó con 0 (`ultimaFallida`; un 0 después la borra) y `frenoSinCorrer` dice ese comando y su código. Si el turno cierra igual, un `aviso` justo antes del `fin` se lo dice a la persona (`avisoAlCerrar`): código sin ejecutar, o lo último que corrió en fallo.
+>   2. **`node --version` con 0 abría el freno** tras escribir un `a.js` roto (`84fd5de`). Ahora `node`, `python`, `python3` y `py` con TODOS sus argumentos de versión o ayuda no verifican (`SOBRE_SI_MISMO`, `ejecutaCodigo`). `node a.js --version`, `-e`, `-m`, `npm test` y un programa aprobado por la persona siguen verificando.
+>   3. **`terminar` en la misma respuesta que una herramienta que falla cerraba** con un resumen escrito antes de ver el resultado (`d96c7f0`). Ahora rebota diciendo cuál falló (`frenoTrasUnFallo`, con la regla de `esFallo`), una vez por turno y solo con pasos, con su propia marca: compartida con la de «sin correr», un fallo temprano dejaba sin freno el código escrito después. Un `plan` mal formado no cuenta.
+>   4. **El bug (b) de §4** (`1c42028`): al reabrir, un `terminar` frenado salía como su resumen en prosa. Ahora `repasar` decide por lo que recibió (`loQuePintaUnTerminar`, `TURNO_CERRADO`, `PISTA_DEL_FRENO`), igual que en vivo; de paso, dos `terminar` en una respuesta ya no enseñan los dos resúmenes.
+> - **El resto del bucle** (rama `claude/resto-del-bucle-d54a66`, fusionada por el usuario en `d2f0da9`):
+>   5. **Una edición que no cambia nada decía «Editado: 1 sustitución»** y reescribía el archivo (`d608643`). Ahora es `ERROR` y no se toca el disco, también si solo cambia el final de línea o si las ediciones se anulan entre sí.
+>   6. **Una llamada escrita como TEXTO cerraba el turno** como `charla` (`3e51972`). `llamadaEnTexto` reconoce `<tool_call>` (también sin cerrar), `<function=…>` y un JSON con `name` y `arguments` o `parameters`, solo con el nombre de una herramienta que se ofrece. No se ejecuta nunca; se le dice en un mensaje `user`, una vez por turno, y la persona lo ve en un `aviso`.
+>   7. **`podar` cortaba en el primer `user`**, y el bucle mete los suyos a mitad de turno: el historial podado empezaba por «AVISO: te quedan 3 pasos», sin el encargo (`f211b87`). Ahora recibe `loEscribioElBucle` (obligatorio: `historial.ts` no puede importar `bucle.ts`) y solo corta en mensajes de la persona. Cambian a propósito las 4 pruebas viejas de `podar`, por la firma.
+>   8. **Dentro del turno no se encogía lo escrito**: 14 escrituras de 20.000 caracteres dejaban 283.683 con el límite en 240.000, igual antes y después (`ddb47a5`). Ahora también se encogen los argumentos de `escribir_archivo` y `editar_archivo` viejos (`argumentosEncogidos`), en JSON con la misma forma y `ruta` intacta, nunca la última tanda: el caso baja a 224.052.
+>   9. **Tras agotar los pasos, el turno siguiente no decía nada** y el modelo veía «Cierra ya… No empieces nada nuevo» delante del «sigue» de la persona (`8129faa`). Ahora lleva una nota (`TRAS_UN_CORTE.pasos…`, cinco textos nuevos; los de antes no cambian), también al retomar: en el hilo va en un campo opcional nuevo, `sinPasos`, y no como un valor de `corte`, para que una versión de antes lo ignore en vez de rechazar el hilo. El aviso viejo no se retira del historial.
+>   - Y el espacio que faltaba en `EMPUJE` (`b1f85c1`; el texto no cambia).
+> - **Verificado** [VERIFICADO: sus salidas, salvo lo marcado]:
+>   - Primera rama: 22 pruebas nuevas en `bucle.test.ts` y 5 en `sesion.test.ts`, y 37 roturas. `npm run todo`, 1.254 pasan + 8 saltadas, con un rojo de carga en `afinar.test.ts` que solo pasa 2 de 2. Con `repasar`, 40 suites en verde y el aborto nativo `0xC0000409` en `servidor.test.ts`, que solo pasa 65/65.
+>   - Segunda rama: 33 pruebas nuevas y 26 roturas. `npm run todo`, 1.292 + 8 saltadas, 0 rojos, 1.064 s.
+>   - Los ocho casos de la revisión, otra vez contra `master` en `d2f0da9`: arreglados.
+>   - **CI**: run 158 (`d65cb70`) en verde en Linux con 24 y 22.13 y en Windows con 24 [lo dijo su sesión, por la API]. Run 159 (`d2f0da9`): Windows y Linux con 24 en verde; **Linux con 22.13, un rojo** en `caja.test.ts`, «no se corta: sigue como [1]…», del bloque que ya fallaba por tiempo (abajo, 08-11). Esta fusión no toca `caja.ts`, `ejecutor.ts` ni `shell.ts` [VERIFICADO: el log del trabajo, 12-11]. La repetición no aparecía aún en la API.
+> - **Con un modelo de verdad** (Nemotron 3 Ultra por NVIDIA, una corrida por cambio, no una medida): con el freno 1, rebotó con el texto nuevo, cerró diciendo que el código 1 era a propósito y el aviso salió antes del ✓. Con 6, mandó la llamada como herramienta y contestó bien. Con 9, vio la nota y siguió el trabajo, **pero volvió a agotar los pasos sin hacer caso al aviso de cerrar de su turno nuevo**. Sospecha sin medir: el aviso nuevo dice exactamente lo mismo que el viejo, y la nota le dice que el viejo no vale. Un aviso que diga «en este turno» se decide con el banco, N≥5.
+> - **Sin demostrar**: el texto del freno 3 con un modelo de verdad; con qué frecuencia un proveedor manda llamadas como texto; los avisos nuevos en la ventana [SIN VER]; el banco (no se pedía).
+> - **Visto y sin tocar**:
+>   - El aviso de cierre sale también en una pregunta: «corre los tests y dime cuál falla» contesta bien y avisa de que lo último que corrió falló.
+>   - Los avisos no se guardan en el hilo: al reabrir, el de cierre no sale.
+>   - Tras 4 respuestas cortadas seguidas (`frenar`) el turno se para y el siguiente no lo sabe: el mismo hueco que el 9.
+>   - Un JSON de ejemplo de herramienta en una explicación cuesta un paso y un aviso de más.
+>   - `npm --version` y `tsc --version` siguen verificando: se pidieron solo los intérpretes.
+> - **Propuestas de la revisión, sin decidir ni hacer**:
+>   - `editar_archivo` devolviendo el trozo editado con sus números de línea (Nemotron relee antes de cada edición, §3.11).
+>   - `buscar` con todas las coincidencias al acotar a un archivo.
+>   - El prompt, un cambio cada vez y medido: «Un cambio a la vez» choca con «Agrupa siempre», y `plan` es obligatorio aun para un arreglo de una línea.
+>   - Una ficha por modelo: `MAX_TOKENS`, temperatura y el límite de contexto en tokens, que hoy son constantes calibradas con Nemotron.
+>   - Un banco que hoy falle, sacado de la historia de este repo: el commit de antes de cada arreglo como partida y su prueba como juez. Hace falta que el usuario decida si el banco puede aprobar `npm` y `npx` en su copia de usar y tirar.
+>   - Un botón «Continuar» tras agotar los pasos: toca la ventana, se le pregunta.
+> - **La prueba del bloque del plazo**, que falla por tiempo, la está haciendo fiable otra sesión (sin `src/`, desde `master`).
+> - **Ramas**: `claude/cierre-del-bucle-ac3583` y `claude/resto-del-bucle-d54a66`, fusionadas; se borran cuando la app quite sus copias (`git branch -d` no deja mientras siguen abiertas). Este handoff y `CLAUDE.md` van en `claude/agent-loop-improvement-b79cac`.
+
 > **08-11, nube, rama `claude/pensive-fermat-zh55fe` (sale de `claude/modest-curie-ztcpt1` en `d58c187`; juntada sobre `master`, `bf91e34`, en la rama `claude/trusting-mclaren-ec07b7`: ver «Al juntarla», al final): seis fallos pequeños de la revisión del 07-11 a los pasos A y B de `correr`.** Uno por commit, cada uno con su prueba vista en rojo antes del arreglo.
 >
 > 1. **`pasoASegundoPlano` leía lo impreso** (`eb6dc20`), como `codigoDeSalida` antes de `00e1d71`: buscaba «no acabo en N s y sigue en segundo plano como [N]» al principio de CUALQUIER línea de delante de «\nLo que alcanzo a imprimir», que en un resultado normal es lo que imprimió el programa (vitest la imprime así al fallar una prueba de B de este repo). Un `correr` que acabó con 1 no se pintaba como fallo y la ventana le ponía «en segundo plano»; con 0, no verificaba. Ahora vive en `src/ventana/salida.ts` (`SEGUNDO_PLANO`): solo la cabecera, sin el marco de `enmarcarSiDaOrdenes` y con hasta dos notas entre paréntesis delante, como `CABECERA`. Fuera las dos copias (`ejecutor.ts` y `ventana.ts`); la usan el bucle y la ventana. Pruebas: 4 puras y 1 contra una caja de verdad en `salida.test.ts`, y 2 en `bucle.test.ts` (con 1, fallo; con 0, verifica).
@@ -18,7 +55,7 @@
 >   - Con el archivo parado, la ruta dice «sus primeras N lineas» con el N de `leer_archivo`, que cuenta el aviso del tope y la línea vacía del final: dos más que las del programa.
 >   - La línea de la ruta dice «`grep -n` con `correr`» sin decir que la ruta va entre comillas: con un espacio en ella, el modelo puede escribirla sin ellas. Es el texto que el usuario quiere medir antes de tocar.
 > - **Al juntarla** (en el equipo del usuario, sobre `master` en `bf91e34`, que ya traía `modest-curie`): chocan `handoff.md` y `pruebas/caja.test.ts` (las dos añaden pruebas en el mismo sitio: se quedan todas). Y uno que git no ve: la prueba de `modest-curie` importaba `pasoASegundoPlano` de `ejecutor.ts`, de donde esta rama lo quita; ahora la importa de `src/ventana/salida.ts`. Sin eso, `npm run tipos` falla al fusionar. En `dondeEstaEntera` entran los dos arreglos (el «recortada» de aquí y `dondeVaLoQuePasoAlFondo` de allí) sin tocar nada. **Verificado** [VERIFICADO: su salida, Windows, 433 MB libres]: `npm run tipos` bien; las cinco suites que tocan las dos ramas (`caja`, `salida`, `salidas`, `bucle`, `sesion`), 513 pasan + 6 saltadas y 3 plazos agotados de 5 s (dos de `carpetas-con-permiso` y una del paso A, ninguna de estas ramas) que pasan corridas solas. `npm run todo` entero (tras `npm ci` en la copia, que tenía `node_modules` vacío): tipos bien, **1231 pasan + 8 saltadas y 2 rojos (1241)** en 775 s con 416 MB libres, los dos del bloque «el plazo pasa la linea a segundo plano» (un plazo agotado de 30 s y «seguia imprimiendo», que depende del tiempo): ese bloque, solo, **11/11 dos veces seguidas**.
-> - **Sin fusionar en `master`.**
+> - **Fusionada en `master`** (`f477b4d`) y subida con `42f19f8` [VERIFICADO, 10-11: `git merge-base --is-ancestor`, y `origin/master` en `42f19f8`].
 
 > **08-11, nube, rama `claude/modest-curie-ztcpt1` (sale de `claude/trusting-mclaren-ec07b7` en `362d535`; fusionada en `master` en `3b1da36` y subida, abajo): un hueco del paso A. `jobs` y `wait` decían «entero» del archivo de un trabajo de segundo plano aunque se hubiera parado en su tope, lo que pasaba a segundo plano por el plazo decía «Todo lo que imprima… va a» del archivo ya parado, y el recorte del medio decía «Entera, en el archivo de arriba» del archivo parado o de uno que no existía.**
 >
@@ -818,9 +855,10 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    tarea del piloto, una de (a), (b) o (c) (§4), sin la frase «`echo` no está
    permitido»; la noche (van 5 tareas de día bien juzgadas; decide él);
    `git merge-base` en `PERMITIDAS`.
-6. **`CLAUDE.md` tiene 831 líneas**, el doble de su propia regla de 400: una
+6. **`CLAUDE.md` tiene 852 líneas**, más del doble de su propia regla de 400: una
    pasada que junte reglas o lleve la historia a `docs/porque.md`. El 31-10 creció 24
-   líneas, todas dentro de reglas y comandos que ya estaban; el 02-11, ninguna.
+   líneas, todas dentro de reglas y comandos que ya estaban; el 02-11, ninguna; el
+   12-11, 9, dentro de cinco reglas del motor que ya estaban (ninguna regla nueva).
 7. **`ver_codigo`, lo que queda fuera a propósito** (si se pide, y mejor con un
    banco que lo mida): `leer_archivo` con `esquema: true` en Python con el `ast`
    en vez de la regex; tipos en Python; referencias que sigan los `import`; una
@@ -855,16 +893,17 @@ Mías (reversibles; nada de esto se le planteó al usuario):
 
 ## 4. Bugs abiertos
 
-Sin cambios desde el 29-09 [MEDIDO el 29-09]. Ninguno con error literal: los
-tres primeros los apuntó el piloto el 28-09 leyendo el código [SUPUESTO]:
+Ninguno con error literal: los tres primeros los apuntó el piloto el 28-09
+leyendo el código [SUPUESTO]. El (b), arreglado el 11-11 (`1c42028`, entrada de
+arriba):
 - **(a) Texto en una respuesta y `terminar` con ese mismo texto en la
   SIGUIENTE:** sale dos veces, en vivo y al reabrir: `resumenRepiteElTexto`
   (`src/bucle.ts`) solo compara con la misma respuesta. La prueba guardiana de
   `pruebas/sesion.test.ts` exige que las dos caras salgan igual: arreglarlo en
   una sola la pone en rojo.
-- **(b) Un `terminar` frenado por código sin correr:** en vivo sale «terminar ·
+- ~~**(b) Un `terminar` frenado por código sin correr:** en vivo sale «terminar ·
   sin ejecutar» con el aviso del freno; al reabrir, `repasar` enseña su resumen
-  como texto, y no el freno.
+  como texto, y no el freno.~~ Arreglado (`1c42028`).
 - **(c) Un `terminar` sin `resumen`** (o con argumentos que no son JSON): en
   vivo, «(sin resumen)» bajo «Hecho»; al reabrir, nada.
 - **El aviso de corte del mismo modelo, cuando no respondió:** tiene la
