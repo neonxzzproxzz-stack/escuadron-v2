@@ -355,3 +355,67 @@ describe("buscar y listar dicen que se pararon en el tope de archivos", () => {
     expect(nada).toContain("se llame de otra forma");
   });
 });
+
+/**
+ * [handoff §3.11, trazas de `firma`] `buscar` cortaba en 6 coincidencias por archivo
+ * sin decir como ver el resto, y el modelo repetia la busqueda; y acotando con `en` a
+ * ESE archivo el tope seguia en 6: con `buscar` no habia forma de ver la septima.
+ */
+describe("buscar en un solo archivo lo ensena entero; en varios, dice como ver el resto", () => {
+  const conUsos = (n: number): string => Array.from({ length: n }, (_, i) => `uso(${i + 1})`).join("\n") + "\n";
+  const LAS_DOS = [
+    { patron: "uso", regex: false },
+    { patron: "us[o]", regex: true },
+  ];
+
+  it("acotado a un archivo salen todas sus coincidencias, no solo 6, tambien con regex", async () => {
+    writeFileSync(dentro("a.ts"), conUsos(15), "utf8");
+    writeFileSync(dentro("b.ts"), conUsos(3), "utf8");
+    for (const { patron, regex } of LAS_DOS) {
+      const texto = await prueba.caja.buscar(patron, { en: "a.ts", regex });
+      expect(texto, patron).toContain("15 coincidencias en 1 archivo");
+      expect(texto, patron).toContain("uso(15)");
+      expect(texto, patron).not.toContain("solo las primeras");
+    }
+  });
+
+  it("un filtro que solo casa con un archivo cuenta igual: lo que importa es cuantos se miran", async () => {
+    writeFileSync(dentro("notas.md"), conUsos(10), "utf8");
+    writeFileSync(dentro("b.ts"), conUsos(10), "utf8");
+    for (const { patron, regex } of LAS_DOS) {
+      const texto = await prueba.caja.buscar(patron, { en: "*.md", regex });
+      expect(texto, patron).toContain("10 coincidencias en 1 archivo");
+      expect(texto, patron).toContain("uso(10)");
+    }
+  });
+
+  it("en varios archivos sigue el tope de 6 por archivo, y la linea dice como verlas todas; hacerlo funciona", async () => {
+    mkdirSync(dentro("src/[id]"), { recursive: true });
+    writeFileSync(dentro("src/[id]/a.ts"), conUsos(15), "utf8");
+    writeFileSync(dentro("b.ts"), conUsos(3), "utf8");
+    for (const { patron, regex } of LAS_DOS) {
+      const texto = await prueba.caja.buscar(patron, { regex });
+      expect(texto, patron).toContain("uso(6)");
+      expect(texto, patron).not.toContain("uso(7)");
+      // b.ts no llega al tope: sin linea de recorte.
+      expect(texto.match(/solo las primeras/g), patron).toHaveLength(1);
+      const pista = /solo las primeras 6 de este archivo[^\n]*`en`[^\n]*"([^"\n]+)"/.exec(texto);
+      expect(pista, patron).not.toBeNull();
+      expect(pista![1]).toBe("src/[id]/a.ts");
+      // Lo que dice, tal cual, da las 15.
+      const todas = await prueba.caja.buscar(patron, { en: pista![1], regex });
+      expect(todas, patron).toContain("15 coincidencias en 1 archivo");
+    }
+  });
+
+  it("en un solo archivo, el tope total sigue: lo cortado dice desde donde seguir, no que acote con `en`", async () => {
+    writeFileSync(dentro("a.ts"), conUsos(70), "utf8");
+    for (const { patron, regex } of LAS_DOS) {
+      const texto = await prueba.caja.buscar(patron, { en: "a.ts", regex });
+      expect(texto, patron).toContain("60 coincidencias en 1 archivo");
+      expect(texto, patron).not.toContain("uso(61)");
+      expect(texto, patron).not.toContain("Acota con `en`");
+      expect(texto, patron).toMatch(/desde=61/);
+    }
+  });
+});
