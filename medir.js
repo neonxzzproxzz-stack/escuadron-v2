@@ -200,6 +200,8 @@ async function main() {
   const sinVision = process.env.ESCUADRON_SIN_VISION === "1";
   const sinAviso = process.env.ESCUADRON_SIN_AVISO === "1";
   console.log(`  ver_codigo: ${sinVision ? "APAGADO (ESCUADRON_SIN_VISION=1)" : "encendido"}  ·  errores tras editar: ${sinVision ? "APAGADOS (ESCUADRON_SIN_VISION=1)" : sinAviso ? "APAGADOS (ESCUADRON_SIN_AVISO=1)" : "encendidos"}`);
+  // Y sin la zona tras editar, el resultado de `editar_archivo` es otro: otra tabla.
+  console.log(`  zona tras editar: ${process.env.ESCUADRON_SIN_ZONA === "1" ? "APAGADA (ESCUADRON_SIN_ZONA=1)" : "encendida"}`);
 
   const resumen = [];
   for (const tarea of tareas) {

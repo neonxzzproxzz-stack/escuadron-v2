@@ -30,7 +30,12 @@
 
 import { readFileSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 
+import { ZONA_EDITADA } from "./ventana/filas.js";
+
 export class EdicionImposible extends Error {}
+
+/** Un trozo del texto, `[inicio, fin)` en caracteres. */
+export type Tramo = [number, number];
 
 export interface Edicion {
   viejo: string;
@@ -134,16 +139,28 @@ function dondeAparece(texto: string, aguja: string, tope: number): number[] {
   return sitios;
 }
 
+/** Donde empieza cada aparicion, sin solaparse y de izquierda a derecha, como `split`. */
+function posiciones(texto: string, aguja: string, tope: number): number[] {
+  const sitios: number[] = [];
+  for (let donde = texto.indexOf(aguja); donde !== -1 && sitios.length < tope; donde = texto.indexOf(aguja, donde + aguja.length)) {
+    sitios.push(donde);
+  }
+  return sitios;
+}
+
 /**
- * Aplica las ediciones sobre una copia. Devuelve el contenido nuevo y cuantas
- * sustituciones hizo cada una. Si alguna falla, lanza y NADA se ha tocado.
+ * Aplica las ediciones sobre una copia. Devuelve el contenido nuevo, cuantas
+ * sustituciones hizo cada una y los tramos que cambiaron, en el contenido FINAL.
+ * Si alguna falla, lanza y NADA se ha tocado.
  */
 export function aplicar(archivo: Archivo, ediciones: Edicion[]): {
   contenido: string;
   veces: number[];
+  tramos: Tramo[];
 } {
   let contenido = archivo.contenido;
   const veces: number[] = [];
+  let tramos: Tramo[] = [];
 
   for (const [indice, edicion] of ediciones.entries()) {
     // El modelo manda el texto con \n; el archivo ya esta normalizado igual.
@@ -172,10 +189,32 @@ export function aplicar(archivo: Archivo, ediciones: Edicion[]): {
       );
     }
 
+    // A mano y no con `split`/`replace`: hace falta saber DONDE queda cada sustitucion
+    // para ensenarla (`zona`). Las mismas apariciones que `split`, y la primera sin `todas`.
     const antes = contenido;
-    contenido = edicion.todas
-      ? contenido.split(viejo).join(nuevo)
-      : contenido.replace(viejo, () => nuevo);
+    const sitios = posiciones(contenido, viejo, edicion.todas ? Infinity : 1);
+    let hecho = "";
+    let ultimo = 0;
+    const nuevos: Tramo[] = [];
+    for (const sitio of sitios) {
+      hecho += contenido.slice(ultimo, sitio);
+      nuevos.push([hecho.length, hecho.length + nuevo.length]);
+      hecho += nuevo;
+      ultimo = sitio + viejo.length;
+    }
+    contenido = hecho + contenido.slice(ultimo);
+    // Lo cambiado por las ediciones de antes se mueve con esta: lo de detras corre lo
+    // que crece o encoge cada sustitucion, y lo que caia dentro de una pasa a ser ella.
+    const llevar = (x: number, alFinal: boolean): number => {
+      let corrido = 0;
+      for (const sitio of sitios) {
+        if (x <= sitio) break;
+        if (x < sitio + viejo.length) return sitio + corrido + (alFinal ? nuevo.length : 0);
+        corrido += nuevo.length - viejo.length;
+      }
+      return x + corrido;
+    };
+    tramos = [...tramos.map(([inicio, fin]): Tramo => [llevar(inicio, false), llevar(fin, true)]), ...nuevos];
     // [revision del 10-11, con el modelo de mentira] `viejo` igual a `nuevo` decia
     // «Editado: 1 sustitucion(es)» y reescribia el archivo: el modelo creia que habia
     // arreglado algo. Una sola que no cambia nada tumba todas, como cualquier otro
@@ -199,7 +238,7 @@ export function aplicar(archivo: Archivo, ediciones: Edicion[]): {
     );
   }
 
-  return { contenido, veces };
+  return { contenido, veces, tramos };
 }
 
 /**
@@ -272,4 +311,149 @@ export function resumen(antes: string, despues: string): string {
   const delta = d - a;
   const cambio = delta === 0 ? "mismas lineas" : delta > 0 ? `+${delta} lineas` : `${delta} lineas`;
   return `(${antes.length} -> ${despues.length} caracteres, ${cambio})`;
+}
+
+// ── La zona editada ─────────────────────────────────────────────────────────
+
+/**
+ * Lo que se ensena tras editar, con tope en los tres ejes como todo lo que entra al
+ * contexto. [SUPUESTO, sin medir: los numeros salen de que una zona tipica, una
+ * funcion cambiada, son 20-40 lineas, y de que releer un archivo mediano son ~12.000
+ * caracteres; el A/B del banco con `ESCUADRON_SIN_ZONA` dira si compensa.]
+ */
+export const CONTEXTO_ZONA = 3;
+export const TOPE_LINEAS_ZONA = 60;
+export const TOPE_CARACTERES_ZONA = 6_000;
+/** Mas que esto en una linea es generado o minificado, y se comeria el tope de caracteres. */
+export const TOPE_LINEA_ZONA = 500;
+/** Cuantas zonas de las que no caben se nombran una a una; si son mas, de donde a donde. */
+const ZONAS_NOMBRADAS = 10;
+
+/**
+ * `ESCUADRON_SIN_ZONA=1` quita la zona del resultado y su frase del esquema: solo
+ * existe para medir con y sin (`medir.js`), como `ESCUADRON_SIN_AVISO`. Se lee en
+ * cada llamada, no al cargar.
+ */
+export function zonaApagada(): boolean {
+  return process.env["ESCUADRON_SIN_ZONA"] === "1";
+}
+
+/** Las lineas de cada tramo, de la primera a la ultima, con su alrededor y juntas si se tocan. */
+function zonasDe(contenido: string, tramos: Tramo[]): Array<[number, number]> {
+  const saltos: number[] = [];
+  for (let i = contenido.indexOf("\n"); i !== -1; i = contenido.indexOf("\n", i + 1)) saltos.push(i);
+  const total = saltos.length + 1;
+  // La linea de una posicion: una mas que los saltos que tiene delante. Por busqueda
+  // binaria: un `todas` con mil apariciones en un archivo grande son mil preguntas.
+  const lineaDe = (posicion: number): number => {
+    let bajo = 0;
+    let alto = saltos.length;
+    while (bajo < alto) {
+      const medio = (bajo + alto) >> 1;
+      if (saltos[medio]! < posicion) bajo = medio + 1;
+      else alto = medio;
+    }
+    return bajo + 1;
+  };
+  const zonas = tramos
+    .map(([inicio, fin]): [number, number] => {
+      const primera = lineaDe(inicio);
+      // Un tramo vacio (se borro algo) se ensena donde quedo el corte.
+      const ultima = fin > inicio ? lineaDe(fin - 1) : primera;
+      return [Math.max(1, primera - CONTEXTO_ZONA), Math.min(total, ultima + CONTEXTO_ZONA)];
+    })
+    .sort((a, b) => a[0] - b[0]);
+  const juntas: Array<[number, number]> = [];
+  for (const zona of zonas) {
+    const anterior = juntas.at(-1);
+    if (anterior && zona[0] <= anterior[1] + 1) anterior[1] = Math.max(anterior[1], zona[1]);
+    else juntas.push([...zona]);
+  }
+  return juntas;
+}
+
+/**
+ * Como queda cada zona cambiada, en el formato de `leer_archivo` (numero, `|` y la
+ * linea), con unas lineas de alrededor, para encadenar la edicion siguiente sin
+ * releer. [handoff §3.11, trazas de `firma`] Nemotron releia el archivo antes de
+ * cada edicion: el resultado no le decia como habia quedado ni en que lineas.
+ *
+ * Lo que no cabe se dice, con como verlo: si no, el modelo cree que eso era todo.
+ * Una zona mas larga que lo que queda ensena sus DOS bordes: es lo que se pega al
+ * resto del archivo, y por el final sigue lo que manda `escribir_archivo` con un
+ * archivo que no cabe (sustituir el final por el trozo nuevo y ese final); el medio
+ * es lo que el modelo acaba de escribir. `tapar`, para un archivo de claves: se
+ * ensena como al leerlo.
+ */
+export function zona(ruta: string, contenido: string, tramos: Tramo[], tapar?: (linea: string) => string): string {
+  const lineas = contenido.split("\n");
+  const total = lineas.length;
+  const zonas = zonasDe(contenido, tramos);
+  const fila = (numero: number): string => {
+    let texto = lineas[numero - 1]!;
+    if (tapar) texto = tapar(texto);
+    if (texto.length > TOPE_LINEA_ZONA) {
+      texto = `${texto.slice(0, TOPE_LINEA_ZONA)} … (linea recortada; tenia ${texto.length} caracteres)`;
+    }
+    return `${String(numero).padStart(5)}|${texto}`;
+  };
+  const cabecera = (desde: number, hasta: number): string => `${ruta}: lineas ${desde}-${hasta} de ${total}`;
+  const hueco = (desde: number, hasta: number): string =>
+    `(lineas ${desde}-${hasta} sin ensenar: leer_archivo con desde=${desde} hasta=${hasta} si las necesitas)`;
+  /** Lo que ocupa un trozo en el resultado, con su salto. */
+  const largo = (texto: string): number => texto.length + 1;
+
+  const partes = [ZONA_EDITADA];
+  let quedanLineas = TOPE_LINEAS_ZONA;
+  let quedanCaracteres = TOPE_CARACTERES_ZONA;
+  let cual = 0;
+  for (; cual < zonas.length; cual++) {
+    const [desde, hasta] = zonas[cual]!;
+    const filas = [];
+    for (let numero = desde; numero <= hasta; numero++) filas.push(fila(numero));
+    const entera = largo(cabecera(desde, hasta)) + filas.reduce((suma, f) => suma + largo(f), 0);
+    if (filas.length <= quedanLineas && entera <= quedanCaracteres) {
+      partes.push(cabecera(desde, hasta), ...filas);
+      quedanLineas -= filas.length;
+      quedanCaracteres -= entera;
+      continue;
+    }
+    // No cabe entera: cabeza y cola a la vez, una linea de cada lado por turno, con
+    // sitio para dos cabeceras y la nota del hueco (con los numeros mas largos).
+    let caracteres = quedanCaracteres - 2 * largo(cabecera(hasta, hasta)) - largo(hueco(hasta, hasta));
+    let lineasLibres = quedanLineas;
+    let cabeza = desde - 1; // la ultima de la cabeza
+    let cola = hasta + 1; // la primera de la cola
+    for (let deCabeza = true; cabeza + 1 < cola; deCabeza = !deCabeza) {
+      const numero = deCabeza ? cabeza + 1 : cola - 1;
+      const coste = largo(filas[numero - desde]!);
+      if (lineasLibres < 1 || coste > caracteres) break;
+      lineasLibres--;
+      caracteres -= coste;
+      if (deCabeza) cabeza = numero;
+      else cola = numero;
+    }
+    const ensenadas = cabeza - desde + 1 + (hasta - cola + 1);
+    // Menos de lo minimo (la linea cambiada y su alrededor) no orienta: mejor nombrarla
+    // con las que no caben. La primera entra siempre: un resultado sin zona no ensena nada.
+    if (cual > 0 && ensenadas < Math.min(hasta - desde + 1, 2 * CONTEXTO_ZONA + 1)) break;
+    if (cabeza >= desde) partes.push(cabecera(desde, cabeza), ...filas.slice(0, cabeza - desde + 1));
+    if (cabeza + 1 < cola) partes.push(hueco(cabeza + 1, cola - 1));
+    if (cola <= hasta) partes.push(cabecera(cola, hasta), ...filas.slice(cola - desde));
+    // Lo que quede no da para otra zona que se entienda.
+    cual++;
+    break;
+  }
+
+  const sinEnsenar = zonas.slice(cual);
+  if (sinEnsenar.length) {
+    const donde = sinEnsenar.length <= ZONAS_NOMBRADAS
+      ? `en las lineas ${sinEnsenar.map(([desde, hasta]) => `${desde}-${hasta}`).join(", ")}`
+      : `entre las lineas ${sinEnsenar[0]![0]} y ${sinEnsenar.at(-1)![1]}`;
+    partes.push(
+      `(${sinEnsenar.length} ${sinEnsenar.length === 1 ? "zona mas" : "zonas mas"} sin ensenar, ${donde}: ` +
+      `leer_archivo con desde y hasta si las necesitas.)`,
+    );
+  }
+  return partes.join("\n");
 }
