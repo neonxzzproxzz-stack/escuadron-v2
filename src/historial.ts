@@ -85,9 +85,18 @@ export function historialRoto(mensajes: Mensaje[]): string {
 /**
  * Tira turnos viejos ENTEROS si el historial se pasa del presupuesto.
  *
- * Se corta siempre en un mensaje de usuario, nunca en medio de un turno.
+ * Se corta siempre en un mensaje de la PERSONA, nunca en medio de un turno.
  * Perder un turno completo es feo; dejar el historial invalido rompe la
  * conversacion entera.
+ *
+ * De la persona, no cualquier `user`: el bucle mete los suyos a mitad de turno
+ * (el aviso de pasos, el empujon, los frenos), y cuales son lo sabe el
+ * (`loEscribioElBucle`, en `bucle.ts`, que importa este archivo: por eso se
+ * pasa). [revision del 10-11, con el modelo de mentira] Cortando en el primer
+ * `user`, el historial podado empezaba por «AVISO: te quedan 3 pasos», sin el
+ * encargo, y `historialRoto` no lo ve. Un mensaje de la persona con notas
+ * delante (cambio de modelo, de modo, un deshacer, un corte) sigue siendo suyo.
+ * Obligatorio a proposito: un valor por defecto aqui seria el fallo de antes.
  *
  * Solo vale ENTRE turnos. Dentro de uno, el unico turno que queda es el que se
  * esta dando y cortarlo se llevaria el encargo: para eso esta la de abajo.
@@ -98,12 +107,17 @@ export function historialRoto(mensajes: Mensaje[]): string {
  * el hilo el boton de un turno salia bajo el mensaje de otro [medido, prueba
  * en rojo, 28-09-2026].
  */
-export function podar(mensajes: Mensaje[], limite = LIMITE_HISTORIAL): number {
+export function podar(
+  mensajes: Mensaje[],
+  limite: number,
+  loEscribioElBucle: (contenido: string) => boolean,
+): number {
   let quitados = 0;
   while (tamano(mensajes) > limite) {
     let corte = -1;
     for (let i = 2; i < mensajes.length; i++) {
-      if (mensajes[i]!.role === "user") {
+      const mensaje = mensajes[i]!;
+      if (mensaje.role === "user" && !loEscribioElBucle(mensaje.content)) {
         corte = i;
         break;
       }

@@ -12,6 +12,7 @@ import {
   LIMITE_HISTORIAL, encogerResultadosViejos, historialRoto, podar, tamano,
 } from "../src/historial.js";
 import type { Mensaje } from "../src/historial.js";
+import { EMPUJE, TRAS_UN_CORTE, loEscribioElBucle, notaDeCambioDeModelo } from "../src/bucle.js";
 import { eventosRotos } from "../src/eventos.js";
 import type { Evento } from "../src/eventos.js";
 
@@ -88,7 +89,7 @@ describe("podar", () => {
       pide("b"),
       responde("b"),
     ];
-    podar(mensajes, 2_000);
+    podar(mensajes, 2_000, loEscribioElBucle);
     expect(mensajes[0]!.role).toBe("system");
     expect(mensajes[1]).toEqual(usuario("turno nuevo"));
     expect(historialRoto(mensajes)).toBe("");
@@ -96,7 +97,7 @@ describe("podar", () => {
 
   it("no se lleva el unico turno que queda, aunque se pase", () => {
     const mensajes: Mensaje[] = [sistema, usuario("z".repeat(9_000))];
-    podar(mensajes, 100);
+    podar(mensajes, 100, loEscribioElBucle);
     expect(mensajes).toHaveLength(2);
   });
 
@@ -111,13 +112,65 @@ describe("podar", () => {
       usuario("dos " + "y".repeat(5_000)), pide("b"), responde("b"),
       tres, pide("c"), responde("c"),
     ];
-    expect(podar(mensajes, 2_000)).toBe(6);
+    expect(podar(mensajes, 2_000, loEscribioElBucle)).toBe(6);
     expect(mensajes.indexOf(tres)).toBe(7 - 6);
   });
 
   it("y cero si no quita nada", () => {
-    expect(podar([sistema, usuario("hola"), pide("a"), responde("a")])).toBe(0);
-    expect(podar([sistema, usuario("z".repeat(9_000))], 100)).toBe(0);
+    expect(podar([sistema, usuario("hola"), pide("a"), responde("a")], LIMITE_HISTORIAL, loEscribioElBucle)).toBe(0);
+    expect(podar([sistema, usuario("z".repeat(9_000))], 100, loEscribioElBucle)).toBe(0);
+  });
+
+  /**
+   * [revision del 10-11, con el modelo de mentira] `podar` cortaba en el PRIMER
+   * `user`, y el bucle mete mensajes `user` a mitad de turno (el aviso de pasos, el
+   * empujon, los frenos). Con encargo, lectura, aviso, respuesta y un encargo
+   * nuevo, el historial podado empezaba por «AVISO: te quedan 3 pasos», sin el
+   * encargo, y `historialRoto` no lo veia.
+   */
+  describe("solo corta en mensajes de la persona", () => {
+    const AVISO =
+      "AVISO: te quedan 3 pasos de 24. Cierra ya con `terminar`, diciendo honestamente que hiciste y que " +
+      "queda pendiente. No empieces nada nuevo.";
+    const grande = "x".repeat(5_000);
+
+    it("un aviso del bucle a mitad del turno no es donde empieza un turno", () => {
+      const nuevo = usuario("ENCARGO 2: sigue");
+      const mensajes: Mensaje[] = [
+        sistema,
+        usuario(`ENCARGO 1: ${grande}`), pide("a"), responde("a", grande),
+        usuario(AVISO), { role: "assistant", content: "Cierro: hice la mitad." },
+        nuevo,
+      ];
+      expect(loEscribioElBucle(AVISO)).toBe(true);
+
+      expect(podar(mensajes, 2_000, loEscribioElBucle)).toBe(5);
+      expect(mensajes).toEqual([sistema, nuevo]);
+      expect(historialRoto(mensajes)).toBe("");
+    });
+
+    it("tampoco el empujon ni los frenos: si detras solo hay del bucle, el turno es uno y no se toca", () => {
+      const mensajes: Mensaje[] = [
+        sistema,
+        usuario(`ENCARGO 1: ${grande}`),
+        { role: "assistant", content: "Pienso." }, usuario(EMPUJE),
+        pide("a"), responde("a", grande),
+        usuario(AVISO), { role: "assistant", content: "Cierro." },
+      ];
+      expect(podar(mensajes, 2_000, loEscribioElBucle)).toBe(0);
+      expect(mensajes[1]!.content).toContain("ENCARGO 1");
+    });
+
+    it("pero el de la persona con notas delante (cambio de modelo, un corte) sigue siendo suyo", () => {
+      const conNotas = usuario(`${notaDeCambioDeModelo("a", "b")}\n\n${TRAS_UN_CORTE.usuario}\n\nsigue`);
+      const mensajes: Mensaje[] = [
+        sistema,
+        usuario(`ENCARGO 1: ${grande}`), pide("a"), responde("a", grande),
+        conNotas, { role: "assistant", content: "Sigo." },
+      ];
+      expect(podar(mensajes, 2_000, loEscribioElBucle)).toBe(3);
+      expect(mensajes[1]).toBe(conNotas);
+    });
   });
 });
 

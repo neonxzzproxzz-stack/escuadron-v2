@@ -21,7 +21,7 @@ import type { AlEvento, CambioDeArchivo, EventoDeSesion, PasoDelPlan, ResumenDeC
 import { alVacio } from "./eventos.js";
 import { diferencia } from "./diferencia.js";
 import type { LlamadaDeHerramienta, Mensaje } from "./historial.js";
-import { encogerResultadosViejos, historialRoto, podar } from "./historial.js";
+import { LIMITE_HISTORIAL, encogerResultadosViejos, historialRoto, podar } from "./historial.js";
 import type { Caja, RutaDeFuera } from "./caja.js";
 import { PERMITIDOS } from "./caja.js";
 import { ejecutarHerramienta, nombresParaElModelo, soloLee } from "./herramientas.js";
@@ -1403,7 +1403,7 @@ export class Conversacion {
     // lo que quito: los puntos se mueven con sus mensajes. [medido, prueba en
     // rojo, 28-09-2026] Sin esto, al retomar el hilo cada boton salia bajo otro
     // mensaje o se perdia, y el de un turno ya podado, bajo el de uno que sigue.
-    const quitados = podar(this.mensajes);
+    const quitados = podar(this.mensajes, LIMITE_HISTORIAL, loEscribioElBucle);
     for (const de of this.puntosPropios.values()) de.mensaje -= quitados;
     // El mensaje del usuario de este turno, contado como en `estado` (sin el
     // sistema): de el colgara el punto. Siempre el ultimo, nuevo o juntado, y

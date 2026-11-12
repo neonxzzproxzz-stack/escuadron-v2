@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Banco, ModeloDeMentira, PathDePrueba, contesta, deTipo, llamada } from "./banco.js";
 import { eventosRotos } from "../src/eventos.js";
-import { historialRoto } from "../src/historial.js";
+import { LIMITE_HISTORIAL, historialRoto } from "../src/historial.js";
 import {
   CORTADA,
   CORTADAS_SEGUIDAS_MAX,
@@ -1257,6 +1257,25 @@ describe("una llamada que llega como texto no se ejecuta: se le dice que la mand
 
     expect(salida).toBe("Hecho de verdad.");
     expect(deTipo(banco.eventos, "fin")).toHaveLength(1);
+    invariantes(conversacion);
+  });
+});
+
+describe("podar entre turnos no deja un turno a medias", () => {
+  it("con un aviso de pasos a mitad del turno anterior, el modelo ve el encargo nuevo, no el aviso", async () => {
+    // [revision del 10-11] `podar` cortaba en el primer `user`, que era el aviso.
+    const mirar = (): Respuesta => contesta("", [llamada("listar", {})]);
+    const modelo = new ModeloDeMentira(mirar(), mirar(), mirar(), contesta("Cierro: hice la mitad."), contesta("Sigo."));
+    const conversacion = banco.conversacion(modelo);
+    const alEvento = (e: Evento): void => void banco.eventos.push(e);
+    await conversacion.turno(`ENCARGO 1: ${"x".repeat(LIMITE_HISTORIAL)}`, { maxPasos: 4, alEvento });
+    expect(conversacion.mensajes.some((m) => m.role === "user" && m.content.startsWith("AVISO: te quedan"))).toBe(true);
+
+    await conversacion.turno("sigue", { maxPasos: 4, alEvento });
+
+    const visto = modelo.vistos.at(-1)!;
+    expect(visto[1]).toEqual({ role: "user", content: "sigue" });
+    expect(visto.filter((m) => m.role === "user")).toHaveLength(1);
     invariantes(conversacion);
   });
 });
