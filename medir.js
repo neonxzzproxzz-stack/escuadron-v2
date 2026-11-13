@@ -20,6 +20,11 @@
  *   - **lotes**: respuestas con dos o mas herramientas a la vez. Contesta si el
  *     modelo agrupa de verdad, que el total de herramientas no dice.
  *
+ * Cada corrida lleva su MARCA al principio del mensaje de sistema (`conMarca`), y
+ * por eso son corridas independientes: sin ella, las 5 de una tarea empezaban por
+ * el mismo mensaje, y una entrada corrupta en la cache del proveedor las tumbaba
+ * todas a la vez (ver `conMarca`).
+ *
  * Cada corrida trabaja en una COPIA TEMPORAL de la tarea y la borra al acabar.
  * Antes el banco escribia en `banco-lectura/`, dentro del repo, y solo
  * restauraba `carrito.js`: un archivo que el agente creara en la corrida 2
@@ -30,6 +35,7 @@
  * test` a proposito. Los jueces si se prueban sin API: `pruebas/tareas.test.ts`.
  */
 
+import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -80,6 +86,29 @@ function mediana(numeros) {
   return orden[Math.floor(orden.length / 2)];
 }
 
+/**
+ * `pedir`, con una marca distinta por corrida al principio del mensaje de sistema.
+ * Solo en lo que se manda: el historial de la conversacion no la lleva.
+ *
+ * [medido, 12-11-2026, Nemotron 3 Ultra por NVIDIA, cortando tras el primer paso y
+ * alternando a la misma hora] El mensaje de `edicion` sin la frase de la zona salia
+ * basura (2 de 2: «\n�- ( Equation», «不\n情報…») y con ella trabajaba (2 de 2); el
+ * mismo sin zona con una marca aleatoria delante, 2 de 2 bien, y sin marca, 2 de 2
+ * basura. Esa tarde, las 5 corridas de una tanda caian juntas (`edicion` sin zona,
+ * 0/5; `firma` con zona, la mayoria), cada una con el mismo principio que las demas.
+ * [SUPUESTO: una entrada corrupta en la cache de prefijos del proveedor; no se ve
+ * por dentro.] Con la marca, una entrada asi solo puede tumbar una corrida, y las
+ * dos condiciones de una A/B llevan el mismo tipo de marca.
+ */
+function conMarca(pedir) {
+  const marca = `[corrida ${randomBytes(4).toString("hex")}]\n`;
+  return (mensajes, contexto) => {
+    const [primero, ...resto] = mensajes;
+    if (primero?.role !== "system") return pedir(mensajes, contexto);
+    return pedir([{ ...primero, content: marca + primero.content }, ...resto], contexto);
+  };
+}
+
 async function unaCorrida(tarea, pedir, almacenes, oficio) {
   const dir = mkdtempSync(path.join(tmpdir(), `escuadron-banco-${tarea.nombre}-`));
   cpSync(tarea.carpeta, dir, { recursive: true });
@@ -90,7 +119,7 @@ async function unaCorrida(tarea, pedir, almacenes, oficio) {
   try {
     // Con red, como la CLI: un banco que mide otra configuracion que la que
     // usa la gente mide otra cosa.
-    const conversacion = new Conversacion(caja, pedir, "banco", new Puntos(dir, { almacenes }), oficio);
+    const conversacion = new Conversacion(caja, conMarca(pedir), "banco", new Puntos(dir, { almacenes }), oficio);
     for (const [indice, texto] of tarea.turnos.entries()) {
       const resumen = await conversacion.turno(texto, {
         maxPasos: tarea.maxPasos,
@@ -204,6 +233,8 @@ async function main() {
   console.log(`  ver_codigo: ${sinVision ? "APAGADO (ESCUADRON_SIN_VISION=1)" : "encendido"}  ·  errores tras editar: ${sinVision ? "APAGADOS (ESCUADRON_SIN_VISION=1)" : sinAviso ? "APAGADOS (ESCUADRON_SIN_AVISO=1)" : "encendidos"}`);
   // Y sin la zona tras editar, el resultado de `editar_archivo` es otro: otra tabla.
   console.log(`  zona tras editar: ${process.env.ESCUADRON_SIN_ZONA === "1" ? "APAGADA (ESCUADRON_SIN_ZONA=1)" : "encendida"}`);
+  // Las tablas de antes del 12-11 van sin marca: sus corridas no eran independientes.
+  console.log("  marca por corrida: si (corridas independientes de la cache del proveedor)");
 
   const resumen = [];
   for (const tarea of tareas) {
