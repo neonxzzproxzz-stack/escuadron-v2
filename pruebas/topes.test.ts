@@ -76,6 +76,14 @@ describe("el archivo de los topes", () => {
     });
   });
 
+  it("uno guardado con BOM se lee: es para editarlo a mano, y en Windows se cuela", () => {
+    // `Set-Content -Encoding UTF8` de PowerShell 5.1 escribe la marca delante, y
+    // `JSON.parse` no la acepta. Hecha de su numero: escrita, no se ve.
+    const marca = String.fromCharCode(0xfeff);
+    guardar(marca + JSON.stringify(conTope(NVIDIA, NEMOTRON, 16_384)));
+    expect(leerTopes(archivo)).toEqual({ topes: conTope(NVIDIA, NEMOTRON, 16_384) });
+  });
+
   it("uno roto no lanza: se dice por que, con la ruta", () => {
     guardar("{ esto no es json");
     const leido = leerTopes(archivo);

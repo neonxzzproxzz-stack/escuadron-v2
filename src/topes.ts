@@ -102,7 +102,11 @@ export function leerTopes(ruta = rutaDeTopes()): { topes: Topes | null; motivo?:
     const tamano = statSync(ruta, { throwIfNoEntry: false })?.size;
     if (tamano === undefined) return { topes: null };
     if (tamano > TOPE_ARCHIVO) return { topes: null, motivo: `${ruta} pasa de ${TOPE_ARCHIVO} bytes` };
-    crudo = JSON.parse(readFileSync(ruta, "utf8"));
+    // Sin la marca de orden de bytes: este se edita a mano, y [medido, 13-11-2026,
+    // la prueba] con ella delante `JSON.parse` lo rechaza. La ponen
+    // `Set-Content -Encoding UTF8` de PowerShell 5.1 y el Bloc de notas de antes.
+    const texto = readFileSync(ruta, "utf8");
+    crudo = JSON.parse(texto.charCodeAt(0) === 0xfeff ? texto.slice(1) : texto);
   } catch (error) {
     return { topes: null, motivo: `${ruta} no se puede leer: ${(error as Error).message}` };
   }
