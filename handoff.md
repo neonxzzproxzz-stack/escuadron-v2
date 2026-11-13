@@ -1,6 +1,6 @@
 # Handoff — escuadron v2 (TypeScript)
 
-> **12-11, en el equipo del usuario, rama `claude/distracted-greider-abcb0d` (fusionada por el usuario en cuatro veces, hasta `97ded1a`; sin subir): las dos primeras propuestas de la revisión del bucle, la A/B que las mide y lo que destapó medirla.**
+> **12-11, en el equipo del usuario, rama `claude/distracted-greider-abcb0d` (fusionada por el usuario en cuatro veces, hasta `97ded1a`, y este handoff en `5fa90cc`; subida, con el CI en verde en la run 164): las dos primeras propuestas de la revisión del bucle, la A/B que las mide y lo que destapó medirla.**
 >
 > - **`editar_archivo` trae la zona editada** (`dae2b09`): cada zona cambiada como la enseña `leer_archivo`, con los números de después y 3 líneas de alrededor. Topes: 60 líneas, 6.000 caracteres y 500 por línea [SUPUESTO, sin medir]. Una zona que no cabe enseña sus dos bordes y dice el hueco con `leer_archivo` desde/hasta; las que no caben, cuántas y dónde; un `.env`, tapado. Va detrás del resumen: el aviso de saltos mezclados, `SIN_DESHACER` y los errores nuevos siguen saliendo, y un `ERROR` no cambia. El esquema lo dice en una frase (`NOTA_ZONA`); la ventana no la repite bajo el diff (`ZONA_EDITADA`, `filas.ts`). `ESCUADRON_SIN_ZONA=1` lo apaga y `medir.js` lo dice. `escribir_archivo` no la lleva: el modelo acaba de mandar el contenido entero.
 > - **`buscar` en un solo archivo las enseña todas** (`fb97829`): con un archivo mirado (por ruta o porque el filtro solo casa con uno) el tope por archivo es el total, 60, en literal y en regex; con varios, la línea del recorte dice `en` con esa ruta; cortado en un archivo, la última línea y `leer_archivo` desde la siguiente.
@@ -29,7 +29,8 @@
 >   - Apariciones a menos de 7 líneas se juntan en una zona, y de ella solo salen los bordes.
 >   - `medir.js` pone el tope de pasos a una fila cuyo cierre no dice cuántos usó (un 404 sale con 14), y 0 pasos y «sin tokens» a una `charla`.
 >   - Si la app debería, ante respuestas vacías, cambiar una marca y reintentar en vez de parar: toca el agente y la caché con un proveedor de pago, así que se le pregunta.
->   - `CLAUDE.md` no nombra `ESCUADRON_SIN_ZONA`, `VACIAS_SEGUIDAS_MAX` ni la marca de `medir.js`.
+>   - ~~`CLAUDE.md` no nombra `ESCUADRON_SIN_ZONA`, `VACIAS_SEGUIDAS_MAX` ni la marca de `medir.js`.~~ Hecho el 12-11, con este commit: en los comandos y en cuatro reglas que ya estaban (editar, las cortadas, `buscar` y las tablas del banco).
+> - **Revisado desde la sesión de la revisión del bucle, 12-11** [VERIFICADO: sus salidas]: la tabla de la A/B, recalculada desde las dos carpetas de trazas, sale igual; las 8 `ediciones` como texto, contadas en las trazas (pasos 18 a 21 en una corrida, 18 a 20 en otra, 19 en la tercera); la zona, `buscar` (6 con la pista entre dos archivos, 14 al acotar a uno) y el tope de vacías (para a la cuarta), contra `master` con el modelo de mentira; `dist/` construido con lo nuevo; CI de `5fa90cc`, run 164, en verde en Linux con 22.13 y 24 y en Windows con 24.
 
 > **10 al 12-11, en el equipo del usuario: una revisión del bucle y los ocho fallos que encontró, arreglados en dos ramas, ya fusionadas y subidas.** El usuario pidió ver «en qué se equivoca el agente» y cómo subirlo de nivel. La revisión (10-11, sobre `42f19f8`) corrió el bucle con `ModeloDeMentira` de `pruebas/banco.ts`, sin API, y confirmó ocho fallos; el usuario pidió arreglarlos en sesiones aparte. Cada fallo, un commit con su prueba vista en rojo antes del arreglo y roturas a propósito, todas en rojo.
 >
@@ -888,10 +889,11 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    tarea del piloto, una de (a), (b) o (c) (§4), sin la frase «`echo` no está
    permitido»; la noche (van 5 tareas de día bien juzgadas; decide él);
    `git merge-base` en `PERMITIDAS`.
-6. **`CLAUDE.md` tiene 853 líneas**, más del doble de su propia regla de 400: una
+6. **`CLAUDE.md` tiene 863 líneas**, más del doble de su propia regla de 400: una
    pasada que junte reglas o lleve la historia a `docs/porque.md`. El 31-10 creció 24
    líneas, todas dentro de reglas y comandos que ya estaban; el 02-11, ninguna; el
-   12-11, 10, dentro de cinco reglas del motor que ya estaban (ninguna regla nueva).
+   12-11, 10, dentro de cinco reglas del motor que ya estaban, y esa noche 10 más, en
+   los comandos y en cuatro reglas que ya estaban (ninguna regla nueva).
 7. **`ver_codigo`, lo que queda fuera a propósito** (si se pide, y mejor con un
    banco que lo mida): `leer_archivo` con `esquema: true` en Python con el `ast`
    en vez de la regex; tipos en Python; referencias que sigan los `import`; una

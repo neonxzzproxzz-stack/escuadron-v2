@@ -41,8 +41,8 @@ node dist/app.js --dir Y --navegador <ruta>   otro Chromium (Chrome, Brave) en v
 node medir.js 5       el banco real: 5 tareas x 5 corridas. SÍ gasta API, y EXIGE construir antes
 node --env-file=.env medir.js 5           lo mismo, con la clave del .env (medir.js no lo lee solo)
 ESCUADRON_MODELO=nvidia/nemotron-3-ultra-550b-a55b node medir.js 5
-                                          el de referencia, por NVIDIA (no cobra): va alli si NO hay OPENAI_BASE_URL
-                                          en el entorno, y sin OPENAI_API_KEY usa NVIDIA_API_KEY_MUSE de ..\escuadron\.env
+                                          el de referencia, por NVIDIA (no cobra), y el que va sin la variable: alli si NO hay
+                                          OPENAI_BASE_URL en el entorno, y sin OPENAI_API_KEY usa NVIDIA_API_KEY_MUSE de ..\escuadron\.env
 node medir.js 5 edicion                   una tarea suelta (lectura, edicion, turnos, firma, shell)
 ESCUADRON_SIN_INDICE=1 node medir.js 5    el mismo banco sin el indice (el A/B)
 ESCUADRON_TRAZAS=<carpeta> node medir.js 5    ademas, un JSON por corrida con sus eventos (lo que la tabla no dice)
@@ -52,7 +52,8 @@ node afinar.js lectura --control edicion  el agente afina su oficio y lo adopta 
 node afinar.js lectura --n 1              un ensayo del ciclo: no adopta nada
 node afinar.js --ver                      el oficio de ese modelo y lo intentado; --olvidar vuelve al de fábrica
 ESCUADRON_SIN_OFICIO=1 node medir.js 5    el mismo banco sin oficio (el A/B); con ESCUADRON_SIN_VISION=1, sin ver_codigo;
-                                          con ESCUADRON_SIN_AVISO=1, con ver_codigo y sin los errores tras editar
+                                          con ESCUADRON_SIN_AVISO=1, con ver_codigo y sin los errores tras editar;
+                                          con ESCUADRON_SIN_ZONA=1, sin la zona que devuelve editar_archivo
 node dist/cli.js --dir Y                  en una terminal: modo chat (tambien --chat); --seguir retoma la ultima de ahi
 node dist/cli.js --hilos --dir Y          las conversaciones guardadas; --hilo <id> retoma una concreta
 node dist/cli.js "X" --plan --dir Y       modo plan: solo lee, no toca nada (en la ventana, el selector Auto / Plan)
@@ -303,7 +304,10 @@ lo estrecho, en el panel.
   respuestas a un modelo que murió sin contestar (`9b27677`).
 - **Editar por texto exacto, jamás por número de línea**: si aparece dos veces,
   no se toca nada, y una edición que no cambia nada es un `ERROR`. Todo o nada,
-  escritura atómica, respetando CRLF y BOM.
+  escritura atómica, respetando CRLF y BOM. El resultado trae cómo queda cada zona
+  cambiada, con sus números de línea (`zona`, `src/edicion.ts`; `ESCUADRON_SIN_ZONA=1`
+  la apaga): sin ella releía justo tras editar, 5 de 5 corridas frente a 0 de 5
+  [medido, 12-11, `edicion`, N=5; el ahorro de pasos, sin demostrar].
 - **Los tramos leídos, no un booleano**: pisar un archivo entero exige haberlo
   visto entero. Un `.env` se lee TAPADO y no cuenta como leído (se escribirían
   los asteriscos encima de las claves); tampoco se borra ni se mueve.
@@ -328,13 +332,16 @@ lo estrecho, en el panel.
 - **`finish_reason: "length"` llega `cortada` y se le DICE (`CORTADA`), no se le
   empuja**: NVIDIA tira la llamada a medias, y el empujón repetía la misma
   escritura. Decírselo no basta: tras 4 cortadas seguidas sin una llamada entera
-  se para el turno (`CORTADAS_SEGUIDAS_MAX`, `3b9fcc2`). El tope va en el
+  se para el turno (`CORTADAS_SEGUIDAS_MAX`, `3b9fcc2`), y tras 4 vacías seguidas
+  también (`VACIAS_SEGUIDAS_MAX`, `1f5899e`): el empujón no tenía tope. El tope va en el
   esquema de `escribir_archivo` con la cifra de `MAX_TOKENS`, la misma de la
   petición: no a mano.
 - **`buscar` con regex corre en otro hilo** (`buscarEnOtroHilo`, código en `BUSCADOR`)
   que se corta entero: a una regex exponencial no la para un reloj. Tapar y recortar,
-  en `anotar`. **`recorrer` (buscar, listar, `ver_codigo`) sale de `git ls-files`** si
-  hay repo, con `core.fsmonitor=false`: el de un repo bajado se ejecutaba [medido, 02-11].
+  en `anotar`. Con un solo archivo mirado, el tope por archivo es el total; con varios,
+  el recorte dice cómo ver el resto (`en` con su ruta). **`recorrer` (buscar, listar,
+  `ver_codigo`) sale de `git ls-files`** si hay repo, con `core.fsmonitor=false`: el
+  de un repo bajado se ejecutaba [medido, 02-11].
 - **El razonamiento se enseña y no vuelve**: evento `pensando`, nunca en
   `Respuesta` ni en el historial (se pagarían sus tokens en cada paso). Y no
   parte la respuesta: el que llega a medias espera a que ella cierre su párrafo
@@ -782,7 +789,10 @@ su número, o no vale.
   `medir.js` no lee el `.env` (la CLI sí): para otro proveedor, las variables en
   la línea de órdenes, y la cabecera de la tabla dice qué modelo se midió:
   míralo. Antes de medir, una petición mínima: un proveedor saturado mide la
-  cola, no el agente [medido, 22-09, Token Harbor].
+  cola, no el agente [medido, 22-09, Token Harbor]. Desde el 12-11 cada corrida
+  lleva una marca al principio del sistema (`conMarca`, solo en `medir.js`): sin
+  ella, las de una tanda caían juntas con basura del proveedor [SUPUESTO: su caché;
+  4 de 4 alternando], y una tabla de antes no tiene corridas independientes.
 - **Con 15/15 el banco ya no mide el acierto**, solo pasos y tokens: una tarea
   nueva solo sirve si hoy falla. `firma` falla solo sin el aviso (10/10 con él): para
   medir otra cosa por el acierto, no sirve [medido, 31-10].
