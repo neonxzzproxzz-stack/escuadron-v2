@@ -1,5 +1,36 @@
 # Handoff — escuadron v2 (TypeScript)
 
+> **12-11, en el equipo del usuario, rama `claude/distracted-greider-abcb0d` (fusionada por el usuario en cuatro veces, hasta `97ded1a`; sin subir): las dos primeras propuestas de la revisión del bucle, la A/B que las mide y lo que destapó medirla.**
+>
+> - **`editar_archivo` trae la zona editada** (`dae2b09`): cada zona cambiada como la enseña `leer_archivo`, con los números de después y 3 líneas de alrededor. Topes: 60 líneas, 6.000 caracteres y 500 por línea [SUPUESTO, sin medir]. Una zona que no cabe enseña sus dos bordes y dice el hueco con `leer_archivo` desde/hasta; las que no caben, cuántas y dónde; un `.env`, tapado. Va detrás del resumen: el aviso de saltos mezclados, `SIN_DESHACER` y los errores nuevos siguen saliendo, y un `ERROR` no cambia. El esquema lo dice en una frase (`NOTA_ZONA`); la ventana no la repite bajo el diff (`ZONA_EDITADA`, `filas.ts`). `ESCUADRON_SIN_ZONA=1` lo apaga y `medir.js` lo dice. `escribir_archivo` no la lleva: el modelo acaba de mandar el contenido entero.
+> - **`buscar` en un solo archivo las enseña todas** (`fb97829`): con un archivo mirado (por ruta o porque el filtro solo casa con uno) el tope por archivo es el total, 60, en literal y en regex; con varios, la línea del recorte dice `en` con esa ruta; cortado en un archivo, la última línea y `leer_archivo` desde la siguiente.
+> - **Tope de respuestas vacías** (`1f5899e`, `VACIAS_SEGUIDAS_MAX` = 4, como las cortadas): una respuesta sin texto, sin herramientas y sin cortar metía el `EMPUJE` sin límite, y una corrida del banco se comía 40 pasos y 242.000 tokens con una fila que parecía un fallo del agente. Ahora se para con «Turno parado: 4 respuestas seguidas llegaron vacias…».
+> - **`medir.js`**: modelo por defecto `nemotron-3-ultra` (`f55f5ec`, el §3.8) y una marca por corrida al principio del mensaje de sistema (`b617c3f`), solo en lo que se manda; la cabecera lo dice.
+> - `firma` a 41 pasos (`4c5f4f7`) y su revert (`7ed4823`): salió de un diagnóstico falso, de una corrida por condición (abajo).
+> - **Verificado** [VERIFICADO: sus salidas]: 24 pruebas nuevas (16 de la zona en `caja`, `modelo`, `vision` y `filas`; 4 de `buscar` en `lectura`; 4 de las vacías en `bucle`), en rojo antes del arreglo salvo 5 guardianas; 36 roturas a propósito, todas en rojo (la del tope de caracteres, tras añadir su prueba). Ninguna prueba vieja cambia. `npm run todo`: 1.312 + 8 saltadas, 0 rojos, 726 s, tras los dos cambios; 1.316 + 8, 0 rojos, 848 s, con el tope. Una tarea corta con Nemotron por cambio: con la zona hizo 3 cambios en una llamada, citó las líneas nuevas que le daba y no releyó; con `buscar` siguió la pista tal cual (`en: "pedidos.js"`) y dio las 14.
+> - **Lo que tumbaba el banco esa tarde era la caché del proveedor** [SUPUESTO: no se ve por dentro; 4 de 4 alternando]: NVIDIA devolvía basura (« (\n ( ( (\n那些)の産…», 46 tokens de salida en 40 pasos, y 429 al pedir tan deprisa) para mensajes concretos, y las 5 corridas de una tanda empiezan por el mismo mensaje. El de `edicion` sin zona salió basura 2 de 2; con una marca aleatoria delante, 2 de 2 bien, alternando a la misma hora. Antes lo achaqué al «40 pasos» con una corrida por condición: de ahí el 41 y su revert. Las tablas de ese día sin la marca no valen.
+> - **La A/B de la zona, con marca** (trazas en `C:\Users\samuel\trazas-con-zona-3` y `trazas-sin-zona-3`; Nemotron 3 Ultra por NVIDIA, N=5 por lado, las tandas a horas distintas y con más 429 la de sin zona; «suerte» es `probabilidadDeSuerte`, una cola):
+>
+>   | | con zona | sin zona | suerte |
+>   |---|---|---|---|
+>   | `edicion` acierta | 5/5 | 5/5 | |
+>   | `edicion` pasos, mediana | 9 | 10 | 0,27 |
+>   | `edicion` tokens, mediana | 106.349 | 119.119 | 0,23 |
+>   | `edicion` relee justo tras editar | 0 de 5 | 5 de 5 | **0,004** |
+>   | `firma` acierta / cierra | 4/5 / 5/5 | 4/5 / 4/5 | |
+>   | `firma` pasos de las 5 | 29, 31, 31, 35, 39 | 32, 34, 37, 38, 40 | 0,11 |
+>   | `firma` tokens, mediana | 960.326 | 940.068 | 0,43 |
+>   | `firma` ediciones seguidas de una lectura | 23 de 65 | 34 de 61 | **0,04** |
+>
+>   La zona quita las relecturas de lo recién editado en las dos tareas, sin peor acierto. El ahorro de pasos y tokens apunta a menos con zona, pero con N=5 no se distingue de la suerte: para afirmarlo, N=10 por lado. El fallo con zona de `firma` (`reciboDeCaja`, «1 de 9 mal») editó bien esa función: lo que sale distinto está en lo que imprime debajo, y la traza no guarda el archivo final.
+> - **Visto y sin tocar**:
+>   - `ediciones` llega como texto JSON y no como lista: 8 veces en 3 corridas de `firma`, 4 seguidas en una, y cada una es un paso perdido con «expected array, received string».
+>   - «solo las primeras 6» sale también con exactamente 6, y la línea nueva manda a gastar un paso para nada.
+>   - Apariciones a menos de 7 líneas se juntan en una zona, y de ella solo salen los bordes.
+>   - `medir.js` pone el tope de pasos a una fila cuyo cierre no dice cuántos usó (un 404 sale con 14), y 0 pasos y «sin tokens» a una `charla`.
+>   - Si la app debería, ante respuestas vacías, cambiar una marca y reintentar en vez de parar: toca el agente y la caché con un proveedor de pago, así que se le pregunta.
+>   - `CLAUDE.md` no nombra `ESCUADRON_SIN_ZONA`, `VACIAS_SEGUIDAS_MAX` ni la marca de `medir.js`.
+
 > **10 al 12-11, en el equipo del usuario: una revisión del bucle y los ocho fallos que encontró, arreglados en dos ramas, ya fusionadas y subidas.** El usuario pidió ver «en qué se equivoca el agente» y cómo subirlo de nivel. La revisión (10-11, sobre `42f19f8`) corrió el bucle con `ModeloDeMentira` de `pruebas/banco.ts`, sin API, y confirmó ocho fallos; el usuario pidió arreglarlos en sesiones aparte. Cada fallo, un commit con su prueba vista en rojo antes del arreglo y roturas a propósito, todas en rojo.
 >
 > - **El cierre del turno** (rama `claude/cierre-del-bucle-ac3583`, fusionada por el usuario en `d65cb70`; el agente podía cerrar con «hecho y verificado» sin que fuera verdad):
@@ -28,8 +59,8 @@
 >   - Un JSON de ejemplo de herramienta en una explicación cuesta un paso y un aviso de más.
 >   - `npm --version` y `tsc --version` siguen verificando: se pidieron solo los intérpretes.
 > - **Propuestas de la revisión, sin decidir ni hacer**:
->   - `editar_archivo` devolviendo el trozo editado con sus números de línea (Nemotron relee antes de cada edición, §3.11).
->   - `buscar` con todas las coincidencias al acotar a un archivo.
+>   - ~~`editar_archivo` devolviendo el trozo editado con sus números de línea (Nemotron relee antes de cada edición, §3.11).~~ Hecho el 12-11 (`dae2b09`, entrada de arriba).
+>   - ~~`buscar` con todas las coincidencias al acotar a un archivo.~~ Hecho el 12-11 (`fb97829`).
 >   - El prompt, un cambio cada vez y medido: «Un cambio a la vez» choca con «Agrupa siempre», y `plan` es obligatorio aun para un arreglo de una línea.
 >   - Una ficha por modelo: `MAX_TOKENS`, temperatura y el límite de contexto en tokens, que hoy son constantes calibradas con Nemotron.
 >   - Un banco que hoy falle, sacado de la historia de este repo: el commit de antes de cada arreglo como partida y su prueba como juez. Hace falta que el usuario decida si el banco puede aprobar `npm` y `npx` en su copia de usar y tirar.
@@ -865,10 +896,9 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    banco que lo mida): `leer_archivo` con `esquema: true` en Python con el `ast`
    en vez de la regex; tipos en Python; referencias que sigan los `import`; una
    caché de Python para proyectos grandes.
-8. **`medir.js` tiene un modelo por defecto que ya no existe:** `nemotron-3-super`
-   daba 404 el 30-10 [MEDIDO el 30-10] y sigue en `medir.js:169` [VERIFICADO]. Es
-   una línea, la de `afinar.js` (`nemotron-3-ultra`). Hasta entonces, `medir.js`
-   con `ESCUADRON_MODELO` puesta, como dice `CLAUDE.md`.
+8. ~~**`medir.js` tiene un modelo por defecto que ya no existe:** `nemotron-3-super`
+   daba 404 el 30-10 [MEDIDO el 30-10] y sigue en `medir.js:169` [VERIFICADO].~~
+   Hecho el 12-11 (`f55f5ec`): por defecto, `nemotron-3-ultra`, como `afinar.js`.
 9. **Un banco que hoy falle** (`firma` solo falla sin el aviso), con la idea del
    30-10 sin probar: las 5 tareas de
    `piloto/tareas/`, sobre el commit de antes de su arreglo, ya tienen solución y
@@ -885,9 +915,12 @@ Mías (reversibles; nada de esto se le planteó al usuario):
    `notas/autocritica-del-agente.md`, y más opciones del menú ⋯ si las pide.
 11. **Lo visto en las trazas de `firma`, sin arreglar** [VERIFICADO, salvo lo marcado]:
    - El error de `tsc` ya manda a `ver_codigo` con `errores`, y ya se midió (arriba).
-   - `buscar` corta en 6 por archivo sin decir cómo ver el resto, y el modelo repite
-     la búsqueda.
+   - ~~`buscar` corta en 6 por archivo sin decir cómo ver el resto, y el modelo repite
+     la búsqueda.~~ Hecho el 12-11 (`fb97829`).
    - Nemotron va a una edición por paso, releyendo antes: de ahí sale casi todo el coste.
+     Con la zona (`dae2b09`) relee menos lo recién editado (35 % de las ediciones frente
+     al 56 %, suerte 0,04), pero sigue a una edición por paso; el ahorro de pasos, sin
+     demostrar con N=5 (entrada de arriba).
    - [SUPUESTO, leído en el código] `nuevos()` compara por `codigo|texto`: un cambio que
      arregla y rompe a la vez errores con el mismo texto puede tapar los nuevos.
 
