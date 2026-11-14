@@ -40,10 +40,11 @@ export const REINTENTOS = 6;
 export const ESPERA_BASE = 2_000; // ms
 
 /**
- * El tope de tokens de salida de UNA respuesta, razonamiento incluido. La misma
- * cifra va en la peticion y en el esquema de `escribir_archivo`: un modelo que
- * no la sabe manda el archivo entero, se corta y lo pierde. No se sube sin
- * subir tambien `SILENCIO_MAX` (abajo).
+ * El tope de tokens de salida de UNA respuesta, razonamiento incluido, cuando no
+ * se pone otro: cada modelo puede llevar el suyo (`topes.ts`, que se lo pasa a
+ * `crearPedir`). La misma cifra va en la peticion y en el esquema de
+ * `escribir_archivo`: un modelo que no la sabe manda el archivo entero, se corta
+ * y lo pierde. El vigilante del silencio la sigue sola (`silencioPara`).
  */
 export const MAX_TOKENS = 8_192;
 
@@ -61,8 +62,72 @@ export const MAX_TOKENS = 8_192;
  * murio con la carpeta vacia. Con el tope de 8.192 y esa velocidad, 300 s deja
  * margen; lo que se pierde es tardar dos minutos mas en ver un proveedor
  * colgado de verdad, y eso la ventana ya lo ensena ("Esperando al modelo").
+ *
+ * Es el de `MAX_TOKENS` y el SUELO: con un tope mayor, `silencioPara`.
  */
 export const SILENCIO_MAX = 300_000; // ms
+
+/**
+ * [medido, 24-09-2026, ver `SILENCIO_MAX`] Lo que tarda en salir un token sin que
+ * llegue nada: 197,7 s para 8.192, unos 24 ms.
+ */
+const MS_POR_TOKEN_CALLADO = 197_700 / 8_192;
+
+/**
+ * La holgura de hoy sobre lo medido: 300 s para 197,7 s son 1,52 veces. Con 1,5,
+ * el tope de siempre da 297 s y queda en los 300 s del suelo: nada cambia sin
+ * poner otro tope.
+ */
+const HOLGURA_DEL_SILENCIO = 1.5;
+
+/**
+ * Cuanto puede callar el proveedor con ese tope: lo que tardaria en generar el
+ * tope entero sin mandar nada, con la holgura de hoy, en segundos enteros (es lo
+ * que lee la persona si corta) y nunca menos de `SILENCIO_MAX`. 16.384 son 594 s;
+ * 131.072, 79 min.
+ *
+ * [SUPUESTO para otros proveedores y modelos] Sale de una sola medida, NVIDIA con
+ * Nemotron ultra. Uno mas lento que retenga los argumentos igual necesitaria mas,
+ * y se veria como cortes por silencio con un tope alto; uno que mande los trozos
+ * segun salen no llega nunca a este plazo, porque cada trozo lo rearma.
+ */
+export function silencioPara(maxTokens: number): number {
+  const enGenerarse = Math.ceil((maxTokens * MS_POR_TOKEN_CALLADO * HOLGURA_DEL_SILENCIO) / 1000) * 1000;
+  return Math.max(SILENCIO_MAX, enGenerarse);
+}
+
+/**
+ * El plazo propio del `fetch` de Node, por debajo del SDK y del vigilante: undici
+ * corta a los 300 s sin cabeceras y a los 300 s sin un trozo del cuerpo.
+ * [medido, 13-11-2026, Node 22.23 contra un servidor que callaba] los dos a los
+ * 300,9 s, con `UND_ERR_HEADERS_TIMEOUT` y `UND_ERR_BODY_TIMEOUT`. Hasta aqui
+ * coincidia con `SILENCIO_MAX` y no se notaba; con un silencio mayor, Node cortaria
+ * antes que el vigilante, sin su mensaje y sin que nadie supiera por que. El SDK
+ * avisa de lo mismo (`client.js`: «configure a matching undici fetch»).
+ */
+export const PLAZO_DE_NODE = 300_000; // ms
+
+/**
+ * Un `Agent` del undici que trae Node, con esos plazos, o null si no se puede.
+ *
+ * Sin dependencias: `undici` no se importa (seria la cuarta, ver `package.json`).
+ * Se toma la clase del despachador global de Node, que existe en cuanto se carga
+ * su `fetch` (por eso el `data:`, que no sale de la maquina), y es la misma version
+ * que la de ese `fetch`: uno de otra version no se puede mezclar con el. Si un dia
+ * Node deja de guardarlo ahi, se dice (ver `crearPedir`) y se sigue con el de 300 s.
+ */
+async function despachadorConPlazo(ms: number): Promise<object | null> {
+  const clave = Symbol.for("undici.globalDispatcher.1");
+  const global = globalThis as unknown as Record<symbol, { constructor?: unknown } | undefined>;
+  try {
+    if (!global[clave]) await fetch("data:,");
+    const Clase = global[clave]?.constructor;
+    if (typeof Clase !== "function") return null;
+    return new (Clase as new (opciones: object) => object)({ headersTimeout: ms, bodyTimeout: ms });
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Lo mas que se espera en UN paso entre reintentos, sumando todas las esperas:
@@ -86,7 +151,13 @@ export interface OpcionesDeModelo {
   apiKey: string;
   modelo: string;
   baseURL?: string;
+  /** Sin el, `MAX_TOKENS`. El silencio que se aguanta sale de aqui (`silencioPara`). */
   maxTokens?: number;
+  /**
+   * De donde sale `maxTokens` y como se baja (`topeDeSalida`, en `topes.ts`): va en
+   * el error si el proveedor lo rechaza. Sin el, solo que se baje el de ese modelo.
+   */
+  comoBajarElTope?: string;
   temperatura?: number;
   /** Existen para poder probar reintentos y cortes sin esperar minutos. */
   reintentos?: number;
@@ -143,6 +214,21 @@ export function rechazaElUso(error: unknown): boolean {
   const mensaje = error instanceof Error ? error.message : "";
   if (!/stream_options|include_usage/i.test(mensaje)) return false;
   return !(error instanceof APIError) || (error.status ?? 400) === 400;
+}
+
+/**
+ * Si el proveedor ha rechazado el TOPE de salida: un 400 que nombra `max_tokens`.
+ * Con un tope por modelo es un fallo nuestro y se arregla bajandolo; no se
+ * reintenta con otro valor a escondidas, se le dice a la persona donde (`crearPedir`).
+ *
+ * Fuera, el que no acepta el NOMBRE del campo: [OpenAI, sus modelos que razonan]
+ * «Unsupported parameter: 'max_tokens' is not supported with this model. Use
+ * 'max_completion_tokens' instead». Ahi bajar el tope no arregla nada, y decirlo
+ * mandaria a la persona a tocar lo que no es: ese error llega como llega.
+ */
+export function rechazaElTope(error: unknown): boolean {
+  if (!(error instanceof APIError) || error.status !== 400) return false;
+  return /max_tokens/i.test(error.message) && !/unsupported parameter/i.test(error.message);
 }
 
 /**
@@ -283,8 +369,16 @@ export class Ensamblador {
 export function crearPedir(opciones: OpcionesDeModelo): Pedir {
   const reintentos = opciones.reintentos ?? REINTENTOS;
   const esperaBase = opciones.esperaBaseMs ?? ESPERA_BASE;
-  const silencioMax = opciones.silencioMaxMs ?? SILENCIO_MAX;
+  const maxTokens = opciones.maxTokens ?? MAX_TOKENS;
+  // Del tope, para que nadie pueda subir uno sin el otro (ver `SILENCIO_MAX`).
+  const silencioMax = opciones.silencioMaxMs ?? silencioPara(maxTokens);
   const esperaMax = opciones.esperaMaxMs ?? ESPERA_MAX_POR_PASO;
+  // Por encima de lo que aguanta el `fetch` de Node, uno propio que aguante mas
+  // que el vigilante: el que corta y lo dice tiene que ser el. Con margen, porque
+  // los dos relojes no arrancan a la vez. Por debajo, el de siempre: sin un tope
+  // mayor, nada cambia.
+  const plazoDeFetch = silencioMax > PLAZO_DE_NODE ? silencioMax + 30_000 : null;
+  let despachador: Promise<object | null> | undefined;
 
   const cliente = new OpenAI({
     apiKey: opciones.apiKey,
@@ -299,7 +393,6 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
     // fetch, asi que el cuerpo del stream no lo vigila. Eso lo hace `vigilar`.
     timeout: silencioMax,
   });
-  const maxTokens = opciones.maxTokens ?? MAX_TOKENS;
   // Dos, porque `correr` no promete lo mismo si hay quien conteste (`herramientas.ts`).
   const herramientasConPermiso = esquemaParaElModelo(maxTokens, true);
   const herramientasSinNadie = esquemaParaElModelo(maxTokens, false);
@@ -310,6 +403,20 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
 
   return async (mensajes, { paso, alEvento, senal: corte, conPermiso }) => {
     const herramientas = conPermiso ? herramientasConPermiso : herramientasSinNadie;
+    // Uno por `pedir`, hecho la primera vez. Si no se puede, se dice una vez: un
+    // silencio de mas de 300 s se cortaria, y quien suba el tope tiene que saberlo.
+    if (plazoDeFetch !== null && !despachador) {
+      despachador = despachadorConPlazo(plazoDeFetch);
+      if (!(await despachador)) {
+        alEvento({
+          tipo: "aviso",
+          texto:
+            `no se pudo dar al fetch de Node un plazo de ${segundos(plazoDeFetch)} s: si el proveedor calla mas de ` +
+            `${segundos(PLAZO_DE_NODE)} s, se cortara antes que los ${segundos(silencioMax)} s de este tope`,
+        });
+      }
+    }
+    const conPlazo = despachador ? await despachador : null;
     let intentos = 0;
     /** Lo esperado entre reintentos en ESTE paso. Ver `ESPERA_MAX_POR_PASO`. */
     let esperado = 0;
@@ -355,7 +462,8 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
             // gasto y adivinarlo. Se cae sola si el proveedor la rechaza.
             ...(pedirUso ? { stream_options: { include_usage: true } } : {}),
           },
-          { signal: control.signal },
+          // `dispatcher` es de undici, no del `RequestInit` estandar que tipa el SDK.
+          { signal: control.signal, ...(conPlazo ? { fetchOptions: { dispatcher: conPlazo } as never } : {}) },
         );
 
         for await (const trozo of flujo) {
@@ -401,6 +509,18 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
             texto: "este proveedor no acepta `stream_options`: se sigue, pero sin contar tokens",
           });
           continue;
+        }
+        // Un tope que el proveedor no acepta: ni se reintenta ni se prueba otro
+        // valor a escondidas (el archivo diria uno y se usaria otro). Se dice que
+        // paso, con sus palabras, y donde se baja.
+        if (rechazaElTope(error)) {
+          const explicado = new Error(
+            `El proveedor no acepta el tope de salida de ${opciones.modelo} (max_tokens = ` +
+              `${maxTokens.toLocaleString("es")}). Dijo: «${(error as Error).message}». ` +
+              (opciones.comoBajarElTope ?? "Baja el tope de ese modelo."),
+          );
+          explicado.name = (error as Error).name;
+          throw explicado;
         }
         // Si ya salio texto en pantalla no se reintenta: volver a empezar lo
         // escribiria dos veces, y eso confunde mas que el propio fallo.
