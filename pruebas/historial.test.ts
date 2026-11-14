@@ -280,7 +280,31 @@ describe("encogerResultadosViejos", () => {
       }
     });
 
-    it("una edicion conserva su forma: cuantas son, `todas`, y los textos cortos tal cual", () => {
+    it("una edicion de ahora encoge `viejo` y `nuevo` sueltos, con la ruta y `todas` intactas", () => {
+      // [usuario, 12-11] Una edicion por llamada, con los campos sueltos.
+      const grande = "z".repeat(5_000);
+      const mensajes: Mensaje[] = [
+        sistema,
+        usuario("cambialo"),
+        llama("e", "editar_archivo", { ruta: "src/app.ts", viejo: grande, nuevo: `${grande}!`, todas: true }),
+        responde("e", "Editado src/app.ts: 2 sustitucion(es)."),
+        pide("l1"), responde("l1", "L".repeat(4_000)),
+        pide("l2"), responde("l2", "L".repeat(4_000)),
+        pide("l3"), responde("l3", "L".repeat(4_000)),
+      ];
+
+      encogerResultadosViejos(mensajes, 12_000);
+
+      const editada = argumentos(mensajes[2]!);
+      expect(Object.keys(editada)).toEqual(["ruta", "viejo", "nuevo", "todas"]);
+      expect(editada["ruta"]).toBe("src/app.ts");
+      expect(editada["todas"]).toBe(true);
+      expect(editada["viejo"]).toContain("eran 5000 caracteres");
+      expect(editada["nuevo"]).toContain("eran 5001 caracteres");
+      expect(historialRoto(mensajes)).toBe("");
+    });
+
+    it("una edicion de antes (`ediciones`, en un hilo guardado) conserva su forma: cuantas son, `todas`, y los textos cortos tal cual", () => {
       const grande = "z".repeat(5_000);
       const mensajes: Mensaje[] = [
         sistema,

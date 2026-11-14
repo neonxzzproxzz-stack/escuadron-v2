@@ -2182,7 +2182,7 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
     const intentos: Array<[string, Record<string, unknown>]> = [
       ["escribir_archivo", { ruta, contenido: "pisado" }],
       ["escribir_archivo", { ruta: nuevo, contenido: "puesto" }],
-      ["editar_archivo", { ruta, ediciones: [{ viejo: "L1\n", nuevo: "X\n" }] }],
+      ["editar_archivo", { ruta, viejo: "L1\n", nuevo: "X\n" }],
       ["mover", { origen: ruta, destino: "robada.txt" }],
       ["mover", { origen: "a.txt", destino: nuevo }],
       ["borrar", { ruta }],
@@ -2242,7 +2242,7 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
     expect(caja().queHayQuePedirFuera("buscar", { patron: "p", en: ruta })).toBeNull();
     const intentos: Array<[string, Record<string, unknown>]> = [
       ["escribir_archivo", { ruta, contenido: "x" }],
-      ["editar_archivo", { ruta, ediciones: [{ viejo: "p", nuevo: "x" }] }],
+      ["editar_archivo", { ruta, viejo: "p", nuevo: "x" }],
       ["borrar", { ruta }],
       ["mover", { origen: ruta, destino: "x.txt" }],
       ["correr", { comando: `echo x > ${ruta}` }],
@@ -2660,9 +2660,7 @@ describe("haber leido una linea no es haber visto el archivo", () => {
   it("pero editar por texto exacto sigue permitido: eso ya lo sujeta el texto", () => {
     writeFileSync(dentro("motor.ts"), largo, "utf8");
     caja().leerArchivo("motor.ts", { desde: 1, hasta: 1 });
-    const salida = caja().editarArchivo("motor.ts", [
-      { viejo: "linea 1 con codigo de alguien", nuevo: "linea 1 cambiada" },
-    ]);
+    const salida = caja().editarArchivo("motor.ts", { viejo: "linea 1 con codigo de alguien", nuevo: "linea 1 cambiada" });
     expect(salida).not.toMatch(/^ERROR/);
   });
 
@@ -2770,7 +2768,7 @@ describe("un archivo que no cabe devuelve el INDICE, no 800 lineas de relleno", 
   it("y NO cuenta como leido: ver el indice no es ver el codigo", () => {
     largo();
     caja().leerArchivo("gordo.ts");
-    expect(caja().editarArchivo("gordo.ts", [{ viejo: "AQUI ESTA", nuevo: "X" }])).toMatch(
+    expect(caja().editarArchivo("gordo.ts", { viejo: "AQUI ESTA", nuevo: "X" })).toMatch(
       /ERROR.*no has leido/,
     );
   });
@@ -2859,7 +2857,7 @@ describe("esquema: el esqueleto antes que el cuerpo", () => {
 
   it("mirar el indice NO cuenta como haber leido el archivo", () => {
     caja().leerArchivo("motor.ts", { esquema: true });
-    expect(caja().editarArchivo("motor.ts", [{ viejo: "return 42", nuevo: "return 7" }])).toMatch(
+    expect(caja().editarArchivo("motor.ts", { viejo: "return 42", nuevo: "return 7" })).toMatch(
       /ERROR.*no has leido/,
     );
   });
@@ -2872,25 +2870,87 @@ describe("esquema: el esqueleto antes que el cuerpo", () => {
   });
 });
 
+/**
+ * [usuario, 12-11: «mejor evitar que tolerar ... como lo hace Claude Code»] Hasta el 12-11,
+ * `editar_archivo` llevaba `ediciones`, una lista, y Nemotron la mando como TEXTO 8 veces en
+ * 3 de 41 corridas de `firma` [medido, 12-11, en las trazas del banco]. Con los campos sueltos
+ * no hay lista que mandar mal; varios cambios son varias llamadas en la misma respuesta.
+ */
+describe("editar_archivo: una edicion por llamada, con `viejo` y `nuevo` sueltos", () => {
+  const ANTES = "uno\ndos\nuno\n";
+  const editar = (args: Record<string, unknown>): Promise<string> =>
+    ejecutarHerramienta(caja(), "editar_archivo", { ruta: "notas.txt", ...args });
+  const contenido = (): string => readFileSync(dentro("notas.txt"), "utf8");
+  beforeEach(() => {
+    caja().escribirArchivo("notas.txt", ANTES);
+  });
+
+  it("edita, y el resultado cuenta las sustituciones sin hablar de ediciones", async () => {
+    const salida = await editar({ viejo: "dos", nuevo: "DOS" });
+    expect(salida).toMatch(/^Editado notas\.txt: 1 sustitucion\(es\)\.\n/);
+    expect(salida).not.toMatch(/edicion\(es\)/);
+    expect(contenido()).toBe("uno\nDOS\nuno\n");
+  });
+
+  it("con `todas`, todas las apariciones", async () => {
+    expect(await editar({ viejo: "uno", nuevo: "UNO", todas: true })).toMatch(/^Editado notas\.txt: 2 sustitucion\(es\)\./);
+    expect(contenido()).toBe("UNO\ndos\nUNO\n");
+  });
+
+  it("dos llamadas seguidas: la segunda ve lo que dejo la primera, y si otra falla, lo de antes se queda", async () => {
+    expect(await editar({ viejo: "dos", nuevo: "DOS" })).toMatch(/^Editado/);
+    // Este texto solo existe tras la primera.
+    expect(await editar({ viejo: "DOS\nuno", nuevo: "DOS\ntres" })).toMatch(/^Editado/);
+    expect(await editar({ viejo: "no esta", nuevo: "x" })).toMatch(/^ERROR/);
+    expect(contenido()).toBe("uno\nDOS\ntres\n");
+  });
+
+  it("los errores ya no hablan de «la edicion 1», y siguen diciendo como arreglarlo", async () => {
+    const casos: Array<[Record<string, unknown>, RegExp]> = [
+      [{ viejo: "no esta aqui", nuevo: "x" }, /no se encontro `viejo`/i],
+      [{ viejo: "uno", nuevo: "UNO" }, /aparece 2 veces.*todas: true/s],
+      [{ viejo: "dos", nuevo: "dos" }, /no cambia nada/i],
+      [{ viejo: "", nuevo: "x" }, /`viejo` esta vacio/],
+    ];
+    for (const [args, dice] of casos) {
+      const salida = await editar(args);
+      expect(salida, JSON.stringify(args)).toMatch(/^ERROR/);
+      expect(salida, JSON.stringify(args)).toContain("NO se ha tocado nada");
+      expect(salida, JSON.stringify(args)).toMatch(dice);
+      expect(salida, JSON.stringify(args)).not.toMatch(/edicion(es)? \d/i);
+    }
+    expect(contenido()).toBe(ANTES);
+  });
+
+  it("la forma de antes, con `ediciones`, no se ejecuta: el error ensena la de ahora con un ejemplo", async () => {
+    const formas: Array<Record<string, unknown>> = [
+      { ediciones: [{ viejo: "dos", nuevo: "DOS" }] },
+      { ediciones: JSON.stringify([{ viejo: "dos", nuevo: "DOS" }]) },
+      // Con los campos de ahora Y la lista de antes tampoco: no se sabe cual de las dos queria.
+      { viejo: "dos", nuevo: "DOS", ediciones: [{ viejo: "uno", nuevo: "UNO", todas: true }] },
+    ];
+    for (const forma of formas) {
+      const salida = await editar(forma);
+      expect(salida, JSON.stringify(forma)).toMatch(/^ERROR/);
+      expect(salida, JSON.stringify(forma)).toContain("ya no lleva `ediciones`");
+      // El ejemplo, con su ruta, listo para copiar.
+      expect(salida, JSON.stringify(forma)).toContain('{"ruta":"notas.txt","viejo":');
+      expect(salida, JSON.stringify(forma)).toContain("MISMA respuesta");
+      expect(contenido(), JSON.stringify(forma)).toBe(ANTES);
+    }
+  });
+});
+
 describe("editar: todo o nada, y por texto exacto", () => {
   beforeEach(() => {
     caja().escribirArchivo("app.ts", "const a = 1\nconst b = 2\nconst a2 = 1\n");
   });
 
   it("si el texto aparece dos veces, NO se toca nada", () => {
-    const salida = caja().editarArchivo("app.ts", [{ viejo: "const a", nuevo: "let a" }]);
+    const salida = caja().editarArchivo("app.ts", { viejo: "const a", nuevo: "let a" });
     expect(salida).toMatch(/^ERROR/);
     expect(salida).toContain("2 veces");
     expect(readFileSync(dentro("app.ts"), "utf8")).toContain("const a = 1");
-  });
-
-  it("si una edicion falla, ninguna se aplica", () => {
-    const salida = caja().editarArchivo("app.ts", [
-      { viejo: "const b = 2", nuevo: "const b = 3" },
-      { viejo: "no existe esto", nuevo: "x" },
-    ]);
-    expect(salida).toMatch(/^ERROR/);
-    expect(readFileSync(dentro("app.ts"), "utf8")).toContain("const b = 2");
   });
 
   it("el numero de linea no se confunde con la indentacion del codigo", () => {
@@ -2915,9 +2975,7 @@ describe("editar: todo o nada, y por texto exacto", () => {
      * una correccion de un paso.
      */
     caja().escribirArchivo("sangrado2.ts", "function f() {\n    return 1\n}\n");
-    const salida = caja().editarArchivo("sangrado2.ts", [
-      { viejo: "        return 1\n}", nuevo: "        return 2\n}" },
-    ]);
+    const salida = caja().editarArchivo("sangrado2.ts", { viejo: "        return 1\n}", nuevo: "        return 2\n}" });
     expect(salida).toMatch(/^ERROR/);
     expect(salida).toContain("texto exacto");
     // El texto del archivo, con SUS espacios, listo para copiar.
@@ -2928,11 +2986,9 @@ describe("editar: todo o nada, y por texto exacto", () => {
     // El fallo mas comun con diferencia: el modelo manda el bloque con OTRA
     // sangria. Un "no encontrado" a secas le costaria un paso entero.
     caja().escribirArchivo("sangrado.ts", "function f() {\n    return 1\n}\n");
-    const salida = caja().editarArchivo("sangrado.ts", [
-      // Ocho espacios donde el archivo tiene cuatro. Con MENOS espacios si
-      // casaria por subcadena, que es correcto: el filo es tener de mas.
-      { viejo: "        return 1\n}", nuevo: "        return 2\n}" },
-    ]);
+    // Ocho espacios donde el archivo tiene cuatro. Con MENOS espacios si
+    // casaria por subcadena, que es correcto: el filo es tener de mas.
+    const salida = caja().editarArchivo("sangrado.ts", { viejo: "        return 1\n}", nuevo: "        return 2\n}" });
     expect(salida).toMatch(/^ERROR/);
     expect(salida).toContain("indentacion");
     expect(readFileSync(dentro("sangrado.ts"), "utf8")).toContain("return 1");
@@ -2951,12 +3007,12 @@ describe("editar: todo o nada, y por texto exacto", () => {
       return statSync(dentro(nombre)).mtimeMs;
     };
 
-    it("con `viejo` igual a `nuevo`, dice que edicion es y no toca el disco", () => {
+    it("con `viejo` igual a `nuevo`, lo dice y no toca el disco", () => {
       const fecha = conFechaVieja("app.ts");
       caja().tocados.clear(); // el `beforeEach` lo escribio
-      const salida = caja().editarArchivo("app.ts", [{ viejo: "const b = 2", nuevo: "const b = 2" }]);
+      const salida = caja().editarArchivo("app.ts", { viejo: "const b = 2", nuevo: "const b = 2" });
       expect(salida).toMatch(/^ERROR/);
-      expect(salida).toContain("edicion 1 no cambia nada");
+      expect(salida).toContain("No cambia nada: `viejo` y `nuevo` son el mismo texto");
       expect(statSync(dentro("app.ts")).mtimeMs).toBe(fecha);
       // Ni diff para la ventana ni archivo tocado: no paso nada.
       expect(caja().tomarCambio()).toBeNull();
@@ -2967,37 +3023,16 @@ describe("editar: todo o nada, y por texto exacto", () => {
       writeFileSync(dentro("windows.ts"), "uno\r\ndos\r\n", "utf8");
       caja().leerArchivo("windows.ts");
       const fecha = conFechaVieja("windows.ts");
-      const salida = caja().editarArchivo("windows.ts", [{ viejo: "uno\r\ndos", nuevo: "uno\ndos" }]);
+      const salida = caja().editarArchivo("windows.ts", { viejo: "uno\r\ndos", nuevo: "uno\ndos" });
       expect(salida).toMatch(/^ERROR/);
       expect(statSync(dentro("windows.ts")).mtimeMs).toBe(fecha);
-    });
-
-    it("una que no cambia nada entre otras que si: todo o nada, y dice cual", () => {
-      const salida = caja().editarArchivo("app.ts", [
-        { viejo: "const b = 2", nuevo: "const b = 3" },
-        { viejo: "const a2 = 1", nuevo: "const a2 = 1", todas: true },
-      ]);
-      expect(salida).toMatch(/^ERROR/);
-      expect(salida).toContain("edicion 2 no cambia nada");
-      expect(readFileSync(dentro("app.ts"), "utf8")).toContain("const b = 2");
-    });
-
-    it("unas que se anulan entre si dejan el archivo como estaba: tampoco se escribe", () => {
-      const fecha = conFechaVieja("app.ts");
-      const salida = caja().editarArchivo("app.ts", [
-        { viejo: "const b = 2", nuevo: "const b = 3" },
-        { viejo: "const b = 3", nuevo: "const b = 2" },
-      ]);
-      expect(salida).toMatch(/^ERROR/);
-      expect(salida).toContain("se anulan");
-      expect(statSync(dentro("app.ts")).mtimeMs).toBe(fecha);
     });
   });
 
   it("conserva CRLF: sin esto el diff sale de mil lineas", () => {
     writeFileSync(dentro("windows.ts"), "uno\r\ndos\r\ntres\r\n", "utf8");
     caja().leerArchivo("windows.ts");
-    caja().editarArchivo("windows.ts", [{ viejo: "dos", nuevo: "DOS" }]);
+    caja().editarArchivo("windows.ts", { viejo: "dos", nuevo: "DOS" });
     const despues = readFileSync(dentro("windows.ts"), "utf8");
     expect(despues).toBe("uno\r\nDOS\r\ntres\r\n");
   });
@@ -3008,7 +3043,7 @@ describe("editar: todo o nada, y por texto exacto", () => {
     // archivo guardado por el Bloc de notas cambiaria su primera linea.
     writeFileSync(dentro("bom.ts"), Buffer.from("﻿const a = 1\r\nconst b = 2\r\n", "utf8"));
     caja().leerArchivo("bom.ts");
-    expect(caja().editarArchivo("bom.ts", [{ viejo: "const b = 2", nuevo: "const b = 3" }])).not.toMatch(/^ERROR/);
+    expect(caja().editarArchivo("bom.ts", { viejo: "const b = 2", nuevo: "const b = 3" })).not.toMatch(/^ERROR/);
     const bytes = readFileSync(dentro("bom.ts"));
     expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
     expect(bytes.subarray(3).toString("utf8")).toBe("const a = 1\r\nconst b = 3\r\n");
@@ -3026,9 +3061,9 @@ describe("editar devuelve como queda la zona: para la edicion siguiente no hace 
 
   it("con los numeros de DESPUES, unas lineas de alrededor y en el formato de leer_archivo", () => {
     caja().escribirArchivo("largo.txt", numerado(30));
-    const salida = caja().editarArchivo("largo.txt", [{ viejo: "linea 15\n", nuevo: "nueva A\nnueva B\n" }]);
-    // Lo de antes sigue delante, igual.
-    expect(salida).toMatch(/^Editado largo\.txt: 1 sustitucion\(es\) en 1 edicion\(es\)\.\n\(\d+ -> \d+ caracteres, \+1 lineas\)\n/);
+    const salida = caja().editarArchivo("largo.txt", { viejo: "linea 15\n", nuevo: "nueva A\nnueva B\n" });
+    // Lo de antes sigue delante, igual (desde el 12-11, sin «en 1 edicion(es)»: es siempre una).
+    expect(salida).toMatch(/^Editado largo\.txt: 1 sustitucion\(es\)\.\n\(\d+ -> \d+ caracteres, \+1 lineas\)\n/);
     expect(salida).toContain("largo.txt: lineas 12-19 de 32");
     expect(lineasDeZona(salida)).toEqual([
       "   12|linea 12", "   13|linea 13", "   14|linea 14",
@@ -3040,41 +3075,41 @@ describe("editar devuelve como queda la zona: para la edicion siguiente no hace 
     for (const linea of lineasDeZona(salida)) expect(leido).toContain(linea);
   });
 
-  it("varias ediciones, en cualquier orden: una zona cada una, con los numeros del archivo final", () => {
-    caja().escribirArchivo("largo.txt", numerado(40));
-    const salida = caja().editarArchivo("largo.txt", [
-      { viejo: "linea 30\n", nuevo: "TREINTA\n" },
-      // Por ENCIMA de la primera y con dos lineas de mas: la primera zona baja dos.
-      { viejo: "linea 5\n", nuevo: "cinco A\ncinco B\ncinco C\n" },
-    ]);
-    expect(salida).toContain("largo.txt: lineas 2-10 de 43");
-    expect(salida).toContain("largo.txt: lineas 29-35 de 43");
+  /** `numerado(n)` con `marca` en esas lineas, en vez de su «linea N». */
+  const conMarcas = (n: number, ...marcadas: number[]): string =>
+    Array.from({ length: n }, (_, i) => (marcadas.includes(i + 1) ? "marca" : `linea ${i + 1}`)).join("\n") + "\n";
+
+  it("con `todas`, una zona por aparicion, con los numeros del archivo final", () => {
+    // Una edicion por llamada desde el 12-11: varias zonas salen de varias apariciones.
+    caja().escribirArchivo("largo.txt", conMarcas(40, 5, 30));
+    // La de arriba crece dos lineas y 13 caracteres: la de abajo baja dos lineas, y su sitio, 13
+    // caracteres (con `nuevo` del mismo largo que `viejo`, una posicion vieja salia igual de bien).
+    const salida = caja().editarArchivo("largo.txt", { viejo: "marca\n", nuevo: "A uno\nB dos\nC tres\n", todas: true });
+    expect(salida).toContain("largo.txt: lineas 2-10 de 45");
+    expect(salida).toContain("largo.txt: lineas 29-37 de 45");
     expect(lineasDeZona(salida)).toEqual([
       "    2|linea 2", "    3|linea 3", "    4|linea 4",
-      "    5|cinco A", "    6|cinco B", "    7|cinco C",
+      "    5|A uno", "    6|B dos", "    7|C tres",
       "    8|linea 6", "    9|linea 7", "   10|linea 8",
       "   29|linea 27", "   30|linea 28", "   31|linea 29",
-      "   32|TREINTA",
-      "   33|linea 31", "   34|linea 32", "   35|linea 33",
+      "   32|A uno", "   33|B dos", "   34|C tres",
+      "   35|linea 31", "   36|linea 32", "   37|linea 33",
     ]);
   });
 
-  it("dos cambios cerca salen en una sola zona, sin lineas repetidas", () => {
-    caja().escribirArchivo("largo.txt", numerado(30));
-    const salida = caja().editarArchivo("largo.txt", [
-      { viejo: "linea 10\n", nuevo: "DIEZ\n" },
-      { viejo: "linea 13\n", nuevo: "TRECE\n" },
-    ]);
+  it("dos apariciones cerca salen en una sola zona, sin lineas repetidas", () => {
+    caja().escribirArchivo("largo.txt", conMarcas(30, 10, 13));
+    const salida = caja().editarArchivo("largo.txt", { viejo: "marca\n", nuevo: "CAMBIADA\n", todas: true });
     expect(salida).toContain("largo.txt: lineas 7-16 de 31");
     const zona = lineasDeZona(salida);
     expect(zona).toHaveLength(10);
-    expect(zona).toContain("   10|DIEZ");
-    expect(zona).toContain("   13|TRECE");
+    expect(zona).toContain("   10|CAMBIADA");
+    expect(zona).toContain("   13|CAMBIADA");
   });
 
   it("borrar lineas ensena donde estaban", () => {
     caja().escribirArchivo("largo.txt", numerado(20));
-    const salida = caja().editarArchivo("largo.txt", [{ viejo: "linea 10\nlinea 11\n", nuevo: "" }]);
+    const salida = caja().editarArchivo("largo.txt", { viejo: "linea 10\nlinea 11\n", nuevo: "" });
     expect(lineasDeZona(salida)).toEqual([
       "    7|linea 7", "    8|linea 8", "    9|linea 9",
       "   10|linea 12",
@@ -3085,7 +3120,7 @@ describe("editar devuelve como queda la zona: para la edicion siguiente no hace 
   it("un `todas` con muchas apariciones no devuelve el archivo entero, y dice cuantas zonas no ensena y donde", () => {
     const texto = Array.from({ length: 400 }, (_, i) => (i % 10 === 0 ? `x = viejo // ${i + 1}` : `relleno ${i + 1}`)).join("\n") + "\n";
     caja().escribirArchivo("muchas.ts", texto);
-    const salida = caja().editarArchivo("muchas.ts", [{ viejo: "viejo", nuevo: "nuevo", todas: true }]);
+    const salida = caja().editarArchivo("muchas.ts", { viejo: "viejo", nuevo: "nuevo", todas: true });
     expect(salida).toMatch(/^Editado muchas\.ts: 40 sustitucion\(es\)/);
     const zona = lineasDeZona(salida);
     expect(zona.length).toBeGreaterThan(0);
@@ -3105,7 +3140,7 @@ describe("editar devuelve como queda la zona: para la edicion siguiente no hace 
     // sustituir el final por el trozo nuevo seguido de ese final.
     caja().escribirArchivo("pagina.html", "<html>\n<body>\n<p>uno</p>\n</body>\n</html>\n");
     const bloque = Array.from({ length: 150 }, (_, i) => `<p>parrafo ${i + 1}</p>`).join("\n");
-    const salida = caja().editarArchivo("pagina.html", [{ viejo: "</body>", nuevo: `${bloque}\n</body>` }]);
+    const salida = caja().editarArchivo("pagina.html", { viejo: "</body>", nuevo: `${bloque}\n</body>` });
     const zona = lineasDeZona(salida);
     expect(zona.length).toBeLessThanOrEqual(edicion.TOPE_LINEAS_ZONA);
     expect(zona[0]).toBe("    1|<html>");
@@ -3123,7 +3158,7 @@ describe("editar devuelve como queda la zona: para la edicion siguiente no hace 
 
   it("una linea larguisima se recorta: el tope de caracteres vale tambien aqui", () => {
     caja().escribirArchivo("min.js", `var a = 1;\n${"x".repeat(20_000)}\nvar b = 2;\n`);
-    const salida = caja().editarArchivo("min.js", [{ viejo: "var b = 2;", nuevo: "var b = 3;" }]);
+    const salida = caja().editarArchivo("min.js", { viejo: "var b = 2;", nuevo: "var b = 3;" });
     expect(lineasDeZona(salida)).toContain("    3|var b = 3;");
     expect(salida).toContain("linea recortada");
     expect(salida.length).toBeLessThan(edicion.TOPE_CARACTERES_ZONA + 1_000);
@@ -3132,7 +3167,7 @@ describe("editar devuelve como queda la zona: para la edicion siguiente no hace 
   it("lineas largas que no llegan a su tope: manda el de caracteres, y lo que no cabe se dice", () => {
     caja().escribirArchivo("datos.txt", "inicio\nfin\n");
     const bloque = Array.from({ length: 50 }, (_, i) => `${i + 1}:${"d".repeat(400)}`).join("\n");
-    const salida = caja().editarArchivo("datos.txt", [{ viejo: "fin", nuevo: `${bloque}\nfin` }]);
+    const salida = caja().editarArchivo("datos.txt", { viejo: "fin", nuevo: `${bloque}\nfin` });
     expect(salida).not.toContain("linea recortada");
     expect(lineasDeZona(salida).length).toBeLessThan(50);
     expect(salida.length).toBeLessThan(edicion.TOPE_CARACTERES_ZONA + 1_000);
@@ -3141,7 +3176,7 @@ describe("editar devuelve como queda la zona: para la edicion siguiente no hace 
 
   it("en un archivo de claves la zona va TAPADA, como al leerlo", () => {
     caja().escribirArchivo(".env", "CLAVE=sk-secreto-de-verdad\nOTRA=1\n");
-    const salida = caja().editarArchivo(".env", [{ viejo: "OTRA=1", nuevo: "OTRA=2" }]);
+    const salida = caja().editarArchivo(".env", { viejo: "OTRA=1", nuevo: "OTRA=2" });
     expect(salida).toMatch(/^Editado/);
     expect(lineasDeZona(salida)).toContain("    1|CLAVE=<oculto: 20 caracteres>");
     expect(salida).not.toContain("sk-secreto");
@@ -3150,14 +3185,14 @@ describe("editar devuelve como queda la zona: para la edicion siguiente no hace 
   it("el aviso de los saltos mezclados sigue saliendo", () => {
     writeFileSync(dentro("mezcla.txt"), "uno\r\ndos\ntres\r\n");
     caja().leerArchivo("mezcla.txt");
-    const salida = caja().editarArchivo("mezcla.txt", [{ viejo: "dos", nuevo: "DOS" }]);
+    const salida = caja().editarArchivo("mezcla.txt", { viejo: "dos", nuevo: "DOS" });
     expect(salida).toContain("Aviso: el archivo mezclaba finales de linea");
     expect(lineasDeZona(salida)).toContain("    2|DOS");
   });
 
   it("un ERROR no cambia: sin zona", () => {
     caja().escribirArchivo("largo.txt", numerado(10));
-    const salida = caja().editarArchivo("largo.txt", [{ viejo: "no esta", nuevo: "x" }]);
+    const salida = caja().editarArchivo("largo.txt", { viejo: "no esta", nuevo: "x" });
     expect(salida).toMatch(/^ERROR/);
     expect(lineasDeZona(salida)).toEqual([]);
   });
@@ -3167,8 +3202,8 @@ describe("editar devuelve como queda la zona: para la edicion siguiente no hace 
     const antes = numerado(30).length;
     process.env["ESCUADRON_SIN_ZONA"] = "1";
     try {
-      expect(caja().editarArchivo("largo.txt", [{ viejo: "linea 15\n", nuevo: "nueva A\nnueva B\n" }])).toBe(
-        `Editado largo.txt: 1 sustitucion(es) en 1 edicion(es).\n(${antes} -> ${antes - 9 + 16} caracteres, +1 lineas)`,
+      expect(caja().editarArchivo("largo.txt", { viejo: "linea 15\n", nuevo: "nueva A\nnueva B\n" })).toBe(
+        `Editado largo.txt: 1 sustitucion(es).\n(${antes} -> ${antes - 9 + 16} caracteres, +1 lineas)`,
       );
     } finally {
       delete process.env["ESCUADRON_SIN_ZONA"];
@@ -3205,7 +3240,7 @@ describe("mover y borrar no destruyen en silencio", () => {
     caja().mover("viejo.ts", "nuevo.ts");
     // Si la marca no viajara, esto seria un "no lo has leido": un paso perdido
     // por contabilidad nuestra, no por un error suyo.
-    expect(caja().editarArchivo("nuevo.ts", [{ viejo: "const x = 1", nuevo: "const x = 2" }])).not.toMatch(
+    expect(caja().editarArchivo("nuevo.ts", { viejo: "const x = 1", nuevo: "const x = 2" })).not.toMatch(
       /^ERROR/,
     );
   });
@@ -3389,7 +3424,7 @@ describe("fuera de la carpeta de trabajo, con permiso", () => {
     const casos: Array<[string, Record<string, unknown>, Array<[string, string]>]> = [
       ["ver_codigo", { que: "simbolos", ruta: fueraTs }, [[fueraTs, "leer"]]],
       ["buscar", { patron: "a", en: otra() }, [[otra(), "leer"]]],
-      ["editar_archivo", { ruta: fueraTs, ediciones: [] }, [[fueraTs, "escribir"]]],
+      ["editar_archivo", { ruta: fueraTs, viejo: "a", nuevo: "b" }, [[fueraTs, "escribir"]]],
       ["mover", { origen: fueraTs, destino: "a.ts" }, [[fueraTs, "escribir"]]],
       ["borrar", { ruta: fueraTs }, [[fueraTs, "escribir"]]],
       ["correr", { comando: "ls", carpeta: otra() }, [[otra(), "leer"]]],
@@ -3445,7 +3480,7 @@ describe("fuera de la carpeta de trabajo, con permiso", () => {
     caja().aprobarCarpetas([real(otra())]);
     const ruta = path.join(otra(), "n.md");
     caja().escribirArchivo(ruta, "hola\nadios\n");
-    const salida = caja().editarArchivo(ruta, [{ viejo: "adios", nuevo: "hasta luego" }]);
+    const salida = caja().editarArchivo(ruta, { viejo: "adios", nuevo: "hasta luego" });
     expect(salida).toMatch(/no hay deshacer/);
     expect(lineasDeZona(salida)).toContain("    2|hasta luego");
   });

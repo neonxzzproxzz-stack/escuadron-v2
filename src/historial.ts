@@ -224,9 +224,10 @@ function notaDeLoEscrito(largo: number): string {
  *
  * JSON valido y con la misma forma, porque se reenvian al proveedor y los leen
  * otros: `ruta` intacta (de ella sale la pista de la fila al reabrir un hilo,
- * `repasar`), `contenido` una cadena, y `ediciones` una lista de tantas como
- * habia, con su `todas` y sus textos cortos tal cual. El «+10 −13» y el diff de
- * la ventana no salen de aqui: van en `cambios`, colgados del `tool`.
+ * `repasar`), `contenido` una cadena, `viejo` y `nuevo` sueltos, con su `todas`
+ * (una edicion por llamada, desde el 12-11), y en un hilo de antes, `ediciones`
+ * una lista de tantas como habia, con sus textos cortos tal cual. El «+10 −13» y
+ * el diff de la ventana no salen de aqui: van en `cambios`, colgados del `tool`.
  *
  * Unos argumentos que no son JSON (llegaron cortados) no se tocan: no tienen
  * forma que conservar, y su `tool` ya dice que no se ejecuto nada.
@@ -246,20 +247,27 @@ function argumentosEncogidos(funcion: { name: string; arguments: string }): stri
   const encoger = (texto: unknown): unknown =>
     typeof texto === "string" && texto.length > RESTO_DE_RESULTADO ? notaDeLoEscrito(texto.length) : texto;
 
+  /** `viejo` y `nuevo` de una edicion, en su sitio: lo demas (`todas`), igual. */
+  const encogerEdicion = (edicion: Record<string, unknown>): Record<string, unknown> => {
+    const una = { ...edicion };
+    for (const campo of ["viejo", "nuevo"]) if (campo in una) una[campo] = encoger(una[campo]);
+    return una;
+  };
+
   let nuevos: Record<string, unknown>;
   if (funcion.name === "escribir_archivo") {
     nuevos = { ...args, contenido: encoger(args["contenido"]) };
   } else {
+    // La de ahora: los campos sueltos.
+    nuevos = encogerEdicion(args);
+    // La de un hilo de antes del 12-11: `ediciones`, una lista. Un texto ahi no se toca.
     const ediciones = args["ediciones"];
-    if (!Array.isArray(ediciones)) return null;
-    nuevos = {
-      ...args,
-      ediciones: ediciones.map((edicion: unknown) => {
-        if (typeof edicion !== "object" || edicion === null || Array.isArray(edicion)) return edicion;
-        const una = edicion as Record<string, unknown>;
-        return { ...una, viejo: encoger(una["viejo"]), nuevo: encoger(una["nuevo"]) };
-      }),
-    };
+    if (Array.isArray(ediciones)) {
+      nuevos["ediciones"] = ediciones.map((edicion: unknown) =>
+        typeof edicion !== "object" || edicion === null || Array.isArray(edicion)
+          ? edicion
+          : encogerEdicion(edicion as Record<string, unknown>));
+    }
   }
   const texto = JSON.stringify(nuevos);
   return texto.length < funcion.arguments.length ? texto : null;
