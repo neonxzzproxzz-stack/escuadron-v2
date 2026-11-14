@@ -46,6 +46,7 @@ import { Conversacion } from "./dist/bucle.js";
 import { crearPedir } from "./dist/modelo.js";
 import { fuenteDeOficio, leerOficio } from "./dist/oficio/oficio.js";
 import { Puntos } from "./dist/puntos.js";
+import { lineaDelTope, topeDeSalida } from "./dist/topes.js";
 import { TAREAS } from "./banco/tareas.mjs";
 
 /**
@@ -210,7 +211,11 @@ async function main() {
   // otra vez el 12-11: sin ESCUADRON_MODELO, la fila salia con el 404 y sin hablar con nadie].
   const modelo = process.env.ESCUADRON_MODELO ?? "nvidia/nemotron-3-ultra-550b-a55b";
   const baseURL = process.env.OPENAI_BASE_URL ?? "https://integrate.api.nvidia.com/v1";
-  const pedir = crearPedir({ apiKey, modelo, baseURL });
+  // El tope de salida de ese modelo, como en la CLI: `ESCUADRON_MAX_TOKENS` o
+  // `topes.json`, y sin nada el de siempre. Va en la cabecera, abajo.
+  const tope = topeDeSalida({ modelo, baseURL });
+  for (const aviso of tope.avisos) console.log(`\n  ! ${aviso}`);
+  const pedir = crearPedir({ apiKey, modelo, baseURL, maxTokens: tope.maxTokens, comoBajarElTope: tope.comoBajarlo });
   // Los puntos de retorno del banco, en un temporal: no se llenan los datos de
   // la aplicacion con puntos de carpetas que se borran al acabar cada corrida.
   const almacenes = mkdtempSync(path.join(tmpdir(), "escuadron-banco-puntos-"));
@@ -235,6 +240,9 @@ async function main() {
   console.log(`  zona tras editar: ${process.env.ESCUADRON_SIN_ZONA === "1" ? "APAGADA (ESCUADRON_SIN_ZONA=1)" : "encendida"}`);
   // Las tablas de antes del 12-11 van sin marca: sus corridas no eran independientes.
   console.log("  marca por corrida: si (corridas independientes de la cache del proveedor)");
+  // Con otro tope es otra tabla: caben otros archivos en una llamada, y se espera
+  // otro silencio. Las de antes del 13-11 son todas con el de por defecto.
+  console.log(`  ${lineaDelTope(tope)}`);
 
   const resumen = [];
   for (const tarea of tareas) {

@@ -21,6 +21,7 @@ import { crearPedir } from "./dist/modelo.js";
 import { afinar, enPalabras, resumir } from "./dist/oficio/afinar.js";
 import { correrEnCopia, paraAfinar } from "./dist/oficio/corrida.js";
 import { caracteres, guardarOficio, leerIntentos, leerOficio, olvidarOficio, registrarIntento, textoParaElSistema } from "./dist/oficio/oficio.js";
+import { lineaDelTope, topeDeSalida } from "./dist/topes.js";
 import { TAREAS } from "./banco/tareas.mjs";
 
 function distAlDia() {
@@ -113,15 +114,27 @@ async function main() {
   const lectura = leerOficio(modelo);
   if ("roto" in lectura) console.log(`\n  El oficio guardado esta roto y se ignora: ${lectura.roto}`);
   const oficioActual = "guardado" in lectura ? lectura.guardado.oficio : null;
-  const pedir = crearPedir({ apiKey, modelo, baseURL });
-  const pedirSinHerramientas = crearPedir({ apiKey, modelo, baseURL, sinHerramientas: true });
+  // El tope de salida de ese modelo, como en `medir.js`: el mismo para los dos.
+  const tope = topeDeSalida({ modelo, baseURL });
+  for (const aviso of tope.avisos) console.log(`\n  ! ${aviso}`);
+  const pedir = crearPedir({ apiKey, modelo, baseURL, maxTokens: tope.maxTokens, comoBajarElTope: tope.comoBajarlo });
+  const pedirSinHerramientas = crearPedir({
+    apiKey,
+    modelo,
+    baseURL,
+    sinHerramientas: true,
+    maxTokens: tope.maxTokens,
+    comoBajarElTope: tope.comoBajarlo,
+  });
   const almacenes = mkdtempSync(path.join(tmpdir(), "escuadron-afinar-puntos-"));
   const delBanco = new Map(TAREAS.map((t) => [t.nombre, t]));
 
   console.log(`\n  Afinar: ${tarea.nombre}, N=${n}${controles.length ? `, control ${controles.map((c) => c.nombre).join(", ")}` : ""}`);
   console.log(`  modelo: ${modelo}  ·  ${baseURL}`);
   console.log(`  oficio de partida: ${"guardado" in lectura ? `version ${lectura.guardado.version}` : "ninguno"}`);
-  console.log(`  ver_codigo y errores tras editar: ${process.env.ESCUADRON_SIN_VISION === "1" ? "APAGADOS (ESCUADRON_SIN_VISION=1)" : "encendidos"}\n`);
+  console.log(`  ver_codigo y errores tras editar: ${process.env.ESCUADRON_SIN_VISION === "1" ? "APAGADOS (ESCUADRON_SIN_VISION=1)" : "encendidos"}`);
+  // Como en `medir.js`: con otro tope, otras medidas.
+  console.log(`  ${lineaDelTope(tope)}\n`);
 
   try {
     const resultado = await afinar(

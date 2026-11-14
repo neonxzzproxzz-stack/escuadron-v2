@@ -30,7 +30,6 @@ import { Conversacion, MAX_PASOS } from "./bucle.js";
 import type { Pedir } from "./bucle.js";
 import { Caja, faltaEnAnadidas } from "./caja.js";
 import { resolverEjecutable } from "./comando.js";
-import { crearPedir } from "./modelo.js";
 import { fuenteDeOficio } from "./oficio/oficio.js";
 import { listarModelos, puedeUsar } from "./modelos.js";
 import { Puntos } from "./puntos.js";
@@ -39,6 +38,7 @@ import { anadirAlRegistro, lineaDeRegistro, rutaDelRegistro } from "./registro.j
 import { arrancarServidor } from "./servidor.js";
 import { elegirCarpetaEnWindows } from "./selector-carpeta.js";
 import { Sesion } from "./sesion.js";
+import { crearPedirPorModelo } from "./topes.js";
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 
@@ -128,17 +128,15 @@ async function main(): Promise<number> {
     porDefecto: { carpeta: "trabajo", modelo: "gpt-4o-mini" },
   });
   let recuerdoRoto = false;
-  // Un `pedir` por modelo, hecho la primera vez que hace falta: la ventana
-  // deja elegir otro entre turnos (ver `/api/modelo` en `servidor.ts`).
-  const pedidos = new Map<string, Pedir>();
-  const pedirPara = (elegido: string): Pedir => {
-    let pedir = pedidos.get(elegido);
-    if (!pedir) {
-      pedir = crearPedir({ apiKey, modelo: elegido, ...(baseURL ? { baseURL } : {}) });
-      pedidos.set(elegido, pedir);
-    }
-    return pedir;
-  };
+  // Un `pedir` por modelo, cada uno con su tope de salida (`topes.ts`), hecho la
+  // primera vez que hace falta: la ventana deja elegir otro entre turnos (ver
+  // `/api/modelo` en `servidor.ts`). Lo que no vale del tope, aqui, como lo de
+  // `recuerdo.json`.
+  const pedirPara: (elegido: string) => Pedir = crearPedirPorModelo({
+    apiKey,
+    baseURL,
+    avisar: (texto) => console.log(`  ${texto}`),
+  });
   // La lista se pide una vez; si falla, se vuelve a pedir la vez siguiente.
   let lista: Promise<string[]> | null = null;
   const modelos = (): Promise<string[]> => {
