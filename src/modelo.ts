@@ -28,7 +28,7 @@
  *    se reintenta UNA vez sin pedirlo y se deja de pedir para el resto.
  */
 
-import OpenAI, { APIError } from "openai";
+import OpenAI, { APIConnectionError, APIError } from "openai";
 
 import type { Pedir, Respuesta } from "./bucle.js";
 import type { LlamadaDeHerramienta } from "./historial.js";
@@ -189,8 +189,32 @@ export interface OpcionesDeModelo {
 const SATURADO =
   /overload|saturad|rate.?limit|too many requests|timeout|timed out|temporarily|unavailable|try again|hang up|econnreset|socket/i;
 
+/**
+ * Los `code` de la cadena de causas de un error, del de fuera al de dentro: el SDK
+ * envuelve el `TypeError: fetch failed` de undici, que envuelve el de verdad
+ * (`UND_ERR_SOCKET`, `ECONNRESET`, `ENOTFOUND`...). Con tope, por si la cadena da
+ * la vuelta.
+ */
+function codigosDeLaCausa(error: unknown): string[] {
+  const codigos: string[] = [];
+  let actual: unknown = error;
+  for (let i = 0; i < 8 && typeof actual === "object" && actual !== null; i++) {
+    const { code, cause } = actual as { code?: unknown; cause?: unknown };
+    if (typeof code === "string" && code) codigos.push(code);
+    actual = cause;
+  }
+  return codigos;
+}
+
 /** Un fallo del proveedor del que tiene sentido reintentar. */
 export function esTransitorio(error: unknown): boolean {
+  // Un fallo de RED: la peticion no llego o la respuesta no volvio (el SDK lo
+  // levanta como «Connection error.» o «Request timed out.», sin estado). [usuario,
+  // 14-11-2026] Sin esto un corte de un momento tiraba el turno entero tras un
+  // archivo de 8 minutos: la frase no casa con `SATURADO`. La excepcion, el
+  // despachador que no casa con el `fetch` (el SDK lo reconoce por este codigo):
+  // es nuestro, como un 400, y esperar no lo arregla.
+  if (error instanceof APIConnectionError) return !codigosDeLaCausa(error).includes("UND_ERR_INVALID_ARG");
   if (error instanceof APIError) {
     const estado = error.status ?? 0;
     if (estado === 408 || estado === 409 || estado === 429 || estado >= 500) return true;
@@ -252,9 +276,29 @@ export function esperaPedida(error: unknown, ahora = Date.now()): number | null 
   return Number.isNaN(cuando) ? null : Math.max(0, cuando - ahora);
 }
 
-function motivo(error: unknown): string {
-  if (error instanceof APIError) return `${error.status ?? "?"} ${error.name}`;
-  return (error as Error).name;
+/** El largo de lo que se cuenta del mensaje de un fallo: cabe en una linea del aviso. */
+const LARGO_DEL_FALLO = 160;
+
+/**
+ * Que fallo, en una linea corta: el estado (o «?» si no lo hubo) y el nombre como
+ * siempre, mas el mensaje y los codigos de su causa. [usuario, 14-11-2026] Con solo
+ * «? Error» no se sabia si fue la red, un plazo o el proveedor: el mensaje dice
+ * cual («Connection error.», «Request timed out.»), y el codigo de undici o del
+ * sistema (`ECONNRESET`, `UND_ERR_CONNECT_TIMEOUT`, `ENOTFOUND`) dice por que.
+ */
+export function describirFallo(error: unknown): string {
+  const base =
+    error instanceof APIError ? `${error.status ?? "?"} ${error.name}` : ((error as Error)?.name ?? "Error");
+  let mensaje = (error instanceof Error ? error.message : String(error)).split("\n")[0]!.replace(/\s+/g, " ").trim();
+  // El SDK pone el estado delante del mensaje («503 upstream caido»): ya va en la base.
+  if (error instanceof APIError && error.status && mensaje.startsWith(`${error.status} `)) {
+    mensaje = mensaje.slice(`${error.status} `.length);
+  }
+  if (mensaje.length > LARGO_DEL_FALLO) mensaje = `${mensaje.slice(0, LARGO_DEL_FALLO - 1)}…`;
+  const codigos = [...new Set(codigosDeLaCausa(error))];
+  return (
+    base + (mensaje ? `: ${mensaje}` : "") + (codigos.length ? ` (${codigos.join(", ")})` : "")
+  );
 }
 
 /** Lo que lanza la peticion cuando la corta la persona. Nunca se reintenta. */
@@ -529,9 +573,11 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
         if (intentos >= reintentos) {
           // Un error es un paso perdido: si el proveedor dijo cuando volver, ese
           // es justo el dato que necesita quien lo vuelva a lanzar.
-          if (pedida === null) throw error;
+          // Lo que fallo y cuantas veces: «Connection error.» a secas no decia ni el
+          // por que ni que ya se habia insistido.
+          if (pedida === null) throw new Error(`${describirFallo(error)}; se agotaron los ${reintentos} reintentos.`);
           throw new Error(
-            `${motivo(error)}: se agotaron los ${reintentos} reintentos, y el proveedor pide esperar ` +
+            `${describirFallo(error)}; se agotaron los ${reintentos} reintentos, y el proveedor pide esperar ` +
             `${segundos(pedida)} s antes de volver a intentarlo.`,
           );
         }
@@ -540,7 +586,7 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
         const espera = pedida !== null ? Math.max(pedida, esperaBase) : esperaBase * 2 ** intentos;
         if (esperado + espera > esperaMax) {
           throw new Error(
-            `${motivo(error)}: ${pedida !== null ? "el proveedor pide esperar" : "tocaria esperar"} ` +
+            `${describirFallo(error)}; ${pedida !== null ? "el proveedor pide esperar" : "tocaria esperar"} ` +
             `${segundos(pedida ?? espera)} s antes de volver a intentarlo` +
             (esperado ? `, y ya se llevan ${segundos(esperado)} s esperando en este paso` : "") +
             `. Aqui no se esperan mas de ${segundos(esperaMax)} s por paso: tanto no es un atasco, ` +
@@ -552,7 +598,7 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
         alEvento({
           tipo: "aviso",
           texto:
-            `${motivo(error)}; reintento ${intentos}/${reintentos} en ${espera / 1000}s` +
+            `${describirFallo(error)}; reintento ${intentos}/${reintentos} en ${espera / 1000}s` +
             (pedida !== null ? " (lo pide el proveedor)" : ""),
         });
         await esperar(espera, corte);
