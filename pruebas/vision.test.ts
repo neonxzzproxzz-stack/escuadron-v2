@@ -542,7 +542,7 @@ describe("la herramienta, en el bucle", () => {
 describe("los errores tras editar, sin pedirlos: como un servidor de lenguaje", () => {
   async function editar(caja: Caja, ruta: string, viejo: string, nuevo: string, corte?: AbortSignal): Promise<string> {
     await ejecutarHerramienta(caja, "leer_archivo", { ruta });
-    return ejecutarHerramienta(caja, "editar_archivo", { ruta, ediciones: [{ viejo, nuevo }] }, corte);
+    return ejecutarHerramienta(caja, "editar_archivo", { ruta, viejo, nuevo }, corte);
   }
 
   it("una edicion que rompe los tipos lo dice en su resultado, con la linea", async () => {
@@ -550,6 +550,15 @@ describe("los errores tras editar, sin pedirlos: como un servidor de lenguaje", 
     const dicho = await editar(caja, "a.ts", "= 1;", '= "uno";');
     expect(dicho).toMatch(/^Editado a\.ts/);
     expect(dicho).toContain("que antes no tenia");
+    expect(dicho).toContain("1  TS2322");
+  }, LENTO);
+
+  it("los errores nuevos van DETRAS de la zona editada: lo ultimo que lee es lo que tiene que arreglar", async () => {
+    const { caja } = proyecto({ "a.ts": "export const n: number = 1;\nexport const m = n + 1;\n" });
+    const dicho = await editar(caja, "a.ts", "= 1;", '= "uno";');
+    const zona = dicho.indexOf('\n    1|export const n: number = "uno";\n');
+    expect(zona).toBeGreaterThan(0);
+    expect(dicho.indexOf("que antes no tenia")).toBeGreaterThan(zona);
     expect(dicho).toContain("1  TS2322");
   }, LENTO);
 
@@ -598,12 +607,12 @@ describe("los errores tras editar, sin pedirlos: como un servidor de lenguaje", 
     };
 
     const antes = cortarEnLa(1);
-    const nada = await ejecutarHerramienta(caja, "editar_archivo", { ruta: "a.ts", ediciones: [{ viejo: "= 1", nuevo: '= "x"' }] }, antes.signal);
+    const nada = await ejecutarHerramienta(caja, "editar_archivo", { ruta: "a.ts", viejo: "= 1", nuevo: '= "x"' }, antes.signal);
     expect(nada).toContain("Interrumpido");
     expect(readFileSync(path.join(raiz, "a.ts"), "utf8")).toBe("export const n: number = 1;\n");
 
     const despues = cortarEnLa(2);
-    const hecho = await ejecutarHerramienta(caja, "editar_archivo", { ruta: "a.ts", ediciones: [{ viejo: "= 1", nuevo: '= "x"' }] }, despues.signal);
+    const hecho = await ejecutarHerramienta(caja, "editar_archivo", { ruta: "a.ts", viejo: "= 1", nuevo: '= "x"' }, despues.signal);
     // El cambio se hizo: decir "ERROR" mandaria al modelo a repetirlo.
     expect(hecho).toMatch(/^Editado a\.ts/);
     expect(hecho).toContain("se corto antes de mirar");
@@ -613,7 +622,7 @@ describe("los errores tras editar, sin pedirlos: como un servidor de lenguaje", 
     const { caja } = proyecto({ "a.ts": "export const n: number = 1;\n" });
     const modelo = new ModeloDeMentira(
       contesta("", [llamada("leer_archivo", { ruta: "a.ts" })]),
-      contesta("", [llamada("editar_archivo", { ruta: "a.ts", ediciones: [{ viejo: "= 1", nuevo: "= 2" }] })]),
+      contesta("", [llamada("editar_archivo", { ruta: "a.ts", viejo: "= 1", nuevo: "= 2" })]),
       contesta("Hecho."),
     );
     const eventos: Evento[] = [];

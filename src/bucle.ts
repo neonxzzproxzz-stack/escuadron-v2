@@ -21,12 +21,13 @@ import type { AlEvento, CambioDeArchivo, EventoDeSesion, PasoDelPlan, ResumenDeC
 import { alVacio } from "./eventos.js";
 import { diferencia } from "./diferencia.js";
 import type { LlamadaDeHerramienta, Mensaje } from "./historial.js";
-import { encogerResultadosViejos, historialRoto, podar } from "./historial.js";
+import { LIMITE_HISTORIAL, encogerResultadosViejos, historialRoto, podar } from "./historial.js";
 import type { Caja, RutaDeFuera } from "./caja.js";
 import { PERMITIDOS } from "./caja.js";
-import { ejecutarHerramienta, soloLee } from "./herramientas.js";
+import { ejecutarHerramienta, nombresParaElModelo, soloLee } from "./herramientas.js";
 import { nombreDelPrograma } from "./comando.js";
-import { ErrorDeShell, analizar, programasDe } from "./shell.js";
+import { ErrorDeShell, analizar, literal } from "./shell.js";
+import type { Comando } from "./shell.js";
 import { leerNotas, paraElSistema } from "./notas.js";
 import type { FuenteDeOficio } from "./oficio/oficio.js";
 import { NOMBRE_REGLAS, leerReglas, reglaQueBloquea } from "./permisos.js";
@@ -58,6 +59,18 @@ export const TOPE_PASOS_PLAN = 12;
  * mismo dia el index.html se corto 3 veces y a la cuarta cupo.
  */
 export const CORTADAS_SEGUIDAS_MAX = 4;
+/**
+ * Respuestas seguidas sin texto, sin herramientas y sin cortar, tras las que se
+ * para el turno: el `EMPUJE` no tiene tope, y cada vuelta gasta un paso.
+ *
+ * [12-11-2026, banco `firma` con Nemotron ultra por NVIDIA] Cuatro corridas de 40
+ * pasos sin una sola herramienta, de 242.660 a 242.729 tokens cada una y a 1,5 s
+ * por paso, y la fila salio como un fallo del agente. [SUPUESTO: que eran vacias
+ * se deduce de esas cifras; la tabla no guarda las respuestas.] Minutos despues,
+ * la misma tarea con el mismo montaje trabajaba normal. Un modelo que se calla una
+ * vez sale con el empujon; cuatro seguidas, como las cortadas, ya no son el modelo.
+ */
+export const VACIAS_SEGUIDAS_MAX = 4;
 
 /** Lo que se puede ejecutar tal cual con la lista blanca, sin configurar nada. */
 const EJECUTABLES_A_MANO = new Set([".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py"]);
@@ -79,6 +92,26 @@ const NO_VERIFICAN = new Set([
   "grep", "head", "tail", "wc", "sort", "uniq", "jq", "rg", "fd",
   "cd", "pwd", "export", "unset", "true", "false", "sleep", "jobs", "kill",
 ]);
+
+/**
+ * Lo que se le pregunta a un interprete sobre si mismo --su version, su ayuda--:
+ * no ejecuta una linea del proyecto. [revision del 10-11, con el modelo de mentira]
+ * Tras escribir un `a.js` roto, `node --version` con 0 abria el freno de
+ * `terminar`, y cerraba con «Hecho y verificado».
+ *
+ * Estrecho a proposito: solo cuando TODOS los argumentos son de esta lista. Con un
+ * guion delante (`node a.js --version`) la bandera es del guion y si se ejecuta;
+ * `-e`, `-c` y `-m` ejecutan. Solo los interpretes: un programa de fuera aprobado
+ * por la persona que sale con 0 abre el freno (usuario, 02-11).
+ */
+const DE_NODE = new Set(["-v", "--version", "-h", "--help", "--v8-options"]);
+const DE_PYTHON = new Set(["-V", "-VV", "--version", "-h", "-?", "--help", "--help-env", "--help-xoptions", "--help-all"]);
+const SOBRE_SI_MISMO: Readonly<Record<string, ReadonlySet<string>>> = {
+  node: DE_NODE,
+  python: DE_PYTHON,
+  python3: DE_PYTHON,
+  py: DE_PYTHON,
+};
 
 export interface Respuesta {
   texto: string;
@@ -282,11 +315,31 @@ export function esCodigo(ruta: string): boolean {
 export function verificaAlgo(comando: string): boolean {
   try {
     const delante = analizar(comando).filter((cadena) => !cadena.fondo);
-    return programasDe(delante).some((p) => !NO_VERIFICAN.has(nombreDelPrograma(p)));
+    return delante.some((cadena) => cadena.tuberias.some((t) => t.comandos.some(ejecutaCodigo)));
   } catch (error) {
     if (error instanceof ErrorDeShell) return false;
     throw error;
   }
+}
+
+/**
+ * Si ese comando de la linea ejecuta algo: ni es de mirar (`NO_VERIFICAN`) ni le
+ * pregunta al interprete por si mismo (`SOBRE_SI_MISMO`). Uno con solo asignaciones
+ * no ejecuta nada. Un argumento en una variable no se sabe cual es: cuenta como
+ * ejecutar, como antes.
+ */
+function ejecutaCodigo(comando: Comando): boolean {
+  const programa = comando.palabras[0];
+  if (!programa) return false;
+  const nombre = nombreDelPrograma(literal(programa) ?? "");
+  if (NO_VERIFICAN.has(nombre)) return false;
+  const banderas = SOBRE_SI_MISMO[nombre];
+  const argumentos = comando.palabras.slice(1);
+  if (!banderas || !argumentos.length) return true;
+  return !argumentos.every((palabra) => {
+    const valor = literal(palabra);
+    return valor !== null && banderas.has(valor);
+  });
 }
 
 /** Lo que se ensena junto al nombre de una herramienta: su ruta, su comando o su patron. */
@@ -308,6 +361,16 @@ function argumentosEnteros(llamada: LlamadaDeHerramienta): boolean {
   }
 }
 
+/**
+ * Lo que recibe el `terminar` que cierra el turno. Con esto `repasar` (`sesion.ts`)
+ * sabe, al reabrir un hilo, que ese resumen es el del cierre: un `terminar` frenado
+ * recibe su `ERROR`, y el de detras de un cierre, «No ejecutado». Fijo: lo llevan
+ * los hilos guardados desde el principio.
+ */
+export const TURNO_CERRADO = "Turno cerrado.";
+/** La pista de la fila de un `terminar` frenado, igual en vivo y al reabrir un hilo. */
+export const PISTA_DEL_FRENO = "sin ejecutar";
+
 /** Lo que se le dice al modelo que contesta con texto a mitad de un trabajo. */
 export const EMPUJE = "Usa las herramientas para hacer el trabajo, o llama a `terminar` si ya esta.";
 const AVISO_DEL_FINAL = "AVISO: te quedan ";
@@ -322,16 +385,100 @@ export const CORTADA =
   "se perdio: no se ha ejecutado nada. Si era un archivo grande, no cabe en una respuesta: escribe " +
   "una primera parte con escribir_archivo y anade el resto por trozos con editar_archivo.";
 
+/** La ultima linea de `correr` que ejecutaba codigo y acabo con un codigo que no es 0. */
+interface CorridaFallida {
+  comando: string;
+  codigo: number;
+}
+
+/** Lo que cabe de un comando dentro de una frase: un `node -e "..."` puede traer un archivo entero. */
+const TOPE_COMANDO_EN_FRASE = 120;
+function enCorto(comando: string): string {
+  const linea = comando.replace(/\s+/g, " ").trim();
+  return linea.length > TOPE_COMANDO_EN_FRASE ? `${linea.slice(0, TOPE_COMANDO_EN_FRASE)}...` : linea;
+}
+
 /**
  * Lo que se le dice cuando da el turno por acabado --con `terminar` o con un
- * texto-- habiendo escrito codigo que no ha corrido.
+ * texto-- habiendo escrito codigo que no ha demostrado que corre: que no lo ha
+ * ejecutado o, si lo ultimo que corrio fallo, que comando fue y con que codigo.
+ *
+ * [revision del 10-11, con el modelo de mentira] Con una sola frase, a quien lo
+ * habia corrido y le habia salido un 1 se le decia «no lo has ejecutado»: falso,
+ * y le mandaba a correr lo que ya habia visto fallar. La primera frase no cambia:
+ * es la que se ha medido.
  */
 const PREFIJO_SIN_CORRER = "ERROR: todavia no. Escribiste ";
-function frenoSinCorrer(archivos: string[]): string {
+function frenoSinCorrer(archivos: string[], fallida: CorridaFallida | null): string {
+  const escritos = archivos.slice(0, 5).join(", ");
+  if (fallida) {
+    return (
+      `${PREFIJO_SIN_CORRER}${escritos} y lo ultimo que corriste, \`${enCorto(fallida.comando)}\`, salio con ` +
+      `codigo ${fallida.codigo}: eso es un fallo, no una comprobacion. Lee su salida, arregla la causa y vuelve a ` +
+      "correrlo; si no lo vas a arreglar, tu resumen tiene que decir que falla y con que codigo."
+    );
+  }
   return (
-    `${PREFIJO_SIN_CORRER}${archivos.slice(0, 5).join(", ")} y no lo has ejecutado. Correlo con ` +
+    `${PREFIJO_SIN_CORRER}${escritos} y no lo has ejecutado. Correlo con ` +
     "`correr` y mira el codigo de salida; si falla, arreglalo. Un cambio sin correr no esta terminado."
   );
+}
+
+/**
+ * Las llamadas de la tanda que fallaron, con la regla de la ventana (`esFallo`) y
+ * dichas como su fila: el nombre y su pista, en una linea. `contenidos` es lo que
+ * recibio cada una, por su id; sin `plan` (decidido el 10-11: su error ni se pinta,
+ * y no es el trabajo) ni `terminar`.
+ */
+function fallidasEn(llamadas: LlamadaDeHerramienta[], contenidos: ReadonlyMap<string, string>): string[] {
+  const fallidas = llamadas.flatMap((llamada) => {
+    const nombre = llamada.function.name;
+    const contenido = contenidos.get(llamada.id);
+    if (nombre === "plan" || nombre === "terminar" || contenido === undefined || !esFallo(nombre, contenido)) return [];
+    let pista = "";
+    try {
+      pista = pistaDe(JSON.parse(llamada.function.arguments || "{}") as Record<string, unknown>);
+    } catch {
+      // Unos argumentos cortados: va el nombre solo.
+    }
+    return [enCorto(pista ? `${nombre} ${pista}` : nombre)];
+  });
+  return [...new Set(fallidas)];
+}
+
+/**
+ * Lo que se le dice cuando llama a `terminar` en la misma respuesta que una
+ * herramienta que falla: su resumen se escribio sin ver ese resultado.
+ * [revision del 10-11, con el modelo de mentira] Un `editar_archivo` que no
+ * encontro su texto y «Arreglado» en la misma respuesta cerraban el turno.
+ */
+function frenoTrasUnFallo(fallidas: string[]): string {
+  const cuales =
+    fallidas.slice(0, 3).map((f) => `\`${f}\``).join(", ") + (fallidas.length > 3 ? ` y ${fallidas.length - 3} mas` : "");
+  return (
+    `ERROR: todavia no. En esta misma respuesta ${fallidas.length > 1 ? "fallaron" : "fallo"} ${cuales}, y ` +
+    "llamaste a `terminar` sin haber visto ese resultado: tu resumen se escribio a ciegas. Antes de cerrar, lee lo " +
+    "que devolvio; si se puede arreglar, arreglalo, y si no, vuelve a llamar a `terminar` diciendo que fallo y por que."
+  );
+}
+
+/**
+ * Lo que se le dice a la PERSONA, justo antes del cierre, cuando el turno acaba
+ * sin haber visto funcionar lo que hizo; null si no hay nada que decir.
+ *
+ * El freno es de una vez (rebotar siempre mataria el turno sin cierre), asi que a
+ * la segunda el modelo cierra con su resumen, y de un «funciona» sin respaldo solo
+ * quedaba su palabra. Esto lo dice la maquina, con lo que ella vio. Con «» y no con
+ * comillas de codigo: la ventana lo pinta como texto, sin marcado.
+ */
+function avisoAlCerrar(sinVerificar: string[], fallida: CorridaFallida | null): string | null {
+  const corrida = fallida ? `«${enCorto(fallida.comando)}» salio con codigo ${fallida.codigo}` : "";
+  if (!sinVerificar.length) return fallida ? `El turno cierra con lo ultimo que corrio en fallo: ${corrida}.` : null;
+  const escritos =
+    sinVerificar.slice(0, 5).join(", ") + (sinVerificar.length > 5 ? ` y ${sinVerificar.length - 5} mas` : "");
+  return fallida
+    ? `El turno cierra sin verificar: escribio ${escritos}, y lo ultimo que corrio fallo: ${corrida}.`
+    : `El turno cierra sin verificar: escribio ${escritos} y no lo ejecuto.`;
 }
 
 /** Lo que se le dice cuando cierra con texto y su plan aun tiene pasos sin hacer. */
@@ -340,6 +487,45 @@ function planPendiente(pasos: string[]): string {
   return (
     `${PREFIJO_PLAN_PENDIENTE}${pasos.map((p) => `"${p}"`).join(", ")}. Hazlos con las herramientas; ` +
     "si ya estan hechos o sobran, actualiza el plan y llama a `terminar`."
+  );
+}
+
+/**
+ * La herramienta que el modelo escribio como TEXTO en vez de llamarla, o null.
+ *
+ * [revision del 10-11, con el modelo de mentira] Un `<tool_call>{...}</tool_call>`
+ * que el proveedor no convierte en llamada llega como texto sin llamadas, y el bucle
+ * lo tomaba por la respuesta: el turno se cerraba con esa linea. Con que frecuencia
+ * lo hace un proveedor de verdad no se ha medido.
+ *
+ * Solo las formas tipicas (la de Hermes y Qwen, `<function=nombre>`, y un JSON con
+ * `name` y `arguments` o `parameters`) y con el nombre de una herramienta que se le
+ * ofrece: nombrarla al hablar no es llamarla. Lo encontrado NUNCA se ejecuta: es
+ * texto, puede venir de algo leido, y la ambiguedad se rechaza. Solo se le dice.
+ */
+export function llamadaEnTexto(texto: string): string | null {
+  const existen = new Set<string>(nombresParaElModelo());
+  const nombres: string[] = [];
+  // Tambien sin cerrar: una respuesta cortada, o un proveedor que no pone el cierre.
+  for (const [, dentro] of texto.matchAll(/<tool_call>([\s\S]*?)(?:<\/tool_call>|$)/g)) {
+    const nombre = /"name"\s*:\s*"([^"\\]+)"/.exec(dentro ?? "")?.[1];
+    if (nombre) nombres.push(nombre);
+  }
+  for (const [, nombre] of texto.matchAll(/<function=([^>\s]+)>/g)) nombres.push(nombre!);
+  for (const [, nombre] of texto.matchAll(/\{\s*"name"\s*:\s*"([^"\\]+)"\s*,\s*"(?:arguments|parameters)"\s*:/g)) {
+    nombres.push(nombre!);
+  }
+  return nombres.find((nombre) => existen.has(nombre)) ?? null;
+}
+
+/** Lo que se le dice cuando su llamada llego como texto (`llamadaEnTexto`). */
+const PREFIJO_LLAMADA_EN_TEXTO = "ERROR: tu llamada a `";
+const LLEGO_COMO_TEXTO = "` llego como TEXTO dentro de tu respuesta";
+function llamadaComoTexto(nombre: string): string {
+  return (
+    `${PREFIJO_LLAMADA_EN_TEXTO}${nombre}${LLEGO_COMO_TEXTO}, no como una llamada de herramienta, asi que ` +
+    "NO se ha ejecutado nada. Si querias usarla, mandala como llamada de herramienta (tool call), con sus " +
+    "argumentos; si no, contesta sin escribirla."
   );
 }
 
@@ -353,7 +539,8 @@ export function loEscribioElBucle(contenido: string): boolean {
     contenido === CORTADA ||
     contenido.startsWith(AVISO_DEL_FINAL) ||
     contenido.startsWith(PREFIJO_SIN_CORRER) ||
-    contenido.startsWith(PREFIJO_PLAN_PENDIENTE)
+    contenido.startsWith(PREFIJO_PLAN_PENDIENTE) ||
+    (contenido.startsWith(PREFIJO_LLAMADA_EN_TEXTO) && contenido.includes(LLEGO_COMO_TEXTO))
   );
 }
 
@@ -566,10 +753,41 @@ export const TRAS_UN_CORTE = {
     "(El principio de este mensaje, hasta el primer aviso entre parentesis, se lo mando el " +
     "usuario a otro modelo, que se corto por un fallo antes de contestar: no llego a responder " +
     "ni a tocar nada en el disco.)",
+  // [revision del 10-11, con el modelo de mentira] Tras agotar los pasos, el turno
+  // siguiente no decia nada: el modelo veia su «AVISO: te quedan 1 pasos... Cierra ya»
+  // justo delante del «sigue» de la persona, y lo podia tomar por una orden para este.
+  pasos:
+    "(Tu turno anterior se quedo sin pasos antes de que lo cerraras con `terminar`. Lo que " +
+    "llegaste a hacer sigue en el disco, sin cerrar ni verificar: no lo des por hecho. Si en ese " +
+    "turno se te pidio que cerraras ya, era para aquel turno, no para este mensaje: en este " +
+    "tienes pasos nuevos.)",
+  pasosSinTocar:
+    "(Tu turno anterior se quedo sin pasos antes de que lo cerraras con `terminar`. No llegaste " +
+    "a tocar nada en el disco. Si en ese turno se te pidio que cerraras ya, era para aquel turno, " +
+    "no para este mensaje: en este tienes pasos nuevos.)",
+  pasosDeOtro:
+    "(El turno anterior no era tuyo: lo llevaba otro modelo, y se quedo sin pasos antes de " +
+    "cerrarlo con `terminar`. Lo que llego a hacer sigue en el disco, sin cerrar ni verificar: no " +
+    "lo des por hecho. Si en ese turno se le pidio que cerrara ya, era para aquel turno, no para " +
+    "este mensaje: en este tienes pasos nuevos.)",
+  pasosDeOtroSinTocar:
+    "(El turno anterior no era tuyo: lo llevaba otro modelo, y se quedo sin pasos antes de " +
+    "cerrarlo con `terminar`. No llego a tocar nada en el disco. Si en ese turno se le pidio que " +
+    "cerrara ya, era para aquel turno, no para este mensaje: en este tienes pasos nuevos.)",
+  // Solo con un tope de 0 pasos: sin una sola peticion, el otro no llego a contestar.
+  pasosDeOtroSinContestar:
+    "(El principio de este mensaje, hasta el primer aviso entre parentesis, se lo mando el " +
+    "usuario a otro modelo, y el turno se quedo sin pasos antes de que contestara: ese modelo " +
+    "no llego a responder ni a tocar nada en el disco.)",
 } as const;
 
 /** Como acabo un turno que no acabo bien: lo corto la persona, o fallo al hablar con el modelo. */
 export type ComoSeCorto = "usuario" | "error";
+/**
+ * Lo mismo, y ademas un turno que agoto los pasos sin cerrar. Ese va en el hilo
+ * aparte (`EstadoDeConversacion.sinPasos`), no como un valor mas de `corte`.
+ */
+type ComoAcabo = ComoSeCorto | "pasos";
 
 /** De quien era un turno cortado y si llego a ejecutar algo que no solo lee (`pudoTocar`). */
 export interface TurnoCortado {
@@ -579,7 +797,7 @@ export interface TurnoCortado {
 
 /** Lo que el turno siguiente sabe de uno cortado. `turno` es null en un hilo guardado antes del 27-09. */
 interface Corte {
-  como: ComoSeCorto;
+  como: ComoAcabo;
   turno: TurnoCortado | null;
 }
 
@@ -719,6 +937,14 @@ export interface EstadoDeConversacion {
    * avisando como entonces.
    */
   turnoCortado?: TurnoCortado;
+  /**
+   * El ultimo turno se quedo sin pasos antes de cerrar: de quien era y si llego a
+   * tocar algo. El siguiente se lo dice al modelo (`TRAS_UN_CORTE.pasos...`), tambien
+   * al retomar. Aparte de `corte`, y no como un valor mas suyo, para que una version
+   * de antes del 11-11 que lea el hilo lo ignore (zod quita lo que no conoce) en vez de
+   * rechazarlo entero por un `corte` que no sabe leer. Va sin `corte`.
+   */
+  sinPasos?: TurnoCortado;
   /**
    * Quien escribio la ultima respuesta del asistente, que no siempre es el que
    * estaba puesto: si el ultimo turno murio sin contestar, es el de antes.
@@ -983,10 +1209,15 @@ export class Conversacion {
       const cambio = this.cambioDe.get(mensaje);
       return cambio ? [{ mensaje: i, cambio }] : [];
     });
+    // Agotar los pasos va aparte de `corte` (ver `sinPasos`).
+    const como = this.corte?.como ?? null;
+    const corte = como === "usuario" || como === "error" ? como : null;
+    const turno = this.corte?.turno ?? null;
     return structuredClone({
       mensajes,
-      corte: this.corte?.como ?? null,
-      ...(this.corte?.turno ? { turnoCortado: this.corte.turno } : {}),
+      corte,
+      ...(corte !== null && turno ? { turnoCortado: turno } : {}),
+      ...(como === "pasos" && turno ? { sinPasos: turno } : {}),
       ...(this.ultimoQueContesto !== null ? { modelo: this.ultimoQueContesto } : {}),
       ...(this.ultimoModo !== null ? { soloPlan: this.ultimoModo } : {}),
       ...(puntos.length ? { puntos } : {}),
@@ -1015,7 +1246,9 @@ export class Conversacion {
     // Sin `turnoCortado` (un hilo de antes del 27-09), el aviso de siempre.
     this.corte = estado.corte
       ? { como: estado.corte, turno: estado.turnoCortado ? { ...estado.turnoCortado } : null }
-      : null;
+      : estado.sinPasos
+        ? { como: "pasos", turno: { ...estado.sinPasos } }
+        : null;
     // Si es otro que el de ahora, el turno siguiente se lo dice.
     this.ultimoQueContesto = estado.modelo ?? null;
     if (estado.soloPlan !== undefined) this.ultimoModo = estado.soloPlan;
@@ -1147,7 +1380,8 @@ export class Conversacion {
     if (!aviso) return;
     const { mensaje, desde, texto } = aviso;
     // Nada toca el contenido de un mensaje del usuario a mitad de turno (`podar`
-    // quita turnos enteros y `encogerResultadosViejos` solo recorta `tool`), asi
+    // quita turnos enteros y `encogerResultadosViejos` solo recorta `tool` y los
+    // argumentos de las escrituras), asi
     // que sigue donde se puso. Si no, no se toca: podria ser texto de la persona.
     if (!mensaje.content.startsWith(texto, desde)) return;
     mensaje.content = mensaje.content.slice(0, desde) + mensaje.content.slice(desde + texto.length);
@@ -1228,7 +1462,7 @@ export class Conversacion {
     // lo que quito: los puntos se mueven con sus mensajes. [medido, prueba en
     // rojo, 28-09-2026] Sin esto, al retomar el hilo cada boton salia bajo otro
     // mensaje o se perdia, y el de un turno ya podado, bajo el de uno que sigue.
-    const quitados = podar(this.mensajes);
+    const quitados = podar(this.mensajes, LIMITE_HISTORIAL, loEscribioElBucle);
     for (const de of this.puntosPropios.values()) de.mensaje -= quitados;
     // El mensaje del usuario de este turno, contado como en `estado` (sin el
     // sistema): de el colgara el punto. Siempre el ultimo, nuevo o juntado, y
@@ -1276,7 +1510,21 @@ export class Conversacion {
     /** Lo escrito que todavia no ha demostrado que corre. */
     const sinVerificar: string[] = [];
     const verificado: string[] = [];
+    /**
+     * Lo ultimo que corrio, si ejecutaba codigo y no acabo con 0; un 0 despues lo
+     * borra. Sin esto, haberlo corrido y que fallara no dejaba rastro: el freno
+     * decia «no lo has ejecutado», y el cierre, nada.
+     */
+    let ultimaFallida: CorridaFallida | null = null;
     let frenadoUnaVez = false;
+    /**
+     * El freno de `terminar` junto a una herramienta que falla (`frenoTrasUnFallo`),
+     * tambien de una vez. Aparte del de «sin correr» a proposito: con una sola marca,
+     * una edicion fallida al principio dejaba sin freno el codigo escrito despues.
+     */
+    let frenadoTrasUnFallo = false;
+    /** Si ya se le dijo en este turno que una llamada suya llego como texto (`llamadaEnTexto`). */
+    let dichoQueLlegoComoTexto = false;
 
     // `gastados` es el presupuesto de verdad y `regalados` el cupo de planes de
     // balde. El bucle va sobre la SUMA: aunque la contabilidad de abajo se
@@ -1296,6 +1544,8 @@ export class Conversacion {
     let pendientesDelPlan: string[] = [];
     /** Ver `CORTADAS_SEGUIDAS_MAX`. */
     let cortadasSeguidas = 0;
+    /** Ver `VACIAS_SEGUIDAS_MAX`. */
+    let vaciasSeguidas = 0;
 
     // El punto de retorno de ESTE turno. Se crea en diferido --justo antes del
     // primer cambio del disco-- y una sola vez. [medido, v1] Crearlo al empezar
@@ -1325,6 +1575,17 @@ export class Conversacion {
       if (!punto || !this.red) return {};
       const cambios = this.red.cambiosDesde(punto);
       return { punto, cambios: { ...cambios, texto: describirCambios(cambios) } };
+    };
+
+    /**
+     * Justo antes de cada `fin`: si cierra con codigo sin ejecutar o con lo ultimo
+     * que corrio en fallo, la persona se entera por la maquina y no solo por el
+     * resumen del modelo (`avisoAlCerrar`). Un `aviso`, que ya pintan las dos caras
+     * y va a `registro.log`.
+     */
+    const avisarDelCierre = (): void => {
+      const texto = avisoAlCerrar(sinVerificar, ultimaFallida);
+      if (texto !== null) alEvento({ tipo: "aviso", texto });
     };
 
     const cortado = (): boolean => opciones.senal?.aborted === true;
@@ -1358,6 +1619,27 @@ export class Conversacion {
           `tokens de salida sin que llegara nada que ejecutar. El modelo intenta escribir de una vez ` +
           `algo que no le cabe: pidele que lo haga en archivos mas pequenos o por partes, o prueba ` +
           `con otro modelo.` +
+          (enCurso.pudoTocar ? " Lo que escribio antes sigue en el disco." : ""),
+        tocados: this.caja.listaTocados(),
+        pasosUsados: gastados,
+        ...gasto(),
+        ...deshacer(),
+      });
+      return null;
+    };
+
+    /**
+     * Para el turno tras `VACIAS_SEGUIDAS_MAX` respuestas vacias seguidas. Como
+     * `frenar`: historial valido, y lo mismo que un cierre. El texto empieza por
+     * lo que paso: es lo que sale en la fila del banco (`medir.js`, 90 caracteres).
+     */
+    const pararPorVacias = (): null => {
+      alEvento({
+        tipo: "error",
+        texto:
+          `Turno parado: ${VACIAS_SEGUIDAS_MAX} respuestas seguidas llegaron vacias, sin texto ni herramientas, ` +
+          `aun pidiendole al modelo que siguiera. Eso suele ser el proveedor (saturado, o cortando sin ` +
+          `decirlo), no el encargo: prueba otra vez en un rato, o con otro modelo.` +
           (enCurso.pudoTocar ? " Lo que escribio antes sigue en el disco." : ""),
         tocados: this.caja.listaTocados(),
         pasosUsados: gastados,
@@ -1410,6 +1692,9 @@ export class Conversacion {
       // Una tanda que aun hizo algo es un modelo que avanza, y pone la cuenta a 0.
       const perdida = respuesta.cortada === true && respuesta.llamadas.every((ll) => !argumentosEnteros(ll));
       cortadasSeguidas = perdida ? cortadasSeguidas + 1 : 0;
+      // Una cortada no cuenta: tiene su freno y su texto, y es otro fallo (no cabe).
+      const vacia = !respuesta.cortada && !respuesta.llamadas.length && !respuesta.texto.trim();
+      vaciasSeguidas = vacia ? vaciasSeguidas + 1 : 0;
 
       // Las llamadas de una misma respuesta son una tanda, sin orden entre
       // ellas, y `terminar` va la ULTIMA. Delante cerraba el turno con lo de
@@ -1452,6 +1737,19 @@ export class Conversacion {
           this.mensajes.push({ role: "user", content: CORTADA });
           continue;
         }
+        // Una llamada escrita como texto no es la respuesta ni el cierre: se le dice,
+        // una vez por turno y si le quedan pasos (si no, cierra como siempre), y no
+        // se ejecuta nunca (`llamadaEnTexto`).
+        const enTexto = !dichoQueLlegoComoTexto && gastados < maxPasos ? llamadaEnTexto(respuesta.texto) : null;
+        if (enTexto !== null) {
+          dichoQueLlegoComoTexto = true;
+          alEvento({
+            tipo: "aviso",
+            texto: `El modelo escribio una llamada a «${enTexto}» como texto: no se ha ejecutado, y se le pide que la mande como herramienta.`,
+          });
+          this.mensajes.push({ role: "user", content: llamadaComoTexto(enTexto) });
+          continue;
+        }
         // Si en todo el turno solo ha mirado, esto no es un agente distraido: es
         // la contestacion a un saludo o a una pregunta, y ya salio por pantalla.
         // Empujarlo al trabajo AQUI le obliga a tener una tarea para obedecer,
@@ -1478,10 +1776,11 @@ export class Conversacion {
             freno = planPendiente(pendientesDelPlan);
           } else if (sinVerificar.length && !frenadoUnaVez && maxPasos - paso >= 2) {
             frenadoUnaVez = true;
-            freno = frenoSinCorrer(sinVerificar);
+            freno = frenoSinCorrer(sinVerificar, ultimaFallida);
           }
           if (freno === null) {
             const resumen = respuesta.texto.trim();
+            avisarDelCierre();
             alEvento({
               tipo: "fin",
               resumen,
@@ -1498,6 +1797,8 @@ export class Conversacion {
           this.mensajes.push({ role: "user", content: freno });
           continue;
         }
+        // Antes que el tope de pasos: si coinciden, esto dice mas que «se agotaron».
+        if (vaciasSeguidas >= VACIAS_SEGUIDAS_MAX) return pararPorVacias();
         if (gastados >= maxPasos) break;
         this.mensajes.push({
           role: "user",
@@ -1521,8 +1822,11 @@ export class Conversacion {
       let planUtil = false;
       let cerro: string | null = null;
       const respondidas = new Set<string>();
+      /** Lo que recibio cada llamada de la tanda: `terminar` mira si algo fallo (`fallidasEn`). */
+      const contenidos = new Map<string, string>();
       const responder = (id: string, contenido: string): Mensaje => {
         respondidas.add(id);
+        contenidos.set(id, contenido);
         const respuesta: Mensaje = { role: "tool", tool_call_id: id, content: contenido };
         this.mensajes.push(respuesta);
         return respuesta;
@@ -1564,24 +1868,36 @@ export class Conversacion {
 
         if (nombre === "terminar") {
           const resumen = String((args as { resumen?: unknown }).resumen ?? "(sin resumen)");
-          // No se cierra afirmando que algo funciona sin haberlo visto correr.
+          // No se cierra afirmando que algo funciona sin haberlo visto correr, ni
+          // con un resumen escrito antes de ver que algo de esta misma respuesta
+          // fallo (`terminar` va la ultima: todo lo demas ya tiene su resultado).
           // Solo se frena si le quedan pasos para arreglarlo: frenar en el
-          // ultimo mataria el turno sin cierre, y eso es peor.
+          // ultimo mataria el turno sin cierre, y eso es peor. Si valen los dos,
+          // rebota una vez: el de «sin correr», que ya dice que comando fallo.
+          let freno: string | null = null;
           if (sinVerificar.length && !frenadoUnaVez && maxPasos - paso >= 2) {
             frenadoUnaVez = true;
-            const freno = frenoSinCorrer(sinVerificar);
+            freno = frenoSinCorrer(sinVerificar, ultimaFallida);
+          } else if (!frenadoTrasUnFallo && maxPasos - paso >= 2) {
+            const fallidas = fallidasEn(llamadas, contenidos);
+            if (fallidas.length) {
+              frenadoTrasUnFallo = true;
+              freno = frenoTrasUnFallo(fallidas);
+            }
+          }
+          if (freno !== null) {
             responder(llamada.id, freno);
             // Los dos eventos, y en este orden: la interfaz tira el `resultado`
             // que no traiga su `herramienta` delante, y un agente que se frena
             // sin que se vea es un agente que parece colgado.
-            alEvento({ tipo: "herramienta", paso, nombre: "terminar", pista: "sin ejecutar" });
+            alEvento({ tipo: "herramienta", paso, nombre: "terminar", pista: PISTA_DEL_FRENO });
             alEvento({ tipo: "resultado", paso, nombre: "terminar", texto: freno, fallo: true });
             continue;
           }
           // Su `tool` se anade aunque el turno acabe aqui: el historial se
           // manda entero en el turno siguiente, y un `tool_call` sin respuesta
           // detras es justo lo que hace que la API devuelva 400.
-          responder(llamada.id, "Turno cerrado.");
+          responder(llamada.id, TURNO_CERRADO);
           cerro = resumen;
           break;
         }
@@ -1806,9 +2122,15 @@ export class Conversacion {
         const comando = String(crudos["comando"] ?? "");
         const ruta = String(crudos["ruta"] ?? "");
         if (nombre === "correr" && verificaAlgo(comando)) {
-          if (!enSegundoPlano && codigoDeSalida(resultado) === 0) {
+          // Sin codigo no se apunta nada: lo que paso a segundo plano sigue corriendo,
+          // y un `ERROR` (un rechazo, un corte) o una senal no dicen con cual acabo.
+          const codigo = enSegundoPlano ? null : codigoDeSalida(resultado);
+          if (codigo === 0) {
             if (!verificado.includes(comando)) verificado.push(comando);
             sinVerificar.length = 0;
+            ultimaFallida = null;
+          } else if (codigo !== null) {
+            ultimaFallida = { comando, codigo };
           }
         } else if (
           (nombre === "escribir_archivo" || nombre === "editar_archivo") &&
@@ -1829,6 +2151,7 @@ export class Conversacion {
         for (const llamada of llamadas) {
           if (!respondidas.has(llamada.id)) responder(llamada.id, "No ejecutado: el turno ya estaba cerrado.");
         }
+        avisarDelCierre();
         alEvento({
           tipo: "fin",
           resumen: cerro,
@@ -1892,7 +2215,10 @@ export class Conversacion {
     }
 
     // Se agoto el presupuesto. Lo que escribio SIGUE EN EL DISCO, asi que este
-    // evento lleva lo mismo que el de cierre normal.
+    // evento lleva lo mismo que el de cierre normal. Y el turno siguiente se lo
+    // dice al modelo (`TRAS_UN_CORTE.pasos`): sin esto veia su «Cierra ya» delante
+    // del mensaje nuevo, sin saber que era de este turno.
+    this.corte = { como: "pasos", turno: { modelo: this.modelo, pudoTocar: enCurso.pudoTocar } };
     alEvento({
       tipo: "error",
       texto:
