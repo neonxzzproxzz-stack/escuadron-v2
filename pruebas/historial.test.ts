@@ -9,9 +9,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  LIMITE_HISTORIAL, encogerResultadosViejos, historialRoto, podar, tamano,
+  LIMITE_HISTORIAL, RECIENTES_INTOCABLES, RESTO_DE_RESULTADO, encogerResultadosViejos, historialRoto, podar, tamano,
 } from "../src/historial.js";
 import type { Mensaje } from "../src/historial.js";
+import { EMPUJE, TRAS_UN_CORTE, loEscribioElBucle, notaDeCambioDeModelo } from "../src/bucle.js";
 import { eventosRotos } from "../src/eventos.js";
 import type { Evento } from "../src/eventos.js";
 
@@ -88,7 +89,7 @@ describe("podar", () => {
       pide("b"),
       responde("b"),
     ];
-    podar(mensajes, 2_000);
+    podar(mensajes, 2_000, loEscribioElBucle);
     expect(mensajes[0]!.role).toBe("system");
     expect(mensajes[1]).toEqual(usuario("turno nuevo"));
     expect(historialRoto(mensajes)).toBe("");
@@ -96,7 +97,7 @@ describe("podar", () => {
 
   it("no se lleva el unico turno que queda, aunque se pase", () => {
     const mensajes: Mensaje[] = [sistema, usuario("z".repeat(9_000))];
-    podar(mensajes, 100);
+    podar(mensajes, 100, loEscribioElBucle);
     expect(mensajes).toHaveLength(2);
   });
 
@@ -111,13 +112,65 @@ describe("podar", () => {
       usuario("dos " + "y".repeat(5_000)), pide("b"), responde("b"),
       tres, pide("c"), responde("c"),
     ];
-    expect(podar(mensajes, 2_000)).toBe(6);
+    expect(podar(mensajes, 2_000, loEscribioElBucle)).toBe(6);
     expect(mensajes.indexOf(tres)).toBe(7 - 6);
   });
 
   it("y cero si no quita nada", () => {
-    expect(podar([sistema, usuario("hola"), pide("a"), responde("a")])).toBe(0);
-    expect(podar([sistema, usuario("z".repeat(9_000))], 100)).toBe(0);
+    expect(podar([sistema, usuario("hola"), pide("a"), responde("a")], LIMITE_HISTORIAL, loEscribioElBucle)).toBe(0);
+    expect(podar([sistema, usuario("z".repeat(9_000))], 100, loEscribioElBucle)).toBe(0);
+  });
+
+  /**
+   * [revision del 10-11, con el modelo de mentira] `podar` cortaba en el PRIMER
+   * `user`, y el bucle mete mensajes `user` a mitad de turno (el aviso de pasos, el
+   * empujon, los frenos). Con encargo, lectura, aviso, respuesta y un encargo
+   * nuevo, el historial podado empezaba por «AVISO: te quedan 3 pasos», sin el
+   * encargo, y `historialRoto` no lo veia.
+   */
+  describe("solo corta en mensajes de la persona", () => {
+    const AVISO =
+      "AVISO: te quedan 3 pasos de 24. Cierra ya con `terminar`, diciendo honestamente que hiciste y que " +
+      "queda pendiente. No empieces nada nuevo.";
+    const grande = "x".repeat(5_000);
+
+    it("un aviso del bucle a mitad del turno no es donde empieza un turno", () => {
+      const nuevo = usuario("ENCARGO 2: sigue");
+      const mensajes: Mensaje[] = [
+        sistema,
+        usuario(`ENCARGO 1: ${grande}`), pide("a"), responde("a", grande),
+        usuario(AVISO), { role: "assistant", content: "Cierro: hice la mitad." },
+        nuevo,
+      ];
+      expect(loEscribioElBucle(AVISO)).toBe(true);
+
+      expect(podar(mensajes, 2_000, loEscribioElBucle)).toBe(5);
+      expect(mensajes).toEqual([sistema, nuevo]);
+      expect(historialRoto(mensajes)).toBe("");
+    });
+
+    it("tampoco el empujon ni los frenos: si detras solo hay del bucle, el turno es uno y no se toca", () => {
+      const mensajes: Mensaje[] = [
+        sistema,
+        usuario(`ENCARGO 1: ${grande}`),
+        { role: "assistant", content: "Pienso." }, usuario(EMPUJE),
+        pide("a"), responde("a", grande),
+        usuario(AVISO), { role: "assistant", content: "Cierro." },
+      ];
+      expect(podar(mensajes, 2_000, loEscribioElBucle)).toBe(0);
+      expect(mensajes[1]!.content).toContain("ENCARGO 1");
+    });
+
+    it("pero el de la persona con notas delante (cambio de modelo, un corte) sigue siendo suyo", () => {
+      const conNotas = usuario(`${notaDeCambioDeModelo("a", "b")}\n\n${TRAS_UN_CORTE.usuario}\n\nsigue`);
+      const mensajes: Mensaje[] = [
+        sistema,
+        usuario(`ENCARGO 1: ${grande}`), pide("a"), responde("a", grande),
+        conNotas, { role: "assistant", content: "Sigo." },
+      ];
+      expect(podar(mensajes, 2_000, loEscribioElBucle)).toBe(3);
+      expect(mensajes[1]).toBe(conNotas);
+    });
   });
 });
 
@@ -173,5 +226,164 @@ describe("encogerResultadosViejos", () => {
     const antes = JSON.stringify(mensajes);
     encogerResultadosViejos(mensajes, LIMITE_HISTORIAL);
     expect(JSON.stringify(mensajes)).toBe(antes);
+  });
+
+  /**
+   * [revision del 10-11, con el modelo de mentira] Solo se recortaban los `tool`, y
+   * lo grande de un turno que escribe va en los ARGUMENTOS de sus llamadas: 14
+   * escrituras de 20.000 caracteres dejaban el historial en 283.683, con el limite
+   * en 240.000, igual antes y despues de encoger. Cada paso se reenviaba entero
+   * hasta que el proveedor rechazara la peticion por contexto, y eso no se reintenta.
+   */
+  describe("tambien lo escrito: los argumentos de escrituras y ediciones viejas", () => {
+    const ARCHIVO = "y".repeat(20_000);
+    const llama = (id: string, name: string, args: unknown): Mensaje => ({
+      role: "assistant",
+      content: null,
+      tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }],
+    });
+    const conEscrituras = (n: number): Mensaje[] => [
+      sistema,
+      usuario("haz la web"),
+      ...Array.from({ length: n }, (_, i) => [
+        llama(`w${i}`, "escribir_archivo", { ruta: `f${i}.html`, contenido: ARCHIVO }),
+        responde(`w${i}`, `Escrito f${i}.html (20000 caracteres)`),
+      ]).flat(),
+    ];
+    const argumentos = (m: Mensaje): Record<string, unknown> =>
+      m.role === "assistant" ? (JSON.parse(m.tool_calls![0]!.function.arguments) as Record<string, unknown>) : {};
+
+    it("14 escrituras de 20.000 caracteres bajan del presupuesto, sin borrar nada", () => {
+      const mensajes = conEscrituras(14);
+      expect(tamano(mensajes)).toBeGreaterThan(LIMITE_HISTORIAL);
+
+      encogerResultadosViejos(mensajes);
+
+      expect(tamano(mensajes)).toBeLessThanOrEqual(LIMITE_HISTORIAL);
+      expect(mensajes).toHaveLength(2 + 2 * 14);
+      expect(historialRoto(mensajes)).toBe("");
+    });
+
+    it("siguen siendo JSON con su forma: la ruta entera, y el contenido, una nota de que esta en el disco", () => {
+      const mensajes = conEscrituras(14);
+      encogerResultadosViejos(mensajes);
+
+      const primera = argumentos(mensajes[2]!);
+      expect(Object.keys(primera)).toEqual(["ruta", "contenido"]);
+      expect(primera["ruta"]).toBe("f0.html");
+      expect(primera["contenido"]).toContain("eran 20000 caracteres");
+      expect(primera["contenido"]).toContain("en el disco");
+      expect(String(primera["contenido"]).length).toBeLessThan(RESTO_DE_RESULTADO);
+      // Lo reciente, entero: es lo que el modelo acaba de escribir.
+      for (const m of mensajes.slice(-RECIENTES_INTOCABLES)) {
+        if (m.role === "assistant") expect(argumentos(m)["contenido"]).toBe(ARCHIVO);
+      }
+    });
+
+    it("una edicion de ahora encoge `viejo` y `nuevo` sueltos, con la ruta y `todas` intactas", () => {
+      // [usuario, 12-11] Una edicion por llamada, con los campos sueltos.
+      const grande = "z".repeat(5_000);
+      const mensajes: Mensaje[] = [
+        sistema,
+        usuario("cambialo"),
+        llama("e", "editar_archivo", { ruta: "src/app.ts", viejo: grande, nuevo: `${grande}!`, todas: true }),
+        responde("e", "Editado src/app.ts: 2 sustitucion(es)."),
+        pide("l1"), responde("l1", "L".repeat(4_000)),
+        pide("l2"), responde("l2", "L".repeat(4_000)),
+        pide("l3"), responde("l3", "L".repeat(4_000)),
+      ];
+
+      encogerResultadosViejos(mensajes, 12_000);
+
+      const editada = argumentos(mensajes[2]!);
+      expect(Object.keys(editada)).toEqual(["ruta", "viejo", "nuevo", "todas"]);
+      expect(editada["ruta"]).toBe("src/app.ts");
+      expect(editada["todas"]).toBe(true);
+      expect(editada["viejo"]).toContain("eran 5000 caracteres");
+      expect(editada["nuevo"]).toContain("eran 5001 caracteres");
+      expect(historialRoto(mensajes)).toBe("");
+    });
+
+    it("una edicion de antes (`ediciones`, en un hilo guardado) conserva su forma: cuantas son, `todas`, y los textos cortos tal cual", () => {
+      const grande = "z".repeat(5_000);
+      const mensajes: Mensaje[] = [
+        sistema,
+        usuario("cambialo"),
+        llama("e", "editar_archivo", {
+          ruta: "src/app.ts",
+          ediciones: [{ viejo: grande, nuevo: `${grande}!`, todas: true }, { viejo: "a", nuevo: "b" }],
+        }),
+        responde("e", "Editado src/app.ts: 2 sustitucion(es) en 2 edicion(es)."),
+        pide("l1"), responde("l1", "L".repeat(4_000)),
+        pide("l2"), responde("l2", "L".repeat(4_000)),
+        pide("l3"), responde("l3", "L".repeat(4_000)),
+      ];
+
+      encogerResultadosViejos(mensajes, 12_000);
+
+      const editada = argumentos(mensajes[2]!);
+      expect(editada["ruta"]).toBe("src/app.ts");
+      const ediciones = editada["ediciones"] as Array<Record<string, unknown>>;
+      expect(ediciones).toHaveLength(2);
+      expect(ediciones[0]!["todas"]).toBe(true);
+      expect(ediciones[0]!["viejo"]).toContain("eran 5000 caracteres");
+      expect(ediciones[0]!["nuevo"]).toContain("eran 5001 caracteres");
+      expect(ediciones[1]).toEqual({ viejo: "a", nuevo: "b" });
+      expect(historialRoto(mensajes)).toBe("");
+    });
+
+    it("si no basta, tambien lo reciente, MENOS la ultima escritura: el modelo la tiene que ver", () => {
+      const mensajes: Mensaje[] = [
+        sistema,
+        usuario("haz la web"),
+        llama("a", "escribir_archivo", { ruta: "a.html", contenido: ARCHIVO }),
+        responde("a", "Escrito a.html"),
+        llama("b", "escribir_archivo", { ruta: "b.html", contenido: ARCHIVO }),
+        responde("b", "Escrito b.html"),
+      ];
+
+      // Ni con la primera recortada cabe: aun asi, la ultima no se toca.
+      encogerResultadosViejos(mensajes, 15_000);
+
+      expect(argumentos(mensajes[2]!)["contenido"]).toContain("recortado");
+      expect(argumentos(mensajes[4]!)["contenido"]).toBe(ARCHIVO);
+    });
+
+    it("con el mismo criterio que los resultados: lo reciente espera a que no baste con lo viejo", () => {
+      // Una escritura reciente (no la ultima) y una lectura reciente delante de ella:
+      // en la segunda pasada va primero lo mas viejo, la lectura, y con eso basta.
+      const mensajes: Mensaje[] = [
+        sistema,
+        usuario("haz la web"),
+        pide("viejo"), responde("viejo", "V".repeat(10_000)),
+        pide("r"), responde("r", "R".repeat(10_000)),
+        llama("w", "escribir_archivo", { ruta: "w.html", contenido: "W".repeat(10_000) }),
+        responde("w", "Escrito w.html"),
+        pide("x"), responde("x"),
+      ];
+      expect(mensajes.length - RECIENTES_INTOCABLES).toBe(4); // la lectura y la escritura, recientes
+
+      encogerResultadosViejos(mensajes, tamano(mensajes) - 15_000);
+
+      expect(mensajes[3]!.content).toContain("recortado");
+      expect(mensajes[5]!.content).toContain("recortado");
+      expect(argumentos(mensajes[6]!)["contenido"]).toBe("W".repeat(10_000));
+    });
+
+    it("unos argumentos que no son JSON (llegaron cortados) no se tocan: no tienen forma que conservar", () => {
+      const cortados = '{"ruta": "a.html", "contenido": "' + "c".repeat(20_000);
+      const mensajes: Mensaje[] = [
+        sistema,
+        usuario("haz la web"),
+        { role: "assistant", content: null, tool_calls: [{ id: "x", type: "function", function: { name: "escribir_archivo", arguments: cortados } }] },
+        responde("x", "ERROR: los argumentos llegaron cortados"),
+        ...conEscrituras(1).slice(2),
+        pide("l1"), responde("l1"), pide("l2"), responde("l2"),
+      ];
+
+      encogerResultadosViejos(mensajes, 25_000);
+
+      expect(mensajes[2]!.role === "assistant" && mensajes[2]!.tool_calls![0]!.function.arguments).toBe(cortados);
+    });
   });
 });

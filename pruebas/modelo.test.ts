@@ -681,6 +681,51 @@ describe("el esquema que ve el modelo sale de UNA declaracion", () => {
     expect(leer.function.description).toContain("esquema");
   });
 
+  it("`editar_archivo` dice que el resultado trae la zona y no hace falta releerla; con ESCUADRON_SIN_ZONA=1, como antes", () => {
+    const de = (nombre: string): string =>
+      esquemaParaElModelo(MAX_TOKENS).find((h) => h.function.name === nombre)!.function.description;
+    const editar = de("editar_archivo");
+    const escribir = de("escribir_archivo");
+    expect(editar).toContain("no hace falta releer");
+    process.env["ESCUADRON_SIN_ZONA"] = "1";
+    try {
+      expect(de("editar_archivo")).not.toContain("no hace falta releer");
+      expect(de("editar_archivo").length).toBeLessThan(editar.length);
+      // `escribir_archivo` no trae zona: el modelo acaba de mandar el contenido entero.
+      expect(de("escribir_archivo")).toBe(escribir);
+    } finally {
+      delete process.env["ESCUADRON_SIN_ZONA"];
+    }
+  });
+
+  /**
+   * [usuario, 12-11] Una edicion por llamada, como la de Claude Code: sin lista, no hay lista
+   * que mandar como texto, que es lo que hizo Nemotron 8 veces en 3 de 41 corridas de `firma`
+   * [medido, 12-11, en las trazas del banco].
+   */
+  it("`editar_archivo` no trae listas ni objetos anidados: `ruta`, `viejo`, `nuevo` y `todas`, sueltos", () => {
+    const editar = esquemaParaElModelo(MAX_TOKENS).find((h) => h.function.name === "editar_archivo")!;
+    const parametros = editar.function.parameters as {
+      properties: Record<string, Record<string, unknown>>;
+      required: string[];
+    };
+    expect(Object.keys(parametros.properties)).toEqual(["ruta", "viejo", "nuevo", "todas"]);
+    expect(parametros.required).toEqual(["ruta", "viejo", "nuevo"]);
+    for (const [nombre, propiedad] of Object.entries(parametros.properties)) {
+      expect(["string", "boolean"], nombre).toContain(propiedad["type"]);
+    }
+    // En todo el esquema: ni una lista, ni mas objeto que el de los argumentos.
+    const texto = JSON.stringify(parametros);
+    expect(texto).not.toContain('"array"');
+    expect(texto.match(/"object"/g)).toHaveLength(1);
+  });
+
+  it("y dice que varios cambios son varias llamadas en la misma respuesta, que cuestan un paso", () => {
+    const texto = esquemaParaElModelo(MAX_TOKENS).find((h) => h.function.name === "editar_archivo")!.function.description;
+    expect(texto).toContain("MISMA respuesta");
+    expect(texto).toContain("un solo paso");
+  });
+
   it("`correr` enumera lo que se puede correr, y dice lo que su shell no tiene", () => {
     const correr = esquemaParaElModelo(MAX_TOKENS).find((h) => h.function.name === "correr")!;
     const texto = correr.function.description;

@@ -84,7 +84,7 @@ describe("lo que queda del resultado bajo el diff", () => {
   it("sin la linea que ya dice el diff, al escribir y al editar", () => {
     expect(restoDelResultado("escribir_archivo", caja.escribirArchivo("a.txt", "uno\ndos\n"))).toBe("");
     caja.leerArchivo("a.txt");
-    const editado = caja.editarArchivo("a.txt", [{ viejo: "dos", nuevo: "tres" }]);
+    const editado = caja.editarArchivo("a.txt", { viejo: "dos", nuevo: "tres" });
     expect(editado).toContain("Editado"); // que de verdad es el texto de una edicion que salio bien
     expect(restoDelResultado("editar_archivo", editado)).toBe("");
   });
@@ -92,11 +92,30 @@ describe("lo que queda del resultado bajo el diff", () => {
   it("lo que el diff no dice se queda: el aviso de los saltos y los errores nuevos", () => {
     writeFileSync(path.join(carpeta, "b.txt"), "uno\r\ndos\nTres\r\n");
     caja.leerArchivo("b.txt");
-    const conAviso = caja.editarArchivo("b.txt", [{ viejo: "dos", nuevo: "DOS" }]);
+    const conAviso = caja.editarArchivo("b.txt", { viejo: "dos", nuevo: "DOS" });
     expect(restoDelResultado("editar_archivo", conAviso)).toMatch(/^Aviso: el archivo mezclaba finales de linea/);
 
     const conErrores = `${caja.escribirArchivo("c.ts", "x\n")}\n\nTras este cambio, c.ts tiene 1 error(es) que antes no tenia`;
     expect(restoDelResultado("escribir_archivo", conErrores)).toBe("Tras este cambio, c.ts tiene 1 error(es) que antes no tenia");
+  });
+
+  it("la zona editada tampoco: el diff ya la ensena; lo de alrededor se queda", () => {
+    writeFileSync(path.join(carpeta, "d.txt"), "uno\r\ndos\nTres\r\n");
+    caja.leerArchivo("d.txt");
+    const editado = caja.editarArchivo("d.txt", { viejo: "dos", nuevo: "DOS" });
+    const conErrores = `${editado}\n\nTras este cambio, d.txt tiene 1 error(es) que antes no tenia`;
+    expect(restoDelResultado("editar_archivo", conErrores)).toBe(
+      "Aviso: el archivo mezclaba finales de linea; ahora son todos CRLF.\n\n" +
+      "Tras este cambio, d.txt tiene 1 error(es) que antes no tenia",
+    );
+  });
+
+  it("la linea de editar de ahora y la de los hilos de antes, las dos", () => {
+    // [usuario, 12-11] Una edicion por llamada: la linea ya no dice «en N edicion(es)». Un
+    // hilo guardado antes trae la de antes, y al reabrirlo tampoco se repite bajo el diff.
+    const resumen = "\n(8 -> 8 caracteres, mismas lineas)";
+    expect(restoDelResultado("editar_archivo", `Editado a.txt: 1 sustitucion(es).${resumen}`)).toBe("");
+    expect(restoDelResultado("editar_archivo", `Editado a.txt: 2 sustitucion(es) en 2 edicion(es).${resumen}`)).toBe("");
   });
 
   it("un texto que no conoce se ensena entero: mejor de mas que comerse algo", () => {

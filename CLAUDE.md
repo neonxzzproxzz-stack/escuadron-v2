@@ -41,8 +41,8 @@ node dist/app.js --dir Y --navegador <ruta>   otro Chromium (Chrome, Brave) en v
 node medir.js 5       el banco real: 5 tareas x 5 corridas. SÍ gasta API, y EXIGE construir antes
 node --env-file=.env medir.js 5           lo mismo, con la clave del .env (medir.js no lo lee solo)
 ESCUADRON_MODELO=nvidia/nemotron-3-ultra-550b-a55b node medir.js 5
-                                          el de referencia, por NVIDIA (no cobra): va alli si NO hay OPENAI_BASE_URL
-                                          en el entorno, y sin OPENAI_API_KEY usa NVIDIA_API_KEY_MUSE de ..\escuadron\.env
+                                          el de referencia, por NVIDIA (no cobra), y el que va sin la variable: alli si NO hay
+                                          OPENAI_BASE_URL en el entorno, y sin OPENAI_API_KEY usa NVIDIA_API_KEY_MUSE de ..\escuadron\.env
 node medir.js 5 edicion                   una tarea suelta (lectura, edicion, turnos, firma, shell)
 ESCUADRON_SIN_INDICE=1 node medir.js 5    el mismo banco sin el indice (el A/B)
 ESCUADRON_TRAZAS=<carpeta> node medir.js 5    ademas, un JSON por corrida con sus eventos (lo que la tabla no dice)
@@ -52,7 +52,8 @@ node afinar.js lectura --control edicion  el agente afina su oficio y lo adopta 
 node afinar.js lectura --n 1              un ensayo del ciclo: no adopta nada
 node afinar.js --ver                      el oficio de ese modelo y lo intentado; --olvidar vuelve al de fábrica
 ESCUADRON_SIN_OFICIO=1 node medir.js 5    el mismo banco sin oficio (el A/B); con ESCUADRON_SIN_VISION=1, sin ver_codigo;
-                                          con ESCUADRON_SIN_AVISO=1, con ver_codigo y sin los errores tras editar
+                                          con ESCUADRON_SIN_AVISO=1, con ver_codigo y sin los errores tras editar;
+                                          con ESCUADRON_SIN_ZONA=1, sin la zona que devuelve editar_archivo
 node dist/cli.js --dir Y                  en una terminal: modo chat (tambien --chat); --seguir retoma la ultima de ahi
 node dist/cli.js --hilos --dir Y          las conversaciones guardadas; --hilo <id> retoma una concreta
 node dist/cli.js "X" --plan --dir Y       modo plan: solo lee, no toca nada (en la ventana, el selector Auto / Plan)
@@ -246,10 +247,12 @@ lo estrecho, en el panel.
 ### El motor
 
 - **Lo que entra al contexto lleva tope en los tres ejes** (líneas, caracteres,
-  largo de línea). Entre turnos, `podar` quita turnos enteros; DENTRO del turno
-  se encogen resultados viejos y **nunca se borra un mensaje**: un `tool` sin su
-  `tool_call` es un 400 seguro. `historialRoto()` para todo mensaje que se meta
-  a mitad del bucle.
+  largo de línea). Entre turnos, `podar` quita turnos enteros, cortando solo en
+  un mensaje de la persona (el bucle mete `user` a mitad de turno:
+  `loEscribioElBucle`); DENTRO del turno se encogen resultados viejos y lo escrito
+  en llamadas viejas (JSON con su forma, `ruta` intacta), y **nunca se borra un
+  mensaje**: un `tool` sin su `tool_call` es un 400 seguro. `historialRoto()`
+  para todo mensaje que se meta a mitad del bucle.
 - **Toda llamada de una tanda lleva su `tool`**, y `terminar` va la ÚLTIMA.
   Unos argumentos que no son JSON no se ejecutan como `{}`: se dice que
   llegaron cortados.
@@ -289,8 +292,9 @@ lo estrecho, en el panel.
   autor**, junto al modelo que lo mueve: son dos preguntas (usuario, 25-09).
 - **Lo que cambia sin que el modelo lo vea se le dice en el mensaje siguiente,
   con una nota que `repasar` quita al repintar**: el modo (`notaDeCambioDeModo`),
-  el modelo (`notaDeCambioDeModelo`), un deshacer (`notaDeDeshacer`) y un corte
-  (`notaTrasUnCorte`); también al retomar un hilo en el otro modo o con otro
+  el modelo (`notaDeCambioDeModelo`), un deshacer (`notaDeDeshacer`), un corte
+  (`notaTrasUnCorte`) y un turno que agotó los pasos (`TRAS_UN_CORTE.pasos…`; en
+  el hilo, `sinPasos`); también al retomar un hilo en el otro modo o con otro
   modelo. Sin aviso, el nuevo modelo toma como suyas las respuestas del otro
   [medido por el usuario, 25-09].
 - **La nota de modelo nombra a quien escribió DE VERDAD la última respuesta**
@@ -299,7 +303,11 @@ lo estrecho, en el panel.
   sin respuesta se retira (`retirarAvisoSinContestar`): si no, atribuía
   respuestas a un modelo que murió sin contestar (`9b27677`).
 - **Editar por texto exacto, jamás por número de línea**: si aparece dos veces,
-  no se toca nada. Todo o nada, escritura atómica, respetando CRLF y BOM.
+  no se toca nada, y una edición que no cambia nada es un `ERROR`. Todo o nada,
+  escritura atómica, respetando CRLF y BOM. El resultado trae cómo queda cada zona
+  cambiada, con sus números de línea (`zona`, `src/edicion.ts`; `ESCUADRON_SIN_ZONA=1`
+  la apaga): sin ella releía justo tras editar, 5 de 5 corridas frente a 0 de 5
+  [medido, 12-11, `edicion`, N=5; el ahorro de pasos, sin demostrar].
 - **Los tramos leídos, no un booleano**: pisar un archivo entero exige haberlo
   visto entero. Un `.env` se lee TAPADO y no cuenta como leído (se escribirían
   los asteriscos encima de las claves); tampoco se borra ni se mueve.
@@ -324,13 +332,16 @@ lo estrecho, en el panel.
 - **`finish_reason: "length"` llega `cortada` y se le DICE (`CORTADA`), no se le
   empuja**: NVIDIA tira la llamada a medias, y el empujón repetía la misma
   escritura. Decírselo no basta: tras 4 cortadas seguidas sin una llamada entera
-  se para el turno (`CORTADAS_SEGUIDAS_MAX`, `3b9fcc2`). El tope va en el
+  se para el turno (`CORTADAS_SEGUIDAS_MAX`, `3b9fcc2`), y tras 4 vacías seguidas
+  también (`VACIAS_SEGUIDAS_MAX`, `1f5899e`): el empujón no tenía tope. El tope va en el
   esquema de `escribir_archivo` con la cifra de `MAX_TOKENS`, la misma de la
   petición: no a mano.
 - **`buscar` con regex corre en otro hilo** (`buscarEnOtroHilo`, código en `BUSCADOR`)
   que se corta entero: a una regex exponencial no la para un reloj. Tapar y recortar,
-  en `anotar`. **`recorrer` (buscar, listar, `ver_codigo`) sale de `git ls-files`** si
-  hay repo, con `core.fsmonitor=false`: el de un repo bajado se ejecutaba [medido, 02-11].
+  en `anotar`. Con un solo archivo mirado, el tope por archivo es el total; con varios,
+  el recorte dice cómo ver el resto (`en` con su ruta). **`recorrer` (buscar, listar,
+  `ver_codigo`) sale de `git ls-files`** si hay repo, con `core.fsmonitor=false`: el
+  de un repo bajado se ejecutaba [medido, 02-11].
 - **El razonamiento se enseña y no vuelve**: evento `pensando`, nunca en
   `Respuesta` ni en el historial (se pagarían sus tokens en cada paso). Y no
   parte la respuesta: el que llega a medias espera a que ella cierre su párrafo
@@ -362,7 +373,8 @@ lo estrecho, en el panel.
 - **Nunca dos mensajes de usuario seguidos**: si el turno anterior murió sin
   respuesta del modelo, el nuevo se junta con el suyo y se le dice qué pasó.
 - **Un texto sin herramientas cierra el turno** (`bucle.ts`, la rama sin
-  `llamadas`), con lo gastado:
+  `llamadas`), con lo gastado, salvo una llamada escrita como TEXTO
+  (`llamadaEnTexto`): nunca se ejecuta, y se le dice una vez por turno:
   - **Si solo se ha MIRADO** (`trabajando` apagado), como `charla`. Leer no
     cuenta como trabajo, o una pregunta que pide leer costaría un paso de más
     [medido por el usuario, 14-09]; **ni `plan`** (usuario, 25-09), que empujaba
@@ -373,7 +385,12 @@ lo estrecho, en el panel.
     en vez del empujón a ciegas: pasos del plan sin hacer (`planPendiente`) y
     código sin correr (`frenoSinCorrer`, con el texto y el límite de `terminar`:
     una vez, si le quedan pasos). Sin esto, «Listo…» costaba una petición más
-    solo para llamar a `terminar` (`ed8146e`).
+    solo para llamar a `terminar` (`ed8146e`). El freno dice el comando que
+    falló y su código, si lo hubo (`ultimaFallida`); preguntarle a `node` o
+    `python` por su versión o su ayuda no verifica (`SOBRE_SI_MISMO`); `terminar`
+    junto a algo que falló en su misma respuesta rebota, también una vez
+    (`frenoTrasUnFallo`); y si aun así cierra sin verificar, lo dice un `aviso`
+    antes del `fin` (`avisoAlCerrar`) [revisión del 10-11, con el modelo de mentira].
   - Un mensaje que el bucle meta como `user` lo tiene que reconocer
     `loEscribioElBucle`, o al repintar el hilo sale como escrito por la persona.
 - **Un error es un paso perdido**: cada mensaje de error lleva lo necesario para
@@ -772,7 +789,10 @@ su número, o no vale.
   `medir.js` no lee el `.env` (la CLI sí): para otro proveedor, las variables en
   la línea de órdenes, y la cabecera de la tabla dice qué modelo se midió:
   míralo. Antes de medir, una petición mínima: un proveedor saturado mide la
-  cola, no el agente [medido, 22-09, Token Harbor].
+  cola, no el agente [medido, 22-09, Token Harbor]. Desde el 12-11 cada corrida
+  lleva una marca al principio del sistema (`conMarca`, solo en `medir.js`): sin
+  ella, las de una tanda caían juntas con basura del proveedor [SUPUESTO: su caché;
+  4 de 4 alternando], y una tabla de antes no tiene corridas independientes.
 - **Con 15/15 el banco ya no mide el acierto**, solo pasos y tokens: una tarea
   nueva solo sirve si hoy falla. `firma` falla solo sin el aviso (10/10 con él): para
   medir otra cosa por el acierto, no sirve [medido, 31-10].

@@ -35,6 +35,7 @@ import { carpetaDeHilos, hilosDe, leerHilo, mismaCarpeta } from "./hilos.js";
 import type { Hilo } from "./hilos.js";
 import { SI, SIEMPRE, Sesion } from "./sesion.js";
 import type { Contestacion } from "./sesion.js";
+import { topeDeSalida } from "./topes.js";
 
 const COLOR = process.stdout.isTTY && !process.env["NO_COLOR"];
 const gris = (t: string) => (COLOR ? `\x1b[90m${t}\x1b[0m` : t);
@@ -610,7 +611,17 @@ async function main(): Promise<number> {
   const caja = new Caja(carpeta, { anadidas });
   const modelo = values.modelo ?? process.env["ESCUADRON_MODELO"] ?? "gpt-4o-mini";
   const baseURL = values["base-url"] ?? process.env["OPENAI_BASE_URL"];
-  const pedir = crearPedir({ apiKey, modelo, ...(baseURL ? { baseURL } : {}) });
+  // El de ese modelo, de `ESCUADRON_MAX_TOKENS` (tambien la del `.env`) o de
+  // `topes.json`; sin nada, el de siempre. Lo que no vale se dice y no se usa.
+  const tope = topeDeSalida({ modelo, baseURL });
+  for (const aviso of tope.avisos) console.error(amarillo(`\n  ! ${aviso}`));
+  const pedir = crearPedir({
+    apiKey,
+    modelo,
+    ...(baseURL ? { baseURL } : {}),
+    maxTokens: tope.maxTokens,
+    comoBajarElTope: tope.comoBajarlo,
+  });
 
   // La red va aqui y no por defecto en `Conversacion`: las pruebas del bucle
   // no necesitan git, y crear repositorios de verdad en cada una seria lento y

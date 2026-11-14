@@ -350,6 +350,8 @@ export interface Resultado {
   lineasSaltadas: number;
   /** Se paro por tiempo: lo que hay es parcial. */
   cortadoPorTiempo: boolean;
+  /** El tope por archivo que se aplico: con un solo archivo mirado, el total. */
+  topePorArchivo: number;
 }
 
 /**
@@ -416,6 +418,10 @@ export async function buscar(
     arbolRecortado: archivos.length >= TOPE_ARCHIVOS,
     lineasSaltadas: 0,
     cortadoPorTiempo: false,
+    // [handoff §3.11, trazas de `firma`] El tope por archivo es para que un archivo no
+    // tape a los demas. Con uno solo no hay a quien tapar, y quien acota con `en` a ese
+    // archivo quiere ver lo que hay: con 6, no habia forma de ver la septima con `buscar`.
+    topePorArchivo: archivos.length === 1 ? TOPE_COINCIDENCIAS : TOPE_POR_ARCHIVO,
   };
   const limite = Date.now() + (opciones.presupuestoMs ?? PRESUPUESTO_BUSQUEDA_MS);
 
@@ -451,7 +457,7 @@ export async function buscar(
         resultado.cortado = true;
         return resultado;
       }
-      if (enEste >= TOPE_POR_ARCHIVO) break;
+      if (enEste >= resultado.topePorArchivo) break;
     }
   }
 
@@ -549,7 +555,7 @@ function buscarEnOtroHilo(
         banderas,
         topeLinea: TOPE_LINEA_REGEX,
         topeTotal: TOPE_COINCIDENCIAS,
-        topePorArchivo: TOPE_POR_ARCHIVO,
+        topePorArchivo: resultado.topePorArchivo,
       },
     });
     let cerrado = false;
@@ -617,14 +623,24 @@ export async function formatear(
     `"${patron}": ${plural(resultado.coincidencias.length, "coincidencia", "coincidencias")}` +
     ` en ${plural(porArchivo.size, "archivo", "archivos")}`,
   ];
+  const unSolo = resultado.topePorArchivo >= TOPE_COINCIDENCIAS;
   for (const [ruta, lineas] of porArchivo) {
     partes.push(`\n${ruta}`);
     for (const c of lineas) partes.push(`${String(c.linea).padStart(6)}  ${c.texto}`);
-    if (lineas.length >= TOPE_POR_ARCHIVO) {
-      partes.push(`       (solo las primeras ${TOPE_POR_ARCHIVO} de este archivo)`);
+    // Con la ruta tal cual: es lo que hay que poner en `en` (relativa, o absoluta si es de
+    // fuera), y `en` toma los corchetes como texto. Sin decirlo, repetia la busqueda.
+    if (!unSolo && lineas.length >= TOPE_POR_ARCHIVO) {
+      partes.push(`       (solo las primeras ${TOPE_POR_ARCHIVO} de este archivo; para verlas todas, \`buscar\` con \`en\`: "${ruta}")`);
     }
   }
-  if (resultado.cortado) {
+  if (resultado.cortado && unSolo) {
+    // Ya esta acotado a un archivo: «acota con `en`» seria un paso para nada.
+    const ultima = resultado.coincidencias.at(-1)!.linea;
+    partes.push(
+      `\nCortado en ${TOPE_COINCIDENCIAS} coincidencias; la ultima, en la linea ${ultima}. Lo que sigue: ` +
+      `\`leer_archivo\` con desde=${ultima + 1}, o busca algo mas concreto.`,
+    );
+  } else if (resultado.cortado) {
     partes.push(
       `\nCortado en ${TOPE_COINCIDENCIAS} coincidencias. Acota con \`en\` ` +
       `(ej: "*.ts") o busca algo mas concreto.`,

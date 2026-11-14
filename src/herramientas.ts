@@ -21,6 +21,7 @@
 import { z } from "zod";
 
 import { Caja, ESPERA_COMANDO, PERMITIDOS, PLAZO_MAXIMO, TOPE_SALIDA_COMANDO } from "./caja.js";
+import { zonaApagada } from "./edicion.js";
 import { EN_FONDO_MAX, INTERNOS } from "./ejecutor.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEAS_LECTURA } from "./lectura.js";
 import { FIN_DEL_CONTENIDO, enmarcarSiDaOrdenes } from "./notas.js";
@@ -50,6 +51,13 @@ export interface Herramienta {
    */
   soloLee: boolean;
   /**
+   * Una forma de los argumentos que esta herramienta YA NO tiene: si llegan asi, no se
+   * ejecuta nada y se devuelve el ERROR que da esta funcion, con la forma de ahora; null si
+   * no es esa. Pasa al retomar un hilo guardado antes del cambio: el modelo ve sus llamadas
+   * viejas y las copia. Sin esto, zod quita lo que no conoce y solo diria que falta lo nuevo.
+   */
+  formaVieja?: (crudos: Record<string, unknown>) => string | null;
+  /**
    * Las que maneja el bucle (`plan`, `terminar`) no traen esto. Puede devolver
    * una promesa: `correr` espera a un programa que puede tardar dos minutos, y
    * con el hilo bloqueado ni se pinta nada ni se puede cortar lo que arranco.
@@ -71,6 +79,14 @@ export const NOTA_TRAS_EDITAR =
   "\nEn TypeScript, JavaScript y Python, si el cambio deja en ese archivo errores que antes no tenia " +
   "(de sintaxis, y en TS y JS tambien de tipos), te los dice al final del resultado, sin correr nada. " +
   "No sustituye a correrlo.";
+
+/**
+ * Lo que trae el resultado de `editar_archivo` (`zona`, en `edicion.ts`), dicho en el
+ * esquema, que lee justo antes de llamar: si no lo sabe, relee igual.
+ */
+const NOTA_ZONA =
+  "\nSi sale bien, el resultado trae como queda cada zona cambiada, con sus numeros de linea y unas lineas de " +
+  "alrededor, como `leer_archivo`: para la edicion siguiente ahi no hace falta releerla.";
 
 /** Lo que dice un `plazo` que no vale: que no hay infinito, y donde va lo largo. */
 const PLAZO_FUERA =
@@ -225,6 +241,25 @@ const FUERA_EN_CORRER =
 /** Las herramientas que reciben rutas: con alguien que conteste, pueden salir. */
 const CON_RUTAS = new Set(["leer_archivo", "escribir_archivo", "editar_archivo", "mover", "borrar", "buscar", "ver_codigo", "listar"]);
 
+/**
+ * `editar_archivo` con `ediciones`, la lista que tenia hasta el 12-11. [medido, 12-11, en las
+ * trazas del banco] Nemotron la mandaba como TEXTO: 8 veces en 3 de 41 corridas de `firma`, de
+ * 3 a 4 seguidas en la misma. Desde entonces es UNA edicion por llamada, con los campos
+ * sueltos, como la de Claude Code (usuario, 12-11: «mejor evitar que tolerar»): sin lista no
+ * hay lista que mandar mal. Lo de antes no se tolera, ni con los campos de ahora al lado (no
+ * se sabe cual de las dos queria): se dice la forma, con su ruta, para salir en un paso.
+ */
+function edicionesDeAntes(crudos: Record<string, unknown>): string | null {
+  if (!("ediciones" in crudos)) return null;
+  const ruta = typeof crudos["ruta"] === "string" && crudos["ruta"] ? crudos["ruta"] : "src/app.js";
+  const ejemplo = JSON.stringify({ ruta, viejo: "el texto exacto", nuevo: "lo que va en su lugar" });
+  return (
+    "ERROR: `editar_archivo` ya no lleva `ediciones`: es UNA edicion por llamada, con `viejo` y `nuevo` " +
+    `sueltos, asi que NO se ha tocado nada. Asi: ${ejemplo}. Para varios cambios, varias llamadas a ` +
+    "editar_archivo en la MISMA respuesta: cuestan un solo paso y se hacen en orden."
+  );
+}
+
 export const HERRAMIENTAS = {
   plan: {
     descripcion:
@@ -309,32 +344,30 @@ export const HERRAMIENTAS = {
 
   editar_archivo: {
     descripcion:
-      "Cambia trozos concretos de un archivo que YA existe, sin reescribirlo entero. Es " +
+      "Cambia un trozo concreto de un archivo que YA existe, sin reescribirlo entero. Es " +
       "la forma normal de modificar codigo: reescribir el archivo completo es lento y en " +
       "archivos grandes no cabe en tu respuesta. `viejo` debe ser el texto EXACTO del " +
       "archivo, con su indentacion. Si aparece mas de una vez no se cambia nada y te lo " +
       "dice: anade lineas de alrededor hasta que sea unico. Si algo falla, no se toca el " +
-      "archivo.",
+      "archivo.\n" +
+      "Varios cambios son varias llamadas en la MISMA respuesta: cuestan un solo paso y se hacen " +
+      "en orden, cada una sobre lo que dejo la anterior.",
     args: z.object({
       ruta: z.string().describe("ruta relativa a la carpeta de trabajo"),
-      ediciones: z
-        .array(
-          z.object({
-            viejo: z.string().describe(
-              "el texto exacto a sustituir. En la salida de leer_archivo es todo lo " +
-              "que va DESPUES del `|`, con sus espacios: el `|` separa el numero de " +
-              "linea del contenido, y el numero NO forma parte del archivo",
-            ),
-            nuevo: z.string().describe("lo que va en su lugar"),
-            todas: z.boolean().optional().describe("true para cambiar TODAS las apariciones"),
-          }),
-        )
-        .describe("los cambios, en orden. Puedes mandar varios de golpe."),
+      viejo: z.string().describe(
+        "el texto exacto a sustituir. En la salida de leer_archivo es todo lo " +
+        "que va DESPUES del `|`, con sus espacios: el `|` separa el numero de " +
+        "linea del contenido, y el numero NO forma parte del archivo",
+      ),
+      nuevo: z.string().describe("lo que va en su lugar"),
+      todas: z.boolean().optional().describe("true para cambiar TODAS las apariciones"),
     }),
     soloLee: false,
+    formaVieja: edicionesDeAntes,
     ejecutar: cualquiera(
-      (caja, a: { ruta: string; ediciones: Array<{ viejo: string; nuevo: string; todas?: boolean }> }, corte) =>
-        conErroresNuevos(caja, a.ruta, corte, () => caja.editarArchivo(a.ruta, a.ediciones)),
+      (caja, a: { ruta: string; viejo: string; nuevo: string; todas?: boolean }, corte) =>
+        conErroresNuevos(caja, a.ruta, corte, () =>
+          caja.editarArchivo(a.ruta, { viejo: a.viejo, nuevo: a.nuevo, todas: a.todas })),
     ),
   },
 
@@ -495,7 +528,7 @@ export type NombreDeHerramienta = keyof typeof HERRAMIENTAS;
 export const NOMBRES = Object.keys(HERRAMIENTAS) as NombreDeHerramienta[];
 
 /** Las que se le ofrecen ahora: sin `ver_codigo` con `ESCUADRON_SIN_VISION=1`. */
-function nombresParaElModelo(): NombreDeHerramienta[] {
+export function nombresParaElModelo(): NombreDeHerramienta[] {
   return visionApagada() ? NOMBRES.filter((n) => n !== "ver_codigo") : NOMBRES;
 }
 
@@ -528,8 +561,9 @@ export function esquemaParaElModelo(maxTokens: number, conPermiso = false): Arra
         : typeof herramienta.descripcion === "function"
           ? herramienta.descripcion(maxTokens)
           : herramienta.descripcion;
-    let descripcion =
-      conAviso && (nombre === "editar_archivo" || nombre === "escribir_archivo") ? propia + NOTA_TRAS_EDITAR : propia;
+    let descripcion = propia;
+    if (nombre === "editar_archivo" && !zonaApagada()) descripcion += NOTA_ZONA;
+    if (conAviso && (nombre === "editar_archivo" || nombre === "escribir_archivo")) descripcion += NOTA_TRAS_EDITAR;
     if (conPermiso && CON_RUTAS.has(nombre)) {
       descripcion += FUERA_CON_PERMISO + (nombre === "buscar" ? FUERA_EN_BUSCAR : "");
     }
@@ -571,6 +605,12 @@ export async function ejecutarHerramienta(
   }
   if (!herramienta.ejecutar) {
     return `ERROR: '${nombre}' la maneja el bucle, no deberia llegar aqui.`;
+  }
+
+  // Una forma que ya no es la suya (la de un hilo de antes del cambio): ni se valida ni se ejecuta.
+  if (herramienta.formaVieja && typeof argsCrudos === "object" && argsCrudos !== null && !Array.isArray(argsCrudos)) {
+    const vieja = herramienta.formaVieja(argsCrudos as Record<string, unknown>);
+    if (vieja !== null) return vieja;
   }
 
   const revisado = herramienta.args.safeParse(argsCrudos);

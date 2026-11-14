@@ -13,7 +13,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Banco, ModeloDeMentira, PathDePrueba, contesta, deTipo, llamada } from "./banco.js";
 import { eventosRotos } from "../src/eventos.js";
-import { historialRoto } from "../src/historial.js";
+import { LIMITE_HISTORIAL, historialRoto, tamano } from "../src/historial.js";
+import { repasar } from "../src/sesion.js";
 import {
   CORTADA,
   CORTADAS_SEGUIDAS_MAX,
@@ -21,6 +22,7 @@ import {
   EMPUJE,
   INICIO_DEL_MODO,
   TRAS_UN_CORTE,
+  VACIAS_SEGUIDAS_MAX,
   loEscribioElBucle,
   normalizarPlan,
   notaDeCambioDeModelo,
@@ -603,6 +605,26 @@ describe("no se cierra afirmando lo que no se ha visto correr", () => {
     invariantes(conversacion);
   });
 
+  it("una edicion que no cambia nada sale como fallo, y no cuenta como codigo sin correr", async () => {
+    // [revision del 10-11] Con «Editado» la fila salia como un cambio hecho, y el
+    // archivo, ya verificado, volvia a la lista de lo escrito sin correr.
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "z.js", contenido: "console.log(1)\n" })]),
+      contesta("", [llamada("correr", { comando: "node z.js" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "z.js", viejo: "log(1)", nuevo: "log(1)" })]),
+      contesta("", [llamada("terminar", { resumen: "Listo." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("arregla z.js", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    const edicion = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "editar_archivo");
+    expect(edicion).toMatchObject({ fallo: true });
+    expect(edicion?.texto).toMatch(/^ERROR/);
+    expect(salida).toBe("Listo.");
+    expect(deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar")).toHaveLength(0);
+    invariantes(conversacion);
+  });
+
   it("un `.md` no necesita ejecutarse: no frena", async () => {
     const modelo = new ModeloDeMentira(
       contesta("", [llamada("escribir_archivo", { ruta: "LEEME.md", contenido: "# hola" })]),
@@ -617,6 +639,189 @@ describe("no se cierra afirmando lo que no se ha visto correr", () => {
     expect(salida).toBe("Escrito el LEEME.");
     invariantes(conversacion);
   });
+});
+
+/**
+ * [revision del 10-11, con el modelo de mentira] El freno solo sabia «escrito y sin un
+ * 0 despues»: un `correr` que salia con 1 no dejaba rastro. Tras `node a.js` con codigo
+ * 1, `terminar` recibia «Escribiste a.js y no lo has ejecutado» --falso: lo ejecuto y
+ * fallo--, y el segundo `terminar` cerraba con «funciona» sin que nada mas lo dijera.
+ */
+describe("el freno dice lo que paso, y si aun asi se cierra sin verificar, lo dice la maquina", () => {
+  const FALLA = "console.log('arrancando'); process.exitCode = 1;\n";
+  const frenos = () => deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar");
+  /** Los avisos que salen justo delante del `fin`: lo que la persona lee del cierre sin fiarse del resumen. */
+  const avisosDelCierre = (): string[] => {
+    const cierre = banco.eventos.findIndex((e) => e.tipo === "fin");
+    const antes = cierre > 0 ? banco.eventos[cierre - 1] : undefined;
+    return antes?.tipo === "aviso" ? [antes.texto] : [];
+  };
+  const turno = async (...guion: Respuesta[]) => {
+    const modelo = new ModeloDeMentira(...guion);
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("escribe a.js", { maxPasos: 10, alEvento: (e) => banco.eventos.push(e) });
+    return { modelo, conversacion, salida };
+  };
+
+  it("si lo corrio y fallo, `terminar` rebota diciendo que comando y con que codigo", async () => {
+    const { conversacion, salida } = await turno(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: FALLA })]),
+      contesta("", [llamada("correr", { comando: "node a.js" })]),
+      contesta("", [llamada("terminar", { resumen: "a.js funciona." })]),
+      contesta("", [llamada("terminar", { resumen: "a.js funciona." })]),
+    );
+
+    const corrida = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "correr")!;
+    expect(corrida.texto).toMatch(/^codigo de salida: 1\n/);
+    expect(frenos()).toHaveLength(1);
+    expect(frenos()[0]?.fallo).toBe(true);
+    expect(frenos()[0]?.texto).toMatch(/^ERROR: todavia no\. /);
+    expect(frenos()[0]?.texto).toContain("a.js");
+    expect(frenos()[0]?.texto).toContain("`node a.js`");
+    expect(frenos()[0]?.texto).toContain("codigo 1");
+    expect(frenos()[0]?.texto).not.toContain("no lo has ejecutado");
+    // El freno sigue siendo de una vez: el segundo `terminar` cierra.
+    expect(salida).toBe("a.js funciona.");
+    invariantes(conversacion);
+  }, 30_000);
+
+  it("y si cierra igualmente, un aviso justo antes del `fin` dice que lo ultimo que corrio fallo", async () => {
+    await turno(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: FALLA })]),
+      contesta("", [llamada("correr", { comando: "node a.js" })]),
+      contesta("", [llamada("terminar", { resumen: "a.js funciona." })]),
+      contesta("", [llamada("terminar", { resumen: "a.js funciona." })]),
+    );
+
+    expect(banco.tipos().at(-1)).toBe("fin");
+    expect(avisosDelCierre()).toHaveLength(1);
+    expect(avisosDelCierre()[0]).toContain("escribio a.js");
+    // Con «» y no con comillas de codigo: es para la persona, y la ventana lo pinta sin marcado.
+    expect(avisosDelCierre()[0]).toContain("«node a.js»");
+    expect(avisosDelCierre()[0]).toContain("codigo 1");
+  }, 30_000);
+
+  it("en el cierre con texto, lo mismo: el rebote lo dice, y `repasar` lo reconoce como del bucle", async () => {
+    const { modelo, conversacion, salida } = await turno(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: FALLA })]),
+      contesta("", [llamada("correr", { comando: "node a.js" })]),
+      contesta("Listo, a.js funciona."),
+      contesta("Listo, a.js funciona."),
+    );
+
+    const dicho = modelo.vistos[3]?.at(-1);
+    expect(dicho?.role).toBe("user");
+    expect(dicho?.content).toContain("`node a.js`");
+    expect(dicho?.content).toContain("codigo 1");
+    expect(dicho?.content).not.toContain("no lo has ejecutado");
+    expect(loEscribioElBucle(String(dicho?.content))).toBe(true);
+    expect(salida).toBe("Listo, a.js funciona.");
+    expect(avisosDelCierre()).toHaveLength(1);
+    expect(avisosDelCierre()[0]).toContain("codigo 1");
+    invariantes(conversacion);
+  }, 30_000);
+
+  it("cambiar el archivo despues del fallo sin volver a correrlo no lo arregla: el freno sigue diciendo el fallo", async () => {
+    await turno(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: FALLA })]),
+      contesta("", [llamada("correr", { comando: "node a.js" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "a.js", viejo: "arrancando", nuevo: "arrancado" })]),
+      contesta("", [llamada("terminar", { resumen: "a.js funciona." })]),
+      contesta("", [llamada("terminar", { resumen: "a.js funciona." })]),
+    );
+
+    expect(frenos()).toHaveLength(1);
+    expect(frenos()[0]?.texto).toContain("`node a.js`");
+    expect(frenos()[0]?.texto).toContain("codigo 1");
+  }, 30_000);
+
+  it("un 0 despues del fallo lo borra: cierra a la primera y sin aviso", async () => {
+    const { salida } = await turno(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: FALLA })]),
+      contesta("", [llamada("correr", { comando: "node a.js" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "a.js", viejo: "process.exitCode = 1;", nuevo: "" })]),
+      contesta("", [llamada("correr", { comando: "node a.js" })]),
+      contesta("", [llamada("terminar", { resumen: "a.js corre con 0." })]),
+    );
+
+    expect(salida).toBe("a.js corre con 0.");
+    expect(frenos()).toEqual([]);
+    expect(avisosDelCierre()).toEqual([]);
+  }, 30_000);
+
+  it("si cierra con codigo que nunca corrio, el aviso dice cual", async () => {
+    // El caso de «el freno NO es un bucle»: rebota una vez y el segundo `terminar` cierra.
+    // Hasta ahora, de eso solo quedaba el resumen del modelo.
+    const { salida } = await turno(
+      contesta("", [llamada("escribir_archivo", { ruta: "x.js", contenido: "1" })]),
+      contesta("", [llamada("terminar", { resumen: "Uno." })]),
+      contesta("", [llamada("terminar", { resumen: "Dos, insisto." })]),
+    );
+
+    expect(salida).toBe("Dos, insisto.");
+    expect(frenos()[0]?.texto).toContain("no lo has ejecutado");
+    expect(avisosDelCierre()).toHaveLength(1);
+    expect(avisosDelCierre()[0]).toContain("x.js");
+    expect(avisosDelCierre()[0]).not.toContain("codigo");
+  }, 30_000);
+
+  it("sin pasos para frenar tambien se dice: el aviso no depende de que el freno haya saltado", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "x.js", contenido: "1" })]),
+      contesta("", [llamada("terminar", { resumen: "Hecho." })]),
+    );
+    // Con 2 pasos, `terminar` llega en el ultimo: frenarlo mataria el turno sin cierre.
+    const salida = await banco.turno("escribe x.js", modelo, 2);
+
+    expect(salida).toBe("Hecho.");
+    expect(frenos()).toEqual([]);
+    expect(avisosDelCierre()).toHaveLength(1);
+    expect(avisosDelCierre()[0]).toContain("x.js");
+  }, 30_000);
+
+  it("si lo ultimo que corrio fallo, se dice aunque no haya escrito nada; el freno ahi no salta", async () => {
+    // «Corre las pruebas y dime que falla» no es un cierre a ciegas: no se le frena. Pero
+    // que lo ultimo que corrio salio con 3 lo dice tambien la maquina, por si el resumen no.
+    const { salida, modelo } = await turno(
+      contesta("", [llamada("correr", { comando: `node -e "process.exit(3)"` })]),
+      contesta("Todo en orden."),
+    );
+
+    expect(salida).toBe("Todo en orden.");
+    expect(modelo.llamadas).toBe(2);
+    expect(avisosDelCierre()).toHaveLength(1);
+    expect(avisosDelCierre()[0]).toContain("process.exit(3)");
+    expect(avisosDelCierre()[0]).toContain("codigo 3");
+  }, 30_000);
+
+  it("un cierre limpio no lleva aviso: escrito, corrido con 0 y cerrado", async () => {
+    const { salida } = await turno(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: "console.log(2 + 3)\n" })]),
+      contesta("", [llamada("correr", { comando: "node a.js" })]),
+      contesta("", [llamada("terminar", { resumen: "a.js imprime 5." })]),
+    );
+
+    expect(salida).toBe("a.js imprime 5.");
+    expect(frenos()).toEqual([]);
+    expect(avisosDelCierre()).toEqual([]);
+    expect(banco.tipos()).not.toContain("aviso");
+  }, 30_000);
+
+  it("un comando largo o de varias lineas llega al freno en una linea y recortado", async () => {
+    const largo = `node -e "process.exitCode = 4; const relleno = '${"x".repeat(300)}'"`;
+    await turno(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: FALLA })]),
+      contesta("", [llamada("correr", { comando: largo })]),
+      contesta("", [llamada("terminar", { resumen: "a.js funciona." })]),
+      contesta("", [llamada("terminar", { resumen: "a.js funciona." })]),
+    );
+
+    const freno = frenos()[0]?.texto ?? "";
+    expect(freno).toContain("codigo 4");
+    expect(freno).toContain("`node -e ");
+    expect(freno).not.toContain("x".repeat(200));
+    expect(freno.length).toBeLessThan(600);
+  }, 30_000);
 });
 
 describe("se le devuelve al trabajo, pero solo si ya estaba trabajando", () => {
@@ -904,6 +1109,93 @@ describe("una respuesta que el proveedor corto por el tope de tokens", () => {
   });
 });
 
+/**
+ * [12-11-2026, banco `firma` con Nemotron ultra por NVIDIA] Cuatro corridas de 40 pasos
+ * sin una sola herramienta, de 242.660 a 242.729 tokens cada una y a 1,5 s por paso:
+ * respuestas vacias, y cada `EMPUJE` gastaba un paso mas hasta el tope. La fila salio
+ * como un fallo del agente, con el motivo del juez. [SUPUESTO: lo de vacias se deduce
+ * de esas cifras, la tabla no guarda las respuestas.] Minutos despues, la misma tarea
+ * con el mismo montaje trabajaba normal.
+ */
+describe("respuestas vacias seguidas: se para el turno y se dice que es el proveedor", () => {
+  const varias = (n: number, hacer: (i: number) => Respuesta): Respuesta[] => Array.from({ length: n }, (_, i) => hacer(i));
+
+  it("tras unas pocas seguidas para, sin gastar los 40 pasos, y lo dice", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.md", contenido: "# a\n" })]),
+      ...varias(39, () => contesta("")),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("haz a.md", { maxPasos: 40, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(salida).toBeNull();
+    const [error] = deTipo(banco.eventos, "error");
+    // `medir.js` pone en la fila el texto de un error que no empiece por «Se agotaron».
+    expect(error?.texto).toMatch(/^Turno parado: \d+ respuestas seguidas llegaron vacias/);
+    expect(error?.texto).toContain("proveedor");
+    expect(error?.texto).toContain("sigue en el disco");
+    expect(error?.tocados).toEqual([expect.stringContaining("a.md")]);
+    expect(modelo.llamadas).toBe(1 + VACIAS_SEGUIDAS_MAX);
+    expect(error?.pasosUsados).toBe(1 + VACIAS_SEGUIDAS_MAX);
+    invariantes(conversacion);
+  });
+
+  it("vacias desde el principio, como en `firma`: para igual, y sin nada escrito no dice que lo haya", async () => {
+    const modelo = new ModeloDeMentira(...varias(40, () => contesta("")));
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("haz a.md", { maxPasos: 40, alEvento: (e) => banco.eventos.push(e) });
+
+    const [error] = deTipo(banco.eventos, "error");
+    expect(error?.texto).toMatch(/^Turno parado: \d+ respuestas seguidas llegaron vacias/);
+    expect(error?.texto).not.toContain("sigue en el disco");
+    expect(modelo.llamadas).toBe(VACIAS_SEGUIDAS_MAX);
+    invariantes(conversacion);
+  });
+
+  it("una sola vacia sigue con el empujon de siempre, y una con algo dentro pone la cuenta a cero", async () => {
+    // Un modelo que se queda callado una vez sale con el empujon: parar ahi tiraria el turno.
+    expect(VACIAS_SEGUIDAS_MAX).toBeGreaterThan(1);
+    const modelo = new ModeloDeMentira(
+      ...varias(VACIAS_SEGUIDAS_MAX - 1, () => contesta("")),
+      contesta("", [llamada("escribir_archivo", { ruta: "LEEME.md", contenido: "# uno\n" })]),
+      ...varias(VACIAS_SEGUIDAS_MAX - 1, () => contesta("")),
+      contesta("", [llamada("terminar", { resumen: "Hecho." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("haz el leeme", { maxPasos: 40, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(salida).toBe("Hecho.");
+    expect(deTipo(banco.eventos, "error")).toEqual([]);
+    expect(conversacion.mensajes.filter((m) => m.role === "user" && m.content === EMPUJE)).toHaveLength(2 * (VACIAS_SEGUIDAS_MAX - 1));
+    invariantes(conversacion);
+  });
+
+  it("las cortadas tienen su propio freno: no cuentan como vacias", async () => {
+    // Una cortada vacia es otro fallo (el tope de tokens), con su texto: mezclarlas
+    // diria «proveedor» de lo que es un archivo que no cabe.
+    const modelo = new ModeloDeMentira(...varias(40, () => ({ texto: "", llamadas: [], cortada: true })));
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("haz los estilos", { maxPasos: 40, alEvento: (e) => banco.eventos.push(e) });
+
+    const [error] = deTipo(banco.eventos, "error");
+    expect(error?.texto).toContain("tope de tokens");
+    expect(error?.texto).not.toContain("vacias");
+    invariantes(conversacion);
+
+    // Y unas cortadas seguidas de una vacia no suman: la vacia es la primera.
+    banco.eventos.length = 0;
+    const mezcla = new ModeloDeMentira(
+      ...varias(VACIAS_SEGUIDAS_MAX - 1, () => ({ texto: "", llamadas: [], cortada: true })),
+      contesta(""),
+      contesta("", [llamada("terminar", { resumen: "Hecho." })]),
+    );
+    const otra = banco.conversacion(mezcla);
+    expect(await otra.turno("haz los estilos", { maxPasos: 40, alEvento: (e) => banco.eventos.push(e) })).toBe("Hecho.");
+    expect(deTipo(banco.eventos, "error")).toEqual([]);
+    invariantes(otra);
+  });
+});
+
 describe("normalizarPlan acepta lo que manda el modelo de verdad", () => {
   it("la forma buena", () => {
     expect(normalizarPlan([{ texto: "uno", estado: "hecho" }])).toEqual([
@@ -962,6 +1254,152 @@ describe("una herramienta que no existe no revienta el turno", () => {
   });
 });
 
+/**
+ * [revision del 10-11, con el modelo de mentira] Un `<tool_call>{...}</tool_call>`
+ * que el proveedor no convirtio en llamada llegaba como texto, sin llamadas: el
+ * bucle lo tomaba por la respuesta, salia como `charla` y el turno devolvia ese
+ * texto. Con que frecuencia lo hace un proveedor de verdad no se ha medido.
+ */
+describe("una llamada que llega como texto no se ejecuta: se le dice que la mande bien", () => {
+  const FUGA = '<tool_call>{"name": "leer_archivo", "arguments": {"ruta": "a.js"}}</tool_call>';
+  const turno = async (modelo: ModeloDeMentira, texto = "lee a.js y dime que hace") => {
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno(texto, { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+    return { conversacion, salida };
+  };
+
+  it("no cierra el turno: le dice en un mensaje suyo que llego como texto, y la de verdad se ejecuta", async () => {
+    writeFileSync(path.join(banco.carpeta, "a.js"), "console.log('hola')\n");
+    const modelo = new ModeloDeMentira(
+      contesta(FUGA),
+      contesta("", [llamada("leer_archivo", { ruta: "a.js" })]),
+      contesta("Imprime hola."),
+    );
+    const { conversacion, salida } = await turno(modelo);
+
+    expect(salida).toBe("Imprime hola.");
+    expect(modelo.llamadas).toBe(3);
+    const dicho = modelo.vistos[1]!.at(-1)!;
+    expect(dicho.role).toBe("user");
+    expect(dicho.content).toContain("`leer_archivo`");
+    expect(dicho.content).toContain("como TEXTO");
+    expect(dicho.content).toContain("NO se ha ejecutado");
+    // Al reabrir el hilo no sale como escrito por la persona.
+    expect(loEscribioElBucle(String(dicho.content))).toBe(true);
+    // Solo se ejecuto la llamada de verdad, y la persona ve por que hubo un paso de mas.
+    expect(deTipo(banco.eventos, "herramienta").map((e) => e.nombre)).toEqual(["leer_archivo"]);
+    expect(deTipo(banco.eventos, "aviso").some((e) => e.texto.includes("como texto"))).toBe(true);
+    expect(deTipo(banco.eventos, "charla")).toHaveLength(1);
+    invariantes(conversacion);
+  });
+
+  it.each([
+    ["`<function=nombre>`", "<function=borrar>\n<parameter=ruta>\na.js\n</parameter>\n</function>"],
+    ["un JSON con `name` y `arguments`", 'Voy a borrarlo:\n```json\n{"name": "borrar", "arguments": {"ruta": "a.js"}}\n```'],
+    ["un JSON con `name` y `parameters`", '{"name": "borrar", "parameters": {"ruta": "a.js"}}'],
+    ["un `<tool_call>` sin cerrar", '<tool_call>\n{"name": "borrar", "arguments": {"ruta": "a.js"'],
+    // Solo el `<tool_call>` lo delata: el `name` no va delante de los argumentos.
+    ["un `<tool_call>` con los argumentos delante", '<tool_call>{"arguments": {"ruta": "a.js"}, "name": "borrar"}</tool_call>'],
+  ])("tambien con %s, y nunca lo ejecuta aunque lo pida", async (_forma, texto) => {
+    writeFileSync(path.join(banco.carpeta, "a.js"), "1\n");
+    const modelo = new ModeloDeMentira(contesta(texto), contesta("Mejor no lo borro."));
+    const { conversacion, salida } = await turno(modelo, "borra a.js");
+
+    expect(salida).toBe("Mejor no lo borro.");
+    expect(modelo.llamadas).toBe(2);
+    expect(modelo.vistos[1]!.at(-1)!.content).toContain("`borrar`");
+    expect(existsSync(path.join(banco.carpeta, "a.js"))).toBe(true);
+    expect(deTipo(banco.eventos, "herramienta")).toHaveLength(0);
+    invariantes(conversacion);
+  });
+
+  it("una vez por turno: si vuelve a pasar, cierra como siempre", async () => {
+    const modelo = new ModeloDeMentira(contesta(FUGA), contesta(FUGA));
+    const { conversacion, salida } = await turno(modelo);
+
+    expect(modelo.llamadas).toBe(2);
+    expect(salida).toBe(FUGA);
+    expect(deTipo(banco.eventos, "charla")).toHaveLength(1);
+    invariantes(conversacion);
+  });
+
+  it("el nombre tiene que ser de una herramienta que existe, y nombrarla al hablar no es llamarla", async () => {
+    for (const texto of [
+      '<tool_call>{"name": "buscar_en_internet", "arguments": {"q": "x"}}</tool_call>',
+      "Con `leer_archivo` vi que a.js imprime hola; el campo `name` de package.json es otro.",
+    ]) {
+      banco.eventos.length = 0;
+      const modelo = new ModeloDeMentira(contesta(texto));
+      const { salida } = await turno(modelo);
+      expect(salida).toBe(texto);
+      expect(modelo.llamadas).toBe(1);
+    }
+  });
+
+  it("tras trabajar tampoco cierra: el `terminar` escrito como texto no da el trabajo por hecho", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "LEEME.md", contenido: "# hola\n" })]),
+      contesta('<tool_call>{"name": "terminar", "arguments": {"resumen": "Hecho."}}</tool_call>'),
+      contesta("", [llamada("terminar", { resumen: "Hecho de verdad." })]),
+    );
+    const { conversacion, salida } = await turno(modelo, "escribe el leeme");
+
+    expect(salida).toBe("Hecho de verdad.");
+    expect(deTipo(banco.eventos, "fin")).toHaveLength(1);
+    invariantes(conversacion);
+  });
+});
+
+describe("dentro del turno tambien se encoge lo escrito", () => {
+  it("14 escrituras de 20.000 caracteres: ninguna peticion pasa del limite, y el hilo se repinta igual", async () => {
+    // [revision del 10-11] Solo se recortaban los `tool`: el historial se quedaba en
+    // 283.683 con el limite en 240.000, y cada paso se reenviaba entero.
+    const contenido = "y".repeat(20_000);
+    const guion = Array.from({ length: 14 }, (_, i) =>
+      contesta("", [llamada("escribir_archivo", { ruta: `f${i}.txt`, contenido })]),
+    );
+    const modelo = new ModeloDeMentira(...guion, contesta("", [llamada("terminar", { resumen: "Hecha." })]));
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("haz la web", { maxPasos: 20, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(salida).toBe("Hecha.");
+    for (const visto of modelo.vistos) expect(tamano(visto)).toBeLessThanOrEqual(LIMITE_HISTORIAL);
+    // Lo escrito sigue entero en el disco, y la ultima escritura, entera en el historial.
+    expect(readFileSync(path.join(banco.carpeta, "f0.txt"), "utf8")).toBe(contenido);
+    const llamadas = conversacion.mensajes.flatMap((m) => (m.role === "assistant" ? (m.tool_calls ?? []) : []));
+    expect(JSON.parse(llamadas.at(-2)!.function.arguments)).toEqual({ ruta: "f13.txt", contenido });
+    expect(JSON.parse(llamadas[0]!.function.arguments)).toMatchObject({ ruta: "f0.txt" });
+    invariantes(conversacion);
+
+    // Al reabrir, cada escritura sale con su ruta y su cuenta, como en vivo.
+    const estado = conversacion.estado()!;
+    expect(estado.cambios).toHaveLength(14);
+    const filas = repasar(estado.mensajes, estado.puntos, estado.cambios).flatMap((e) =>
+      e.tipo === "herramienta" ? [e.pista] : [],
+    );
+    expect(filas).toEqual(Array.from({ length: 14 }, (_, i) => `f${i}.txt`));
+  });
+});
+
+describe("podar entre turnos no deja un turno a medias", () => {
+  it("con un aviso de pasos a mitad del turno anterior, el modelo ve el encargo nuevo, no el aviso", async () => {
+    // [revision del 10-11] `podar` cortaba en el primer `user`, que era el aviso.
+    const mirar = (): Respuesta => contesta("", [llamada("listar", {})]);
+    const modelo = new ModeloDeMentira(mirar(), mirar(), mirar(), contesta("Cierro: hice la mitad."), contesta("Sigo."));
+    const conversacion = banco.conversacion(modelo);
+    const alEvento = (e: Evento): void => void banco.eventos.push(e);
+    await conversacion.turno(`ENCARGO 1: ${"x".repeat(LIMITE_HISTORIAL)}`, { maxPasos: 4, alEvento });
+    expect(conversacion.mensajes.some((m) => m.role === "user" && m.content.startsWith("AVISO: te quedan"))).toBe(true);
+
+    await conversacion.turno("sigue", { maxPasos: 4, alEvento });
+
+    const visto = modelo.vistos.at(-1)!;
+    expect(visto[1]).toEqual({ role: "user", content: "sigue" });
+    expect(visto.filter((m) => m.role === "user")).toHaveLength(1);
+    invariantes(conversacion);
+  });
+});
+
 describe("`terminar` en la misma tanda que otras herramientas", () => {
   /**
    * Las llamadas de una misma respuesta no tienen orden: son una tanda. Antes,
@@ -997,6 +1435,154 @@ describe("`terminar` en la misma tanda que otras herramientas", () => {
   });
 });
 
+/**
+ * [revision del 10-11, con el modelo de mentira] Un `editar_archivo` que no encontro su
+ * texto y `terminar` con «Arreglado» en la MISMA respuesta cerraban el turno: el resumen
+ * se escribio antes de ver el resultado. Igual con un `correr` que sale con 1.
+ */
+describe("`terminar` en la misma respuesta que una herramienta que falla", () => {
+  const frenos = () => deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar");
+  const escribeC = () => contesta("", [llamada("escribir_archivo", { ruta: "c.txt", contenido: "uno\n" })]);
+  const editaMal = () => llamada("editar_archivo", { ruta: "c.txt", viejo: "no esta aqui", nuevo: "dos" });
+  const turno = async (maxPasos: number, ...guion: Respuesta[]) => {
+    const modelo = new ModeloDeMentira(...guion);
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("arregla c.txt", { maxPasos, alEvento: (e) => banco.eventos.push(e) });
+    return { modelo, conversacion, salida };
+  };
+
+  it("no cierra: le dice cual fallo y que lea su resultado, con sus dos eventos en orden", async () => {
+    const { modelo, conversacion, salida } = await turno(
+      8,
+      escribeC(),
+      contesta("", [editaMal(), llamada("terminar", { resumen: "Arreglado." })]),
+      contesta("", [llamada("terminar", { resumen: "No pude: el texto no estaba en c.txt." })]),
+    );
+
+    const edicion = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "editar_archivo")!;
+    expect(edicion.texto).toMatch(/^ERROR: /);
+    expect(salida).toBe("No pude: el texto no estaba en c.txt.");
+    expect(modelo.llamadas).toBe(3);
+    expect(frenos()).toHaveLength(1);
+    expect(frenos()[0]?.fallo).toBe(true);
+    expect(frenos()[0]?.texto).toMatch(/^ERROR: todavia no\. /);
+    expect(frenos()[0]?.texto).toContain("`editar_archivo c.txt`");
+    expect(frenos()[0]?.texto).toContain("lee");
+    // Su `herramienta` justo delante, como el freno de «sin correr»: la ventana tira el
+    // `resultado` que llega sin ella.
+    const donde = banco.eventos.findIndex((e) => e.tipo === "resultado" && e.nombre === "terminar");
+    expect(banco.eventos[donde - 1]).toMatchObject({ tipo: "herramienta", nombre: "terminar" });
+    // Lo que lee el modelo es el `tool` de su `terminar`.
+    const visto = modelo.vistos[2]?.at(-1);
+    expect(visto?.role).toBe("tool");
+    expect(visto?.content).toBe(frenos()[0]?.texto);
+    expect(deTipo(banco.eventos, "fin")).toHaveLength(1);
+    expect(deTipo(banco.eventos, "fin")[0]?.resumen).not.toContain("Arreglado");
+    invariantes(conversacion);
+  });
+
+  it("igual con un `correr` que sale con 1, aunque no haya nada escrito sin verificar", async () => {
+    const { conversacion, salida } = await turno(
+      8,
+      contesta("", [llamada("correr", { comando: `node -e "process.exit(1)"` }), llamada("terminar", { resumen: "Todo en orden." })]),
+      contesta("", [llamada("terminar", { resumen: "Sale con 1." })]),
+    );
+
+    expect(salida).toBe("Sale con 1.");
+    expect(frenos()).toHaveLength(1);
+    expect(frenos()[0]?.texto).toContain("`correr node -e ");
+    expect(frenos()[0]?.texto).toContain("process.exit(1)");
+    invariantes(conversacion);
+  }, 30_000);
+
+  it("una tanda en la que todo fue bien cierra como siempre, sin un paso de mas", async () => {
+    const { modelo, salida } = await turno(
+      8,
+      contesta("", [
+        llamada("escribir_archivo", { ruta: "nota.md", contenido: "# hola\n" }),
+        llamada("leer_archivo", { ruta: "nota.md" }),
+        llamada("terminar", { resumen: "Escrita nota.md." }),
+      ]),
+    );
+
+    expect(salida).toBe("Escrita nota.md.");
+    expect(modelo.llamadas).toBe(1);
+    expect(frenos()).toEqual([]);
+  });
+
+  it("frena una vez por turno: si vuelve a cerrar junto a otro fallo, cierra", async () => {
+    const { salida } = await turno(
+      8,
+      escribeC(),
+      contesta("", [editaMal(), llamada("terminar", { resumen: "Uno." })]),
+      contesta("", [editaMal(), llamada("terminar", { resumen: "Dos." })]),
+    );
+
+    expect(salida).toBe("Dos.");
+    expect(frenos()).toHaveLength(1);
+  });
+
+  it("en el ultimo paso no frena: mataria el turno sin cierre", async () => {
+    const { salida } = await turno(
+      2,
+      escribeC(),
+      contesta("", [editaMal(), llamada("terminar", { resumen: "Cierro." })]),
+    );
+
+    expect(salida).toBe("Cierro.");
+    expect(frenos()).toEqual([]);
+  });
+
+  it("un `plan` mal formado en la tanda no cuenta: es el plan de la pantalla, no el trabajo", async () => {
+    // Decidido el 10-11: su error ni se pinta (el `plan` no tiene fila), y frenar por el
+    // costaria un paso sin que el resumen hable de nada que fallara.
+    const { modelo, salida } = await turno(
+      8,
+      contesta("", [
+        llamada("plan", { pasos: "escribir la nota" }),
+        llamada("escribir_archivo", { ruta: "nota.md", contenido: "# hola\n" }),
+        llamada("terminar", { resumen: "Escrita nota.md." }),
+      ]),
+    );
+
+    expect(salida).toBe("Escrita nota.md.");
+    expect(modelo.llamadas).toBe(1);
+    expect(frenos()).toEqual([]);
+  });
+
+  it("no gasta el freno de «sin correr»: el codigo que escriba despues tambien se frena", async () => {
+    // Por eso lleva su propia marca de «una vez» y no la de «sin correr».
+    const { salida } = await turno(
+      10,
+      escribeC(),
+      contesta("", [editaMal(), llamada("terminar", { resumen: "Uno." })]),
+      contesta("", [llamada("escribir_archivo", { ruta: "x.js", contenido: "1\n" })]),
+      contesta("", [llamada("terminar", { resumen: "Dos." })]),
+      contesta("", [llamada("terminar", { resumen: "Tres." })]),
+    );
+
+    expect(salida).toBe("Tres.");
+    expect(frenos()).toHaveLength(2);
+    expect(frenos()[0]?.texto).toContain("`editar_archivo c.txt`");
+    expect(frenos()[1]?.texto).toContain("x.js");
+    expect(frenos()[1]?.texto).toContain("no lo has ejecutado");
+  }, 30_000);
+
+  it("si en esa respuesta tambien vale el de «sin correr», rebota UNA vez, no dos", async () => {
+    const { salida } = await turno(
+      10,
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: "process.exitCode = 1;\n" })]),
+      contesta("", [llamada("correr", { comando: "node a.js" }), llamada("terminar", { resumen: "Funciona." })]),
+      contesta("", [llamada("terminar", { resumen: "Funciona." })]),
+    );
+
+    expect(salida).toBe("Funciona.");
+    expect(frenos()).toHaveLength(1);
+    expect(frenos()[0]?.texto).toContain("`node a.js`");
+    expect(frenos()[0]?.texto).toContain("codigo 1");
+  }, 30_000);
+});
+
 describe("unos argumentos cortados no se ejecutan como `{}`", () => {
   it("dice que llegaron cortados, en vez de un 'falta la ruta' que manda a repetir lo mismo", async () => {
     // Una respuesta que se queda sin `max_tokens` a mitad de un `escribir_archivo`
@@ -1020,6 +1606,69 @@ describe("unos argumentos cortados no se ejecutan como `{}`", () => {
     expect(resultado.texto).toContain("cortad");
     expect(resultado.texto).toContain("editar_archivo"); // la salida buena, dicha
     expect(existsSync(path.join(banco.carpeta, "grande.js"))).toBe(false);
+    invariantes(conversacion);
+  });
+});
+
+/** [usuario, 12-11] `editar_archivo` con `viejo` y `nuevo` sueltos, como la de Claude Code. */
+describe("editar_archivo, una edicion por llamada", () => {
+  const notas = () => readFileSync(path.join(banco.carpeta, "notas.txt"), "utf8");
+
+  it("varias en la misma respuesta: un solo paso, en orden, y la segunda ve lo que dejo la primera", async () => {
+    writeFileSync(path.join(banco.carpeta, "notas.txt"), "uno\ndos\n");
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("leer_archivo", { ruta: "notas.txt" })]),
+      contesta("", [
+        llamada("editar_archivo", { ruta: "notas.txt", viejo: "dos", nuevo: "DOS" }),
+        // Este texto solo existe despues de la primera.
+        llamada("editar_archivo", { ruta: "notas.txt", viejo: "uno\nDOS", nuevo: "UNO\nDOS" }),
+      ]),
+      contesta("Cambiadas las dos."),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("pon las dos en mayusculas", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(notas()).toBe("UNO\nDOS\n");
+    const resultados = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "editar_archivo");
+    expect(resultados.map((e) => e.fallo)).toEqual([false, false]);
+    // Las dos en el mismo paso: lo que cuesta es la respuesta, no cada llamada.
+    const pasos = deTipo(banco.eventos, "herramienta").filter((e) => e.nombre === "editar_archivo").map((e) => e.paso);
+    expect(pasos).toEqual([2, 2]);
+    expect(modelo.llamadas).toBe(3);
+    invariantes(conversacion);
+  });
+
+  it("un hilo guardado con la forma de antes se retoma, y si el modelo la copia, el error le da la de ahora", async () => {
+    // El modelo ve sus llamadas viejas, con `ediciones`, y tiende a copiarlas.
+    writeFileSync(path.join(banco.carpeta, "notas.txt"), "UNO\ndos\n");
+    const vieja = {
+      id: "v1",
+      type: "function" as const,
+      function: { name: "editar_archivo", arguments: JSON.stringify({ ruta: "notas.txt", ediciones: [{ viejo: "uno", nuevo: "UNO" }] }) },
+    };
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("leer_archivo", { ruta: "notas.txt" })]),
+      // La copia: la forma de antes.
+      contesta("", [llamada("editar_archivo", { ruta: "notas.txt", ediciones: [{ viejo: "dos", nuevo: "DOS" }] })]),
+      contesta("", [llamada("editar_archivo", { ruta: "notas.txt", viejo: "dos", nuevo: "DOS" })]),
+      contesta("Hecho."),
+    );
+    const conversacion = banco.conversacion(modelo);
+    conversacion.retomar({
+      mensajes: [
+        { role: "user", content: "pon uno en mayusculas" },
+        { role: "assistant", content: null, tool_calls: [vieja] },
+        { role: "tool", tool_call_id: "v1", content: "Editado notas.txt: 1 sustitucion(es) en 1 edicion(es)." },
+        { role: "assistant", content: "Hecho." },
+      ],
+      corte: null,
+    });
+    await conversacion.turno("ahora dos", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    const resultados = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "editar_archivo");
+    expect(resultados.map((e) => e.fallo)).toEqual([true, false]);
+    expect(resultados[0]?.texto).toContain("ya no lleva `ediciones`");
+    expect(notas()).toBe("UNO\nDOS\n");
     invariantes(conversacion);
   });
 });
@@ -1438,6 +2087,54 @@ describe("que cuenta como verificar", () => {
     expect(verificaAlgo("node suma.js")).toBe(true);
     expect(verificaAlgo("npm test")).toBe(true);
   });
+
+  // [revision del 10-11, con el modelo de mentira] Escribio un `a.js` roto, corrio
+  // `node --version` y `terminar` cerro a la primera con «Hecho y verificado»: todo
+  // programa fuera de `NO_VERIFICAN` valia, y un 0 vaciaba lo pendiente entero.
+  it("preguntarle al interprete por si mismo no verifica: su version o su ayuda, en node y en python", () => {
+    for (const linea of [
+      "node --version", "node -v", "node --help", "node -h",
+      "python --version", "python -V", "python -VV", "python --help", "python3 --version", "py -V",
+      "C:/Python312/python.exe --version", "node.exe -v",
+      "node --version && git status", "node -v > version.txt 2>&1", "cd web && node --version",
+    ]) {
+      expect(verificaAlgo(linea), linea).toBe(false);
+    }
+  });
+
+  // Guardian, estrecho a proposito: ya pasaba con el codigo viejo.
+  it("pero ejecutar codigo sigue verificando, tambien con una de esas banderas DETRAS del guion", () => {
+    for (const linea of [
+      "node a.js", `node -e "require('./a')"`, "python -m pytest", "python a.py", "npm test",
+      "node a.js --version", "python a.py -V", "node --version && node a.js", "docker ps", "node $GUION",
+    ]) {
+      expect(verificaAlgo(linea), linea).toBe(true);
+    }
+  });
+
+  // Guardian: ya pasaba con el codigo viejo, que saltaba los comandos sin programa.
+  it("una linea sin programa, solo una asignacion o un `>`, no ejecuta nada", () => {
+    expect(verificaAlgo("GUION=a.js")).toBe(false);
+    expect(verificaAlgo("> vacio.txt")).toBe(false);
+    expect(verificaAlgo("GUION=a.js && node --version")).toBe(false);
+  });
+
+  it("un `node --version` con codigo 0 no abre el freno de `terminar`", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: "const = ;\n" })]),
+      contesta("", [llamada("correr", { comando: "node --version" })]),
+      contesta("", [llamada("terminar", { resumen: "Hecho y verificado." })]),
+      contesta("", [llamada("terminar", { resumen: "Hecho y verificado." })]),
+    );
+    await banco.turno("escribe a.js", modelo, 10);
+
+    const corrida = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "correr")!;
+    expect(corrida.texto).toMatch(/^codigo de salida: 0\n/);
+    const frenos = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar");
+    expect(frenos).toHaveLength(1);
+    expect(frenos[0]?.texto).toContain("a.js");
+    expect(frenos[0]?.texto).toContain("no lo has ejecutado");
+  }, 30_000);
 
   it("un `correr` que acaba en ERROR no verifica, aunque lo impreso traiga «codigo de salida: 0»", async () => {
     // [visto al hacer el paso B, 02-11] El codigo se buscaba en TODO el texto: un
@@ -2444,6 +3141,91 @@ describe("el aviso de un turno cortado dice de quien era y si llego a tocar algo
   });
 });
 
+/**
+ * [revision del 10-11, con el modelo de mentira] Un turno que agotaba los pasos acababa
+ * con el `error` «Se agotaron...» sin dejarle nada al siguiente: el modelo veia «AVISO:
+ * te quedan 1 pasos de 4. Cierra ya con `terminar`... No empieces nada nuevo.» justo
+ * delante del «sigue» de la persona, sin una palabra de que su turno se quedo sin pasos.
+ */
+describe("tras agotar los pasos, el turno siguiente lo sabe", () => {
+  const escribir = (n: number): Respuesta => contesta("", [llamada("escribir_archivo", { ruta: `n${n}.txt`, contenido: String(n) })]);
+  const mirar = (): Respuesta => contesta("", [llamada("listar", {})]);
+  const agotar = [escribir(1), escribir(2), escribir(3), escribir(4)];
+  const ultimoDelUsuario = (m: ModeloDeMentira): string => {
+    const ultimo = m.vistos.at(-1)?.at(-1);
+    return ultimo?.role === "user" ? ultimo.content : "";
+  };
+  const turno = (conversacion: Conversacion, texto: string): Promise<string | null> =>
+    conversacion.turno(texto, { maxPasos: 4, alEvento: (e) => banco.eventos.push(e) });
+
+  it("se le dice que su turno se quedo sin pasos, que lo hecho sigue en el disco y que el «cierra ya» era de aquel", async () => {
+    const modelo = new ModeloDeMentira(...agotar, contesta("Sigo con ello."));
+    const conversacion = banco.conversacion(modelo);
+    expect(await turno(conversacion, "crea las notas")).toBeNull();
+    expect(deTipo(banco.eventos, "error").at(-1)?.texto).toContain("Se agotaron los 4 pasos");
+
+    await turno(conversacion, "sigue");
+
+    expect(ultimoDelUsuario(modelo)).toBe(`${TRAS_UN_CORTE.pasos}\n\nsigue`);
+    expect(TRAS_UN_CORTE.pasos).toContain("se quedo sin pasos");
+    expect(TRAS_UN_CORTE.pasos).toContain("sigue en el disco, sin cerrar ni verificar");
+    expect(TRAS_UN_CORTE.pasos).toContain("no para este mensaje");
+    // El aviso de aquel turno se queda donde estaba: es lo que vio y a lo que siguio
+    // trabajando. La nota va detras, en el mensaje nuevo, y el historial sigue valido.
+    const vistos = modelo.vistos.at(-1)!;
+    const aviso = vistos.findIndex((m) => m.role === "user" && m.content.startsWith("AVISO: te quedan 1 pasos"));
+    expect(aviso).toBeGreaterThan(1);
+    expect(aviso).toBeLessThan(vistos.length - 1);
+    invariantes(conversacion);
+  });
+
+  it("sin haber tocado nada, dice eso", async () => {
+    const modelo = new ModeloDeMentira(mirar(), mirar(), mirar(), mirar(), contesta("Sigo."));
+    const conversacion = banco.conversacion(modelo);
+    await turno(conversacion, "mira que hay");
+    await turno(conversacion, "sigue");
+    expect(ultimoDelUsuario(modelo)).toBe(`${TRAS_UN_CORTE.pasosSinTocar}\n\nsigue`);
+    expect(TRAS_UN_CORTE.pasosSinTocar).toContain("No llegaste a tocar nada");
+  });
+
+  it("una vez: el turno de despues ya no lo lleva", async () => {
+    const modelo = new ModeloDeMentira(...agotar, contesta("Sigo con ello."), contesta("Vale."));
+    const conversacion = banco.conversacion(modelo);
+    await turno(conversacion, "crea las notas");
+    await turno(conversacion, "sigue");
+    await turno(conversacion, "y ahora?");
+    expect(ultimoDelUsuario(modelo)).toBe("y ahora?");
+  });
+
+  it("si el siguiente va con otro modelo, le dice que aquel turno no era suyo", async () => {
+    const a = new ModeloDeMentira(...agotar);
+    const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
+    await turno(conversacion, "crea las notas");
+    const b = new ModeloDeMentira(contesta("Sigo yo."));
+    conversacion.cambiarModelo("modelo-b", b.pedir);
+    await turno(conversacion, "sigue");
+    expect(ultimoDelUsuario(b)).toBe(`${notaDeCambioDeModelo("modelo-a", "modelo-b")}\n\n${TRAS_UN_CORTE.pasosDeOtro}\n\nsigue`);
+  });
+
+  it("vale tambien al retomar el hilo guardado, y al repintarlo no sale como escrito por la persona", async () => {
+    const conversacion = banco.conversacion(new ModeloDeMentira(...agotar));
+    await turno(conversacion, "crea las notas");
+    const estado = conversacion.estado()!;
+    // Aparte de `corte`: una version de antes que lea el hilo lo ignora, en vez de rechazarlo entero.
+    expect(estado.corte).toBeNull();
+    expect(estado.sinPasos).toEqual({ modelo: "(de mentira)", pudoTocar: true });
+
+    const modelo = new ModeloDeMentira(contesta("Sigo con ello."));
+    const otra = banco.conversacion(modelo);
+    otra.retomar(JSON.parse(JSON.stringify(estado)) as typeof estado);
+    await turno(otra, "sigue");
+    expect(ultimoDelUsuario(modelo)).toBe(`${TRAS_UN_CORTE.pasos}\n\nsigue`);
+
+    const escrito = repasar(otra.estado()!.mensajes).flatMap((e) => (e.tipo === "usuario" ? [e.texto] : []));
+    expect(escrito).toEqual(["crea las notas", "sigue"]);
+  });
+});
+
 describe("cambiar de modo entre turnos (el selector Auto / Plan de la ventana)", () => {
   /**
    * [usuario, 25-09-2026] Un selector «Auto / Plan» junto al del modelo, que se
@@ -2629,7 +3411,7 @@ describe("fuera de la carpeta de trabajo, con permiso de la persona", () => {
       nombre: "editar_archivo",
       llamadas: () => [
         llamada("leer_archivo", { ruta: path.join(fuera, "a.txt") }),
-        llamada("editar_archivo", { ruta: path.join(fuera, "a.txt"), ediciones: [{ viejo: "linea", nuevo: "LINEA" }] }),
+        llamada("editar_archivo", { ruta: path.join(fuera, "a.txt"), viejo: "linea", nuevo: "LINEA" }),
       ],
       hecho: () => readFileSync(path.join(fuera, "a.txt"), "utf8").includes("LINEA"),
     },
@@ -2779,7 +3561,7 @@ describe("lo que escribe, contado como un diff (el «Editó estilo.css +10 −13
     writeFileSync(path.join(banco.carpeta, "a.txt"), lineas.join("\r\n") + "\r\n");
     const modelo = new ModeloDeMentira(
       contesta("", [llamada("leer_archivo", { ruta: "a.txt" })]),
-      contesta("", [llamada("editar_archivo", { ruta: "a.txt", ediciones: [{ viejo: "linea 5", nuevo: "cinco\ny medio" }] })]),
+      contesta("", [llamada("editar_archivo", { ruta: "a.txt", viejo: "linea 5", nuevo: "cinco\ny medio" })]),
       contesta("", [llamada("terminar", { resumen: "Hecho." })]),
     );
     const conversacion = banco.conversacion(modelo);
@@ -2829,7 +3611,7 @@ describe("lo que escribe, contado como un diff (el «Editó estilo.css +10 −13
     writeFileSync(path.join(banco.carpeta, "a.txt"), "hola\n");
     const modelo = new ModeloDeMentira(
       // Sin leerlo antes: la caja se niega.
-      contesta("", [llamada("editar_archivo", { ruta: "a.txt", ediciones: [{ viejo: "hola", nuevo: "adios" }] })]),
+      contesta("", [llamada("editar_archivo", { ruta: "a.txt", viejo: "hola", nuevo: "adios" })]),
       contesta("Vaya."),
     );
     await banco.turno("cambialo", modelo);
