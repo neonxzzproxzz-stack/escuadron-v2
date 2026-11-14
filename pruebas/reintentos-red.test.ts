@@ -28,7 +28,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { APIConnectionError, APIConnectionTimeoutError, APIError } from "openai";
 
-import { crearPedir, esTransitorio } from "../src/modelo.js";
+import { crearPedir, describirFallo, esTransitorio } from "../src/modelo.js";
 
 /** Lo que manda undici cuando el otro lado cierra: la forma de verdad, sin red. */
 const deRed = (code: string, mensaje = "other side closed"): APIConnectionError =>
@@ -60,6 +60,40 @@ describe("esTransitorio: los fallos de red", () => {
 
   it("lo de antes no cambia: un 400 sigue sin reintentarse", () => {
     expect(esTransitorio(new APIError(400, undefined, "bad request", undefined))).toBe(false);
+  });
+});
+
+describe("describirFallo: que fallo, en una linea corta", () => {
+  it("con el mensaje y el codigo de la causa", () => {
+    const texto = describirFallo(deRed("UND_ERR_SOCKET"));
+    expect(texto).toContain("Connection error.");
+    expect(texto).toContain("UND_ERR_SOCKET");
+  });
+
+  it("el codigo se busca por toda la cadena de causas", () => {
+    expect(describirFallo(deRed("UND_ERR_CONNECT_TIMEOUT", "Connect Timeout Error"))).toContain(
+      "UND_ERR_CONNECT_TIMEOUT",
+    );
+  });
+
+  it("una sola linea, recortada", () => {
+    const largo = new Error(`primera linea ${"x".repeat(500)}\nsegunda linea`);
+    const texto = describirFallo(largo);
+    expect(texto).not.toContain("\n");
+    expect(texto).not.toContain("segunda");
+    expect(texto.length).toBeLessThanOrEqual(200);
+    expect(texto).toContain("…");
+    // Corta, para que no lo tape el recorte: la segunda linea se va igual.
+    const corto = describirFallo(new Error("primera linea\n    at algo (x.js:1:1)"));
+    expect(corto).toContain("primera linea");
+    expect(corto).not.toContain("at algo");
+  });
+
+  it("con estado, el estado; y no lo repite aunque el SDK lo ponga delante del mensaje", () => {
+    const texto = describirFallo(new APIError(503, undefined, "upstream caido", undefined));
+    expect(texto).toContain("503");
+    expect(texto).toContain("upstream caido");
+    expect(texto.match(/503/g)).toHaveLength(1);
   });
 });
 
@@ -100,7 +134,7 @@ describe("crearPedir ante un corte de red", () => {
     res.end();
   };
 
-  it("se reintenta, y se avisa", async () => {
+  it("se reintenta, y el aviso dice que fallo", async () => {
     await levantar((req, res, n) => (n === 1 ? colgar(req) : contestar(res)));
     const avisos: string[] = [];
     const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 2, esperaBaseMs: 1 });
@@ -115,6 +149,8 @@ describe("crearPedir ante un corte de red", () => {
     expect(respuesta.texto).toBe("hola");
     expect(peticiones).toBe(2);
     expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toContain("Connection error.");
+    expect(avisos[0]).toContain("UND_ERR_SOCKET");
     expect(avisos[0]).toContain("reintento 1/2");
   }, 20_000);
 
@@ -139,5 +175,20 @@ describe("crearPedir ante un corte de red", () => {
 
     expect(respuesta.texto).toBe("hola");
     expect(avisos.filter((a) => a.includes("reintento"))).toHaveLength(1);
+  }, 20_000);
+
+  it("si se agotan los reintentos, el error final dice que fallo y cuantas veces se probo", async () => {
+    await levantar((req) => colgar(req));
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 2, esperaBaseMs: 1 });
+
+    const fallo = await pedir([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {} }).then(
+      () => null,
+      (error: Error) => error,
+    );
+
+    expect(peticiones).toBe(3);
+    expect(fallo?.message).toContain("Connection error.");
+    expect(fallo?.message).toContain("UND_ERR_SOCKET");
+    expect(fallo?.message).toContain("agotaron los 2 reintentos");
   }, 20_000);
 });
