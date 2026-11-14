@@ -1,0 +1,250 @@
+{
+ "titulo": "escribe suma.js",
+ "eventos": [
+  {
+   "tipo": "usuario",
+   "texto": "escribe suma.js"
+  },
+  {
+   "tipo": "plan",
+   "paso": 0,
+   "pasos": [
+    {
+     "texto": "escribir suma.js",
+     "estado": "hecho"
+    },
+    {
+     "texto": "probarlo",
+     "estado": "pendiente"
+    }
+   ]
+  },
+  {
+   "tipo": "herramienta",
+   "paso": 0,
+   "nombre": "escribir_archivo",
+   "pista": "suma.js",
+   "archivoNuevo": true
+  },
+  {
+   "tipo": "resultado",
+   "paso": 0,
+   "nombre": "escribir_archivo",
+   "texto": "Escrito suma.js (20 caracteres)",
+   "fallo": false,
+   "cambio": {
+    "creado": true,
+    "anadidas": 1,
+    "quitadas": 0,
+    "tramos": [
+     [
+      {
+       "tipo": "+",
+       "n": 1,
+       "texto": "console.log(2 + 3);"
+      }
+     ]
+    ],
+    "sinEnsenar": 0,
+    "aproximado": false
+   }
+  },
+  {
+   "tipo": "textoFin",
+   "paso": 0,
+   "texto": "Listo."
+  },
+  {
+   "tipo": "plan",
+   "paso": 0,
+   "pasos": [
+    {
+     "texto": "escribir suma.js",
+     "estado": "hecho"
+    }
+   ]
+  },
+  {
+   "tipo": "textoFin",
+   "paso": 0,
+   "texto": "<tool_call>{\"name\": \"leer_archivo\", \"arguments\": {\"ruta\": \"suma.js\"}}</tool_call>"
+  },
+  {
+   "tipo": "herramienta",
+   "paso": 0,
+   "nombre": "leer_archivo",
+   "pista": "suma.js"
+  },
+  {
+   "tipo": "resultado",
+   "paso": 0,
+   "nombre": "leer_archivo",
+   "texto": "suma.js: lineas 1-2 de 2\n    1|console.log(2 + 3);\n    2|",
+   "fallo": false
+  },
+  {
+   "tipo": "herramienta",
+   "paso": 0,
+   "nombre": "leer_archivo",
+   "pista": "suma.js"
+  },
+  {
+   "tipo": "resultado",
+   "paso": 0,
+   "nombre": "leer_archivo",
+   "texto": "suma.js: lineas 1-2 de 2\n    1|console.log(2 + 3);\n    2|",
+   "fallo": false
+  },
+  {
+   "tipo": "herramienta",
+   "paso": 0,
+   "nombre": "leer_archivo",
+   "pista": "suma.js"
+  },
+  {
+   "tipo": "resultado",
+   "paso": 0,
+   "nombre": "leer_archivo",
+   "texto": "suma.js: lineas 1-2 de 2\n    1|console.log(2 + 3);\n    2|",
+   "fallo": false
+  },
+  {
+   "tipo": "herramienta",
+   "paso": 0,
+   "nombre": "leer_archivo",
+   "pista": "suma.js"
+  },
+  {
+   "tipo": "resultado",
+   "paso": 0,
+   "nombre": "leer_archivo",
+   "texto": "suma.js: lineas 1-2 de 2\n    1|console.log(2 + 3);\n    2|",
+   "fallo": false
+  },
+  {
+   "tipo": "textoFin",
+   "paso": 0,
+   "texto": "Ya esta."
+  },
+  {
+   "tipo": "textoFin",
+   "paso": 0,
+   "texto": "Hecho, sin correrlo."
+  },
+  {
+   "tipo": "listo",
+   "hilo": null
+  },
+  {
+   "tipo": "usuario",
+   "texto": "como lo harias?"
+  },
+  {
+   "tipo": "textoFin",
+   "paso": 0,
+   "texto": "Lo haria asi."
+  },
+  {
+   "tipo": "listo",
+   "hilo": null
+  },
+  {
+   "tipo": "usuario",
+   "texto": "y con c?"
+  },
+  {
+   "tipo": "usuario",
+   "texto": "sigue"
+  },
+  {
+   "tipo": "textoFin",
+   "paso": 0,
+   "texto": "Sigo yo."
+  },
+  {
+   "tipo": "listo",
+   "hilo": null
+  },
+  {
+   "tipo": "usuario",
+   "texto": "anota algo"
+  },
+  {
+   "tipo": "herramienta",
+   "paso": 0,
+   "nombre": "escribir_archivo",
+   "pista": "notas.md",
+   "archivoNuevo": true
+  },
+  {
+   "tipo": "resultado",
+   "paso": 0,
+   "nombre": "escribir_archivo",
+   "texto": "Escrito notas.md (5 caracteres)",
+   "fallo": false,
+   "cambio": {
+    "creado": true,
+    "anadidas": 1,
+    "quitadas": 0,
+    "tramos": [
+     [
+      {
+       "tipo": "+",
+       "n": 1,
+       "texto": "hola"
+      }
+     ]
+    ],
+    "sinEnsenar": 0,
+    "aproximado": false
+   }
+  },
+  {
+   "tipo": "listo",
+   "hilo": null
+  },
+  {
+   "tipo": "usuario",
+   "texto": "y bien?"
+  },
+  {
+   "tipo": "textoFin",
+   "paso": 0,
+   "texto": "Visto."
+  },
+  {
+   "tipo": "listo",
+   "hilo": null
+  },
+  {
+   "tipo": "usuario",
+   "texto": "espera"
+  },
+  {
+   "tipo": "usuario",
+   "texto": "nada, sigue"
+  },
+  {
+   "tipo": "textoFin",
+   "paso": 0,
+   "texto": "Vale."
+  },
+  {
+   "tipo": "listo",
+   "hilo": null
+  },
+  {
+   "tipo": "usuario",
+   "texto": "deshice lo de las notas"
+  },
+  {
+   "tipo": "textoFin",
+   "paso": 0,
+   "texto": "Lo vuelvo a mirar."
+  },
+  {
+   "tipo": "listo",
+   "hilo": null
+  }
+ ]
+}
