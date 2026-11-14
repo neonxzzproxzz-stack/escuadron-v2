@@ -28,7 +28,7 @@
  *    se reintenta UNA vez sin pedirlo y se deja de pedir para el resto.
  */
 
-import OpenAI, { APIError } from "openai";
+import OpenAI, { APIConnectionError, APIError } from "openai";
 
 import type { Pedir, Respuesta } from "./bucle.js";
 import type { LlamadaDeHerramienta } from "./historial.js";
@@ -189,8 +189,32 @@ export interface OpcionesDeModelo {
 const SATURADO =
   /overload|saturad|rate.?limit|too many requests|timeout|timed out|temporarily|unavailable|try again|hang up|econnreset|socket/i;
 
+/**
+ * Los `code` de la cadena de causas de un error, del de fuera al de dentro: el SDK
+ * envuelve el `TypeError: fetch failed` de undici, que envuelve el de verdad
+ * (`UND_ERR_SOCKET`, `ECONNRESET`, `ENOTFOUND`...). Con tope, por si la cadena da
+ * la vuelta.
+ */
+function codigosDeLaCausa(error: unknown): string[] {
+  const codigos: string[] = [];
+  let actual: unknown = error;
+  for (let i = 0; i < 8 && typeof actual === "object" && actual !== null; i++) {
+    const { code, cause } = actual as { code?: unknown; cause?: unknown };
+    if (typeof code === "string" && code) codigos.push(code);
+    actual = cause;
+  }
+  return codigos;
+}
+
 /** Un fallo del proveedor del que tiene sentido reintentar. */
 export function esTransitorio(error: unknown): boolean {
+  // Un fallo de RED: la peticion no llego o la respuesta no volvio (el SDK lo
+  // levanta como «Connection error.» o «Request timed out.», sin estado). [usuario,
+  // 14-11-2026] Sin esto un corte de un momento tiraba el turno entero tras un
+  // archivo de 8 minutos: la frase no casa con `SATURADO`. La excepcion, el
+  // despachador que no casa con el `fetch` (el SDK lo reconoce por este codigo):
+  // es nuestro, como un 400, y esperar no lo arregla.
+  if (error instanceof APIConnectionError) return !codigosDeLaCausa(error).includes("UND_ERR_INVALID_ARG");
   if (error instanceof APIError) {
     const estado = error.status ?? 0;
     if (estado === 408 || estado === 409 || estado === 429 || estado >= 500) return true;
