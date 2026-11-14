@@ -25,9 +25,10 @@
 //                     contestar | mitad: corta la 1.a a mitad del cuerpo, tras su
 //                     primer trozo | tras-larga: tras una respuesta de mas de 60 s,
 //                     corta las 2 siguientes (la 1.a con RST, la 2.a cerrando) |
-//                     muda: en la 1.a respuesta que traiga un latido `:`, deja de
-//                     pasarle nada a escuadron SIN cerrar, como una conexion que
-//                     muere al irse la red (lo que vigila `LATIDO_MIN`, en modelo.ts)
+//                     muda: en la 1.a respuesta con latidos `:`, le pasa los 2
+//                     primeros a escuadron y al 3.o deja de pasarle nada SIN cerrar,
+//                     como una conexion que muere al irse la red (lo que vigila
+//                     `LATIDO_MIN`, en modelo.ts, que solo se arma tras ver uno)
 //
 // Reenvia con el `fetch` de Node SIN plazos (el de siempre corta a los 300 s, que
 // es justo lo que se mide). Dentro del contenedor de Claude, con NODE_USE_ENV_PROXY=1.
@@ -73,6 +74,8 @@ let cortesPendientes = opciones.corte === "primera" ? 1 : 0;
 let cortados = 0;
 let yaCorteAMitad = false;
 let yaMudo = false;
+/** Los latidos que se dejan pasar antes de enmudecer: sin ver uno, escuadron no vigila. */
+const LATIDOS_ANTES_DE_ENMUDECER = 2;
 let n = 0;
 
 createServer(async (req, res) => {
@@ -130,9 +133,11 @@ createServer(async (req, res) => {
   let cortadaAMitad = false;
   let enmudecida = false;
   const mudaAqui = opciones.corte === "muda" && esChat && !yaMudo;
+  let latidosPasados = 0;
   try {
     for await (const crudo of resp.body) {
-      if (mudaAqui && /(^|\n):/.test(Buffer.from(crudo).toString("utf8"))) {
+      const conLatido = /(^|\n):/.test(Buffer.from(crudo).toString("utf8"));
+      if (mudaAqui && conLatido && latidosPasados++ >= LATIDOS_ANTES_DE_ENMUDECER) {
         yaMudo = true;
         enmudecida = true;
         apuntar({ id, tipo: "CORTE", como: "muda: sin pasar nada mas y sin cerrar" });
