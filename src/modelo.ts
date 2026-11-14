@@ -206,6 +206,29 @@ function codigosDeLaCausa(error: unknown): string[] {
   return codigos;
 }
 
+/**
+ * Los codigos de undici y del sistema que delatan un fallo de RED: la conexion se
+ * corto, no se pudo abrir o se quedo sin plazo. Un error con uno de estos en su
+ * cadena de causas es un corte, venga con el tipo que venga.
+ */
+const CODIGOS_DE_RED = new Set([
+  "UND_ERR_SOCKET",
+  "UND_ERR_CLOSED",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ECONNABORTED",
+  "ETIMEDOUT",
+  "EPIPE",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ENETDOWN",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+]);
+
 /** Un fallo del proveedor del que tiene sentido reintentar. */
 export function esTransitorio(error: unknown): boolean {
   // Un fallo de RED: la peticion no llego o la respuesta no volvio (el SDK lo
@@ -222,6 +245,12 @@ export function esTransitorio(error: unknown): boolean {
     // para recibir exactamente el mismo error.
     if (estado >= 400) return false;
   }
+  // Un corte a MITAD del cuerpo no llega como `APIConnectionError`: undici lo
+  // levanta mientras se lee el stream, como `TypeError: terminated` con la causa
+  // de red debajo. [medido, 14-11-2026, contra NVIDIA] se corto a los 86 s de una
+  // respuesta; sin esto el turno moria. Si ya salio texto, quien no reintenta es
+  // `crearPedir` (`emitido`), no esto.
+  if (codigosDeLaCausa(error).some((codigo) => CODIGOS_DE_RED.has(codigo))) return true;
   const mensaje = error instanceof Error ? error.message : "";
   return SATURADO.test(mensaje);
 }

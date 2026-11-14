@@ -47,6 +47,17 @@ describe("esTransitorio: los fallos de red", () => {
     expect(esTransitorio(new APIConnectionTimeoutError({ message: "Se acabo el plazo" }))).toBe(true);
   });
 
+  it("y un corte a MITAD del cuerpo, que undici levanta como «terminated» y no como APIError", () => {
+    // [medido, 14-11-2026, contra NVIDIA] La conexion se corto a los 86 s de una
+    // respuesta, mientras el modelo escribia los argumentos: `TypeError: terminated`.
+    const terminado = (code: string): TypeError =>
+      Object.assign(new TypeError("terminated"), { cause: Object.assign(new Error("other side closed"), { code }) });
+    expect(esTransitorio(terminado("UND_ERR_SOCKET"))).toBe(true);
+    expect(esTransitorio(terminado("ECONNRESET"))).toBe(true);
+    // Sin una causa de red, un TypeError sigue siendo un fallo nuestro.
+    expect(esTransitorio(new TypeError("terminated"))).toBe(false);
+  });
+
   it("pero no el despachador que no casa con el fetch: eso es nuestro y no se arregla esperando", () => {
     // El SDK lo detecta asi (`isUndiciDispatcherVersionMismatchError`, client.js), y
     // aqui se le pasa un `Agent` propio con un tope alto (`despachadorConPlazo`).
@@ -190,5 +201,47 @@ describe("crearPedir ante un corte de red", () => {
     expect(fallo?.message).toContain("Connection error.");
     expect(fallo?.message).toContain("UND_ERR_SOCKET");
     expect(fallo?.message).toContain("agotaron los 2 reintentos");
+  }, 20_000);
+
+  /** Manda las cabeceras y un trozo, y corta la conexion: un corte a mitad del cuerpo. */
+  const cortarTras = (req: IncomingMessage, res: ServerResponse, delta: object): void => {
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`);
+    setTimeout(() => req.socket.destroy(), 50);
+  };
+
+  it("un corte a mitad del cuerpo, antes de ningun texto, se reintenta", async () => {
+    // Mientras razona, o mientras el proveedor guarda los argumentos de una
+    // herramienta (NVIDIA los manda enteros al final), no ha salido nada que se
+    // repita: como dice `crearPedir`, «si el proveedor se cae mientras piensa, se
+    // reintenta». [medido, 14-11-2026] Antes moria con «TypeError: terminated».
+    await levantar((req, res, n) =>
+      n === 1 ? cortarTras(req, res, { reasoning_content: "pienso" }) : contestar(res),
+    );
+    const avisos: string[] = [];
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 2, esperaBaseMs: 1 });
+
+    const respuesta = await pedir([{ role: "user", content: "hola" }], {
+      paso: 1,
+      alEvento: (e) => {
+        if (e.tipo === "aviso") avisos.push(e.texto);
+      },
+    });
+
+    expect(respuesta.texto).toBe("hola");
+    expect(peticiones).toBe(2);
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toContain("terminated");
+    expect(avisos[0]).toContain("UND_ERR_SOCKET");
+  }, 20_000);
+
+  it("pero si ya salio texto en pantalla, no: repetirlo lo escribiria dos veces", async () => {
+    await levantar((req, res, n) => (n === 1 ? cortarTras(req, res, { content: "Hola, " }) : contestar(res)));
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 2, esperaBaseMs: 1 });
+
+    await expect(
+      pedir([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {} }),
+    ).rejects.toThrow(/terminated/);
+    expect(peticiones).toBe(1);
   }, 20_000);
 });
