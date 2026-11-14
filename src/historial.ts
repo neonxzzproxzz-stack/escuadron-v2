@@ -7,6 +7,9 @@
  * trabajo, el aviso de pasos-- hay que volver a pasarle `historialRoto`.
  */
 
+import { loEscribioElBucle } from "./marcas.js";
+import type { MensajeDelHistorial } from "./marcas.js";
+
 export interface LlamadaDeHerramienta {
   id: string;
   type: "function";
@@ -90,13 +93,12 @@ export function historialRoto(mensajes: Mensaje[]): string {
  * conversacion entera.
  *
  * De la persona, no cualquier `user`: el bucle mete los suyos a mitad de turno
- * (el aviso de pasos, el empujon, los frenos), y cuales son lo sabe el
- * (`loEscribioElBucle`, en `bucle.ts`, que importa este archivo: por eso se
- * pasa). [revision del 10-11, con el modelo de mentira] Cortando en el primer
- * `user`, el historial podado empezaba por «AVISO: te quedan 3 pasos», sin el
- * encargo, y `historialRoto` no lo ve. Un mensaje de la persona con notas
+ * (el aviso de pasos, el empujon, los frenos), y cuales son lo dice su marca
+ * (`marcas.ts`), no su texto: por eso pide `MensajeDelHistorial`, donde cada
+ * `user` la lleva. [revision del 10-11, con el modelo de mentira] Cortando en el
+ * primer `user`, el historial podado empezaba por «AVISO: te quedan 3 pasos», sin
+ * el encargo, y `historialRoto` no lo ve. Un mensaje de la persona con notas
  * delante (cambio de modelo, de modo, un deshacer, un corte) sigue siendo suyo.
- * Obligatorio a proposito: un valor por defecto aqui seria el fallo de antes.
  *
  * Solo vale ENTRE turnos. Dentro de uno, el unico turno que queda es el que se
  * esta dando y cortarlo se llevaria el encargo: para eso esta la de abajo.
@@ -107,17 +109,13 @@ export function historialRoto(mensajes: Mensaje[]): string {
  * el hilo el boton de un turno salia bajo el mensaje de otro [medido, prueba
  * en rojo, 28-09-2026].
  */
-export function podar(
-  mensajes: Mensaje[],
-  limite: number,
-  loEscribioElBucle: (contenido: string) => boolean,
-): number {
+export function podar(mensajes: MensajeDelHistorial[], limite: number): number {
   let quitados = 0;
   while (tamano(mensajes) > limite) {
     let corte = -1;
     for (let i = 2; i < mensajes.length; i++) {
       const mensaje = mensajes[i]!;
-      if (mensaje.role === "user" && !loEscribioElBucle(mensaje.content)) {
+      if (mensaje.role === "user" && !loEscribioElBucle(mensaje)) {
         corte = i;
         break;
       }

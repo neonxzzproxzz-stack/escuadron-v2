@@ -12,7 +12,9 @@ import path from "node:path";
 
 import { Caja } from "../src/caja.js";
 import { Conversacion } from "../src/bucle.js";
-import type { Pedir, Respuesta } from "../src/bucle.js";
+import type { EstadoDeConversacion, Pedir, Respuesta } from "../src/bucle.js";
+import { guardarHilo, leerHilo } from "../src/hilos.js";
+import type { Hilo } from "../src/hilos.js";
 import type { Evento } from "../src/eventos.js";
 import type { LlamadaDeHerramienta, Mensaje } from "../src/historial.js";
 
@@ -29,6 +31,39 @@ export function deTipo<T extends Evento["tipo"]>(
   tipo: T,
 ): Array<Extract<Evento, { tipo: T }>> {
   return eventos.filter((e): e is Extract<Evento, { tipo: T }> => e.tipo === tipo);
+}
+
+/**
+ * Un hilo como queda en disco y vuelve: guardado y leido por `hilos.ts`. Es la
+ * copia que vale en una prueba: un `structuredClone` o un `JSON.parse` se dejan la
+ * marca de quien escribio cada mensaje (`marcas.ts`), que va pegada al objeto y no
+ * dentro, y lo que se lea de esa copia lanzara.
+ */
+export function idaYVuelta(hilo: Hilo): Hilo {
+  return enUnaCarpeta((carpeta) => guardarHilo(hilo, carpeta), hilo.id);
+}
+
+/**
+ * Un hilo escrito por una version de antes de las marcas (sin `estado.marcas`),
+ * leido como lo lee la app: `leerHilo` se las pone por el texto (`hilos-viejos.ts`).
+ * Para los hilos de antes que una prueba escribe a mano.
+ */
+export function deAntes(estado: EstadoDeConversacion, carpetaDeTrabajo = "/trabajo"): EstadoDeConversacion {
+  const id = "20260101-000000-0000";
+  const hilo = { version: 1, id, carpeta: carpetaDeTrabajo, creado: "", actualizado: "", titulo: "", estado };
+  return enUnaCarpeta((carpeta) => writeFileSync(path.join(carpeta, `${id}.json`), JSON.stringify(hilo)), id).estado;
+}
+
+function enUnaCarpeta(escribir: (carpeta: string) => void, id: string): Hilo {
+  const carpeta = mkdtempSync(path.join(tmpdir(), "escuadron-hilo-"));
+  try {
+    escribir(carpeta);
+    const leido = leerHilo(id, carpeta);
+    if ("motivo" in leido) throw new Error(leido.motivo);
+    return leido.hilo;
+  } finally {
+    rmSync(carpeta, { recursive: true, force: true });
+  }
 }
 
 /** Una llamada a herramienta como la mandaria el modelo. */

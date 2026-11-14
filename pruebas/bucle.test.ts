@@ -11,7 +11,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { Banco, ModeloDeMentira, PathDePrueba, contesta, deTipo, llamada } from "./banco.js";
+import { Banco, ModeloDeMentira, PathDePrueba, contesta, deAntes, deTipo, idaYVuelta, llamada } from "./banco.js";
 import { eventosRotos } from "../src/eventos.js";
 import { LIMITE_HISTORIAL, historialRoto, tamano } from "../src/historial.js";
 import { repasar } from "../src/sesion.js";
@@ -23,7 +23,6 @@ import {
   INICIO_DEL_MODO,
   TRAS_UN_CORTE,
   VACIAS_SEGUIDAS_MAX,
-  loEscribioElBucle,
   normalizarPlan,
   notaDeCambioDeModelo,
   planesGratis,
@@ -34,6 +33,7 @@ import { reglaQueBloquea } from "../src/permisos.js";
 import type { Pedir, PeticionDePermiso, Respuesta } from "../src/bucle.js";
 import type { Evento } from "../src/eventos.js";
 import type { Mensaje } from "../src/historial.js";
+import { delBucle, loEscribioElBucle, mensajeDe, sinMarca } from "../src/marcas.js";
 
 let banco: Banco;
 beforeEach(() => (banco = new Banco()));
@@ -41,10 +41,25 @@ afterEach(() => banco.cerrar());
 
 const archivos = () => readdirSync(banco.carpeta);
 
-/** Se pasa en TODAS las pruebas: si el bucle rompe una de las dos, no vale. */
+/**
+ * Se pasa en TODAS las pruebas: si el bucle rompe una, no vale. La tercera: cada
+ * mensaje del usuario dice quien lo escribio (`marcas.ts`). Uno colado con un `as`
+ * se saltaria el tipo; aqui no.
+ */
 function invariantes(conversacion: { mensajes: unknown }): void {
   expect(historialRoto(conversacion.mensajes as never)).toBe("");
   expect(eventosRotos(banco.eventos)).toBe("");
+  expect(sinMarca(conversacion.mensajes as never)).toBe("");
+}
+
+/**
+ * Si el mensaje del usuario con ese texto lo escribio el bucle, segun su marca en
+ * el historial: la copia de `vistos` es JSON, como lo que va al proveedor, y no la lleva.
+ */
+function loEscribioElBucleEn(conversacion: Conversacion, contenido: string): boolean {
+  const mensaje = conversacion.mensajes.find((m) => m.role === "user" && m.content === contenido);
+  if (mensaje?.role !== "user") throw new Error(`no esta en el historial: ${contenido.slice(0, 60)}`);
+  return loEscribioElBucle(mensaje);
 }
 
 /**
@@ -131,7 +146,7 @@ describe("un saludo no es un encargo", () => {
     expect(dicho?.role).toBe("user");
     expect(dicho?.content).toContain("suma.js");
     expect(dicho?.content).toContain("no lo has ejecutado");
-    expect(loEscribioElBucle(String(dicho?.content))).toBe(true);
+    expect(loEscribioElBucleEn(conversacion, String(dicho?.content))).toBe(true);
     invariantes(conversacion);
   });
 
@@ -714,7 +729,7 @@ describe("el freno dice lo que paso, y si aun asi se cierra sin verificar, lo di
     expect(dicho?.content).toContain("`node a.js`");
     expect(dicho?.content).toContain("codigo 1");
     expect(dicho?.content).not.toContain("no lo has ejecutado");
-    expect(loEscribioElBucle(String(dicho?.content))).toBe(true);
+    expect(loEscribioElBucleEn(conversacion, String(dicho?.content))).toBe(true);
     expect(salida).toBe("Listo, a.js funciona.");
     expect(avisosDelCierre()).toHaveLength(1);
     expect(avisosDelCierre()[0]).toContain("codigo 1");
@@ -851,7 +866,7 @@ describe("se le devuelve al trabajo, pero solo si ya estaba trabajando", () => {
     expect(dicho?.role).toBe("user");
     expect(dicho?.content).toContain("escribir la nota");
     expect(dicho?.content).toContain("contarla");
-    expect(loEscribioElBucle(String(dicho?.content))).toBe(true);
+    expect(loEscribioElBucleEn(conversacion, String(dicho?.content))).toBe(true);
     invariantes(conversacion);
   });
 
@@ -1017,10 +1032,10 @@ describe("una respuesta que el proveedor corto por el tope de tokens", () => {
   });
 
   it("al repintar un hilo, el aviso no sale como si lo hubiera escrito la persona", () => {
-    expect(loEscribioElBucle(CORTADA)).toBe(true);
+    expect(loEscribioElBucle(delBucle(CORTADA))).toBe(true);
     // Y lo que viene de la persona, aunque empiece parecido, si es suyo.
-    expect(loEscribioElBucle("Tu plan me gusta, sigue")).toBe(false);
-    expect(loEscribioElBucle("ERROR: no me funciona")).toBe(false);
+    expect(loEscribioElBucle(mensajeDe({ de: "persona", texto: "Tu plan me gusta, sigue" }))).toBe(false);
+    expect(loEscribioElBucle(mensajeDe({ de: "persona", texto: "ERROR: no me funciona" }))).toBe(false);
   });
 
   /** Una respuesta cortada de la que no llego nada: lo que manda NVIDIA. */
@@ -1285,7 +1300,7 @@ describe("una llamada que llega como texto no se ejecuta: se le dice que la mand
     expect(dicho.content).toContain("como TEXTO");
     expect(dicho.content).toContain("NO se ha ejecutado");
     // Al reabrir el hilo no sale como escrito por la persona.
-    expect(loEscribioElBucle(String(dicho.content))).toBe(true);
+    expect(loEscribioElBucleEn(conversacion, String(dicho.content))).toBe(true);
     // Solo se ejecuto la llamada de verdad, y la persona ve por que hubo un paso de mas.
     expect(deTipo(banco.eventos, "herramienta").map((e) => e.nombre)).toEqual(["leer_archivo"]);
     expect(deTipo(banco.eventos, "aviso").some((e) => e.texto.includes("como texto"))).toBe(true);
@@ -1654,15 +1669,17 @@ describe("editar_archivo, una edicion por llamada", () => {
       contesta("Hecho."),
     );
     const conversacion = banco.conversacion(modelo);
-    conversacion.retomar({
-      mensajes: [
-        { role: "user", content: "pon uno en mayusculas" },
-        { role: "assistant", content: null, tool_calls: [vieja] },
-        { role: "tool", tool_call_id: "v1", content: "Editado notas.txt: 1 sustitucion(es) en 1 edicion(es)." },
-        { role: "assistant", content: "Hecho." },
-      ],
-      corte: null,
-    });
+    conversacion.retomar(
+      deAntes({
+        mensajes: [
+          { role: "user", content: "pon uno en mayusculas" },
+          { role: "assistant", content: null, tool_calls: [vieja] },
+          { role: "tool", tool_call_id: "v1", content: "Editado notas.txt: 1 sustitucion(es) en 1 edicion(es)." },
+          { role: "assistant", content: "Hecho." },
+        ],
+        corte: null,
+      }),
+    );
     await conversacion.turno("ahora dos", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
 
     const resultados = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "editar_archivo");
@@ -3126,15 +3143,17 @@ describe("el aviso de un turno cortado dice de quien era y si llego a tocar algo
     // era ni si escribio, y se sigue diciendo lo de siempre.
     const a = conGuion(null, contesta("Sigo."));
     const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
-    conversacion.retomar({
-      mensajes: [
-        { role: "user", content: "Carpeta de trabajo: x\n\nMensaje del usuario: hola" },
-        { role: "assistant", content: "Hola." },
-        { role: "user", content: "y ahora?" },
-      ],
-      corte: "error",
-      modelo: "modelo-a",
-    });
+    conversacion.retomar(
+      deAntes({
+        mensajes: [
+          { role: "user", content: "Carpeta de trabajo: x\n\nMensaje del usuario: hola" },
+          { role: "assistant", content: "Hola." },
+          { role: "user", content: "y ahora?" },
+        ],
+        corte: "error",
+        modelo: "modelo-a",
+      }),
+    );
     await turno(conversacion, "sigue");
     expect(ultimoDelUsuario(a.vistos, 0)).toBe(`y ahora?\n\n${TRAS_UN_CORTE.error}\n\nMensaje nuevo del usuario: sigue`);
     invariantes(conversacion);
@@ -3217,7 +3236,11 @@ describe("tras agotar los pasos, el turno siguiente lo sabe", () => {
 
     const modelo = new ModeloDeMentira(contesta("Sigo con ello."));
     const otra = banco.conversacion(modelo);
-    otra.retomar(JSON.parse(JSON.stringify(estado)) as typeof estado);
+    // Por disco, como la app: un `JSON.parse` de la copia se dejaria las marcas (`marcas.ts`).
+    otra.retomar(
+      idaYVuelta({ version: 1, id: "20261111-000000-0000", carpeta: banco.carpeta, creado: "", actualizado: "", titulo: "", estado })
+        .estado,
+    );
     await turno(otra, "sigue");
     expect(ultimoDelUsuario(modelo)).toBe(`${TRAS_UN_CORTE.pasos}\n\nsigue`);
 

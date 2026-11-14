@@ -14,6 +14,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Mensaje } from "../src/historial.js";
+import { mensajeDe } from "../src/marcas.js";
 import {
   carpetasRecientes,
   eliminarHilo,
@@ -39,7 +40,10 @@ afterEach(() => rmSync(base, { recursive: true, force: true }));
 const TRABAJO = path.resolve("/proyectos/tienda");
 
 const conversacion = (): Mensaje[] => [
-  { role: "user", content: `Carpeta de trabajo: ${TRABAJO}\n\nMensaje del usuario: arregla el carrito` },
+  mensajeDe(
+    { de: "bucle", texto: `Carpeta de trabajo: ${TRABAJO}\n\nMensaje del usuario: ` },
+    { de: "persona", texto: "arregla el carrito" },
+  ),
   {
     role: "assistant",
     content: null,
@@ -143,7 +147,7 @@ describe("guardar y leer un hilo", () => {
 
   it("guardar otra vez el mismo id lo sustituye, no lo duplica", () => {
     guardarHilo(hilo(), carpeta);
-    const mas = [...conversacion(), { role: "user", content: "y ahora?" } as Mensaje];
+    const mas = [...conversacion(), mensajeDe({ de: "persona", texto: "y ahora?" })];
     guardarHilo(hilo({ estado: { mensajes: mas, corte: null } }), carpeta);
 
     expect(readdirSync(carpeta)).toHaveLength(1);

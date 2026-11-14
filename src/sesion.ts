@@ -11,10 +11,7 @@
  * doble Ctrl+C para salir son de la terminal; los botones, de la ventana.
  */
 
-import {
-  INICIO_DEL_CAMBIO, INICIO_DEL_DESHACER, INICIO_DEL_MODO, PISTA_DEL_FRENO, TRAS_UN_CORTE, TURNO_CERRADO,
-  loEscribioElBucle, normalizarPlan, pistaDe, resumenRepiteElTexto,
-} from "./bucle.js";
+import { PISTA_DEL_FRENO, TURNO_CERRADO, normalizarPlan, pistaDe, resumenRepiteElTexto } from "./bucle.js";
 import type {
   Conversacion, EstadoDeConversacion, OpcionesDeTurno, Permiso, PeticionDePermiso, RespuestaDePermiso, Vuelta,
 } from "./bucle.js";
@@ -25,6 +22,7 @@ import type { EventoDeSesion, FichaDeCarpeta, ResumenDeCambios } from "./eventos
 import { guardarHilo, idNuevo } from "./hilos.js";
 import type { Hilo } from "./hilos.js";
 import type { Mensaje } from "./historial.js";
+import { loEscribioElBucle, loQueEscribio, partesDe } from "./marcas.js";
 import { leerReglas } from "./permisos.js";
 import { conAdjuntos, separarAdjuntos } from "./ventana/adjuntos.js";
 import { esFallo } from "./ventana/salida.js";
@@ -440,7 +438,10 @@ export class Sesion {
  * Aproximado a proposito: el historial no guarda cuanto costo, y los
  * resultados viejos pueden estar encogidos. Lo que si respeta es el contrato de
  * la pantalla: cada `resultado` detras de su `herramienta` (`eventosRotos`), y
- * ninguna frase del bucle ensenada como si la hubiera escrito la persona.
+ * ninguna frase del bucle ensenada como si la hubiera escrito la persona. Eso lo
+ * dice la marca de cada mensaje (`marcas.ts`), no su texto, y uno sin marca
+ * LANZA. Los de un hilo guardado la traen de `leerHilo`, tambien los de antes de
+ * que las hubiera.
  *
  * Los puntos (`EstadoDeConversacion.puntos`) salen detras de su mensaje, como
  * en vivo: la ventana cuelga de ahi el boton de volver. Y cada escritura, con su
@@ -465,9 +466,9 @@ export function repasar(
   let abierto = false;
   for (const [i, mensaje] of mensajes.entries()) {
     if (mensaje.role === "user") {
-      if (loEscribioElBucle(mensaje.content)) continue;
+      if (loEscribioElBucle(mensaje)) continue;
       if (abierto) eventos.push({ tipo: "listo", hilo: null });
-      for (const texto of loQueEscribio(mensaje.content)) eventos.push(loDeLaPersona(texto));
+      for (const texto of loQueEscribio(mensaje)) eventos.push(loDeLaPersona(texto));
       for (const { punto, mensaje: de } of puntos) if (de === i) eventos.push({ tipo: "punto", punto });
       abierto = true;
     } else if (mensaje.role === "assistant") {
@@ -535,25 +536,6 @@ function loQuePintaUnTerminar(resumen: string, texto: string | null, recibido: s
   ];
 }
 
-/** Lo que la persona escribio en un mensaje de usuario, sin el encuadre ni las notas que le pone el bucle. */
-function loQueEscribio(contenido: string): string[] {
-  const escapar = (n: string): string => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const notas = Object.values(TRAS_UN_CORTE).map(escapar);
-  // Los de cambio de modelo, de modo y de deshacer se reconocen por el principio y son una sola linea.
-  notas.push(
-    `${escapar(INICIO_DEL_CAMBIO)}[^\\n]*\\)`,
-    `${escapar(INICIO_DEL_MODO)}[^\\n]*\\)`,
-    `${escapar(INICIO_DEL_DESHACER)}[^\\n]*\\)`,
-  );
-  // Puede haber mas de uno: un cambio de modelo, uno de modo, un deshacer y un turno que murio.
-  const nota = `(?:(?:${notas.join("|")})\\n\\n)*`;
-  const sinEncuadre = contenido.replace(/^Carpeta de trabajo: [^\n]*\n\nMensaje del usuario: /, "");
-  return sinEncuadre
-    .split(new RegExp(`\\n\\n${nota}Mensaje nuevo del usuario: `))
-    .map((parte) => parte.replace(new RegExp(`^${nota}`), "").trim())
-    .filter(Boolean);
-}
-
 /**
  * El evento de lo que escribio la persona, con los archivos adjuntos aparte:
  * igual en vivo que al repintar, que es lo que la ventana compara.
@@ -566,13 +548,13 @@ function loDeLaPersona(mensaje: string): EventoDeSesion {
 /**
  * El encargo del primer mensaje, sin el encuadre del bucle y en una linea: lo
  * que sale en `--hilos`. Sin los archivos adjuntos, que no son un titulo; si solo
- * hay archivos, sus nombres.
+ * hay archivos, sus nombres. Lo primero que escribio la persona, por la marca: si
+ * ese mensaje se junto con el siguiente, sin la nota del bucle que va en medio.
  */
 export function tituloDe(mensajes: Mensaje[]): string {
-  const primero = mensajes[0]?.role === "user" ? mensajes[0].content : "";
-  const marca = "Mensaje del usuario: ";
-  const donde = primero.indexOf(marca);
-  const { texto, adjuntos } = separarAdjuntos(donde === -1 ? primero : primero.slice(donde + marca.length));
+  const primero = mensajes[0];
+  const suyo = primero?.role === "user" ? (partesDe(primero).find((parte) => parte.de === "persona")?.texto ?? "") : "";
+  const { texto, adjuntos } = separarAdjuntos(suyo);
   const encargo = texto.trim() || adjuntos.map((a) => a.nombre).join(", ");
   return encargo.replace(/\s+/g, " ").trim().slice(0, 70);
 }
