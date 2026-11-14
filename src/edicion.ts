@@ -16,9 +16,11 @@
  *    modulo entero. Reemplazar "el primero que aparezca" corrompe archivos de
  *    una forma que nadie nota hasta mucho despues.
  *
- * 3. **Todo o nada.** Se aplica sobre una copia en memoria; si la tercera
- *    falla, el disco no se ha tocado. Un archivo a medio editar es peor que
- *    uno sin editar.
+ * 3. **Todo o nada.** Se aplica sobre una copia en memoria y se escribe de
+ *    golpe; si algo falla, el disco no se ha tocado. Un archivo a medio editar
+ *    es peor que uno sin editar. Es UNA edicion por llamada (usuario, 12-11,
+ *    como la de Claude Code): varios cambios son varias llamadas, y cada una
+ *    ve lo que dejo la anterior.
  *
  * 4. **Los errores ensenan a arreglarlo.** Contra un modelo que tarda minutos
  *    por paso, un "no encontrado" a secas quema un paso entero.
@@ -149,96 +151,69 @@ function posiciones(texto: string, aguja: string, tope: number): number[] {
 }
 
 /**
- * Aplica las ediciones sobre una copia. Devuelve el contenido nuevo, cuantas
- * sustituciones hizo cada una y los tramos que cambiaron, en el contenido FINAL.
- * Si alguna falla, lanza y NADA se ha tocado.
+ * Aplica la edicion sobre una copia. Devuelve el contenido nuevo, cuantas
+ * sustituciones hizo y los tramos que cambiaron, en el contenido nuevo. Si
+ * falla, lanza y NADA se ha tocado.
  */
-export function aplicar(archivo: Archivo, ediciones: Edicion[]): {
+export function aplicar(archivo: Archivo, edicion: Edicion): {
   contenido: string;
-  veces: number[];
+  veces: number;
   tramos: Tramo[];
 } {
-  let contenido = archivo.contenido;
-  const veces: number[] = [];
-  let tramos: Tramo[] = [];
+  const contenido = archivo.contenido;
+  // El modelo manda el texto con \n; el archivo ya esta normalizado igual.
+  const viejo = edicion.viejo.replace(/\r\n/g, "\n");
+  const nuevo = edicion.nuevo.replace(/\r\n/g, "\n");
 
-  for (const [indice, edicion] of ediciones.entries()) {
-    // El modelo manda el texto con \n; el archivo ya esta normalizado igual.
-    const viejo = edicion.viejo.replace(/\r\n/g, "\n");
-    const nuevo = edicion.nuevo.replace(/\r\n/g, "\n");
-
-    if (!viejo) {
-      throw new EdicionImposible(
-        `La edicion ${indice + 1} tiene \`viejo\` vacio. Para crear un archivo ` +
-        `desde cero usa escribir_archivo.`,
-      );
-    }
-
-    const cuantas = cuentaApariciones(contenido, viejo);
-
-    if (cuantas === 0) {
-      throw new EdicionImposible(pistaDeNoEncontrado(contenido, viejo, indice));
-    }
-    if (cuantas > 1 && !edicion.todas) {
-      const lineas = dondeAparece(contenido, viejo, 6);
-      throw new EdicionImposible(
-        `La edicion ${indice + 1} no es unica: ese texto aparece ${cuantas} veces ` +
-        `(lineas ${lineas.join(", ")}${cuantas > lineas.length ? ", ..." : ""}). ` +
-        `NO se ha tocado nada. Anade lineas de alrededor hasta que sea unico, o ` +
-        `manda \`todas: true\` si de verdad quieres cambiarlas todas.`,
-      );
-    }
-
-    // A mano y no con `split`/`replace`: hace falta saber DONDE queda cada sustitucion
-    // para ensenarla (`zona`). Las mismas apariciones que `split`, y la primera sin `todas`.
-    const antes = contenido;
-    const sitios = posiciones(contenido, viejo, edicion.todas ? Infinity : 1);
-    let hecho = "";
-    let ultimo = 0;
-    const nuevos: Tramo[] = [];
-    for (const sitio of sitios) {
-      hecho += contenido.slice(ultimo, sitio);
-      nuevos.push([hecho.length, hecho.length + nuevo.length]);
-      hecho += nuevo;
-      ultimo = sitio + viejo.length;
-    }
-    contenido = hecho + contenido.slice(ultimo);
-    // Lo cambiado por las ediciones de antes se mueve con esta: lo de detras corre lo
-    // que crece o encoge cada sustitucion, y lo que caia dentro de una pasa a ser ella.
-    const llevar = (x: number, alFinal: boolean): number => {
-      let corrido = 0;
-      for (const sitio of sitios) {
-        if (x <= sitio) break;
-        if (x < sitio + viejo.length) return sitio + corrido + (alFinal ? nuevo.length : 0);
-        corrido += nuevo.length - viejo.length;
-      }
-      return x + corrido;
-    };
-    tramos = [...tramos.map(([inicio, fin]): Tramo => [llevar(inicio, false), llevar(fin, true)]), ...nuevos];
-    // [revision del 10-11, con el modelo de mentira] `viejo` igual a `nuevo` decia
-    // «Editado: 1 sustitucion(es)» y reescribia el archivo: el modelo creia que habia
-    // arreglado algo. Una sola que no cambia nada tumba todas, como cualquier otro
-    // fallo: el modelo cree que hizo algo que no hizo.
-    if (contenido === antes) {
-      throw new EdicionImposible(
-        `La edicion ${indice + 1} no cambia nada: \`viejo\` y \`nuevo\` son el mismo texto` +
-        `${edicion.viejo === edicion.nuevo ? "" : " (solo cambia el final de linea, y el archivo conserva el suyo)"}. ` +
-        `NO se ha tocado nada. Si querias cambiar algo, \`nuevo\` tiene que traer el texto ya ` +
-        `cambiado; si el archivo ya esta como lo quieres, no hace falta editarlo.`,
-      );
-    }
-    veces.push(edicion.todas ? cuantas : 1);
-  }
-
-  // Cada una cambia algo, pero juntas se deshacen: el archivo quedaria como estaba.
-  if (contenido === archivo.contenido) {
+  if (!viejo) {
     throw new EdicionImposible(
-      `Las ${ediciones.length} ediciones se anulan entre si: el archivo quedaria exactamente como ` +
-      `estaba. NO se ha tocado nada. Vuelve a leer la zona y manda solo el cambio que quieres.`,
+      "`viejo` esta vacio, asi que NO se ha tocado nada. Para crear un archivo desde cero usa " +
+      "escribir_archivo; para anadir algo, pon en `viejo` un trozo que este al lado y en `nuevo` " +
+      "ese trozo con lo anadido.",
     );
   }
 
-  return { contenido, veces, tramos };
+  const cuantas = cuentaApariciones(contenido, viejo);
+
+  if (cuantas === 0) {
+    throw new EdicionImposible(pistaDeNoEncontrado(contenido, viejo));
+  }
+  if (cuantas > 1 && !edicion.todas) {
+    const lineas = dondeAparece(contenido, viejo, 6);
+    throw new EdicionImposible(
+      `\`viejo\` aparece ${cuantas} veces ` +
+      `(lineas ${lineas.join(", ")}${cuantas > lineas.length ? ", ..." : ""}). ` +
+      `NO se ha tocado nada. Anade lineas de alrededor hasta que sea unico, o ` +
+      `manda \`todas: true\` si de verdad quieres cambiarlas todas.`,
+    );
+  }
+
+  // A mano y no con `split`/`replace`: hace falta saber DONDE queda cada sustitucion
+  // para ensenarla (`zona`). Las mismas apariciones que `split`, y la primera sin `todas`.
+  const sitios = posiciones(contenido, viejo, edicion.todas ? Infinity : 1);
+  let hecho = "";
+  let ultimo = 0;
+  const tramos: Tramo[] = [];
+  for (const sitio of sitios) {
+    hecho += contenido.slice(ultimo, sitio);
+    tramos.push([hecho.length, hecho.length + nuevo.length]);
+    hecho += nuevo;
+    ultimo = sitio + viejo.length;
+  }
+  hecho += contenido.slice(ultimo);
+  // [revision del 10-11, con el modelo de mentira] `viejo` igual a `nuevo` decia
+  // «Editado: 1 sustitucion(es)» y reescribia el archivo: el modelo creia que habia
+  // arreglado algo.
+  if (hecho === contenido) {
+    throw new EdicionImposible(
+      `No cambia nada: \`viejo\` y \`nuevo\` son el mismo texto` +
+      `${edicion.viejo === edicion.nuevo ? "" : " (solo cambia el final de linea, y el archivo conserva el suyo)"}. ` +
+      `NO se ha tocado nada. Si querias cambiar algo, \`nuevo\` tiene que traer el texto ya ` +
+      `cambiado; si el archivo ya esta como lo quieres, no hace falta editarlo.`,
+    );
+  }
+
+  return { contenido: hecho, veces: edicion.todas ? cuantas : 1, tramos };
 }
 
 /**
@@ -265,8 +240,8 @@ function textoExactoEquivalente(contenido: string, viejo: string): string | null
  * El error que ensena a arreglarlo. Contra un modelo a minutos por paso, un
  * "no encontrado" a secas es un paso tirado.
  */
-function pistaDeNoEncontrado(contenido: string, viejo: string, indice: number): string {
-  const base = `La edicion ${indice + 1} no encontro su texto. NO se ha tocado nada.`;
+function pistaDeNoEncontrado(contenido: string, viejo: string): string {
+  const base = "No se encontro `viejo` en el archivo. NO se ha tocado nada.";
 
   // El fallo mas comun con diferencia: la indentacion.
   const sinSangria = viejo.split("\n").map((l) => l.trim()).join("\n");

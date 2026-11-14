@@ -80,7 +80,9 @@ export const ZONA_EDITADA = "Asi queda, con su alrededor (para seguir editando a
  */
 const YA_LO_DICE_EL_DIFF: Record<string, RegExp[]> = {
   escribir_archivo: [/^Escrito .* \(\d+ caracteres\)$/],
-  editar_archivo: [/^Editado .*: \d+ sustitucion\(es\) en \d+ edicion\(es\)\.$/, /^\(\d+ -> \d+ caracteres, [^)\n]*\)$/],
+  // Con «en N edicion(es)», la de antes del 12-11, que traen los hilos guardados; sin el, la
+  // de ahora (una edicion por llamada).
+  editar_archivo: [/^Editado .*: \d+ sustitucion\(es\)( en \d+ edicion\(es\))?\.$/, /^\(\d+ -> \d+ caracteres, [^)\n]*\)$/],
 };
 
 /** Lo que se ensena bajo el diff: el resultado sin lo que el diff ya cuenta, o "" si no queda nada. */

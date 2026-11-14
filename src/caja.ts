@@ -859,7 +859,8 @@ export class Caja {
     return `Escrito ${ruta} (${contenido.length} caracteres)${this.deFuera(destino) ? SIN_DESHACER : ""}`;
   }
 
-  editarArchivo(ruta: string, ediciones: edicion.Edicion[]): string {
+  /** UNA edicion (usuario, 12-11): varios cambios son varias llamadas, cada una sobre lo que dejo la anterior. */
+  editarArchivo(ruta: string, cambio: edicion.Edicion): string {
     this.ultimoCambio = null;
     const destino = this.resolver(ruta);
     if (!existsSync(destino) || !statSync(destino).isFile()) {
@@ -871,20 +872,19 @@ export class Caja {
     }
 
     let archivo: edicion.Archivo;
-    let cambio: ReturnType<typeof edicion.aplicar>;
+    let hecho: ReturnType<typeof edicion.aplicar>;
     try {
       archivo = edicion.cargar(destino);
-      cambio = edicion.aplicar(archivo, ediciones);
-      edicion.guardar(destino, archivo, cambio.contenido);
+      hecho = edicion.aplicar(archivo, cambio);
+      edicion.guardar(destino, archivo, hecho.contenido);
     } catch (error) {
       if (error instanceof edicion.EdicionImposible) return `ERROR: ${error.message}`;
       throw error;
     }
 
     // Los dos en LF y sin BOM (`edicion.cargar`): el diff ve lo que ve un editor.
-    this.ultimoCambio = { antes: archivo.contenido, despues: cambio.contenido };
+    this.ultimoCambio = { antes: archivo.contenido, despues: hecho.contenido };
     this.tocados.add(destino);
-    const total = cambio.veces.reduce((a, b) => a + b, 0);
     const aviso = archivo.mezclabaSaltos
       ? `\nAviso: el archivo mezclaba finales de linea; ahora son todos ` +
         `${archivo.eol === "\r\n" ? "CRLF" : "LF"}.`
@@ -893,9 +893,11 @@ export class Caja {
     // `conErroresNuevos` quedan detras, que es lo que tiene que arreglar.
     const zona = edicion.zonaApagada()
       ? ""
-      : `\n${edicion.zona(ruta, cambio.contenido, cambio.tramos, lectura.esSecreto(ruta) ? lectura.ocultar : undefined)}`;
-    return `Editado ${ruta}: ${total} sustitucion(es) en ${cambio.veces.length} ` +
-      `edicion(es).${aviso}${this.deFuera(destino) ? SIN_DESHACER : ""}\n${edicion.resumen(archivo.contenido, cambio.contenido)}${zona}`;
+      : `\n${edicion.zona(ruta, hecho.contenido, hecho.tramos, lectura.esSecreto(ruta) ? lectura.ocultar : undefined)}`;
+    // Sin «en N edicion(es)»: es siempre una. La ventana reconoce esta linea y la de antes
+    // (`YA_LO_DICE_EL_DIFF`, `filas.ts`), que es la que traen los hilos guardados.
+    return `Editado ${ruta}: ${hecho.veces} sustitucion(es).${aviso}${this.deFuera(destino) ? SIN_DESHACER : ""}` +
+      `\n${edicion.resumen(archivo.contenido, hecho.contenido)}${zona}`;
   }
 
   // ── mover y borrar ─────────────────────────────────────────────────────────

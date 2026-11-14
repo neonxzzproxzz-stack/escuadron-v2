@@ -637,6 +637,8 @@ describe("repintar un hilo guardado", () => {
       aproximado: false,
     });
     const escribe = { id: "c1", type: "function" as const, function: { name: "escribir_archivo", arguments: JSON.stringify({ ruta: "n.txt", contenido: "a\nb\n" }) } };
+    // Con la forma y la linea de antes del 12-11 (`ediciones`, «en 1 edicion(es)»), a proposito:
+    // un hilo guardado entonces se sigue repintando igual.
     const edita = { id: "c2", type: "function" as const, function: { name: "editar_archivo", arguments: JSON.stringify({ ruta: "v.txt", ediciones: [] }) } };
     const eventos = repasar(
       [
@@ -849,7 +851,7 @@ describe("repintar un hilo guardado: un `terminar` que no cerro sale como en viv
       [
         contesta("", [llamada("escribir_archivo", { ruta: "c.txt", contenido: "uno\n" })]),
         contesta("", [
-          llamada("editar_archivo", { ruta: "c.txt", ediciones: [{ viejo: "no esta aqui", nuevo: "dos" }] }),
+          llamada("editar_archivo", { ruta: "c.txt", viejo: "no esta aqui", nuevo: "dos" }),
           llamada("terminar", { resumen: "Arreglado." }),
         ]),
         contesta("", [llamada("terminar", { resumen: "No pude: el texto no estaba." })]),

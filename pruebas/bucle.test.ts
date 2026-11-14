@@ -611,7 +611,7 @@ describe("no se cierra afirmando lo que no se ha visto correr", () => {
     const modelo = new ModeloDeMentira(
       contesta("", [llamada("escribir_archivo", { ruta: "z.js", contenido: "console.log(1)\n" })]),
       contesta("", [llamada("correr", { comando: "node z.js" })]),
-      contesta("", [llamada("editar_archivo", { ruta: "z.js", ediciones: [{ viejo: "log(1)", nuevo: "log(1)" }] })]),
+      contesta("", [llamada("editar_archivo", { ruta: "z.js", viejo: "log(1)", nuevo: "log(1)" })]),
       contesta("", [llamada("terminar", { resumen: "Listo." })]),
     );
     const conversacion = banco.conversacion(modelo);
@@ -725,7 +725,7 @@ describe("el freno dice lo que paso, y si aun asi se cierra sin verificar, lo di
     await turno(
       contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: FALLA })]),
       contesta("", [llamada("correr", { comando: "node a.js" })]),
-      contesta("", [llamada("editar_archivo", { ruta: "a.js", ediciones: [{ viejo: "arrancando", nuevo: "arrancado" }] })]),
+      contesta("", [llamada("editar_archivo", { ruta: "a.js", viejo: "arrancando", nuevo: "arrancado" })]),
       contesta("", [llamada("terminar", { resumen: "a.js funciona." })]),
       contesta("", [llamada("terminar", { resumen: "a.js funciona." })]),
     );
@@ -739,7 +739,7 @@ describe("el freno dice lo que paso, y si aun asi se cierra sin verificar, lo di
     const { salida } = await turno(
       contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: FALLA })]),
       contesta("", [llamada("correr", { comando: "node a.js" })]),
-      contesta("", [llamada("editar_archivo", { ruta: "a.js", ediciones: [{ viejo: "process.exitCode = 1;", nuevo: "" }] })]),
+      contesta("", [llamada("editar_archivo", { ruta: "a.js", viejo: "process.exitCode = 1;", nuevo: "" })]),
       contesta("", [llamada("correr", { comando: "node a.js" })]),
       contesta("", [llamada("terminar", { resumen: "a.js corre con 0." })]),
     );
@@ -1443,7 +1443,7 @@ describe("`terminar` en la misma tanda que otras herramientas", () => {
 describe("`terminar` en la misma respuesta que una herramienta que falla", () => {
   const frenos = () => deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar");
   const escribeC = () => contesta("", [llamada("escribir_archivo", { ruta: "c.txt", contenido: "uno\n" })]);
-  const editaMal = () => llamada("editar_archivo", { ruta: "c.txt", ediciones: [{ viejo: "no esta aqui", nuevo: "dos" }] });
+  const editaMal = () => llamada("editar_archivo", { ruta: "c.txt", viejo: "no esta aqui", nuevo: "dos" });
   const turno = async (maxPasos: number, ...guion: Respuesta[]) => {
     const modelo = new ModeloDeMentira(...guion);
     const conversacion = banco.conversacion(modelo);
@@ -1606,6 +1606,69 @@ describe("unos argumentos cortados no se ejecutan como `{}`", () => {
     expect(resultado.texto).toContain("cortad");
     expect(resultado.texto).toContain("editar_archivo"); // la salida buena, dicha
     expect(existsSync(path.join(banco.carpeta, "grande.js"))).toBe(false);
+    invariantes(conversacion);
+  });
+});
+
+/** [usuario, 12-11] `editar_archivo` con `viejo` y `nuevo` sueltos, como la de Claude Code. */
+describe("editar_archivo, una edicion por llamada", () => {
+  const notas = () => readFileSync(path.join(banco.carpeta, "notas.txt"), "utf8");
+
+  it("varias en la misma respuesta: un solo paso, en orden, y la segunda ve lo que dejo la primera", async () => {
+    writeFileSync(path.join(banco.carpeta, "notas.txt"), "uno\ndos\n");
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("leer_archivo", { ruta: "notas.txt" })]),
+      contesta("", [
+        llamada("editar_archivo", { ruta: "notas.txt", viejo: "dos", nuevo: "DOS" }),
+        // Este texto solo existe despues de la primera.
+        llamada("editar_archivo", { ruta: "notas.txt", viejo: "uno\nDOS", nuevo: "UNO\nDOS" }),
+      ]),
+      contesta("Cambiadas las dos."),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("pon las dos en mayusculas", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(notas()).toBe("UNO\nDOS\n");
+    const resultados = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "editar_archivo");
+    expect(resultados.map((e) => e.fallo)).toEqual([false, false]);
+    // Las dos en el mismo paso: lo que cuesta es la respuesta, no cada llamada.
+    const pasos = deTipo(banco.eventos, "herramienta").filter((e) => e.nombre === "editar_archivo").map((e) => e.paso);
+    expect(pasos).toEqual([2, 2]);
+    expect(modelo.llamadas).toBe(3);
+    invariantes(conversacion);
+  });
+
+  it("un hilo guardado con la forma de antes se retoma, y si el modelo la copia, el error le da la de ahora", async () => {
+    // El modelo ve sus llamadas viejas, con `ediciones`, y tiende a copiarlas.
+    writeFileSync(path.join(banco.carpeta, "notas.txt"), "UNO\ndos\n");
+    const vieja = {
+      id: "v1",
+      type: "function" as const,
+      function: { name: "editar_archivo", arguments: JSON.stringify({ ruta: "notas.txt", ediciones: [{ viejo: "uno", nuevo: "UNO" }] }) },
+    };
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("leer_archivo", { ruta: "notas.txt" })]),
+      // La copia: la forma de antes.
+      contesta("", [llamada("editar_archivo", { ruta: "notas.txt", ediciones: [{ viejo: "dos", nuevo: "DOS" }] })]),
+      contesta("", [llamada("editar_archivo", { ruta: "notas.txt", viejo: "dos", nuevo: "DOS" })]),
+      contesta("Hecho."),
+    );
+    const conversacion = banco.conversacion(modelo);
+    conversacion.retomar({
+      mensajes: [
+        { role: "user", content: "pon uno en mayusculas" },
+        { role: "assistant", content: null, tool_calls: [vieja] },
+        { role: "tool", tool_call_id: "v1", content: "Editado notas.txt: 1 sustitucion(es) en 1 edicion(es)." },
+        { role: "assistant", content: "Hecho." },
+      ],
+      corte: null,
+    });
+    await conversacion.turno("ahora dos", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+    const resultados = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "editar_archivo");
+    expect(resultados.map((e) => e.fallo)).toEqual([true, false]);
+    expect(resultados[0]?.texto).toContain("ya no lleva `ediciones`");
+    expect(notas()).toBe("UNO\nDOS\n");
     invariantes(conversacion);
   });
 });
@@ -3348,7 +3411,7 @@ describe("fuera de la carpeta de trabajo, con permiso de la persona", () => {
       nombre: "editar_archivo",
       llamadas: () => [
         llamada("leer_archivo", { ruta: path.join(fuera, "a.txt") }),
-        llamada("editar_archivo", { ruta: path.join(fuera, "a.txt"), ediciones: [{ viejo: "linea", nuevo: "LINEA" }] }),
+        llamada("editar_archivo", { ruta: path.join(fuera, "a.txt"), viejo: "linea", nuevo: "LINEA" }),
       ],
       hecho: () => readFileSync(path.join(fuera, "a.txt"), "utf8").includes("LINEA"),
     },
@@ -3498,7 +3561,7 @@ describe("lo que escribe, contado como un diff (el «Editó estilo.css +10 −13
     writeFileSync(path.join(banco.carpeta, "a.txt"), lineas.join("\r\n") + "\r\n");
     const modelo = new ModeloDeMentira(
       contesta("", [llamada("leer_archivo", { ruta: "a.txt" })]),
-      contesta("", [llamada("editar_archivo", { ruta: "a.txt", ediciones: [{ viejo: "linea 5", nuevo: "cinco\ny medio" }] })]),
+      contesta("", [llamada("editar_archivo", { ruta: "a.txt", viejo: "linea 5", nuevo: "cinco\ny medio" })]),
       contesta("", [llamada("terminar", { resumen: "Hecho." })]),
     );
     const conversacion = banco.conversacion(modelo);
@@ -3548,7 +3611,7 @@ describe("lo que escribe, contado como un diff (el «Editó estilo.css +10 −13
     writeFileSync(path.join(banco.carpeta, "a.txt"), "hola\n");
     const modelo = new ModeloDeMentira(
       // Sin leerlo antes: la caja se niega.
-      contesta("", [llamada("editar_archivo", { ruta: "a.txt", ediciones: [{ viejo: "hola", nuevo: "adios" }] })]),
+      contesta("", [llamada("editar_archivo", { ruta: "a.txt", viejo: "hola", nuevo: "adios" })]),
       contesta("Vaya."),
     );
     await banco.turno("cambialo", modelo);
