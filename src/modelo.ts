@@ -380,6 +380,8 @@ export function describirFallo(error: unknown): string {
   }
   if (mensaje.length > LARGO_DEL_FALLO) mensaje = `${mensaje.slice(0, LARGO_DEL_FALLO - 1)}…`;
   const codigos = [...new Set(codigosDeLaCausa(error))];
+  // Sin codigo detras, lo que sigue es «; reintento»: «(timeout).;» sobraba.
+  if (!codigos.length) mensaje = mensaje.replace(/\.$/, "");
   return (
     base + (mensaje ? `: ${mensaje}` : "") + (codigos.length ? ` (${codigos.join(", ")})` : "")
   );
@@ -659,8 +661,9 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
           ? new Error(`El proveedor lleva ${silencioMax / 1000} s sin mandar nada (timeout).`)
           : caida
             ? new Error(
-                `La conexion se da por caida: ${segundos(plazoDeLatido)} s sin un byte, cuando el proveedor ` +
-                  `mandaba un latido cada ${segundos(mayorHueco)} s o menos (timeout).`,
+                // Al segundo mas cercano: con NVIDIA, «60 s» y «15 s», no «61» y «16».
+                `La conexion se da por caida: ${Math.round(plazoDeLatido / 1000)} s sin un byte, cuando el ` +
+                  `proveedor mandaba un latido cada ${Math.round(mayorHueco / 1000)} s o menos (timeout).`,
               )
             : original;
         // Si lo que le ha molestado es NUESTRA peticion del gasto, se deja de
