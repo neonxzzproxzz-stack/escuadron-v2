@@ -24,7 +24,10 @@
 //   --corte MODO      ninguno (por defecto) | primera: cierra la 1.a peticion sin
 //                     contestar | mitad: corta la 1.a a mitad del cuerpo, tras su
 //                     primer trozo | tras-larga: tras una respuesta de mas de 60 s,
-//                     corta las 2 siguientes (la 1.a con RST, la 2.a cerrando)
+//                     corta las 2 siguientes (la 1.a con RST, la 2.a cerrando) |
+//                     muda: en la 1.a respuesta que traiga un latido `:`, deja de
+//                     pasarle nada a escuadron SIN cerrar, como una conexion que
+//                     muere al irse la red (lo que vigila `LATIDO_MIN`, en modelo.ts)
 //
 // Reenvia con el `fetch` de Node SIN plazos (el de siempre corta a los 300 s, que
 // es justo lo que se mide). Dentro del contenedor de Claude, con NODE_USE_ENV_PROXY=1.
@@ -43,7 +46,7 @@ const { values: opciones } = parseArgs({
     corte: { type: "string", default: "ninguno" },
   },
 });
-const MODOS = ["ninguno", "primera", "mitad", "tras-larga"];
+const MODOS = ["ninguno", "primera", "mitad", "tras-larga", "muda"];
 if (!MODOS.includes(opciones.corte)) {
   console.error(`--corte tiene que ser uno de: ${MODOS.join(", ")}`);
   process.exit(2);
@@ -69,6 +72,7 @@ const s = (ms) => (ms / 1000).toLocaleString("es", { minimumFractionDigits: 1, m
 let cortesPendientes = opciones.corte === "primera" ? 1 : 0;
 let cortados = 0;
 let yaCorteAMitad = false;
+let yaMudo = false;
 let n = 0;
 
 createServer(async (req, res) => {
@@ -124,8 +128,17 @@ createServer(async (req, res) => {
   };
   let resto = "";
   let cortadaAMitad = false;
+  let enmudecida = false;
+  const mudaAqui = opciones.corte === "muda" && esChat && !yaMudo;
   try {
     for await (const crudo of resp.body) {
+      if (mudaAqui && /(^|\n):/.test(Buffer.from(crudo).toString("utf8"))) {
+        yaMudo = true;
+        enmudecida = true;
+        apuntar({ id, tipo: "CORTE", como: "muda: sin pasar nada mas y sin cerrar" });
+        console.log(`#${id} ENMUDECIDA a proposito a los ${s(Date.now() - empieza)} s (la conexion sigue abierta)`);
+        break;
+      }
       res.write(crudo);
       if (aMitad) {
         // Que las cabeceras y el trozo salgan de verdad antes de cortar.
@@ -187,7 +200,7 @@ createServer(async (req, res) => {
         }
       }
     }
-    if (!cortadaAMitad) apuntar({ id, tipo: "fin-del-cuerpo", segundos: (Date.now() - empieza) / 1000 });
+    if (!cortadaAMitad && !enmudecida) apuntar({ id, tipo: "fin-del-cuerpo", segundos: (Date.now() - empieza) / 1000 });
   } catch (e) {
     // El proveedor (o la red) corto a mitad: se le pasa el corte a escuadron tal
     // cual, cerrando su conexion, en vez de acabarle la respuesta como si nada.
@@ -198,6 +211,14 @@ createServer(async (req, res) => {
   }
   if (cortadaAMitad) {
     console.log(`#${id} CORTADA a proposito a mitad del cuerpo`);
+    return;
+  }
+  if (enmudecida) {
+    // Ni `end` ni `destroy`: que escuadron se de cuenta solo. Se apunta cuando suelta.
+    req.socket.once("close", () => {
+      apuntar({ id, tipo: "escuadron-solto", segundos: (Date.now() - empieza) / 1000 });
+      console.log(`#${id} escuadron solto la conexion muda a los ${s(Date.now() - empieza)} s`);
+    });
     return;
   }
   res.end();
