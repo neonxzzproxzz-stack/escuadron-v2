@@ -38,7 +38,7 @@ import { z } from "zod";
 import type { EstadoDeConversacion } from "./bucle.js";
 import { historialRoto } from "./historial.js";
 import { marcaPorElTexto } from "./hilos-viejos.js";
-import { marcar, marcasParaGuardar, ponerMarcasGuardadas, sinMarca } from "./marcas.js";
+import { marcar, marcasParaGuardar, ponerMarcasGuardadas, marcasRotas } from "./marcas.js";
 import { TOPE_RUTAS } from "./puntos.js";
 import { TOPE_LARGO_DE_LINEA, TOPE_LINEAS_ENSENADAS } from "./diferencia.js";
 
@@ -205,7 +205,7 @@ const HILO = z.object({
 /** El problema de un estado para volver al modelo, o "" si vale. */
 function estadoRoto(estado: EstadoDeConversacion): string {
   if (estado.mensajes[0]?.role !== "user") return "no empieza por un mensaje del usuario";
-  return historialRoto(estado.mensajes) || sinMarca(estado.mensajes);
+  return historialRoto(estado.mensajes) || marcasRotas(estado.mensajes);
 }
 
 /**

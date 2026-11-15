@@ -33,7 +33,7 @@ import { reglaQueBloquea } from "../src/permisos.js";
 import type { Pedir, PeticionDePermiso, Respuesta } from "../src/bucle.js";
 import type { Evento } from "../src/eventos.js";
 import type { Mensaje } from "../src/historial.js";
-import { delBucle, loEscribioElBucle, mensajeDe, sinMarca } from "../src/marcas.js";
+import { delBucle, loEscribioElBucle, mensajeDe, marcasRotas } from "../src/marcas.js";
 
 let banco: Banco;
 beforeEach(() => (banco = new Banco()));
@@ -43,13 +43,13 @@ const archivos = () => readdirSync(banco.carpeta);
 
 /**
  * Se pasa en TODAS las pruebas: si el bucle rompe una, no vale. La tercera: cada
- * mensaje del usuario dice quien lo escribio (`marcas.ts`). Uno colado con un `as`
- * se saltaria el tipo; aqui no.
+ * mensaje del usuario dice quien lo escribio, y su marca casa con su texto
+ * (`marcas.ts`). Uno colado, o cambiado, con un `as` se saltaria el tipo; aqui no.
  */
 function invariantes(conversacion: { mensajes: unknown }): void {
   expect(historialRoto(conversacion.mensajes as never)).toBe("");
   expect(eventosRotos(banco.eventos)).toBe("");
-  expect(sinMarca(conversacion.mensajes as never)).toBe("");
+  expect(marcasRotas(conversacion.mensajes as never)).toBe("");
 }
 
 /**

@@ -22,7 +22,7 @@ import { alVacio } from "./eventos.js";
 import { diferencia } from "./diferencia.js";
 import type { LlamadaDeHerramienta, Mensaje } from "./historial.js";
 import { LIMITE_HISTORIAL, encogerResultadosViejos, historialRoto, podar } from "./historial.js";
-import { anadir, copiaMarcada, delBucle, mensajeDe, quitarDelBucle, sinMarca } from "./marcas.js";
+import { anadir, copiaMarcada, delBucle, mensajeDe, quitarDelBucle, marcasRotas } from "./marcas.js";
 import type { MensajeDelHistorial, MensajeMarcado, Parte } from "./marcas.js";
 import type { Caja, RutaDeFuera } from "./caja.js";
 import { PERMITIDOS } from "./caja.js";
@@ -1236,7 +1236,7 @@ export class Conversacion {
   retomar(estado: EstadoDeConversacion): void {
     if (this.empezada) throw new Error("retomar solo vale antes del primer turno");
     if (estado.mensajes[0]?.role !== "user") throw new Error("el hilo no empieza por un mensaje del usuario");
-    const roto = historialRoto(estado.mensajes) || sinMarca(estado.mensajes);
+    const roto = historialRoto(estado.mensajes) || marcasRotas(estado.mensajes);
     if (roto) throw new Error(`el hilo no se puede retomar: ${roto}`);
     const copia = copiaMarcada(estado.mensajes);
     this.mensajes.push(...copia);

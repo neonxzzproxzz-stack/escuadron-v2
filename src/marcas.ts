@@ -109,9 +109,15 @@ const trozosDeLasPartes = (partes: readonly Parte[]): Trozo[] =>
  */
 const queValen = (partes: readonly Parte[]): Parte[] => partes.filter((p) => p.texto !== "" || p.de === "persona");
 
-/** Un mensaje nuevo del usuario, hecho de sus partes: las de la persona y las del bucle, en orden. */
+/**
+ * Un mensaje nuevo del usuario, hecho de sus partes: las de la persona y las del
+ * bucle, en orden. Uno sin nada --solo partes del bucle, y vacias-- lanza: no le
+ * diria nada al modelo, y un proveedor puede rechazarlo. Es un fallo del codigo, y
+ * se dice como tal al crearlo, no como una marca que no casa mas adelante.
+ */
 export function mensajeDe(...partes: Parte[]): MensajeMarcado {
   const validas = queValen(partes);
+  if (!validas.length) throw new Error("el bucle no mete un mensaje vacio en el historial: no tendria nada que decir");
   return marcar({ role: "user", content: validas.map((p) => p.texto).join("") }, trozosDeLasPartes(validas));
 }
 
@@ -192,15 +198,22 @@ export function loQueEscribio(mensaje: DeUsuario): string[] {
 }
 
 /**
- * El primer mensaje del usuario sin marca, dicho para un error, o "" si todos la
- * tienen. Para guardar y retomar un hilo, y para las pruebas del bucle: un mensaje
- * que se colara sin pasar por aqui (con un `as`) sale en todas.
+ * Por que las marcas de un historial no valen, dicho para un error, o "" si valen:
+ * el primer mensaje del usuario sin marca, o con una que ya no casa con su texto.
+ * Para guardar y retomar un hilo, y para las pruebas del bucle: un mensaje que se
+ * colara sin pasar por aqui, o un texto cambiado sin su marca (con un `as`), sale
+ * en todas. [auditoria, 15-11-2026] Solo miraba que la hubiera: `guardarHilo`
+ * escribia una que no casaba, y ese hilo ya no se abria (`leerHilo` si lo mira).
  */
-export function sinMarca(mensajes: readonly Mensaje[]): string {
-  const i = mensajes.findIndex((mensaje) => mensaje.role === "user" && !marcas.has(mensaje));
-  if (i === -1) return "";
-  const mensaje = mensajes[i] as DeUsuario;
-  return `el mensaje ${i} del usuario no dice quien lo escribio: ${JSON.stringify(mensaje.content.slice(0, 60))}`;
+export function marcasRotas(mensajes: readonly Mensaje[]): string {
+  for (const [i, mensaje] of mensajes.entries()) {
+    if (mensaje.role !== "user") continue;
+    const trozos = marcas.get(mensaje);
+    if (!trozos) return `el mensaje ${i} del usuario no dice quien lo escribio: ${JSON.stringify(mensaje.content.slice(0, 60))}`;
+    const rota = marcaRota(mensaje.content, trozos);
+    if (rota) return `la marca del mensaje ${i} del usuario no casa con su texto: ${rota}`;
+  }
+  return "";
 }
 
 /**

@@ -425,6 +425,17 @@ describe("la marca de cada mensaje del usuario", () => {
     expect(existsSync(carpeta) ? readdirSync(carpeta) : []).toEqual([]);
   });
 
+  it("ni con una marca que ya no casa con su texto: lo escrito no se podria volver a abrir", () => {
+    // [auditoria, 15-11-2026] `leerHilo` rechaza una marca que no casa, y `guardarHilo`
+    // solo miraba que la hubiera: lo escribia, y ese hilo ya no se abria nunca.
+    const mensajes = conversacion();
+    (mensajes[0] as { content: string }).content += " (cambiado)";
+    expect(() => guardarHilo(hilo({ estado: { mensajes, corte: null } }), carpeta)).toThrow(
+      /no se guarda un hilo que no se podria retomar: la marca del mensaje 0 del usuario no casa con su texto/,
+    );
+    expect(existsSync(carpeta) ? readdirSync(carpeta) : []).toEqual([]);
+  });
+
   it("la guardada manda sobre el texto: lo de la persona que dice lo mismo que el bucle sigue siendo suyo", () => {
     const mensajes = [...conversacion(), mensajeDe({ de: "persona", texto: EMPUJE }), { role: "assistant", content: "Vale." } as Mensaje];
     guardarHilo(hilo({ estado: { mensajes, corte: null } }), carpeta);

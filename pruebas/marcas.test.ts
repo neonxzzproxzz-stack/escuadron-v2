@@ -136,6 +136,15 @@ describe("la marca manda, no el texto", () => {
     expect(loDeLaPersona(estado.mensajes)).toEqual(["hazlo", "sigue"]);
   });
 
+  it("el bucle no mete un mensaje vacio: se rechaza al crearlo, diciendo por que", () => {
+    // [auditoria, 15-11-2026] Lanzaba igual, pero con «una marca que no casa con su
+    // mensaje: la marca no tiene ningun trozo», que no dice donde esta el fallo.
+    expect(() => delBucle("")).toThrow(/el bucle no mete un mensaje vacio/);
+    expect(() => mensajeDe({ de: "bucle", texto: "" }, { de: "bucle", texto: "" })).toThrow(/el bucle no mete un mensaje vacio/);
+    // El de la persona si es un mensaje aunque este vacio: suyo.
+    expect(partesDe(mensajeDe({ de: "persona", texto: "" }))).toEqual([{ de: "persona", texto: "" }]);
+  });
+
   it("retirar el aviso de modelo quita el trozo del bucle, nunca lo de la persona aunque diga lo mismo", () => {
     const nota = `${notaDeCambioDeModelo("a", "b")}\n\n`;
     const suyo = mensajeDe({ de: "persona", texto: `${nota}hola` });
