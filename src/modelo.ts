@@ -108,6 +108,60 @@ export function silencioPara(maxTokens: number): number {
 export const PLAZO_DE_NODE = 300_000; // ms
 
 /**
+ * Lo minimo que se espera un LATIDO antes de dar la conexion por muerta.
+ *
+ * [medido, 14-11-2026, proxy contra NVIDIA, 7 respuestas de hasta 654 s] Mientras
+ * calla, NVIDIA manda un comentario SSE `:` cada 15 s (de 14,94 a 15,07 s). El SDK
+ * se los traga y el vigilante del silencio no los ve, pero son bytes: si dejan de
+ * llegar, la conexion esta muerta. [usuario, 14-11-2026] se le fue la red; si eso
+ * pasa a mitad de una respuesta, la conexion puede quedarse muerta sin un error, y
+ * solo la cortaba el silencio: 300 s, o unos 20 min con un tope de 32.768.
+ *
+ * 60 s son cuatro latidos perdidos. Con un proveedor que lata mas despacio, el plazo
+ * sube con el ritmo que se ve (`LATIDOS_PERDIDOS` veces el mayor hueco entre bytes);
+ * con uno que no lata, este vigilante ni se arma. [SUPUESTO: que los `:` los ponga
+ * NVIDIA y no el proxy del contenedor donde se midio; si no los manda, en el equipo
+ * del usuario esto no se arma y queda lo de antes. Lo dice `proxy-medida.mjs`.]
+ */
+export const LATIDO_MIN = 60_000; // ms
+const LATIDOS_PERDIDOS = 4;
+
+/** Lo que `crearPedir` le cuelga a cada peticion para enterarse de cada trozo de bytes. */
+interface ConLatidos {
+  alLlegar?: (latido: boolean) => void;
+}
+
+/**
+ * El `fetch` de siempre, que ademas avisa de cada trozo de BYTES de la respuesta y
+ * de si traia un comentario SSE (una linea que empieza por `:`), que es lo que el
+ * SDK no ensena. El `fetch` global se busca en cada llamada, no al cargar: asi lo
+ * que lo sustituya (una prueba) sigue valiendo.
+ */
+const fetchConLatidos = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+  const { alLlegar, ...resto } = (init ?? {}) as RequestInit & ConLatidos;
+  const respuesta = await fetch(url, resto);
+  if (!alLlegar || !respuesta.body) return respuesta;
+  const texto = new TextDecoder();
+  // El ultimo caracter del trozo anterior: un `\n` y un `:` pueden llegar en dos.
+  let ultimo = "\n";
+  const vigilado = respuesta.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(bytes, salida) {
+        const nuevo = texto.decode(bytes, { stream: true });
+        alLlegar((ultimo + nuevo).includes("\n:"));
+        if (nuevo) ultimo = nuevo.slice(-1);
+        salida.enqueue(bytes);
+      },
+    }),
+  );
+  return new Response(vigilado, {
+    status: respuesta.status,
+    statusText: respuesta.statusText,
+    headers: respuesta.headers,
+  });
+};
+
+/**
  * Un `Agent` del undici que trae Node, con esos plazos, o null si no se puede.
  *
  * Sin dependencias: `undici` no se importa (seria la cuarta, ver `package.json`).
@@ -164,6 +218,7 @@ export interface OpcionesDeModelo {
   esperaBaseMs?: number;
   esperaMaxMs?: number;
   silencioMaxMs?: number;
+  latidoMinMs?: number;
   /**
    * Para preguntarle algo que se contesta con texto (`oficio/afinar.ts`). Sin
    * herramientas delante no puede ponerse a usarlas, y se ahorran sus descripciones.
@@ -325,6 +380,8 @@ export function describirFallo(error: unknown): string {
   }
   if (mensaje.length > LARGO_DEL_FALLO) mensaje = `${mensaje.slice(0, LARGO_DEL_FALLO - 1)}…`;
   const codigos = [...new Set(codigosDeLaCausa(error))];
+  // Sin codigo detras, lo que sigue es «; reintento»: «(timeout).;» sobraba.
+  if (!codigos.length) mensaje = mensaje.replace(/\.$/, "");
   return (
     base + (mensaje ? `: ${mensaje}` : "") + (codigos.length ? ` (${codigos.join(", ")})` : "")
   );
@@ -446,6 +503,7 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
   // Del tope, para que nadie pueda subir uno sin el otro (ver `SILENCIO_MAX`).
   const silencioMax = opciones.silencioMaxMs ?? silencioPara(maxTokens);
   const esperaMax = opciones.esperaMaxMs ?? ESPERA_MAX_POR_PASO;
+  const latidoMin = opciones.latidoMinMs ?? LATIDO_MIN;
   // Por encima de lo que aguanta el `fetch` de Node, uno propio que aguante mas
   // que el vigilante: el que corta y lo dice tiene que ser el. Con margen, porque
   // los dos relojes no arrancan a la vez. Por debajo, el de siempre: sin un tope
@@ -461,6 +519,8 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
     // callados: debajo de los 6 nuestros eran hasta 21 intentos por paso sin un
     // solo aviso.
     maxRetries: 0,
+    // Para ver los latidos, que el SDK se traga (ver `LATIDO_MIN`).
+    fetch: fetchConLatidos,
     // [medido, client.js:230] por defecto son 10 minutos. Y solo cubre hasta las
     // cabeceras: `fetchWithTimeout` hace `clearTimeout` en el `finally` del
     // fetch, asi que el cuerpo del stream no lo vigila. Eso lo hace `vigilar`.
@@ -514,6 +574,29 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
           control.abort();
         }, silencioMax);
       };
+      // El vigilante de los LATIDOS (ver `LATIDO_MIN`): mira BYTES, no trozos, y no
+      // se arma hasta ver el primer latido; sin latidos, vale solo el del silencio.
+      // Su plazo cuenta los huecos desde el que acaba en ese primer latido, que
+      // es el ritmo del proveedor; los de antes son el modelo trabajando.
+      let caida = false;
+      let armado = false;
+      let ultimoByte = Date.now();
+      let mayorHueco = 0;
+      let plazoDeLatido = latidoMin;
+      let relojDeLatido: NodeJS.Timeout | undefined;
+      const alLlegar = (latido: boolean): void => {
+        const ahora = Date.now();
+        if (latido) armado = true;
+        if (armado) mayorHueco = Math.max(mayorHueco, ahora - ultimoByte);
+        ultimoByte = ahora;
+        if (!armado) return;
+        clearTimeout(relojDeLatido);
+        plazoDeLatido = Math.max(latidoMin, LATIDOS_PERDIDOS * mayorHueco);
+        relojDeLatido = setTimeout(() => {
+          caida = true;
+          control.abort();
+        }, plazoDeLatido);
+      };
       // El corte de la persona usa el mismo interruptor que el vigilante: es la
       // unica forma de soltar un stream a medias.
       const alCortar = (): void => control.abort();
@@ -535,8 +618,12 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
             // gasto y adivinarlo. Se cae sola si el proveedor la rechaza.
             ...(pedirUso ? { stream_options: { include_usage: true } } : {}),
           },
-          // `dispatcher` es de undici, no del `RequestInit` estandar que tipa el SDK.
-          { signal: control.signal, ...(conPlazo ? { fetchOptions: { dispatcher: conPlazo } as never } : {}) },
+          // `dispatcher` es de undici, no del `RequestInit` estandar que tipa el SDK, y
+          // `alLlegar` es de `fetchConLatidos`: el SDK pasa `fetchOptions` tal cual.
+          {
+            signal: control.signal,
+            fetchOptions: { ...(conPlazo ? { dispatcher: conPlazo } : {}), alLlegar } as never,
+          },
         );
 
         for await (const trozo of flujo) {
@@ -561,6 +648,7 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
         // como un paso sin nada y seguiria gastando presupuesto en silencio.
         if (corte?.aborted) throw interrumpida();
         if (callado) throw new Error("abortado por silencio");
+        if (caida) throw new Error("abortado por falta de latidos");
         return { ...ensamblador.respuesta, uso: usoVisto };
       } catch (original) {
         // Antes que nada: un corte no es una caida. Reintentarlo seria volver a
@@ -571,7 +659,13 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
         // dentro para que `esTransitorio` lo reintente.
         const error = callado
           ? new Error(`El proveedor lleva ${silencioMax / 1000} s sin mandar nada (timeout).`)
-          : original;
+          : caida
+            ? new Error(
+                // Al segundo mas cercano: con NVIDIA, «60 s» y «15 s», no «61» y «16».
+                `La conexion se da por caida: ${Math.round(plazoDeLatido / 1000)} s sin un byte, cuando el ` +
+                  `proveedor mandaba un latido cada ${Math.round(mayorHueco / 1000)} s o menos (timeout).`,
+              )
+            : original;
         // Si lo que le ha molestado es NUESTRA peticion del gasto, se deja de
         // pedir y se repite el paso. No gasta reintento a proposito: no es una
         // caida del proveedor, es un campo nuestro que el no conoce.
@@ -633,6 +727,7 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
         await esperar(espera, corte);
       } finally {
         clearTimeout(reloj);
+        clearTimeout(relojDeLatido);
         corte?.removeEventListener("abort", alCortar);
       }
     }

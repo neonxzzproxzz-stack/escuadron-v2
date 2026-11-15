@@ -100,6 +100,15 @@ describe("describirFallo: que fallo, en una linea corta", () => {
     expect(corto).not.toContain("at algo");
   });
 
+  it("sin codigo detras, el punto final se quita: el aviso sigue con «; reintento»", () => {
+    // [medido, 14-11-2026, contra NVIDIA] salia «(timeout).; reintento 1/6».
+    expect(describirFallo(new Error("lleva 1187 s sin mandar nada (timeout)."))).toBe(
+      "Error: lleva 1187 s sin mandar nada (timeout)",
+    );
+    // Con el codigo detras, el punto no estorba y se deja.
+    expect(describirFallo(deRed("UND_ERR_SOCKET"))).toContain("Connection error. (UND_ERR_SOCKET)");
+  });
+
   it("con estado, el estado; y no lo repite aunque el SDK lo ponga delante del mensaje", () => {
     const texto = describirFallo(new APIError(503, undefined, "upstream caido", undefined));
     expect(texto).toContain("503");
