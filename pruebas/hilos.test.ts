@@ -276,6 +276,13 @@ describe("un hilo es de una carpeta", () => {
     expect(hilosDe(TRABAJO, carpeta).map((h) => h.id)).toEqual([hilo().id]);
   });
 
+  it("la lista trae lo que se ensena de cada uno, no la conversacion: para retomarlo, `leerHilo`", () => {
+    guardarHilo(hilo(), carpeta);
+    expect(hilosDe(TRABAJO, carpeta)).toEqual([
+      { id: ID, carpeta: TRABAJO, titulo: "arregla el carrito", actualizado: hilo().actualizado, mensajes: 4 },
+    ]);
+  });
+
   it("en Windows la misma carpeta con otras mayusculas es la misma", () => {
     expect(mismaCarpeta(TRABAJO, TRABAJO)).toBe(true);
     expect(mismaCarpeta(TRABAJO, path.resolve("/proyectos/otra"))).toBe(false);
