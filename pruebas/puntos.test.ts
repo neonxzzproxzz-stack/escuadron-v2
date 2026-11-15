@@ -37,7 +37,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
  */
 vi.setConfig({ testTimeout: 30_000 });
 
-import { Banco, ModeloDeMentira, contesta, deTipo, llamada } from "./banco.js";
+import { Banco, ModeloDeMentira, RedEnMemoria, contesta, deTipo, llamada } from "./banco.js";
 import { Conversacion } from "../src/bucle.js";
 import type { EstadoDeConversacion, Pedir } from "../src/bucle.js";
 import { eventosRotos } from "../src/eventos.js";
@@ -361,6 +361,75 @@ describe("vuelve byte a byte", () => {
     escribir("lf.ts", "pisado\n");
     p.volverA(punto);
     expect(leer("lf.ts").equals(crudo)).toBe(true);
+  });
+});
+
+/**
+ * `RedEnMemoria` (banco.ts) hace de red sin git en las pruebas de la conversacion,
+ * la sesion y la ventana que miran lo que vuelve al disco y lo que se cuenta. Esto
+ * es lo que la sostiene: lo mismo en las dos carpetas, con git de verdad en una y
+ * en memoria en la otra, sale igual. Un archivo editado, uno borrado y uno creado
+ * en una carpeta nueva: lo que esas pruebas hacen y miran.
+ */
+describe("la red en memoria de las pruebas", () => {
+  /** Las carpetas y los archivos de una carpeta, con su contenido, sin lo que ninguna red guarda. */
+  function arbol(carpeta: string, prefijo = ""): string[] {
+    const salida: string[] = [];
+    for (const entrada of readdirSync(path.join(carpeta, prefijo), { withFileTypes: true })) {
+      const relativa = prefijo ? `${prefijo}/${entrada.name}` : entrada.name;
+      if (entrada.isDirectory()) salida.push(`${relativa}/`, ...arbol(carpeta, relativa));
+      else salida.push(`${relativa} = ${readFileSync(path.join(carpeta, relativa), "utf8")}`);
+    }
+    return salida.sort();
+  }
+
+  it("cuenta y devuelve lo mismo que la de git", () => {
+    const enMemoria = path.join(base, "en-memoria");
+    mkdirSync(enMemoria);
+    const enLasDos = (hacer: (carpeta: string) => void): void => [trabajo, enMemoria].forEach(hacer);
+    const escribirEn = (carpeta: string, ruta: string, texto: string): void => {
+      mkdirSync(path.dirname(path.join(carpeta, ruta)), { recursive: true });
+      writeFileSync(path.join(carpeta, ruta), texto);
+    };
+    enLasDos((c) => {
+      escribirEn(c, "lo_edita.ts", "uno\ndos\n");
+      escribirEn(c, "lo_borra.ts", "me van a borrar\n");
+      escribirEn(c, "sub/queda.md", "# queda\n");
+    });
+    const git = nuevos();
+    const memoria = new RedEnMemoria(enMemoria);
+    const deGit = git.crear("antes")!;
+    const deMemoria = memoria.crear();
+    expect(deMemoria).toMatch(/^[0-9a-f]{40}$/);
+    const antes = arbol(enMemoria);
+
+    enLasDos((c) => {
+      escribirEn(c, "lo_edita.ts", "uno\ntres\ncuatro\n");
+      rmSync(path.join(c, "lo_borra.ts"));
+      escribirEn(c, "sub/nueva/invento.ts", "x\n");
+    });
+    const despues = arbol(enMemoria);
+    expect(arbol(trabajo)).toEqual(despues);
+    expect(memoria.cambiosDesde(deMemoria)).toEqual(git.cambiosDesde(deGit));
+
+    // Deshacer: lo creado se va con su carpeta, y lo demas vuelve.
+    const rescateDeGit = git.volverA(deGit);
+    const rescateDeMemoria = memoria.volverA(deMemoria);
+    expect(rescateDeGit).toBeTruthy();
+    expect(rescateDeMemoria).toMatch(/^[0-9a-f]{40}$/);
+    expect(arbol(trabajo)).toEqual(antes);
+    expect(arbol(enMemoria)).toEqual(antes);
+
+    // Rehacer, con el rescate.
+    expect(git.volverA(rescateDeGit!)).toBeTruthy();
+    expect(memoria.volverA(rescateDeMemoria!)).toBeTruthy();
+    expect(arbol(trabajo)).toEqual(despues);
+    expect(arbol(enMemoria)).toEqual(despues);
+
+    // Un punto que no es suyo no vuelve, lo dice, y no toca nada.
+    expect(memoria.volverA(deGit)).toBeNull();
+    expect(memoria.motivoAlVolver).toContain("no existe");
+    expect(arbol(enMemoria)).toEqual(despues);
   });
 });
 
