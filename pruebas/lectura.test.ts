@@ -9,20 +9,50 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { CajaDePrueba } from "./banco.js";
+import { Caja } from "../src/caja.js";
 import { TOPE_ARCHIVOS, buscar, formatear } from "../src/lectura.js";
 
+/*
+ * Git, solo donde la prueba trata de git; y alli, sin plazo.
+ *
+ * `buscar` y `listar` le piden la lista a git (`recorrer`) con un plazo de 3 s, y
+ * pasado el plazo recorren el disco sin avisar. Cada orden de git es un proceso,
+ * y en un Windows cargado cada uno cuesta: [visto, 14-11, en el equipo del
+ * usuario, 340-370 MB libres] 3 de aqui en rojo por el plazo de 5 s de vitest.
+ * [medido, 14-11, Linux con un `git` que espera lo que se le diga antes de cada
+ * orden] a 0,5 s por orden, 1 en rojo; a 0,7 s, 1 o 2 en cada una de 3 tandas; a
+ * 1,6 s, 15 de 29, y 5 de ellos con una ASERCION: los dos `ls-files` pasaban de
+ * los 3 s y salia lo ignorado. Solo con CPU (una, con 3 procesos quemandola), ni
+ * uno: lo caro en Windows es lanzar el proceso. Dos cerrojos:
+ * - donde la prueba no trata de git, git no llega a lanzarse (`SIN_GIT`): es el
+ *   recorrido del disco, lo mismo que en una carpeta sin repositorio;
+ * - donde si, sin plazo (`GIT_SIN_PLAZO`): lo que sale no depende de lo que tarde
+ *   git. Que pasado el plazo se recorre el disco lo dice una prueba aparte, con 0.
+ */
+const SIN_GIT = 0;
+const GIT_SIN_PLAZO = Infinity;
+
 let prueba: CajaDePrueba;
-beforeEach(() => (prueba = new CajaDePrueba()));
-afterEach(() => prueba.cerrar());
+/** Una caja nueva en cada prueba del bloque, con ese plazo para git. */
+function cajaPorPrueba(plazoGitMs: number): void {
+  beforeEach(() => (prueba = new CajaDePrueba({ plazoGitMs })));
+  afterEach(() => prueba.cerrar());
+}
 
 const dentro = (nombre: string) => path.join(prueba.caja.raiz, nombre);
 
 describe("buscar con regex no cuelga el agente", () => {
+  // Lo que se mide aqui es la busqueda, y nada mas: sin git delante.
+  cajaPorPrueba(SIN_GIT);
+
   it("una linea minificada larguisima no se le pasa a la regex, y se dice", async () => {
     writeFileSync(dentro("vendor.min.js"), "x".repeat(40_000), "utf8");
     const arranque = Date.now();
@@ -41,7 +71,7 @@ describe("buscar con regex no cuelga el agente", () => {
 
   it("se para por tiempo y lo dice, en vez de devolver un 'no aparece' que miente", async () => {
     for (let i = 0; i < 20; i++) writeFileSync(dentro(`f${i}.txt`), "hola\n", "utf8");
-    const resultado = await buscar(prueba.caja.raiz, "adios", { regex: true, presupuestoMs: -1 });
+    const resultado = await buscar(prueba.caja.raiz, "adios", { regex: true, presupuestoMs: -1, plazoGitMs: SIN_GIT });
     expect(resultado.cortadoPorTiempo).toBe(true);
     const texto = await formatear(resultado, "adios", prueba.caja.raiz, {});
     expect(texto).toContain("tiempo");
@@ -56,7 +86,7 @@ describe("buscar con regex no cuelga el agente", () => {
     // en rojo, porque vitest no puede cortar una prueba sincrona.
     writeFileSync(dentro("aes.txt"), `${"a".repeat(27)}\n`, "utf8");
     const arranque = Date.now();
-    const resultado = await buscar(prueba.caja.raiz, "(a+)+b", { regex: true, presupuestoMs: 500 });
+    const resultado = await buscar(prueba.caja.raiz, "(a+)+b", { regex: true, presupuestoMs: 500, plazoGitMs: SIN_GIT });
 
     expect(Date.now() - arranque).toBeLessThan(3_000);
     expect(resultado.cortadoPorTiempo).toBe(true);
@@ -67,7 +97,7 @@ describe("buscar con regex no cuelga el agente", () => {
     // El control de la de arriba: una busqueda que se corta siempre tambien
     // "no cuelga".
     writeFileSync(dentro("app.ts"), "const uno = 1;\nfunction saludar() {}\n", "utf8");
-    const resultado = await buscar(prueba.caja.raiz, "func\\w+ sal", { regex: true });
+    const resultado = await buscar(prueba.caja.raiz, "func\\w+ sal", { regex: true, plazoGitMs: SIN_GIT });
 
     expect(resultado.coincidencias).toEqual([{ ruta: "app.ts", linea: 2, texto: "function saludar() {}" }]);
     expect(resultado.cortadoPorTiempo).toBe(false);
@@ -84,34 +114,73 @@ describe("buscar con regex no cuelga el agente", () => {
  * ensenaba logs. El tiempo, 106 ms (texto) y 261 ms (regex), importaba menos.
  */
 describe("buscar y listar respetan el .gitignore del proyecto", () => {
-  const git = (donde: string, ...args: string[]): void => {
+  cajaPorPrueba(GIT_SIN_PLAZO);
+
+  /*
+   * Aqui git lo lanzan `buscar` y `listar`, que es lo que se prueba, y la prueba
+   * solo lo que necesita para el estado que mira: cada orden es un proceso, y en
+   * Windows con la maquina cargada se comian el plazo de vitest (arriba). El
+   * repositorio vacio se hace una vez (`plantilla`) y se copia; la configuracion
+   * se escribe en su archivo; el conflicto se pone en el indice con una orden, sin
+   * commits, checkouts ni merge; y no se hace commit donde basta con el indice,
+   * que es lo que lee `ls-files`.
+   */
+  const git = (donde: string, ...args: string[]): void => gitConEntrada(donde, "", ...args);
+  const gitConEntrada = (donde: string, entrada: string, ...args: string[]): void => {
     execFileSync(
       "git",
       ["-c", "user.name=prueba", "-c", "user.email=prueba@local", "-c", "commit.gpgsign=false", ...args],
-      { cwd: donde, stdio: "ignore" },
+      { cwd: donde, input: entrada, stdio: ["pipe", "ignore", "ignore"] },
     );
   };
-  const repo = (donde: string): void => git(donde, "init", "-q");
+  let plantilla: string;
+  beforeAll(() => {
+    plantilla = mkdtempSync(path.join(tmpdir(), "escuadron-plantilla-git-"));
+    git(plantilla, "init", "-q");
+  });
+  afterAll(() => rmSync(plantilla, { recursive: true, force: true, maxRetries: 3 }));
+  /** Un repositorio recien creado en `donde`: el `.git` de un `git init`, copiado. */
+  const repo = (donde: string): void => {
+    cpSync(path.join(plantilla, ".git"), path.join(donde, ".git"), { recursive: true });
+  };
+  /** La misma carpeta sin git: el recorrido del disco, el de una carpeta sin repositorio. */
+  const delDisco = (): Caja =>
+    new Caja(prueba.caja.raiz, { plazoGitMs: SIN_GIT, salidas: { carpeta: prueba.salidas } });
   const escribir = (ruta: string, texto: string): void => {
     mkdirSync(path.dirname(ruta), { recursive: true });
     writeFileSync(ruta, texto, "utf8");
   };
 
-  it("lo de una carpeta ignorada no sale ni en buscar (texto y regex) ni en listar", async () => {
-    repo(prueba.caja.raiz);
-    escribir(dentro(".gitignore"), "logs/\n");
-    escribir(dentro("logs/hoy.log"), "AGUJA en el registro\n");
-    escribir(dentro("src/app.ts"), "// AGUJA en el codigo\n");
+  /*
+   * Donde se mira mas de una herramienta, una prueba por herramienta, con el mismo
+   * escenario: cada una le pide la lista a git (dos ordenes), y juntas pasaban del
+   * plazo de vitest [medido, 14-11, con git a 0,7 s por orden: 4,3 s de 5 la de tres].
+   */
+  describe("lo de una carpeta ignorada no sale ni en buscar (texto y regex) ni en listar", () => {
+    beforeEach(() => {
+      repo(prueba.caja.raiz);
+      escribir(dentro(".gitignore"), "logs/\n");
+      escribir(dentro("logs/hoy.log"), "AGUJA en el registro\n");
+      escribir(dentro("src/app.ts"), "// AGUJA en el codigo\n");
+    });
 
-    const texto = await prueba.caja.buscar("AGUJA");
-    expect(texto).toContain("src/app.ts");
-    expect(texto).not.toContain("logs/");
-    const regex = await prueba.caja.buscar("AGU.A", { regex: true });
-    expect(regex).toContain("src/app.ts");
-    expect(regex).not.toContain("logs/");
-    const listado = prueba.caja.listar();
-    expect(listado).toContain("src/app.ts");
-    expect(listado).not.toContain("logs/");
+    it("buscar", async () => {
+      const texto = await prueba.caja.buscar("AGUJA");
+      expect(texto).toContain("src/app.ts");
+      expect(texto).not.toContain("logs/");
+    });
+
+    it("buscar con regex", async () => {
+      const regex = await prueba.caja.buscar("AGU.A", { regex: true });
+      expect(regex).toContain("src/app.ts");
+      expect(regex).not.toContain("logs/");
+    });
+
+    it("listar", () => {
+      const listado = prueba.caja.listar();
+      expect(listado).toContain("src/app.ts");
+      expect(listado).not.toContain("logs/");
+    });
   });
 
   it("una carpeta ignorada llena ya no tapa el proyecto con el tope de archivos", async () => {
@@ -145,15 +214,35 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     expect(await prueba.caja.buscar("AGUJA")).toContain("logs/hoy.log");
   });
 
-  it("un node_modules que el proyecto no ignora se salta igual", async () => {
+  it("si git no da la lista a tiempo, se recorre el disco como siempre, sin avisar", async () => {
+    // El plazo, sin reloj: con 0 ya se ha pasado antes de lanzar git.
     repo(prueba.caja.raiz);
-    escribir(dentro("node_modules/lib/index.js"), "// AGUJA de la dependencia\n");
-    escribir(dentro("app.js"), "// AGUJA propia\n");
+    escribir(dentro(".gitignore"), "logs/\n");
+    escribir(dentro("logs/hoy.log"), "AGUJA\n");
+    // Con tiempo, git oculta lo ignorado: el repositorio esta bien.
+    expect(prueba.caja.listar()).toBe("1 archivo:\n.gitignore");
 
-    const texto = await prueba.caja.buscar("AGUJA");
-    expect(texto).toContain("app.js");
-    expect(texto).not.toContain("node_modules");
-    expect(prueba.caja.listar()).not.toContain("node_modules");
+    const tarde = delDisco();
+    expect(tarde.listar()).toBe("2 archivos:\n.gitignore\nlogs/hoy.log");
+    expect(await tarde.buscar("AGUJA")).toContain("logs/hoy.log");
+  });
+
+  describe("un node_modules que el proyecto no ignora se salta igual", () => {
+    beforeEach(() => {
+      repo(prueba.caja.raiz);
+      escribir(dentro("node_modules/lib/index.js"), "// AGUJA de la dependencia\n");
+      escribir(dentro("app.js"), "// AGUJA propia\n");
+    });
+
+    it("buscar", async () => {
+      const texto = await prueba.caja.buscar("AGUJA");
+      expect(texto).toContain("app.js");
+      expect(texto).not.toContain("node_modules");
+    });
+
+    it("listar", () => {
+      expect(prueba.caja.listar()).not.toContain("node_modules");
+    });
   });
 
   it("un binario del repositorio se salta igual", () => {
@@ -167,62 +256,88 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     expect(listado).not.toContain("logo.png");
   });
 
-  it("un .env ignorado sigue saliendo, tapado: el modelo tiene que saber que existe", async () => {
-    repo(prueba.caja.raiz);
-    escribir(dentro(".gitignore"), ".env\n");
-    escribir(dentro(".env"), "API_KEY=secreto-de-verdad\n");
-    escribir(dentro("config/.env"), "OTRA_KEY=otro-secreto\n");
+  describe("un .env ignorado sigue saliendo, tapado: el modelo tiene que saber que existe", () => {
+    beforeEach(() => {
+      repo(prueba.caja.raiz);
+      escribir(dentro(".gitignore"), ".env\n");
+      escribir(dentro(".env"), "API_KEY=secreto-de-verdad\n");
+      escribir(dentro("config/.env"), "OTRA_KEY=otro-secreto\n");
+    });
 
-    const listado = prueba.caja.listar();
-    expect(listado).toContain(".env");
-    expect(listado).toContain("config/.env");
-    const texto = await prueba.caja.buscar("KEY");
-    expect(texto).toContain("API_KEY=<oculto");
-    expect(texto).toContain("OTRA_KEY=<oculto");
-    expect(texto).not.toContain("secreto-de-verdad");
-    expect(texto).not.toContain("otro-secreto");
+    it("listar", () => {
+      const listado = prueba.caja.listar();
+      expect(listado).toContain(".env");
+      expect(listado).toContain("config/.env");
+    });
+
+    it("buscar", async () => {
+      const texto = await prueba.caja.buscar("KEY");
+      expect(texto).toContain("API_KEY=<oculto");
+      expect(texto).toContain("OTRA_KEY=<oculto");
+      expect(texto).not.toContain("secreto-de-verdad");
+      expect(texto).not.toContain("otro-secreto");
+    });
   });
 
-  it("lo que esta en el indice y ya no esta en el disco no sale", async () => {
-    repo(prueba.caja.raiz);
-    escribir(dentro("viejo.ts"), "// AGUJA\n");
-    escribir(dentro("sigue.ts"), "// AGUJA\n");
-    git(prueba.caja.raiz, "add", "-A");
-    git(prueba.caja.raiz, "commit", "-qm", "base");
-    rmSync(dentro("viejo.ts"));
+  describe("lo que esta en el indice y ya no esta en el disco no sale", () => {
+    beforeEach(() => {
+      repo(prueba.caja.raiz);
+      escribir(dentro("viejo.ts"), "// AGUJA\n");
+      escribir(dentro("sigue.ts"), "// AGUJA\n");
+      git(prueba.caja.raiz, "add", "-A");
+      rmSync(dentro("viejo.ts"));
+    });
 
-    const listado = prueba.caja.listar();
-    expect(listado).toContain("sigue.ts");
-    expect(listado).not.toContain("viejo.ts");
-    expect(await prueba.caja.buscar("AGUJA")).not.toContain("viejo.ts");
+    it("listar", () => {
+      const listado = prueba.caja.listar();
+      expect(listado).toContain("sigue.ts");
+      expect(listado).not.toContain("viejo.ts");
+    });
+
+    it("buscar", async () => {
+      expect(await prueba.caja.buscar("AGUJA")).not.toContain("viejo.ts");
+    });
   });
 
-  it("lo nuevo sin git add si sale", async () => {
-    repo(prueba.caja.raiz);
-    escribir(dentro("viejo.ts"), "x\n");
-    git(prueba.caja.raiz, "add", "-A");
-    git(prueba.caja.raiz, "commit", "-qm", "base");
-    escribir(dentro("nuevo/recien.ts"), "// AGUJA\n");
+  describe("lo nuevo sin git add si sale", () => {
+    beforeEach(() => {
+      repo(prueba.caja.raiz);
+      escribir(dentro("viejo.ts"), "x\n");
+      git(prueba.caja.raiz, "add", "-A");
+      escribir(dentro("nuevo/recien.ts"), "// AGUJA\n");
+    });
 
-    expect(prueba.caja.listar()).toContain("nuevo/recien.ts");
-    expect(await prueba.caja.buscar("AGUJA")).toContain("nuevo/recien.ts");
+    it("listar", () => {
+      expect(prueba.caja.listar()).toContain("nuevo/recien.ts");
+    });
+
+    it("buscar", async () => {
+      expect(await prueba.caja.buscar("AGUJA")).toContain("nuevo/recien.ts");
+    });
   });
 
-  it("con la caja en una subcarpeta del repositorio, no sale nada de fuera de ella", async () => {
-    // `CajaDePrueba` pone la caja en `<base>/trabajo`: el repositorio, en `<base>`.
-    repo(prueba.base);
-    escribir(path.join(prueba.base, "fuera.ts"), "// AGUJA de fuera\n");
-    escribir(path.join(prueba.base, "otra/cosa.ts"), "// AGUJA de fuera\n");
-    escribir(path.join(prueba.base, ".gitignore"), "trabajo/logs/\n");
-    escribir(dentro("logs/hoy.log"), "AGUJA\n");
-    escribir(dentro("dentro.ts"), "// AGUJA de dentro\n");
-    git(prueba.base, "add", "-A");
+  describe("con la caja en una subcarpeta del repositorio, no sale nada de fuera de ella", () => {
+    beforeEach(() => {
+      // `CajaDePrueba` pone la caja en `<base>/trabajo`: el repositorio, en `<base>`.
+      repo(prueba.base);
+      escribir(path.join(prueba.base, "fuera.ts"), "// AGUJA de fuera\n");
+      escribir(path.join(prueba.base, "otra/cosa.ts"), "// AGUJA de fuera\n");
+      escribir(path.join(prueba.base, ".gitignore"), "trabajo/logs/\n");
+      escribir(dentro("logs/hoy.log"), "AGUJA\n");
+      escribir(dentro("dentro.ts"), "// AGUJA de dentro\n");
+      git(prueba.base, "add", "-A");
+    });
 
-    const listado = prueba.caja.listar();
-    expect(listado).toMatch(/^1 archivo:\ndentro\.ts$/);
-    const texto = await prueba.caja.buscar("AGUJA");
-    expect(texto).toContain("dentro.ts");
-    expect(texto).not.toMatch(/fuera|cosa|logs/);
+    it("listar", () => {
+      const listado = prueba.caja.listar();
+      expect(listado).toMatch(/^1 archivo:\ndentro\.ts$/);
+    });
+
+    it("buscar", async () => {
+      const texto = await prueba.caja.buscar("AGUJA");
+      expect(texto).toContain("dentro.ts");
+      expect(texto).not.toMatch(/fuera|cosa|logs/);
+    });
   });
 
   it("listar una carpeta de dentro respeta el .gitignore y da rutas desde la raiz", () => {
@@ -237,7 +352,7 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
   it("con git, el mismo orden que el recorrido del disco", () => {
     // Por la ruta entera, `a-b.ts` iria antes que `a/c.ts`; en el arbol, despues.
     for (const r of ["a-b.ts", "a/c.ts", "a/b/d.ts", "B.ts", "a.ts", "a/_x.ts"]) escribir(dentro(r), "x\n");
-    const sinGit = prueba.caja.listar();
+    const sinGit = delDisco().listar();
     repo(prueba.caja.raiz);
     git(prueba.caja.raiz, "add", "a/c.ts", "B.ts");
 
@@ -245,17 +360,18 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
   });
 
   it("un archivo en conflicto sale una vez, aunque el indice lo tenga tres", () => {
+    // El indice que deja un merge con conflicto: el archivo en las etapas 1, 2 y 3.
+    // Puesto con una orden, no con tres commits, dos checkouts y el merge. El blob
+    // vacio no hace falta que exista: `ls-files` lee el indice, no los objetos.
     repo(prueba.caja.raiz);
-    escribir(dentro("choque.ts"), "base\n");
-    git(prueba.caja.raiz, "add", "-A");
-    git(prueba.caja.raiz, "commit", "-qm", "base");
-    git(prueba.caja.raiz, "checkout", "-qb", "otra");
-    escribir(dentro("choque.ts"), "otra\n");
-    git(prueba.caja.raiz, "commit", "-qam", "otra");
-    git(prueba.caja.raiz, "checkout", "-q", "-");
-    escribir(dentro("choque.ts"), "esta\n");
-    git(prueba.caja.raiz, "commit", "-qam", "esta");
-    expect(() => git(prueba.caja.raiz, "merge", "-q", "otra")).toThrow();
+    escribir(dentro("choque.ts"), "<<<<<<< HEAD\nesta\n=======\notra\n>>>>>>> otra\n");
+    const vacio = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+    const etapas = [1, 2, 3].map((etapa) => `100644 ${vacio} ${etapa}\tchoque.ts\n`).join("");
+    gitConEntrada(prueba.caja.raiz, etapas, "update-index", "--index-info");
+    // Lo que comprobaba que el merge choco, sin otro proceso: tres entradas en el indice.
+    const indice = readFileSync(dentro(".git/index"));
+    expect(indice.subarray(0, 4).toString("latin1")).toBe("DIRC");
+    expect(indice.readUInt32BE(8)).toBe(3);
 
     expect(prueba.caja.listar()).toBe("1 archivo:\nchoque.ts");
   });
@@ -274,15 +390,17 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     // [medido, 02-11-2026] `git ls-files --others` en un repo con
     // `core.fsmonitor` en `.git/config` CORRE ese programa. La carpeta puede ser
     // un repo recien bajado: listar no puede lanzar lo que diga su configuracion.
+    // [medido, 14-11, git 2.43] Lo corre tambien con el indice vacio: sin commit.
     repo(prueba.caja.raiz);
     escribir(dentro("app.js"), "x\n");
-    git(prueba.caja.raiz, "add", "-A");
-    git(prueba.caja.raiz, "commit", "-qm", "base");
     const canario = path.join(prueba.base, "canario.txt");
     const guion = path.join(prueba.base, "monitor.js");
     writeFileSync(guion, `require("node:fs").writeFileSync(${JSON.stringify(canario)}, "corrio");\n`, "utf8");
     const barras = (r: string): string => r.split(path.sep).join("/");
-    git(prueba.caja.raiz, "config", "core.fsmonitor", `"${barras(process.execPath)}" "${barras(guion)}"`);
+    // Escrito como lo deja `git config core.fsmonitor '"<node>" "<guion>"'`, sin lanzarlo:
+    // las comillas y las barras invertidas del valor, escapadas.
+    const valor = `"${barras(process.execPath)}" "${barras(guion)}"`.replace(/[\\"]/g, (c) => `\\${c}`);
+    appendFileSync(dentro(".git/config"), `[core]\n\tfsmonitor = ${valor}\n`, "utf8");
 
     expect(prueba.caja.listar()).toContain("app.js");
     expect(existsSync(canario)).toBe(false);
@@ -295,6 +413,8 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
  * que estaba en el 4.001 [visto, 02-11-2026, al medir el `.gitignore`].
  */
 describe("buscar y listar dicen que se pararon en el tope de archivos", () => {
+  cajaPorPrueba(SIN_GIT);
+
   /** Un archivo mas que el tope: `a.txt` el primero, `zz.txt` el que se queda fuera. */
   const llenar = (): void => {
     writeFileSync(dentro("a.txt"), "PRIMERO\n", "utf8");
@@ -362,6 +482,8 @@ describe("buscar y listar dicen que se pararon en el tope de archivos", () => {
  * ESE archivo el tope seguia en 6: con `buscar` no habia forma de ver la septima.
  */
 describe("buscar en un solo archivo lo ensena entero; en varios, dice como ver el resto", () => {
+  cajaPorPrueba(SIN_GIT);
+
   const conUsos = (n: number): string => Array.from({ length: n }, (_, i) => `uso(${i + 1})`).join("\n") + "\n";
   const LAS_DOS = [
     { patron: "uso", regex: false },
