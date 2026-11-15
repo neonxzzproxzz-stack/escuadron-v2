@@ -2656,6 +2656,15 @@ describe("una conversacion se puede sacar y retomar en otra sesion (los hilos)",
     invariantes(segunda);
   });
 
+  it("no retoma un historial con un mensaje del usuario sin marca: no se adivina de quien es", () => {
+    // Las marcas las pone `leerHilo`, tambien a un hilo de antes; aqui solo se miran.
+    const conversacion = banco.conversacion(new ModeloDeMentira());
+    expect(() =>
+      conversacion.retomar({ mensajes: [{ role: "user", content: "hola" }, { role: "assistant", content: "Hola." }], corte: null }),
+    ).toThrow(/el hilo no se puede retomar: el mensaje 0 del usuario no dice quien lo escribio/);
+    expect(conversacion.mensajes).toHaveLength(1);
+  });
+
   it("no retoma un historial roto, ni encima de una conversacion ya empezada", async () => {
     const roto = {
       mensajes: [
