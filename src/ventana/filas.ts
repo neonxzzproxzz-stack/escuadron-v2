@@ -8,6 +8,7 @@
  */
 
 import type { CambioDeArchivo } from "../eventos.js";
+import { codigoDeSalida, pasoASegundoPlano, sinLineaDelCodigo } from "./salida.js";
 
 export interface Conjugacion {
   haciendo: string;
@@ -104,4 +105,33 @@ export function restoDelResultado(nombre: string, texto: string): string {
     if (i !== -1) lineas.splice(i, 1);
   }
   return lineas.join("\n").trim();
+}
+
+/** Lo que la fila de una herramienta ensena al acabar (`ventana.ts` lo monta en el DOM). */
+export interface FilaAcabada {
+  estado: Exclude<EstadoDeFila, "corriendo">;
+  /** Lo que va junto a la ruta: «salida 0», «en segundo plano», «falló»; `salida` lo colorea. */
+  meta: { texto: string; salida?: "bien" | "falla" } | null;
+  /**
+   * Lo que se ensena al abrirla: con un cambio, lo que el diff no dice, o null si no
+   * queda nada; sin el, la salida.
+   */
+  cuerpo: string | null;
+}
+
+/** Como acaba la fila de un `resultado`. */
+export function filaAcabada(evento: { nombre: string; texto: string; fallo: boolean; cambio?: CambioDeArchivo }): FilaAcabada {
+  const codigo = codigoDeSalida(evento.texto);
+  const sigue = evento.nombre === "correr" && !evento.fallo && pasoASegundoPlano(evento.texto);
+  const estado = sigue ? "sigue" : evento.fallo ? "falla" : "bien";
+  const meta: FilaAcabada["meta"] = sigue
+    ? { texto: "en segundo plano" }
+    : codigo !== null
+      ? { texto: `salida ${codigo}`, salida: codigo === 0 ? "bien" : "falla" }
+      : evento.fallo
+        ? { texto: "falló", salida: "falla" }
+        : null;
+  if (evento.cambio) return { estado, meta, cuerpo: restoDelResultado(evento.nombre, evento.texto) || null };
+  const salida = evento.nombre === "correr" ? sinLineaDelCodigo(evento.texto) : evento.texto;
+  return { estado, meta, cuerpo: salida || "(sin salida)" };
 }
