@@ -17,6 +17,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync,
 } from "node:fs";
@@ -473,6 +474,30 @@ class EspiaDePuntos implements RedDeSeguridad {
   }
 }
 
+/**
+ * Una red sin git, para las pruebas que miran DONDE cuelga cada punto (de que
+ * mensaje, y que se ensena al volver) y no lo que guarda: cada punto, un hash de
+ * 40 como los de git (con otro, `leerHilo` rechaza el hilo), y volver siempre
+ * puede, sin tocar el disco. Lo que guarda y devuelve git lo prueban las de
+ * arriba, y las que miran el disco, con git de verdad.
+ */
+class RedSinGit implements RedDeSeguridad {
+  readonly motivo = "";
+  readonly motivoAlVolver = "";
+
+  crear(): string {
+    return randomBytes(20).toString("hex");
+  }
+
+  cambiosDesde(): Cambios {
+    return { archivos: 0, anadidas: 0, quitadas: 0, rutas: [] };
+  }
+
+  volverA(): string {
+    return this.crear();
+  }
+}
+
 describe("enganchado al bucle", () => {
   let banco: Banco;
   beforeEach(() => (banco = new Banco()));
@@ -644,8 +669,9 @@ describe("deshacer desde la conversacion, entre turnos", () => {
   const escribe = (ruta: string) => contesta("", [llamada("escribir_archivo", { ruta, contenido: "# x\n" })]);
   const termina = (resumen = "Ya.") => contesta("", [llamada("terminar", { resumen })]);
   const existe = (ruta: string) => existsSync(path.join(banco.carpeta, ruta));
-  const conGit = (modelo: { pedir: Pedir }) =>
-    new Conversacion(banco.caja, modelo.pedir, "(de mentira)", new Puntos(banco.carpeta, { almacenes }));
+  const conRed = (modelo: { pedir: Pedir }, red: RedDeSeguridad) =>
+    new Conversacion(banco.caja, modelo.pedir, "(de mentira)", red);
+  const conGit = (modelo: { pedir: Pedir }) => conRed(modelo, new Puntos(banco.carpeta, { almacenes }));
   const turnoDe = (c: Conversacion, texto: string) =>
     c.turno(texto, { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
   const puntos = () => deTipo(banco.eventos, "punto").map((p) => p.punto);
@@ -848,17 +874,25 @@ describe("deshacer desde la conversacion, entre turnos", () => {
    * tercero lo bastante grande para que al empezar se pase y se pode SOLO el
    * primero. Con los tres grandes se irian el primero y el segundo, y no
    * quedaria un turno del medio que ver moverse.
+   *
+   * Las cuatro primeras miran de que mensaje cuelga cada punto, y no lo que
+   * guarda: van con `RedSinGit`, y git no llega a lanzarse. Cada turno con su
+   * punto son 5 o 6 ordenes de git (crearlo, y lo que cambio al cerrar) y cada
+   * volver, 8; cada orden es un proceso, y en un Windows cargado cada uno cuesta
+   * [medido, 15-11, Linux con un `git` que espera 0,7 s antes de cada orden: «al
+   * reabrirlo» lanzaba 32 ordenes, 22,7 s de los 30 del plazo]. La ultima mira
+   * el disco: esa, con git de verdad.
    */
   describe("cuando podar se lleva los turnos viejos", () => {
     const uno = `uno: crea a.md ${"x".repeat(Math.round(LIMITE_HISTORIAL * 0.62))}`;
     const dos = "dos: crea b.md";
     const tres = `tres: crea c.md ${"z".repeat(Math.round(LIMITE_HISTORIAL * 0.42))}`;
 
-    /** Los tres turnos, cada uno con su punto, y el hilo antes y despues de podar. */
-    async function tresTurnos() {
-      const c = conGit(new ModeloDeMentira(
+    /** Los tres turnos, cada uno con su punto en esa red, y el hilo antes y despues de podar. */
+    async function tresTurnos(red: RedDeSeguridad) {
+      const c = conRed(new ModeloDeMentira(
         escribe("a.md"), termina(), escribe("b.md"), termina(), escribe("c.md"), termina(),
-      ));
+      ), red);
       await turnoDe(c, uno);
       await turnoDe(c, dos);
       const antes = c.estado()!;
@@ -887,12 +921,12 @@ describe("deshacer desde la conversacion, entre turnos", () => {
       estado.mensajes.findIndex((m) => m.role === "user" && m.content.endsWith(texto));
 
     it("el punto del turno que provoca la poda cuelga del mensaje de ESE turno", async () => {
-      const { despues, p3 } = await tresTurnos();
+      const { despues, p3 } = await tresTurnos(new RedSinGit());
       expect(colgadoDe(despues, p3)).toBe(posicionDe(despues, tres));
     });
 
     it("el de un turno que sigue en el historial cuelga del mismo mensaje que antes de podar", async () => {
-      const { antes, despues, p2 } = await tresTurnos();
+      const { antes, despues, p2 } = await tresTurnos(new RedSinGit());
       expect(colgadoDe(antes, p2)).toBe(posicionDe(antes, dos));
       expect(colgadoDe(despues, p2)).toBe(posicionDe(despues, dos));
     });
@@ -901,7 +935,7 @@ describe("deshacer desde la conversacion, entre turnos", () => {
       // La trampa del arreglo obvio: mover las posiciones deja la del turno
       // podado en negativo, y `leerHilo` exige `nonnegative` y rechaza el hilo
       // ENTERO. La conversacion se perderia por culpa de un boton.
-      const { despues, p1, p2, p3 } = await tresTurnos();
+      const { despues, p1, p2, p3 } = await tresTurnos(new RedSinGit());
 
       // Lo mas grave primero: con ese arreglo, el rojo dice que el hilo no se lee.
       const hilos = path.join(base, "hilos");
@@ -925,7 +959,7 @@ describe("deshacer desde la conversacion, entre turnos", () => {
     });
 
     it("al reabrirlo, cada boton sale bajo SU mensaje, y volver es volver a antes de el", async () => {
-      const { despues, p1, p2, p3 } = await tresTurnos();
+      const { despues, p1, p2, p3 } = await tresTurnos(new RedSinGit());
       const deQuien = new Map([[p1, uno], [p2, dos], [p3, tres]]);
 
       // Lo que pinta la ventana al reabrir el hilo: cada punto detras del
@@ -942,7 +976,7 @@ describe("deshacer desde la conversacion, entre turnos", () => {
 
       // Y otra conversacion que lo retoma vuelve con cada uno a antes de SU
       // mensaje: lo que ensena al volver es el principio del de encima.
-      const otra = conGit(new ModeloDeMentira());
+      const otra = conRed(new ModeloDeMentira(), new RedSinGit());
       otra.retomar(despues);
       for (const { punto, mensaje } of despues.puntos ?? []) {
         const suyo = despues.mensajes[mensaje];
@@ -957,7 +991,8 @@ describe("deshacer desde la conversacion, entre turnos", () => {
     it("en vivo, el de un turno ya podado sigue valiendo: la ventana aun ensena su boton", async () => {
       // Un guardian, no un rojo: con la posicion mal, `volverA` ya funcionaba,
       // porque no la mira. Lo que no puede hacer el arreglo es quitarlo.
-      const { c, p1 } = await tresTurnos();
+      // Con git de verdad: mira lo que vuelve en el disco, y los tres turnos lo escriben.
+      const { c, p1 } = await tresTurnos(new Puntos(banco.carpeta, { almacenes }));
 
       expect(c.cambiosAlVolver(p1)).toMatchObject({ cambios: { archivos: 3 } });
       expect(c.volverA(p1)).toMatchObject({ tipo: "deshecho", antesDe: expect.stringMatching(/^uno: crea a\.md x/) });
