@@ -30,8 +30,9 @@ import { guardarHilo } from "../src/hilos.js";
 import { arrancarServidor } from "../src/servidor.js";
 import type { OpcionesDeServidor, Servidor } from "../src/servidor.js";
 import { Puntos } from "../src/puntos.js";
+import type { RedDeSeguridad } from "../src/puntos.js";
 import { Sesion } from "../src/sesion.js";
-import { Banco, ModeloDeMentira, PathDePrueba, contesta, llamada } from "./banco.js";
+import { Banco, ModeloDeMentira, PathDePrueba, RedEnMemoria, contesta, llamada } from "./banco.js";
 
 const TOKEN = "token-de-prueba-0123456789";
 
@@ -1470,10 +1471,12 @@ describe("deshacer desde la ventana", { timeout: 30_000 }, () => {
   const termina = () => contesta("", [llamada("terminar", { resumen: "Ya." })]);
   const existe = (ruta: string) => existsSync(path.join(banco.carpeta, ruta));
 
-  const conGit = () =>
+  const conGit = () => conRed(() => new Puntos(banco.carpeta, { almacenes: path.join(base, "puntos") }));
+  /** El servidor con una red nueva para cada sesion que nace. */
+  const conRed = (red: () => RedDeSeguridad) =>
     arrancar({
       crearSesion: (alEvento, m) =>
-        new Sesion(new Conversacion(banco.caja, pedir, m, new Puntos(banco.carpeta, { almacenes: path.join(base, "puntos") })), {
+        new Sesion(new Conversacion(banco.caja, pedir, m, red()), {
           carpeta: banco.carpeta,
           base: { maxPasos: 8 },
           preguntar: true,
@@ -1491,7 +1494,10 @@ describe("deshacer desde la ventana", { timeout: 30_000 }, () => {
 
   it("antes ensena que cambiaria sin tocar nada; luego vuelve, rehace, y todas las ventanas lo ven", async () => {
     modelo = new ModeloDeMentira(escribe("nuevo.md"), termina());
-    await conGit();
+    // Lo que se prueba es la puerta: con la red en memoria (`RedEnMemoria`), que
+    // devuelve el disco sin git. Con git, el turno, la previa, deshacer y rehacer
+    // eran 24 ordenes.
+    await conRed(() => new RedEnMemoria(banco.carpeta));
     const escucha = await escuchar();
     const punto = await unTurno(escucha);
 

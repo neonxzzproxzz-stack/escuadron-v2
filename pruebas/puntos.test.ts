@@ -825,7 +825,8 @@ describe("deshacer desde la conversacion, entre turnos", () => {
 
   it("rehacer: el rescate devuelve lo deshecho, y entonces no hay nada que decirle", async () => {
     const modelo = new ModeloDeMentira(escribe("nuevo.md"), termina(), contesta("Vale."));
-    const c = conGit(modelo);
+    // En memoria (`RedEnMemoria`): con git, el turno, deshacer y rehacer eran 24 ordenes.
+    const c = conRed(modelo, new RedEnMemoria(banco.carpeta));
     await turnoDe(c, "crea nuevo.md");
     const vuelta = c.volverA(puntos()[0]!);
     if (!("tipo" in vuelta) || vuelta.tipo !== "deshecho") throw new Error(`no volvio: ${JSON.stringify(vuelta)}`);
@@ -870,7 +871,8 @@ describe("deshacer desde la conversacion, entre turnos", () => {
     const modelo = new ModeloDeMentira(
       escribe("a.md"), termina(), escribe("b.md"), termina(), contesta("Vale."),
     );
-    const c = conGit(modelo);
+    // En memoria (`RedEnMemoria`): con git, dos turnos y dos deshacer eran 27 ordenes.
+    const c = conRed(modelo, new RedEnMemoria(banco.carpeta));
     await turnoDe(c, "crea a.md");
     await turnoDe(c, "crea b.md");
     const [pa, pb] = puntos();
@@ -950,7 +952,7 @@ describe("deshacer desde la conversacion, entre turnos", () => {
    * volver, 8; cada orden es un proceso, y en un Windows cargado cada uno cuesta
    * [medido, 15-11, Linux con un `git` que espera 0,7 s antes de cada orden: «al
    * reabrirlo» lanzaba 32 ordenes, 22,7 s de los 30 del plazo]. La ultima mira
-   * el disco: esa, con git de verdad.
+   * el disco: esa, con `RedEnMemoria`, que lo devuelve sin git.
    */
   describe("cuando podar se lleva los turnos viejos", () => {
     const uno = `uno: crea a.md ${"x".repeat(Math.round(LIMITE_HISTORIAL * 0.62))}`;
@@ -1060,8 +1062,9 @@ describe("deshacer desde la conversacion, entre turnos", () => {
     it("en vivo, el de un turno ya podado sigue valiendo: la ventana aun ensena su boton", async () => {
       // Un guardian, no un rojo: con la posicion mal, `volverA` ya funcionaba,
       // porque no la mira. Lo que no puede hacer el arreglo es quitarlo.
-      // Con git de verdad: mira lo que vuelve en el disco, y los tres turnos lo escriben.
-      const { c, p1 } = await tresTurnos(new Puntos(banco.carpeta, { almacenes }));
+      // Mira lo que vuelve en el disco: en memoria (`RedEnMemoria`), que lo devuelve.
+      // Con git eran 26 ordenes.
+      const { c, p1 } = await tresTurnos(new RedEnMemoria(banco.carpeta));
 
       expect(c.cambiosAlVolver(p1)).toMatchObject({ cambios: { archivos: 3 } });
       expect(c.volverA(p1)).toMatchObject({ tipo: "deshecho", antesDe: expect.stringMatching(/^uno: crea a\.md x/) });

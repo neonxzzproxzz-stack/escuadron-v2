@@ -24,9 +24,10 @@ import { PERMITIDOS, banderasDeCaja } from "../src/caja.js";
 import type { EventoDeSesion } from "../src/eventos.js";
 import type { Hilo } from "../src/hilos.js";
 import { Puntos } from "../src/puntos.js";
+import type { RedDeSeguridad } from "../src/puntos.js";
 import { Sesion, repasar } from "../src/sesion.js";
 import type { OpcionesDeSesion } from "../src/sesion.js";
-import { Banco, ModeloDeMentira, PathDePrueba, contesta, llamada } from "./banco.js";
+import { Banco, ModeloDeMentira, PathDePrueba, RedEnMemoria, contesta, llamada } from "./banco.js";
 
 let banco: Banco;
 let comandos: string;
@@ -981,8 +982,9 @@ describe("volver a un punto (el boton de cada mensaje en la ventana)", { timeout
   const escribe = (ruta: string) => contesta("", [llamada("escribir_archivo", { ruta, contenido: "# x\n" })]);
   const termina = () => contesta("", [llamada("terminar", { resumen: "Ya." })]);
   const existe = (ruta: string) => existsSync(path.join(banco.carpeta, ruta));
-  const conGit = (pedir: Pedir): Sesion =>
-    new Sesion(new Conversacion(banco.caja, pedir, "(de mentira)", new Puntos(banco.carpeta, { almacenes })), {
+  const conGit = (pedir: Pedir): Sesion => conRed(pedir, new Puntos(banco.carpeta, { almacenes }));
+  const conRed = (pedir: Pedir, red: RedDeSeguridad): Sesion =>
+    new Sesion(new Conversacion(banco.caja, pedir, "(de mentira)", red), {
       carpeta: banco.carpeta,
       base: { maxPasos: 8 },
       preguntar: true,
@@ -993,7 +995,9 @@ describe("volver a un punto (el boton de cada mensaje en la ventana)", { timeout
   const elPunto = (): string => eventos.flatMap((e) => (e.tipo === "punto" ? [e.punto] : []))[0]!;
 
   it("se dice a todas las caras: `deshecho` al volver y `rehecho` al rehacer", async () => {
-    const s = conGit(new ModeloDeMentira(escribe("nuevo.md"), termina()).pedir);
+    // Lo que se prueba es la sesion: con la red en memoria (`RedEnMemoria`), que
+    // devuelve el disco sin git. Con git, el turno, deshacer y rehacer eran 24 ordenes.
+    const s = conRed(new ModeloDeMentira(escribe("nuevo.md"), termina()).pedir, new RedEnMemoria(banco.carpeta));
     await s.turno("crea nuevo.md");
 
     expect(s.cambiosAlVolver(elPunto())).toMatchObject({ cambios: { rutas: ["nuevo.md"] } });
