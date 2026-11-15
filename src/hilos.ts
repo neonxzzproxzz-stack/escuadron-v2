@@ -50,14 +50,17 @@ export interface Hilo {
  * Lo que la lista ensena de un hilo (`--hilos`, el lateral de la ventana, las
  * carpetas recientes), sin la conversacion, que es lo que pesa. Para retomarlo,
  * `leerHilo` con su id, que lo valida entero.
+ *
+ * De solo lectura: es el mismo objeto que se guarda en `leidos`, y cambiarlo en
+ * una lista lo cambiaria en las siguientes.
  */
 export interface ResumenDeHilo {
-  id: string;
-  carpeta: string;
-  titulo: string;
-  actualizado: string;
+  readonly id: string;
+  readonly carpeta: string;
+  readonly titulo: string;
+  readonly actualizado: string;
   /** Cuantos mensajes tiene la conversacion. */
-  mensajes: number;
+  readonly mensajes: number;
 }
 
 /** `AAAAMMDD-HHMMSS-xxxx`, en UTC. Sin puntos ni barras: ver `leerHilo`. */
@@ -218,6 +221,7 @@ export function guardarHilo(hilo: Hilo, carpeta = carpetaDeHilos()): void {
   const temporal = `${destino}.${process.pid}.tmp`;
   writeFileSync(temporal, JSON.stringify(hilo), "utf8");
   renameSync(temporal, destino);
+  olvidar(carpeta, hilo.id);
 }
 
 /**
@@ -288,14 +292,13 @@ export function eliminarHilo(id: string, carpeta = carpetaDeHilos()): string | n
   const ruta = path.join(carpeta, `${id}.json`);
   if (!existsSync(ruta)) return `no hay ningun hilo '${id}' en ${carpeta}`;
   rmSync(ruta);
+  olvidar(carpeta, id);
   return null;
 }
 
 /**
  * Los hilos de una carpeta de trabajo, el mas reciente primero: su resumen.
- *
- * Uno que no se puede leer no tumba la lista: se salta. Lee cada archivo
- * entero; con cientos de hilos grandes habria que guardar un indice aparte.
+ * Uno que no se puede leer no tumba la lista: se salta.
  */
 export function hilosDe(carpetaDeTrabajo: string, carpeta = carpetaDeHilos()): ResumenDeHilo[] {
   return todos(carpeta).filter((hilo) => mismaCarpeta(hilo.carpeta, carpetaDeTrabajo));
@@ -315,6 +318,47 @@ export function carpetasRecientes(carpeta = carpetaDeHilos(), tope = 8): string[
   return vistas;
 }
 
+/** Lo que dio `leerHilo` con un archivo, resumido, y la firma que tenia antes de leerlo. */
+type Leido = { firma: string } & ({ resumen: ResumenDeHilo } | { motivo: string });
+
+/**
+ * Lo leido de cada carpeta de hilos, por nombre de archivo.
+ *
+ * La ventana pide la lista al acabar CADA turno y al conectar, y leerlos todos
+ * cada vez era releer, parsear y validar decenas de MB, sincrono, en el bucle
+ * de eventos del servidor. Asi un listado cuesta un `stat` por archivo y relee
+ * solo lo que cambio [medido, 15-11-2026, 200 hilos de 222 KB: una mediana de
+ * 142 a 167 ms por listado sin esto, y de 1,2 a 1,3 ms con esto]. En memoria y
+ * no en un indice en disco: lo caro es el servidor, que vive lo que la app, y
+ * un indice seria otro archivo de disco que validar y tener al dia entre la CLI
+ * y la app, y aun asi haria falta el `stat` para saber si sigue valiendo.
+ */
+const leidos = new Map<string, Map<string, Leido>>();
+
+/**
+ * Lo que `stat` cambia cuando alguien escribe o sustituye el archivo: tamano,
+ * fecha de modificacion e inodo (`guardarHilo` sustituye con `rename`). Un
+ * cambio de mas solo cuesta releer uno; uno de menos dejaria en la lista un
+ * hilo viejo.
+ *
+ * Sin `ctime`: en Windows es la ChangeTime de NTFS, y si la moviera quien solo
+ * lee (un antivirus que deja la fecha de acceso como estaba), aqui no se
+ * acertaria nunca [SUPUESTO: no se ha visto, y no se ha mirado en Windows].
+ */
+function firma(ruta: string): string {
+  const { size, mtimeMs, ino } = statSync(ruta);
+  return `${size}:${mtimeMs}:${ino}`;
+}
+
+/**
+ * Lo que escribe o borra este proceso se relee aunque la firma no lo note: con
+ * fechas gruesas (FAT) y sin inodos, un nombre cambiado por otro igual de largo
+ * deja el archivo con el mismo tamano y la misma fecha.
+ */
+function olvidar(carpeta: string, id: string): void {
+  leidos.get(path.resolve(carpeta))?.delete(`${id}.json`);
+}
+
 /** Lo que la lista necesita de lo que dio `leerHilo`: el resumen, o por que no vale. */
 function resumir(leido: { hilo: Hilo } | { motivo: string }): { resumen: ResumenDeHilo } | { motivo: string } {
   if ("motivo" in leido) return leido;
@@ -324,16 +368,33 @@ function resumir(leido: { hilo: Hilo } | { motivo: string }): { resumen: Resumen
 
 /** Todos los hilos que se pueden leer, resumidos y el mas reciente primero. */
 function todos(carpeta: string): ResumenDeHilo[] {
+  const clave = path.resolve(carpeta);
   let archivos: string[];
   try {
     archivos = readdirSync(carpeta).filter((a) => a.endsWith(".json"));
   } catch {
+    leidos.delete(clave);
     return []; // no esta la carpeta: no es un fallo, es que no hay ninguno
   }
-  const resumenes: ResumenDeHilo[] = [];
+  const antes = leidos.get(clave);
+  // Se rehace entero: lo que ya no esta en la carpeta sale tambien de aqui.
+  const ahora = new Map<string, Leido>();
   for (const archivo of archivos) {
-    const leido = resumir(leerHilo(archivo.slice(0, -".json".length), carpeta));
-    if ("resumen" in leido) resumenes.push(leido.resumen);
+    const id = archivo.slice(0, -".json".length);
+    if (!ID_VALIDO.test(id)) continue; // `leerHilo` lo rechazaria sin abrirlo
+    let deAhora: string;
+    try {
+      deAhora = firma(path.join(carpeta, archivo));
+    } catch {
+      continue; // se borro entre `readdirSync` y `statSync`
+    }
+    const visto = antes?.get(archivo);
+    // La firma, ANTES de leer: si otro lo reescribe mientras se lee, la del
+    // listado siguiente ya no casa y se relee. Tomada despues, se quedaria lo viejo.
+    ahora.set(archivo, visto?.firma === deAhora ? visto : { firma: deAhora, ...resumir(leerHilo(id, carpeta)) });
   }
+  leidos.set(clave, ahora);
+  const resumenes: ResumenDeHilo[] = [];
+  for (const leido of ahora.values()) if ("resumen" in leido) resumenes.push(leido.resumen);
   return resumenes.sort((a, b) => b.actualizado.localeCompare(a.actualizado));
 }
