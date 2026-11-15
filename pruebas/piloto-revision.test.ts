@@ -5,7 +5,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdtempSync, renameSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -115,23 +115,27 @@ describe("revisar", () => {
   });
 
   it("con un diff de git de verdad: nuevo, renombrado y borrado", () => {
+    // Lo que se prueba es la forma del diff que da git, no como se llega a el: la
+    // identidad, escrita en `.git/config`; un commit, y lo demas en el indice
+    // (`diff --cached` contra el commit sale con la misma forma que el del juez
+    // entre dos commits). Antes, dos `git config`, un `git mv` y otro commit: 9
+    // ordenes de git, y cada una es un proceso [medido, 15-11, Linux con un `git`
+    // que espera 0,7 s antes de cada orden: 6,5 s]. Ahora, 5.
     const repo = mkdtempSync(path.join(tmpdir(), "piloto-revision-"));
     try {
       const g = (...args: string[]): string => execFileSync("git", ["-c", "core.autocrlf=false", ...args], { cwd: repo, encoding: "utf8" });
       g("init", "-q", "-b", "master");
-      g("config", "user.email", "prueba@ejemplo.invalid");
-      g("config", "user.name", "prueba");
+      appendFileSync(path.join(repo, ".git", "config"), "[user]\n\temail = prueba@ejemplo.invalid\n\tname = prueba\n");
       mkdirSync(path.join(repo, "pruebas"));
       writeFileSync(path.join(repo, "pruebas", "viejo.test.ts"), "it('a', () => { expect(1).toBe(1); });\n");
       writeFileSync(path.join(repo, "pruebas", "renombrame.ts"), Array.from({ length: 20 }, (_, i) => `// linea ${i}`).join("\n") + "\n");
       g("add", ".");
       g("commit", "-qm", "base");
       rmSync(path.join(repo, "pruebas", "viejo.test.ts"));
-      g("mv", "pruebas/renombrame.ts", "pruebas/renombrado.ts");
+      renameSync(path.join(repo, "pruebas", "renombrame.ts"), path.join(repo, "pruebas", "renombrado.ts"));
       writeFileSync(path.join(repo, "pruebas", "nuevo.test.ts"), "it.only('b', () => {});\n");
       g("add", "-A");
-      g("commit", "-qm", "cambios");
-      const r = revisar(g("diff", "--no-color", "--no-ext-diff", "-M", "HEAD~1", "HEAD"));
+      const r = revisar(g("diff", "--cached", "--no-color", "--no-ext-diff", "-M", "HEAD"));
       expect(r.archivos.map((a) => `${a.estado} ${a.ruta}`).sort()).toEqual([
         "borrado pruebas/viejo.test.ts",
         "nuevo pruebas/nuevo.test.ts",
