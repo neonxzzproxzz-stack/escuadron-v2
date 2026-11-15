@@ -1,5 +1,39 @@
 # Handoff — escuadron v2 (TypeScript)
 
+> **15-11, nube, rama `claude/prompt-agrupar-ediciones` (sin fusionar, subida; CI en verde en la run 192): el experimento del prompt para que junte las `editar_archivo`, `firma` con N=10 por lado. No las junta: es el modelo, no el prompt.** Sale de la medida de `firma` del 14 y 15-11, más abajo (la forma nueva cuesta unas 2 respuestas de edición más por corrida porque Nemotron nunca junta dos).
+>
+> - **El cambio** (`dfbba98`): en el sistema de `src/bucle.ts`, solo la línea «Un cambio a la vez. Escribes, corres, compruebas, sigues.», que pasa a ser «Los cambios que no dependen unos de otros van en la MISMA respuesta: todas sus `editar_archivo` juntas, que cuestan un solo paso. Despues compruebas corriendo.».
+> - **Cómo se midió**: 20 corridas de `node medir.js 1 firma`, alternadas (prompt de antes, prompt nuevo…), del 15-11 entre las 05:15 y las 08:17 UTC.
+>   - El prompt de antes corrió con el código de `89139c1` y el nuevo con `dfbba98` (`89139c1` más esa línea), cada uno construido en su propia copia.
+>   - Nemotron 3 Ultra por NVIDIA desde un contenedor de la nube (entorno «escuadron-v2»), tope de salida 8.192, marca por corrida y sin oficio.
+>   - Lo contó un guion sobre las trazas, con las columnas de esa medida; ni el guion ni las trazas están en el repo.
+>   - «Suerte» es `probabilidadDeSuerte`, a una cola: primero la probabilidad de que el nuevo salga mejor por pura suerte, luego la de que salga peor.
+>
+>   | `firma` | prompt de antes | prompt nuevo | suerte |
+>   |---|---|---|---|
+>   | acierta | 10/10 | 10/10 | |
+>   | cierra sin agotar los 40 pasos | 6/10 | 10/10 | |
+>   | pasos de las 10 | 25, 30, 30, 30, 32, 39, 40, 40, 40, 40 | 22, 23, 29, 29, 30, 31, 31, 33, 34, 35 | **0,026** / 0,98 |
+>   | pasos, mediana | 35,5 | 30,5 | |
+>   | tokens, mediana | 1.002.309 | 829.298 | **0,036** / 0,96 |
+>   | respuestas con `editar_archivo` | 132 (123 cambios) | 122 (121 cambios) | 0,29 / 0,76 |
+>   | respuestas con dos o más `editar_archivo` | **0 de 132** | **0 de 122** | |
+>   | corridas que juntan alguna vez | 0/10 | 0/10 | |
+>   | ediciones rechazadas por el formato | 0 | 0 | |
+>   | otras ediciones fallidas («No se encontro `viejo`») | 9 | 1 | |
+>   | ediciones seguidas de `leer_archivo` | 61 de 132 | 44 de 122 | 0,075 / 0,95 |
+>   | lecturas en total | 142 | 113 | **0,023** / 0,99 |
+>   | `correr` en total | 23 | 18 | |
+>
+> - **Lo que se buscaba no pasó**: con el prompt nuevo, Nemotron no juntó dos `editar_archivo` en ninguna de sus 122 respuestas con edición, igual que con el de antes. Pedírselo en el sistema no basta; lo que lo cambiaría tendría que ser otra cosa, o que lo haga otro modelo.
+> - **Lo que no se buscaba**: con el prompt nuevo gastó menos pasos y tokens y cerró las 10 corridas, y esas diferencias no caben en la suerte. No es por juntar ediciones, ni porque corriera menos tras cada cambio (18 `correr` frente a 23): leyó menos y falló menos ediciones. [SUPUESTO] Quitar «Un cambio a la vez…» le sienta bien.
+> - **Sin demostrar**:
+>   - Que lo de los pasos y los tokens se sostenga. Se miraron muchas columnas a la vez, y con tantas alguna puede bajar de 0,05 por suerte. Es una sola tanda, y el prompt de antes salió aquí peor que en aquella medida (6/10 cierres frente a 8/10). El usuario decidió no repetirla (15-11).
+>   - Las otras tareas del banco no se midieron con el prompt nuevo.
+> - **Qué hacer con la rama, lo decide el usuario**: fusionarla deja la línea nueva, que no consigue lo que pedía pero salió mejor en esta tanda; si no, se descarta.
+> - **De paso, el CI de Windows destapó una prueba que dependía de largos**: «los que `podar` se lleva no se guardan…» podaba o no según el largo del prompt y de las rutas, y una línea más de prompt la tumbaba (run 184, dos veces). Se arregló aparte en `claude/prueba-podar-siempre` (`0966f82`, fusionada en `25bd484`): los encargos de la prueba llevan un relleno que obliga a podar, y si no poda lo dice.
+> - **No se puede recomprobar**: las 20 trazas se quedaron en el contenedor de la sesión que midió, que se pierde al reciclarlo.
+
 > **15-11, nube, rama `claude/sharp-newton-q2gzis` (sale de `master` en `89139c1`; sin fusionar, subida, CI en verde en la run 186): las pruebas de git dejan de depender del plazo de 30 s, sin subir ninguno.** El usuario: «evitar que tolerar», quitar la dependencia. Ningún cambio en `src/`; ninguna prueba ni `expect` fuera.
 >
 > - **Cómo se midió**: en Linux, un `git` delante del PATH que espera antes de cada orden (`#!/bin/sh`, `sleep "${GIT_LENTO:-0.5}"`, `exec /usr/bin/git "$@"`) con `GIT_LENTO=0.7`, que imita lanzar git en su Windows con 4 GB y ~350 MB libres. Contadas las órdenes de cada prueba con otro que las apunta. Un punto son de 3 a 5 órdenes, lo que cambió al cerrar el turno 2, y volver 8 (con lo que cambiaría).
