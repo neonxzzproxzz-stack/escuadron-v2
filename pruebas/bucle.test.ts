@@ -3697,17 +3697,30 @@ describe("lo que escribe, contado como un diff (el «Editó estilo.css +10 −13
   it("los que `podar` se lleva no se guardan, y los demas siguen en su mensaje", async () => {
     // Muchos turnos que escriben: `podar` acaba quitando los primeros, y las
     // posiciones de los que quedan se mueven.
+    //
+    // Lo que OBLIGA a podar es el relleno de cada encargo: los mensajes de la
+    // persona no los encoge nada. Con solo lo escrito, podar o no dependia del
+    // largo del prompt y de las rutas: `encogerResultadosViejos` recorta lo
+    // viejo al acabar cada paso justo hasta caber, y que el turno siguiente se
+    // pasara dependia del margen que dejaba. [medido, 15-11, sobre 2b39ae7] con
+    // el prompt alargado 0, 300, 600, 1.000 y 2.000 caracteres quedaban 32, 40,
+    // 31, 40 y 39 de 40 (con 40 no se podo nada), y en el CI de Windows, con sus
+    // rutas mas largas, una linea mas de prompt la tumbaba.
+    const turnos = 40;
+    // A mitad de la tanda, los mensajes de la persona solos ya pasan del limite.
+    const relleno = "x".repeat(Math.ceil(LIMITE_HISTORIAL / (turnos / 2)));
     const guion = [];
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < turnos; i++) {
       guion.push(contesta("", [llamada("escribir_archivo", { ruta: `f${i}.txt`, contenido: `${"x".repeat(8000)}\n${i}\n` })]));
       guion.push(contesta("", [llamada("terminar", { resumen: `Hecho ${i}.` })]));
     }
     const modelo = new ModeloDeMentira(...guion);
     const conversacion = banco.conversacion(modelo);
-    for (let i = 0; i < 40; i++) await conversacion.turno(`crea f${i}.txt`, { maxPasos: 8 });
+    for (let i = 0; i < turnos; i++) await conversacion.turno(`crea f${i}.txt\n${relleno}`, { maxPasos: 8 });
     const estado = conversacion.estado()!;
     const quedan = estado.mensajes.filter((m) => m.role === "tool" && m.content.startsWith("Escrito ")).length;
-    expect(quedan).toBeLessThan(40); // si no, esta prueba no prueba nada: no se podo
+    // Si no podo, lo de abajo no prueba nada: que lo diga, en vez de pasar en verde.
+    expect(quedan, "no podo: el relleno de los encargos tenia que pasar de LIMITE_HISTORIAL").toBeLessThan(turnos);
     expect(estado.cambios).toHaveLength(quedan);
     for (const { mensaje } of estado.cambios!) {
       expect(estado.mensajes[mensaje]).toMatchObject({ role: "tool" });
