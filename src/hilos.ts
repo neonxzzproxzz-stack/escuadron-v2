@@ -20,6 +20,12 @@
  * ya llegan tapados al historial (`lectura.ts`); lo que pegues tu en el chat,
  * no. Es una copia de contenido del proyecto FUERA del proyecto, junto a los
  * puntos de retorno.
+ *
+ * **Quien escribio cada mensaje del usuario** va en `estado.marcas` (`marcas.ts`):
+ * en memoria la marca va pegada al mensaje y no sale en su JSON, asi que al
+ * guardar se escribe aparte y al leer se vuelve a pegar. Un hilo de antes del
+ * 14-11-2026 no la trae: se le pone al leerlo, por el texto, como se decidia
+ * entonces (`hilos-viejos.ts`), y es el UNICO sitio que lo mira.
  */
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -31,6 +37,8 @@ import { z } from "zod";
 
 import type { EstadoDeConversacion } from "./bucle.js";
 import { historialRoto } from "./historial.js";
+import { marcaPorElTexto } from "./hilos-viejos.js";
+import { marcar, marcasParaGuardar, ponerMarcasGuardadas, marcasRotas } from "./marcas.js";
 import { TOPE_RUTAS } from "./puntos.js";
 import { TOPE_LARGO_DE_LINEA, TOPE_LINEAS_ENSENADAS } from "./diferencia.js";
 
@@ -150,6 +158,14 @@ const CAMBIO = z.object({
   sinEnsenar: CUENTA,
   aproximado: z.boolean(),
 });
+/**
+ * La marca de un mensaje del usuario (`marcas.ts`): de quien es cada trozo, por su
+ * largo. Aqui la forma; que case con su mensaje lo mira `ponerMarcasGuardadas`.
+ */
+const MARCA = z.object({
+  mensaje: z.number().int().nonnegative(),
+  trozos: z.array(z.object({ de: z.enum(["persona", "bucle"]), largo: z.number().int().nonnegative() })).min(1),
+});
 /** El nombre de un modelo: una linea, corta y no vacia. */
 const NOMBRE_DE_MODELO = /^[^\r\n]{1,200}$/;
 
@@ -197,13 +213,16 @@ const HILO = z.object({
       .optional(),
     // Sin esto zod lo quitaria al leer, y las filas de un hilo retomado salian sin «+10 −13».
     cambios: z.array(z.object({ mensaje: z.number().int().nonnegative(), cambio: CAMBIO })).optional(),
+    // Quien escribio cada mensaje del usuario. Desde el 14-11-2026; un hilo sin
+    // esto es de antes, y se le pone al leerlo. Una version de antes lo ignora.
+    marcas: z.array(MARCA).optional(),
   }),
 });
 
 /** El problema de un estado para volver al modelo, o "" si vale. */
 function estadoRoto(estado: EstadoDeConversacion): string {
   if (estado.mensajes[0]?.role !== "user") return "no empieza por un mensaje del usuario";
-  return historialRoto(estado.mensajes);
+  return historialRoto(estado.mensajes) || marcasRotas(estado.mensajes);
 }
 
 /**
@@ -219,7 +238,9 @@ export function guardarHilo(hilo: Hilo, carpeta = carpetaDeHilos()): void {
   mkdirSync(carpeta, { recursive: true });
   const destino = path.join(carpeta, `${hilo.id}.json`);
   const temporal = `${destino}.${process.pid}.tmp`;
-  writeFileSync(temporal, JSON.stringify(hilo), "utf8");
+  // Las marcas, aparte: pegadas al mensaje, `JSON.stringify` no las ve.
+  const enDisco = { ...hilo, estado: { ...hilo.estado, marcas: marcasParaGuardar(hilo.estado.mensajes) } };
+  writeFileSync(temporal, JSON.stringify(enDisco), "utf8");
   renameSync(temporal, destino);
   olvidar(carpeta, hilo.id);
 }
@@ -248,7 +269,17 @@ export function leerHilo(id: string, carpeta = carpetaDeHilos()): { hilo: Hilo }
   if (!leido.success || leido.data.id !== id) {
     return { motivo: `el archivo de '${id}' no es un hilo valido` };
   }
-  const hilo = leido.data as Hilo;
+  const { marcas, ...estado } = leido.data.estado;
+  const hilo = { ...leido.data, estado } as Hilo;
+  // Las guardadas, si las trae, o las de su texto si es de antes de que las hubiera.
+  // Unas que no casan no se cambian por las del texto: el hilo se escribio con
+  // ellas, y adivinar seria peor que rechazarlo.
+  if (marcas) {
+    const problema = ponerMarcasGuardadas(hilo.estado.mensajes, marcas);
+    if (problema) return { motivo: `el hilo '${id}' no se puede retomar: ${problema}` };
+  } else {
+    for (const mensaje of hilo.estado.mensajes) if (mensaje.role === "user") marcar(mensaje, marcaPorElTexto(mensaje.content));
+  }
   const roto = estadoRoto(hilo.estado);
   if (roto) return { motivo: `el hilo '${id}' no se puede retomar: ${roto}` };
   return { hilo };

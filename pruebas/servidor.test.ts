@@ -27,6 +27,7 @@ import type { Pedir } from "../src/bucle.js";
 import { eventosRotos } from "../src/eventos.js";
 import type { Evento, EventoDeSesion } from "../src/eventos.js";
 import { guardarHilo } from "../src/hilos.js";
+import { mensajeDe } from "../src/marcas.js";
 import { arrancarServidor } from "../src/servidor.js";
 import type { OpcionesDeServidor, Servidor } from "../src/servidor.js";
 import { Puntos } from "../src/puntos.js";
@@ -627,7 +628,7 @@ describe("los hilos desde la ventana", () => {
         creado: new Date().toISOString(),
         actualizado: new Date().toISOString(),
         titulo: "de otra",
-        estado: { mensajes: [{ role: "user", content: "hola" }, { role: "assistant", content: "hola" }], corte: null },
+        estado: { mensajes: [mensajeDe({ de: "persona", texto: "hola" }), { role: "assistant", content: "hola" }], corte: null },
       },
       hilos,
     );
@@ -694,7 +695,7 @@ describe("cambiar el nombre y eliminar una conversacion desde la ventana", () =>
         creado: new Date().toISOString(),
         actualizado: new Date().toISOString(),
         titulo: "de otra",
-        estado: { mensajes: [{ role: "user", content: "hola" }, { role: "assistant", content: "hola" }], corte: null },
+        estado: { mensajes: [mensajeDe({ de: "persona", texto: "hola" }), { role: "assistant", content: "hola" }], corte: null },
       },
       hilos,
     );
@@ -791,7 +792,7 @@ describe("cambiar el nombre y eliminar una conversacion desde la ventana", () =>
         creado: new Date().toISOString(),
         actualizado: new Date().toISOString(),
         titulo: "de otra",
-        estado: { mensajes: [{ role: "user", content: "hola" }, { role: "assistant", content: "hola" }], corte: null },
+        estado: { mensajes: [mensajeDe({ de: "persona", texto: "hola" }), { role: "assistant", content: "hola" }], corte: null },
       },
       hilos,
     );
@@ -973,7 +974,7 @@ describe("elegir la carpeta desde la ventana", () => {
         creado: new Date().toISOString(),
         actualizado: new Date().toISOString(),
         titulo: `en ${path.basename(carpeta)}`,
-        estado: { mensajes: [{ role: "user", content: "hola" }, { role: "assistant", content: "hola" }], corte: null },
+        estado: { mensajes: [mensajeDe({ de: "persona", texto: "hola" }), { role: "assistant", content: "hola" }], corte: null },
       },
       hilos,
     );

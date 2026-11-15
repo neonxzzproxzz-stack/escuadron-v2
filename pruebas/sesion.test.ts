@@ -23,11 +23,19 @@ import type { Pedir } from "../src/bucle.js";
 import { PERMITIDOS, banderasDeCaja } from "../src/caja.js";
 import type { EventoDeSesion } from "../src/eventos.js";
 import type { Hilo } from "../src/hilos.js";
+import type { Mensaje } from "../src/historial.js";
 import { Puntos } from "../src/puntos.js";
 import type { RedDeSeguridad } from "../src/puntos.js";
 import { Sesion, repasar } from "../src/sesion.js";
 import type { OpcionesDeSesion } from "../src/sesion.js";
-import { Banco, ModeloDeMentira, PathDePrueba, RedEnMemoria, contesta, llamada } from "./banco.js";
+import { Banco, ModeloDeMentira, PathDePrueba, RedEnMemoria, contesta, deAntes, idaYVuelta, llamada } from "./banco.js";
+
+/**
+ * Unos mensajes escritos a mano como los de un hilo guardado antes de las marcas,
+ * leidos como los lee la app: `leerHilo` les pone la marca de quien escribio cada
+ * trozo (`deAntes`, en `banco.ts`). Sin ella, `repasar` lanza.
+ */
+const deUnHiloDeAntes = (mensajes: Mensaje[]): Mensaje[] => deAntes({ mensajes, corte: null }).mensajes;
 
 let banco: Banco;
 let comandos: string;
@@ -51,7 +59,7 @@ function sesion(pedir: Pedir, opciones: Partial<OpcionesDeSesion> = {}): Sesion 
     base: { maxPasos: 8 },
     preguntar: true,
     alEvento: (e) => eventos.push(e),
-    guardar: (hilo) => guardados.push(structuredClone(hilo)),
+    guardar: (hilo) => guardados.push(idaYVuelta(hilo)),
     carpetaDeComandos: comandos,
     ...opciones,
   });
@@ -625,6 +633,26 @@ describe("el hilo se guarda al acabar cada turno", () => {
     expect(guardados[1]!.creado).toBe(hilo.creado);
     expect(delUsuario(modelo).join("\n")).toContain("me llamo Ana");
   });
+
+  /**
+   * [auditoria, 15-11-2026] `estado()` y el titulo leen la marca de quien escribio
+   * cada mensaje (`marcas.ts`), y una que no casa con su texto lanza. Se leian
+   * fuera del `try` de `guardarElHilo`, y el fallo salia por el `finally` de
+   * `turno`: sin `listo` (la ventana esperando para siempre) y `atender` muerto.
+   */
+  it("una marca que ya no casa con su mensaje se dice como aviso, y la conversacion sigue", async () => {
+    const modelo = new ModeloDeMentira(contesta("Uno."), contesta("Dos."));
+    const s = sesion(modelo.pedir);
+    await s.turno("hola");
+    // Un fallo del codigo que se salta el tipo: el texto de un mensaje marcado, cambiado a mano.
+    (s.conversacion.mensajes[1] as { content: string }).content += " (cambiado)";
+
+    expect(await s.turno("sigue")).toBe("Dos.");
+    expect(eventos.filter((e) => e.tipo === "listo")).toHaveLength(2);
+    const avisos = textos("aviso").filter((t) => t.includes("No se pudo guardar el hilo"));
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toContain("no casa con su mensaje");
+  });
 });
 
 describe("repintar un hilo guardado", () => {
@@ -642,13 +670,13 @@ describe("repintar un hilo guardado", () => {
     // un hilo guardado entonces se sigue repintando igual.
     const edita = { id: "c2", type: "function" as const, function: { name: "editar_archivo", arguments: JSON.stringify({ ruta: "v.txt", ediciones: [] }) } };
     const eventos = repasar(
-      [
+      deUnHiloDeAntes([
         { role: "user", content: "Carpeta de trabajo: C:\\trabajo\n\nMensaje del usuario: hazlo" },
         { role: "assistant", content: null, tool_calls: [escribe, edita] },
         { role: "tool", tool_call_id: "c1", content: "Escrito n.txt (4 caracteres)" },
         { role: "tool", tool_call_id: "c2", content: "Editado v.txt: 1 sustitucion(es) en 1 edicion(es)." },
         { role: "assistant", content: "Listo." },
-      ],
+      ]),
       [],
       // Por la posicion del resultado; una que no es de un resultado no se pinta en ningun sitio.
       [
@@ -664,7 +692,7 @@ describe("repintar un hilo guardado", () => {
   });
 
   it("un hilo sin cambios guardados (de antes del 03-11) sale como siempre", () => {
-    const eventos = repasar([
+    const eventos = repasar(deUnHiloDeAntes([
       { role: "user", content: "hazlo" },
       {
         role: "assistant",
@@ -672,14 +700,14 @@ describe("repintar un hilo guardado", () => {
         tool_calls: [{ id: "c1", type: "function", function: { name: "escribir_archivo", arguments: '{"ruta":"n.txt","contenido":"a"}' } }],
       },
       { role: "tool", tool_call_id: "c1", content: "Escrito n.txt (1 caracteres)" },
-    ]);
+    ]));
     const resultado = eventos.find((e) => e.tipo === "resultado");
     expect(resultado && "cambio" in resultado).toBe(false);
   });
 
   it("el aviso de cambio de modelo no sale como si lo hubiera escrito la persona", () => {
     const cambio = notaDeCambioDeModelo("nvidia/nemotron-3-ultra-550b-a55b", "z-ai/glm-5.3");
-    const eventos = repasar([
+    const eventos = repasar(deUnHiloDeAntes([
       { role: "user", content: "Carpeta de trabajo: C:\\trabajo\n\nMensaje del usuario: hola" },
       { role: "assistant", content: "Hola." },
       { role: "user", content: `${cambio}\n\neres nemotron?` },
@@ -687,7 +715,7 @@ describe("repintar un hilo guardado", () => {
       // Con el turno anterior muerto sin respuesta, los avisos van en el mismo mensaje.
       { role: "user", content: `y ahora\n\n${cambio}\n\n${TRAS_UN_CORTE.error}\n\nMensaje nuevo del usuario: sigue` },
       { role: "assistant", content: "Sigo." },
-    ]);
+    ]));
     const escrito = eventos.flatMap((e) => (e.tipo === "usuario" ? [e.texto] : []));
     expect(escrito).toEqual(["hola", "eres nemotron?", "y ahora", "sigue"]);
   });
@@ -896,7 +924,7 @@ describe("repintar un hilo guardado: un `terminar` que no cerro sale como en viv
   // Guardian de los hilos ya guardados: llevan «Turno cerrado.» escrito tal cual, y si
   // la frase del bucle cambiara, su cierre dejaria de salir.
   it("un hilo de antes, escrito a mano, sigue ensenando su cierre", () => {
-    const repintado = repasar([
+    const repintado = repasar(deUnHiloDeAntes([
       { role: "user", content: "Carpeta de trabajo: C:\\trabajo\n\nMensaje del usuario: hazlo" },
       {
         role: "assistant",
@@ -904,7 +932,7 @@ describe("repintar un hilo guardado: un `terminar` que no cerro sale como en viv
         tool_calls: [{ id: "c1", type: "function", function: { name: "terminar", arguments: JSON.stringify({ resumen: "Hecho." }) } }],
       },
       { role: "tool", tool_call_id: "c1", content: "Turno cerrado." },
-    ]);
+    ]));
     expect(repintado.flatMap((e) => (e.tipo === "textoFin" ? [e.texto] : []))).toEqual(["Hecho."]);
   });
 });
@@ -956,7 +984,7 @@ describe("repintar un hilo guardado, con cambios de modo", () => {
     const aPlan = notaDeCambioDeModo(true);
     const aAuto = notaDeCambioDeModo(false);
     const cambio = notaDeCambioDeModelo("modelo-a", "modelo-b");
-    const eventos = repasar([
+    const eventos = repasar(deUnHiloDeAntes([
       { role: "user", content: "Carpeta de trabajo: C:\trabajo\n\nMensaje del usuario: hola" },
       { role: "assistant", content: "Hola." },
       { role: "user", content: `${aPlan}\n\ncomo lo harias?` },
@@ -964,7 +992,7 @@ describe("repintar un hilo guardado, con cambios de modo", () => {
       // Con los dos cambios y el turno anterior muerto, los avisos van juntos.
       { role: "user", content: `hazlo\n\n${cambio}\n\n${aAuto}\n\n${TRAS_UN_CORTE.error}\n\nMensaje nuevo del usuario: ya` },
       { role: "assistant", content: "Hecho." },
-    ]);
+    ]));
     const escrito = eventos.flatMap((e) => (e.tipo === "usuario" ? [e.texto] : []));
     expect(escrito).toEqual(["hola", "como lo harias?", "hazlo", "ya"]);
   });
@@ -989,7 +1017,7 @@ describe("volver a un punto (el boton de cada mensaje en la ventana)", { timeout
       base: { maxPasos: 8 },
       preguntar: true,
       alEvento: (e) => eventos.push(e),
-      guardar: (hilo) => guardados.push(structuredClone(hilo)),
+      guardar: (hilo) => guardados.push(idaYVuelta(hilo)),
       carpetaDeComandos: comandos,
     });
   const elPunto = (): string => eventos.flatMap((e) => (e.tipo === "punto" ? [e.punto] : []))[0]!;
@@ -1055,12 +1083,12 @@ describe("volver a un punto (el boton de cada mensaje en la ventana)", { timeout
   it("repintar un hilo con puntos pone cada uno detras de su mensaje: ahi cuelga la ventana el boton", () => {
     const punto = "a".repeat(40);
     const eventos = repasar(
-      [
+      deUnHiloDeAntes([
         { role: "user", content: "Carpeta de trabajo: C:\\trabajo\n\nMensaje del usuario: hola" },
         { role: "assistant", content: "Hola." },
         { role: "user", content: "crea x" },
         { role: "assistant", content: "Hecho." },
-      ],
+      ]),
       [{ punto, mensaje: 2, antesDe: "crea x" }],
     );
     expect(eventos.map((e) => (e.tipo === "usuario" ? `usuario:${e.texto}` : e.tipo))).toEqual([

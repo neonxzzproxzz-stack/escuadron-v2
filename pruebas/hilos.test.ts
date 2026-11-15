@@ -8,12 +8,14 @@
  * sea de UNA carpeta.
  */
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Mensaje } from "../src/historial.js";
+import { delBucle, loEscribioElBucle, marcaDe, mensajeDe } from "../src/marcas.js";
+import { EMPUJE } from "../src/bucle.js";
 import {
   carpetasRecientes,
   eliminarHilo,
@@ -39,7 +41,10 @@ afterEach(() => rmSync(base, { recursive: true, force: true }));
 const TRABAJO = path.resolve("/proyectos/tienda");
 
 const conversacion = (): Mensaje[] => [
-  { role: "user", content: `Carpeta de trabajo: ${TRABAJO}\n\nMensaje del usuario: arregla el carrito` },
+  mensajeDe(
+    { de: "bucle", texto: `Carpeta de trabajo: ${TRABAJO}\n\nMensaje del usuario: ` },
+    { de: "persona", texto: "arregla el carrito" },
+  ),
   {
     role: "assistant",
     content: null,
@@ -143,7 +148,7 @@ describe("guardar y leer un hilo", () => {
 
   it("guardar otra vez el mismo id lo sustituye, no lo duplica", () => {
     guardarHilo(hilo(), carpeta);
-    const mas = [...conversacion(), { role: "user", content: "y ahora?" } as Mensaje];
+    const mas = [...conversacion(), mensajeDe({ de: "persona", texto: "y ahora?" })];
     guardarHilo(hilo({ estado: { mensajes: mas, corte: null } }), carpeta);
 
     expect(readdirSync(carpeta)).toHaveLength(1);
@@ -375,5 +380,118 @@ describe("cambiar el nombre y eliminar (el menu de cada conversacion en la venta
     expect(eliminarHilo("../secreto", carpeta)).toMatch(/no es un id de hilo/);
     expect(existsSync(path.join(base, "secreto.json"))).toBe(true);
     expect(eliminarHilo(hilo().id, carpeta)).toMatch(/no hay ningun hilo/);
+  });
+});
+
+/**
+ * Quien escribio cada mensaje del usuario (`marcas.ts`): en memoria va pegado al
+ * mensaje y no en su JSON, asi que en disco va aparte, en `estado.marcas`.
+ */
+describe("la marca de cada mensaje del usuario", () => {
+  const escribir = (contenido: unknown) => {
+    mkdirSync(carpeta, { recursive: true });
+    writeFileSync(path.join(carpeta, `${ID}.json`), JSON.stringify(contenido), "utf8");
+  };
+  const enDisco = () => JSON.parse(readFileSync(path.join(carpeta, `${ID}.json`), "utf8")) as Hilo & {
+    estado: { marcas?: unknown };
+  };
+  /** Un historial con un mensaje entero del bucle y otro de la persona con una nota delante. */
+  const conDelBucle = (): Mensaje[] => [
+    ...conversacion(),
+    mensajeDe({ de: "bucle", texto: "(Nota)\n\n" }, { de: "persona", texto: "y ahora?" }),
+    { role: "assistant", content: "Pienso." },
+    delBucle(EMPUJE),
+    { role: "assistant", content: "Hecho." },
+  ];
+
+  it("se guarda aparte, una por mensaje del usuario, y vuelve pegada a el", () => {
+    guardarHilo(hilo({ estado: { mensajes: conDelBucle(), corte: null } }), carpeta);
+    expect(enDisco().estado.marcas).toEqual([
+      { mensaje: 0, trozos: [{ de: "bucle", largo: `Carpeta de trabajo: ${TRABAJO}\n\nMensaje del usuario: `.length }, { de: "persona", largo: 18 }] },
+      { mensaje: 4, trozos: [{ de: "bucle", largo: 8 }, { de: "persona", largo: 8 }] },
+      { mensaje: 6, trozos: [{ de: "bucle", largo: EMPUJE.length }] },
+    ]);
+    const leido = leerHilo(ID, carpeta);
+    if (!("hilo" in leido)) throw new Error(leido.motivo);
+    expect(leido.hilo.estado).not.toHaveProperty("marcas");
+    expect(leido.hilo.estado.mensajes.map(marcaDe)).toEqual([
+      [{ de: "bucle", largo: `Carpeta de trabajo: ${TRABAJO}\n\nMensaje del usuario: `.length }, { de: "persona", largo: 18 }],
+      null, null, null,
+      [{ de: "bucle", largo: 8 }, { de: "persona", largo: 8 }],
+      null,
+      [{ de: "bucle", largo: EMPUJE.length }],
+      null,
+    ]);
+  });
+
+  it("no se guarda un hilo con un mensaje del usuario sin marca: no se podria retomar", () => {
+    const sinMarca = [...conversacion(), { role: "user", content: "colado" } as Mensaje];
+    expect(() => guardarHilo(hilo({ estado: { mensajes: sinMarca, corte: null } }), carpeta)).toThrow(
+      /no se guarda un hilo que no se podria retomar: el mensaje 4 del usuario no dice quien lo escribio/,
+    );
+    expect(existsSync(carpeta) ? readdirSync(carpeta) : []).toEqual([]);
+  });
+
+  it("ni con una marca que ya no casa con su texto: lo escrito no se podria volver a abrir", () => {
+    // [auditoria, 15-11-2026] `leerHilo` rechaza una marca que no casa, y `guardarHilo`
+    // solo miraba que la hubiera: lo escribia, y ese hilo ya no se abria nunca.
+    const mensajes = conversacion();
+    (mensajes[0] as { content: string }).content += " (cambiado)";
+    expect(() => guardarHilo(hilo({ estado: { mensajes, corte: null } }), carpeta)).toThrow(
+      /no se guarda un hilo que no se podria retomar: la marca del mensaje 0 del usuario no casa con su texto/,
+    );
+    expect(existsSync(carpeta) ? readdirSync(carpeta) : []).toEqual([]);
+  });
+
+  it("la guardada manda sobre el texto: lo de la persona que dice lo mismo que el bucle sigue siendo suyo", () => {
+    const mensajes = [...conversacion(), mensajeDe({ de: "persona", texto: EMPUJE }), { role: "assistant", content: "Vale." } as Mensaje];
+    guardarHilo(hilo({ estado: { mensajes, corte: null } }), carpeta);
+    const leido = leerHilo(ID, carpeta);
+    if (!("hilo" in leido)) throw new Error(leido.motivo);
+    const suyo = leido.hilo.estado.mensajes[4];
+    expect(suyo?.role === "user" && loEscribioElBucle(suyo)).toBe(false);
+  });
+
+  it("un hilo de antes, sin marcas, se lee poniendoselas por su texto, y al guardarlo ya las lleva", () => {
+    const mensajes: Mensaje[] = [
+      ...conversacion().map((m) => ({ ...m })),
+      { role: "user", content: EMPUJE },
+      { role: "assistant", content: "Hecho." },
+    ];
+    escribir(hilo({ estado: { mensajes, corte: null } }));
+    const leido = leerHilo(ID, carpeta);
+    if (!("hilo" in leido)) throw new Error(leido.motivo);
+    const empuje = leido.hilo.estado.mensajes[4];
+    expect(empuje?.role === "user" && loEscribioElBucle(empuje)).toBe(true);
+
+    guardarHilo(leido.hilo, carpeta);
+    expect(enDisco().estado.marcas).toEqual([
+      { mensaje: 0, trozos: [{ de: "bucle", largo: `Carpeta de trabajo: ${TRABAJO}\n\nMensaje del usuario: `.length }, { de: "persona", largo: 18 }] },
+      { mensaje: 4, trozos: [{ de: "bucle", largo: EMPUJE.length }] },
+    ]);
+  });
+
+  /**
+   * Lo leido de disco no se da por bueno: una marca de mas, de menos o fuera de
+   * sitio ensenaria como de la persona lo que no escribio. Y no se cambia por la
+   * del texto: el hilo se escribio con marcas, y adivinar seria peor que rechazarlo.
+   */
+  it("unas que no casan con sus mensajes se rechazan enteras, sin adivinar por el texto", () => {
+    const largoDelPrimero = conversacion()[0]!.content!.length;
+    const buena = { mensaje: 0, trozos: [{ de: "persona", largo: largoDelPrimero }] };
+    for (const [motivo, marcas] of [
+      ["los largos no suman el mensaje", [{ mensaje: 0, trozos: [{ de: "persona", largo: largoDelPrimero + 1 }] }]],
+      ["la de un mensaje que no es del usuario", [{ ...buena, mensaje: 1 }]],
+      ["una de mas", [buena, { ...buena, mensaje: 3 }]],
+      ["una de menos", []],
+      ["fuera del historial", [{ ...buena, mensaje: 99 }]],
+      ["un trozo de nadie", [{ mensaje: 0, trozos: [{ de: "otro", largo: largoDelPrimero }] }]],
+      ["un largo negativo", [{ mensaje: 0, trozos: [{ de: "persona", largo: -1 }, { de: "bucle", largo: largoDelPrimero + 1 }] }]],
+      ["sin trozos", [{ mensaje: 0, trozos: [] }]],
+    ] as const) {
+      escribir({ ...hilo(), estado: { mensajes: conversacion(), corte: null, marcas } });
+      const leido = leerHilo(ID, carpeta);
+      expect("motivo" in leido && leido.motivo, motivo).toMatch(/no es un hilo valido|no se puede retomar/);
+    }
   });
 });
