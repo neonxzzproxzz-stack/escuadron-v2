@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { entornoSinClaves } from "../src/caja.js";
+import { rutaParaElModelo } from "../src/salidas.js";
 
 // Cada lanzamiento arranca Node, compila el fuente y carga el SDK: ~3 s con la
 // maquina en reposo [medido, 14-09-2026], y el doble con poca RAM libre. El
@@ -516,6 +517,49 @@ describe("un turno contra el proveedor de mentira", () => {
     expect(r.codigo, r.salida + r.errores).toBe(0);
     expect(r.salida).not.toContain("¿Borrar");
     expect(existsSync(path.join(trabajo, "viejo.txt"))).toBe(false);
+  });
+
+  it("de un `correr` con mucha salida se ve como acabo, el principio de lo impreso y donde esta entera", async () => {
+    // [visto el 07-11, con Nemotron] La linea de la ruta, que va delante para el modelo,
+    // ocupaba casi todo lo que la terminal ensena de un resultado: salia la ruta (cortada,
+    // si era larga) y poco o nada de como acabo ni de lo que imprimio.
+    writeFileSync(
+      path.join(trabajo, "mucho.js"),
+      "for (let i = 1; i <= 300; i++) console.log('ok ' + i + ' - el caso ' + i + ' hace lo que tiene que hacer');\n" +
+        "process.exitCode = Number(process.argv[2] ?? 0);\n",
+      "utf8",
+    );
+    guion = [
+      pideHerramientas(["correr", { comando: "node mucho.js 1" }]),
+      // Un rechazo a media linea, con lo de antes ya corrido: un `ERROR` con la ruta en su primera linea.
+      pideHerramientas(["correr", { comando: "node mucho.js && echo x > .git/x" }]),
+      pideHerramientas(["terminar", { resumen: "mirado" }]),
+    ];
+    const r = await lanzar(["corre las pruebas", "--dir", trabajo], CON_CLAVE);
+    expect(r.codigo, r.salida + r.errores).toBe(0);
+
+    const salidas = rutaParaElModelo(path.join(datos, "escuadron", "salidas"));
+    /** La linea que dice donde esta la salida entera, y donde cae en lo pintado de ese paso. */
+    const dondeEsta = (paso: string): { linea: string; indice: number } => {
+      const linea = paso.split("\n").find((l) => l.includes(`${salidas}/`)) ?? "";
+      return { linea, indice: paso.indexOf(linea) };
+    };
+    const [, uno = "", dos = ""] = r.salida.split("── paso ");
+
+    expect(uno, r.salida).toContain("     codigo de salida: 1\n     ok 1 - el caso 1 hace lo que tiene que hacer\n     ok 2 - ");
+    expect(uno).toContain("     ok 6 - ");
+    const donde = dondeEsta(uno);
+    // La ruta, entera, detras de lo impreso...
+    expect(donde.linea, uno).toMatch(/\/\d+-[0-9a-f]+\/1\.txt/);
+    expect(donde.indice).toBeGreaterThan(uno.indexOf("     ok 6 - "));
+    // ...y sin lo que solo le sirve al modelo (como leerla con sus herramientas).
+    expect(donde.linea.length, donde.linea).toBeLessThan(salidas.length + 120);
+
+    expect(dos, r.salida).toMatch(/\n {5}ERROR: [^(]/);
+    expect(dos).toContain("     ok 1 - el caso 1 hace lo que tiene que hacer\n     ok 2 - ");
+    const dondeDos = dondeEsta(dos);
+    expect(dondeDos.linea, dos).toMatch(/\/\d+-[0-9a-f]+\/2\.txt/);
+    expect(dondeDos.indice).toBeGreaterThan(dos.indexOf("     ok 2 - "));
   });
 
   // Como el Ctrl+C del chat: en Windows `kill` no pasa por el manejador.

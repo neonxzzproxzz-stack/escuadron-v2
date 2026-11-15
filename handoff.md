@@ -71,6 +71,83 @@
 >   - **Sin demostrar**: que `muerto.js` espere en Linux a que se recoja el proceso muerto (razonado, no medido). En su `npm run todo`, un plazo agotado en `servidor.test.ts` con ~430 MB libres, que solo pasa 65/65.
 > - **Ramas**: `claude/cierre-del-bucle-ac3583`, `claude/resto-del-bucle-d54a66` y `claude/optimistic-curran-c48732` (también en el remoto), fusionadas; se borran cuando la app quite sus copias (`git branch -d` no deja mientras siguen abiertas). Este handoff y `CLAUDE.md` van en `claude/agent-loop-improvement-b79cac`.
 
+> **09/10-11, en el equipo del usuario, rama `claude/cli-resultados-8c743c` (sale de `master` en `42f19f8`): la terminal enseña de cada `correr` cómo acabó, el principio de lo impreso y dónde está la salida entera.** El fallo 4 de la revisión del 07-11 a los pasos A y B; los otros cinco ya estaban arreglados. A la vez, otra sesión cambia el texto de la línea de la ruta en `src/ejecutor.ts` y mide con el banco: aquí no se tocan ni ese archivo ni `src/herramientas.ts`, ni nada de lo que lee el modelo.
+>
+> - **El fallo** [reproducido, 09-11, con la CLI construida contra un proveedor de mentira en 127.0.0.1]: `cli.ts` pintaba los primeros 400 caracteres de cada resultado, y desde el paso A los de un `correr` con mucha salida se los come la línea de la ruta (unos 390 con una ruta del scratchpad). Salían la ruta, «codigo de salida: 1» y «ok 1 - el caso 1 h …»; en un `ERROR` con la ruta en su primera línea, de la razón solo «'.git' no se toca (.git/x): es  …»; de lo que pasó a segundo plano, la ruta y media frase, y nada de lo impreso. Abajo, lo pintado antes y después.
+> - **Cómo** (`src/pantalla.ts`, `resultadoEnPantalla`, pura; `cli.ts` solo la llama y pinta): de un `correr` que no cabe, las notas de delante (la ruta, el aviso del `cd`) no cuentan en los 400 y salen detrás, en gris aunque el comando fallara. La de la ruta, acortada hasta el final de la frase que la nombra («(La salida entera, 302 lineas, esta en <ruta> …)»): cómo leerla con `leer_archivo` es para el modelo. La ruta no se corta nunca. Y los 400 se reparten entre la primera línea (cómo acabó) y lo de detrás: con una primera línea corta («codigo de salida: 1») sale lo mismo que antes salía sin la ruta; con una larga (la razón de un `ERROR`, la frase del segundo plano), cada parte tiene hasta la mitad, y lo que a una le sobra es de la otra. El marco de `enmarcarSiDaOrdenes` sigue saliendo entero delante. Lo corto (hasta 400) y lo de las demás herramientas, como antes.
+> - **La lectura, en `src/ventana/salida.ts`**, como se pidió: `partesDeCorrer` (el marco, las notas y lo demás; son notas solo si detrás va un código, con número o de una señal, o la frase del segundo plano; en un `ERROR`, la de su primera línea, tras `ERROR: `) y `finDeLaRutaGuardada` (la ruta por su forma, `/<pid>-<azar>/<n>.txt`, y no por la frase, que es lo que cambia la otra sesión). `CABECERA` y `SEGUNDO_PLANO` se construyen ahora con las mismas piezas (`NOTAS`, `SITIO`, `CODIGO`, `AL_FONDO`) y leen lo mismo que antes: sus pruebas, sin tocar, en verde. La ventana no usa nada nuevo.
+> - **Pruebas** (33 nuevas): `pruebas/pantalla.test.ts` (16 puras, con cada caso del encargo, y 6 contra una caja de verdad: la salida entera, el archivo parado en un tope de 4 KiB, sin archivo con la carpeta de salidas bajo un archivo, un `ERROR` con `> .git/x`, el plazo y el marco); 10 en `salida.test.ts` (7 puras y 3 con una caja); y 1 en `cli.test.ts`, la CLI lanzada de verdad con un `correr` de unos 15.000 caracteres que sale con 1 y otro que acaba en `ERROR`. **En rojo contra el código de antes**: la de la CLI (`expected '…' to contain '     ok 6 - '`: salía «ok 2 - el caso 2 hace lo que  …» y ahí se cortaba), las 10 de `salida` (no existían las funciones) y `pantalla` entera (no existía el módulo). **21 roturas a propósito**, una por vez, restauradas y comprobadas byte a byte (guion en el scratchpad), **todas en rojo**: 12 de `pantalla.ts` (todo como antes; las notas enteras; la nota siempre cortada en la ruta; sin tope para buscar el final de la frase; un punto entre cifras como final; los dos puntos pegados a la ruta sin contar; sin repartir; la primera línea sin ceder lo que le sobra; lo impreso sin recibirlo; sin el marco; toda herramienta como `correr`; lo corto también por partes), 7 de `salida.ts` (el `ERROR` sin quitar su nota; notas sin mirar lo de detrás; notas solo delante de un código; la ruta sin mirar lo de detrás de `.txt`; la ruta en cualquier carpeta; tres notas de cabecera; `partesDeCorrer` sin el marco) y 2 de `cli.ts` (sin pintar las notas; las notas delante).
+> - **Batería** [VERIFICADO: sus salidas]: dos pasadas de `npm run todo`, tipos bien en las dos y **ninguna entera en verde, por la máquina**; cada prueba pasó en al menos una de las dos.
+>   1. Desde Git Bash, con 600 MB libres, 684 s: 41 de 42 archivos, **1223 pasan + 8 saltadas (1274)**; `servidor.test.ts` no acabó por el aborto nativo de vitest (`3221226505`): 43 pruebas sin correr. Solo, abortó otras 2 veces seguidas con el código nuevo y 0 de 2 con el de antes. Para no culpar a la máquina sin mirar, alternando el `src/` de antes y el de ahora 5 veces cada uno: **1 aborto con cada uno** (tras 8 y tras 10 pruebas). Con el nuevo murió cada vez en un sitio (tras 23, 24, 42 y 10 pruebas). No es el cambio, y `servidor` no carga `pantalla.ts`.
+>   2. Desde PowerShell con `npm.cmd`, con 446 MB libres, 1.453 s: **1262 pasan + 8 saltadas y 4 en rojo (1274)**, con `servidor` entero en verde. Tres, plazos agotados: en `caja`, «con los dos, gana `fd`» (8,9 s de 5) y «corre `npm`, que es un .cmd del sistema» (5,0 s); en `puntos`, «lo editado vuelve…» (30 s). La cuarta es una aserción de `lectura.test.ts` («una carpeta ignorada llena ya no tapa el proyecto…»: listó 4.000 archivos de `logs/`), y también es carga: `listaDeGit` le da 3 s a `git ls-files` y, si tarda más, recorre el disco sin el `.gitignore`. **Las cuatro, solas, en verde** (407 MB libres; `lectura` entera, 25 de 25, en 155 s).
+>
+>   `npm run construir`, bien: trae `dist/pantalla.js`, nuevo.
+> - **La CLI, mirada de verdad** [VERIFICADO: su salida]: `dist/` construido, lanzada desde PowerShell contra un proveedor de mentira en 127.0.0.1 con un guion de 7 llamadas, `LOCALAPPDATA` en el scratchpad; `mucho.js` imprime 300 líneas (unos 15.000 caracteres) y sale con 1, `lento.js` imprime 200 y sigue vivo. Sin la línea del punto de retorno, antes (pasos 1 a 3):
+>   ```
+>     ── paso 1/8 ──
+>      correr node mucho.js
+>        (La salida entera, 302 lineas, esta en C:/Users/samuel/AppData/Local/Temp/claude/67d2d977c94e6fdd/e34bca9b-9d66-4791-8564-2595b4bfb3ce/scratchpad/demo/datos/escuadron/salidas/9560-db3cf959/1.txt: aqui va recortada por el medio. `leer_archivo` con esa ruta (y `desde` para un trozo); para buscar en ella, `grep -n` con `correr` (`buscar` solo mira el proyecto).)
+>        codigo de salida: 1
+>        ok 1 - el caso 1 h …
+>
+>     ── paso 2/8 ──
+>      correr node mucho.js || echo x > .git/x
+>        ERROR: (La salida entera, 302 lineas, esta en C:/Users/samuel/AppData/Local/Temp/claude/67d2d977c94e6fdd/e34bca9b-9d66-4791-8564-2595b4bfb3ce/scratchpad/demo/datos/escuadron/salidas/9560-db3cf959/2.txt: aqui va recortada por el medio. `leer_archivo` con esa ruta (y `desde` para un trozo); para buscar en ella, `grep -n` con `correr` (`buscar` solo mira el proyecto).)
+>        '.git' no se toca (.git/x): es  …
+>
+>     ── paso 3/8 ──
+>      correr node lento.js
+>        (Todo lo que imprima, desde que empezo, va a C:/Users/samuel/AppData/Local/Temp/claude/67d2d977c94e6fdd/e34bca9b-9d66-4791-8564-2595b4bfb3ce/scratchpad/demo/datos/escuadron/salidas/9560-db3cf959/3.txt: `leer_archivo` con esa ruta (y `desde` para un trozo); para buscar en ella, `grep -n` con `correr` (`buscar` solo mira el proyecto).)
+>        no acabo en 3 s y sigue en segundo plano como [1] node lento.js: …
+>   ```
+>   Y después (pasos 1 a 4):
+>   ```
+>     ── paso 1/8 ──
+>      correr node mucho.js
+>        codigo de salida: 1
+>        ok 1 - el caso 1 hace lo que tiene que hacer
+>        ok 2 - el caso 2 hace lo que tiene que hacer
+>        ok 3 - el caso 3 hace lo que tiene que hacer
+>        ok 4 - el caso 4 hace lo que tiene que hacer
+>        ok 5 - el caso 5 hace lo que tiene que hacer
+>        ok 6 - el caso 6 hace lo que tiene que hacer
+>        ok 7 - el caso 7 hace lo que tiene que hacer
+>        ok 8 - el caso 8 hace lo que tiene que hacer
+>        ok 9 - el caso 9 hac …
+>        (La salida entera, 302 lineas, esta en C:/Users/samuel/AppData/Local/Temp/claude/67d2d977c94e6fdd/e34bca9b-9d66-4791-8564-2595b4bfb3ce/scratchpad/demo/datos/escuadron/salidas/7272-6ff08228/1.txt …)
+>
+>     ── paso 2/8 ──
+>      correr node mucho.js || echo x > .git/x
+>        ERROR: '.git' no se toca (.git/x): es el control de versiones, el unico deshacer que hay si algo sale mal.
+>        (Lo de antes en la linea ya habia corrido. Lo que imprimio:)
+>        ok 1 - el caso 1 hace lo que tiene que hacer
+>        ok 2 - el caso 2 hace lo que tiene que hacer
+>        ok 3 - el caso 3 hace lo que tiene que hacer
+>        ok 4 - el caso 4 hace lo que tiene que hacer
+>        ok 5 - el caso 5 hace lo que tiene que hacer
+>        ok 6 -  …
+>        (La salida entera, 302 lineas, esta en C:/Users/samuel/AppData/Local/Temp/claude/67d2d977c94e6fdd/e34bca9b-9d66-4791-8564-2595b4bfb3ce/scratchpad/demo/datos/escuadron/salidas/7272-6ff08228/2.txt …)
+>
+>     ── paso 3/8 ──
+>      correr node lento.js
+>        no acabo en 3 s y sigue en segundo plano como [1] node lento.js: no se ha cortado nada. Al pasar, llevaba 3 s sin imprimir nada (lo que mande a un archivo con `>` no se ve aqui; y callar no es colgar …
+>        Lo que alcanzo a imprimir (lo de despues, con `wait %1` o `jobs`):
+>        arrancando el servicio, paso 1 de 200
+>        arrancando el servicio, paso 2 de 200
+>        arrancando el servicio, paso 3 de 200
+>        arrancando el servi …
+>        (Todo lo que imprima, desde que empezo, va a C:/Users/samuel/AppData/Local/Temp/claude/67d2d977c94e6fdd/e34bca9b-9d66-4791-8564-2595b4bfb3ce/scratchpad/demo/datos/escuadron/salidas/7272-6ff08228/3.txt …)
+>
+>     ── paso 4/8 ──
+>      correr node corto.js
+>        codigo de salida: 0
+>        hola
+>   ```
+> - **Sin demostrar, y visto sin tocar**:
+>   - La nota acortada busca el final de su frase hasta 120 caracteres detrás de la ruta (los dos puntos pegados a ella, o el primer `.` o `;` que no va entre cifras). Si la otra sesión cambia el texto y ahí no hay final, la nota sale cortada justo detrás de la ruta («… <ruta> …)»): la ruta se sigue viendo entera. Si cambiara la FORMA de la ruta (`<pid>-<azar>/<n>.txt`, `src/salidas.ts`), la nota saldría recortada a 400 sin más: lo dirían las pruebas contra una caja de verdad de `pantalla.test.ts` y `salida.test.ts`.
+>   - La ventana no cambia (usa `salida.js` como antes; tipos bien): no se abrió. Sin prueba con el modelo de verdad: lo que lee no cambia.
+> - **Fusión** (14-11): `master` (`107f04e`) metido en la rama sin tocar código; el choque, solo en este handoff. Tras fusionar, `npm.cmd run construir`: la CLI corre de `dist/` y trae `dist/pantalla.js`, nuevo.
+
 > **08-11, nube, rama `claude/pensive-fermat-zh55fe` (sale de `claude/modest-curie-ztcpt1` en `d58c187`; juntada sobre `master`, `bf91e34`, en la rama `claude/trusting-mclaren-ec07b7`: ver «Al juntarla», al final): seis fallos pequeños de la revisión del 07-11 a los pasos A y B de `correr`.** Uno por commit, cada uno con su prueba vista en rojo antes del arreglo.
 >
 > 1. **`pasoASegundoPlano` leía lo impreso** (`eb6dc20`), como `codigoDeSalida` antes de `00e1d71`: buscaba «no acabo en N s y sigue en segundo plano como [N]» al principio de CUALQUIER línea de delante de «\nLo que alcanzo a imprimir», que en un resultado normal es lo que imprimió el programa (vitest la imprime así al fallar una prueba de B de este repo). Un `correr` que acabó con 1 no se pintaba como fallo y la ventana le ponía «en segundo plano»; con 0, no verificaba. Ahora vive en `src/ventana/salida.ts` (`SEGUNDO_PLANO`): solo la cabecera, sin el marco de `enmarcarSiDaOrdenes` y con hasta dos notas entre paréntesis delante, como `CABECERA`. Fuera las dos copias (`ejecutor.ts` y `ventana.ts`); la usan el bucle y la ventana. Pruebas: 4 puras y 1 contra una caja de verdad en `salida.test.ts`, y 2 en `bucle.test.ts` (con 1, fallo; con 0, verifica).
