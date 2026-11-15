@@ -8,17 +8,17 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { entornoSinClaves } from "../src/caja.js";
 import {
   argumentosDeClaude, buscarClaude, compararVersiones, configSinPush, entornoParaClaude, LectorDeFlujo, PERMITIDAS,
   PROHIBIDAS, versionMasAlta,
 } from "../src/piloto/claude.js";
-import { repoDePrueba, type RepoDePrueba } from "./piloto-ayuda.js";
+import { repoDePlantilla, type RepoDePrueba } from "./piloto-ayuda.js";
 
 /**
  * [medido, 27-09-2026] Con la bateria entera y ~300 MB libres, las de git de
@@ -35,6 +35,16 @@ afterEach(() => {
 function temporal(): string {
   const t = mkdtempSync(path.join(tmpdir(), "piloto-claude-"));
   temporales.push(t);
+  return t;
+}
+/** Como `temporal`, pero vive hasta que acaba el archivo: lo que se hace una vez y se copia. */
+const delArchivo: string[] = [];
+afterAll(() => {
+  for (const t of delArchivo.splice(0)) rmSync(t, { recursive: true, force: true });
+});
+function temporalDelArchivo(): string {
+  const t = mkdtempSync(path.join(tmpdir(), "piloto-claude-"));
+  delArchivo.push(t);
   return t;
 }
 
@@ -136,8 +146,34 @@ describe("el entorno de claude", () => {
   });
 
   describe("con un remoto de verdad", () => {
+    /*
+     * Lo que se prueba es lo que git hace con cada entorno (`add`, `commit` y
+     * `push`): el repo y su remoto vacio son preparacion, y se hacen una vez.
+     * Cada prueba copia el repo (`repoDePlantilla`) y el `.git` de un `git init
+     * --bare`, y el remoto se apunta en `.git/config`, que es lo que escribe
+     * `git remote add`. Cada orden de git es un proceso: esas 8 eran 5,6 s de cada
+     * prueba [medido, 15-11, Linux con un `git` que espera 0,7 s antes de cada
+     * orden], antes de la primera que se prueba.
+     */
+    const nuevoRepo = repoDePlantilla();
+    let remotoVacio: string;
+    beforeAll(() => {
+      remotoVacio = path.join(temporalDelArchivo(), "vacio.git");
+      execFileSync("git", ["init", "-q", "--bare", remotoVacio]);
+    });
     let repo: RepoDePrueba;
     afterEach(() => repo.borrar());
+    /** El repo de partida con `origin` en un remoto vacio, al lado. */
+    function conRemoto(): RepoDePrueba {
+      const conEl = nuevoRepo();
+      const remoto = path.join(path.dirname(conEl.raiz), "remoto.git");
+      cpSync(remotoVacio, remoto, { recursive: true });
+      appendFileSync(
+        path.join(conEl.raiz, ".git", "config"),
+        `[remote "origin"]\n\turl = ${remoto.replace(/\\/g, "/")}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`,
+      );
+      return conEl;
+    }
 
     /**
      * El entorno de partida, sin la configuracion global de nadie: si esta
@@ -164,10 +200,7 @@ describe("el entorno de claude", () => {
     };
 
     it("con la configuracion del piloto, `git push` falla; sin ella, el mismo push funciona", () => {
-      repo = repoDePrueba();
-      const remoto = path.join(path.dirname(repo.raiz), "remoto.git");
-      execFileSync("git", ["init", "-q", "--bare", remoto]);
-      repo.git("remote", "add", "origin", remoto);
+      repo = conRemoto();
       const base = deBase();
       expect(git(conBloqueo(base), "push", "-q", "origin", "master")).toBe(false);
       // El control: el remoto funciona, lo que lo para es la configuracion.
@@ -177,10 +210,7 @@ describe("el entorno de claude", () => {
     it("y lo demas de git sigue funcionando: con el filtro de claves encima y con un piloto dentro de otro", () => {
       // [medido, 27-09-2026] Con el bloqueo en GIT_CONFIG_*, esto fallaba:
       // «missing config key GIT_CONFIG_KEY_0», y la bateria de la copia salio roja.
-      repo = repoDePrueba();
-      const remoto = path.join(path.dirname(repo.raiz), "remoto.git");
-      execFileSync("git", ["init", "-q", "--bare", remoto]);
-      repo.git("remote", "add", "origin", remoto);
+      repo = conRemoto();
       const fuera = conBloqueo(deBase());
       const dentro = conBloqueo(fuera);
       for (const entorno of [fuera, entornoSinClaves(fuera), dentro, entornoSinClaves(dentro)]) {

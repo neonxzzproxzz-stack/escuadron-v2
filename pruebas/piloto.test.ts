@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { commitDe } from "../src/piloto/git.js";
 import { correrPiloto, ErrorDelPiloto, sondear, type OpcionesDelPiloto } from "../src/piloto/piloto.js";
-import { guion, repoDePrueba, type RepoDePrueba } from "./piloto-ayuda.js";
+import { guion, repoDePlantilla, type RepoDePrueba } from "./piloto-ayuda.js";
 
 /**
  * [medido, 27-09-2026] Con la bateria entera y ~300 MB libres, las pruebas de
@@ -94,14 +94,19 @@ let datos: string;
 let marca: string;
 let falsos: string;
 
+// El repo con el bug y la tarea se hace una vez y cada prueba copia el suyo: lo
+// que se prueba es el piloto, y sus ordenes de git siguen todas (ver `repoDePlantilla`).
+const conElBug = repoDePlantilla((r) => {
+  mkdirSync(path.join(r.raiz, "node_modules", "paquete"), { recursive: true });
+  writeFileSync(path.join(r.raiz, "node_modules", "paquete", "index.js"), "module.exports = 1;\n");
+  r.escribir("src/suma.mjs", "export const suma = (a, b) => a - b;\n");
+  r.escribir("piloto/encargo.md", "Rama {{rama}} desde {{base}}.\n\n{{tarea}}\n");
+  r.escribir("piloto/tareas/suma.md", "# suma resta\n\nArregla `suma`.\n");
+  r.commit("el bug y la tarea");
+});
+
 beforeEach(() => {
-  repo = repoDePrueba();
-  mkdirSync(path.join(repo.raiz, "node_modules", "paquete"), { recursive: true });
-  writeFileSync(path.join(repo.raiz, "node_modules", "paquete", "index.js"), "module.exports = 1;\n");
-  repo.escribir("src/suma.mjs", "export const suma = (a, b) => a - b;\n");
-  repo.escribir("piloto/encargo.md", "Rama {{rama}} desde {{base}}.\n\n{{tarea}}\n");
-  repo.escribir("piloto/tareas/suma.md", "# suma resta\n\nArregla `suma`.\n");
-  repo.commit("el bug y la tarea");
+  repo = conElBug();
   datos = mkdtempSync(path.join(tmpdir(), "piloto-datos-"));
   falsos = mkdtempSync(path.join(tmpdir(), "piloto-falsos-"));
   marca = path.join(falsos, "claude-lanzado.txt");

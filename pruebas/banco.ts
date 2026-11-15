@@ -6,7 +6,8 @@
  * costaba minutos de espera y dinero, asi que se comprobaba poco.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -16,6 +17,8 @@ import { Conversacion } from "../src/bucle.js";
 import type { Pedir, Respuesta } from "../src/bucle.js";
 import type { Evento } from "../src/eventos.js";
 import type { LlamadaDeHerramienta, Mensaje } from "../src/historial.js";
+import { TOPE_RUTAS, sinCambios } from "../src/puntos.js";
+import type { Cambios, RedDeSeguridad } from "../src/puntos.js";
 
 /**
  * Los eventos de un tipo, ya estrechados.
@@ -190,4 +193,116 @@ export class PathDePrueba {
     process.env["PATH"] = this.antes;
     rmSync(this.carpeta, { recursive: true, force: true, maxRetries: 3 });
   }
+}
+
+/**
+ * Una red de seguridad sin git: guarda la carpeta en memoria y la devuelve como
+ * estaba. Para las pruebas de la conversacion, la sesion y la puerta de la
+ * ventana que miran lo que vuelve al disco y lo que se cuenta, no COMO lo hace
+ * git: eso lo prueba `puntos.test.ts` con git de verdad, y que esta hace lo
+ * mismo en lo que ellas miran, «la red en memoria cuenta y devuelve lo mismo
+ * que la de git».
+ *
+ * Cada orden de git es un proceso, y en un Windows cargado cada uno cuesta: un
+ * turno con su punto, deshacer y rehacer son 24 [medido, 15-11, Linux con un
+ * `git` que espera 0,7 s antes de cada orden: 17 s de los 30 del plazo].
+ *
+ * Como `Puntos`: cada punto, un hash de 40 (con otro, `leerHilo` rechaza el
+ * hilo); al volver, se guarda antes como estaba (el rescate), lo creado despues
+ * se borra con sus carpetas vacias y lo demas vuelve byte a byte; un punto que
+ * no es suyo no vuelve, y lo dice; `node_modules` y `.git` no entran. Las lineas
+ * se cuentan sin diff, las que estan en uno y no en el otro: en lo que miran
+ * estas pruebas sale lo mismo que en el `--numstat` de git. El resto de la
+ * lista de basura de `Puntos`, no: ninguna de estas pruebas lo escribe.
+ */
+export class RedEnMemoria implements RedDeSeguridad {
+  motivo = "";
+  motivoAlVolver = "";
+  private readonly fotos = new Map<string, Map<string, Buffer>>();
+
+  constructor(readonly carpeta: string) {}
+
+  crear(): string {
+    const punto = randomBytes(20).toString("hex");
+    this.fotos.set(punto, fotoDe(this.carpeta));
+    return punto;
+  }
+
+  cambiosDesde(punto: string): Cambios {
+    const antes = this.fotos.get(punto);
+    if (!antes) return sinCambios();
+    const ahora = fotoDe(this.carpeta);
+    const cambios = sinCambios();
+    for (const ruta of [...new Set([...antes.keys(), ...ahora.keys()])].sort()) {
+      const viejo = antes.get(ruta);
+      const nuevo = ahora.get(ruta);
+      if (viejo && nuevo && viejo.equals(nuevo)) continue;
+      const [mas, menos] = lineasDistintas(viejo, nuevo);
+      cambios.archivos++;
+      cambios.anadidas += mas;
+      cambios.quitadas += menos;
+      if (cambios.rutas.length < TOPE_RUTAS) cambios.rutas.push(ruta);
+    }
+    return cambios;
+  }
+
+  volverA(punto: string): string | null {
+    this.motivoAlVolver = "";
+    const foto = this.fotos.get(punto);
+    if (!foto) {
+      this.motivoAlVolver = `el punto '${punto.slice(0, 40)}' no existe en esta red`;
+      return null;
+    }
+    const rescate = this.crear();
+    for (const ruta of this.fotos.get(rescate)!.keys()) {
+      if (!foto.has(ruta)) rmSync(path.join(this.carpeta, ruta));
+    }
+    for (const [ruta, contenido] of foto) {
+      const destino = path.join(this.carpeta, ruta);
+      mkdirSync(path.dirname(destino), { recursive: true });
+      writeFileSync(destino, contenido);
+    }
+    quitarCarpetasVacias(this.carpeta, true);
+    return rescate;
+  }
+}
+
+/** Lo que `RedEnMemoria` no guarda ni toca, como la lista de basura de `Puntos`. */
+const FUERA_DE_LA_RED = new Set(["node_modules", ".git"]);
+
+/** Cada archivo de la carpeta, por su ruta relativa con `/`, con su contenido. */
+function fotoDe(carpeta: string, prefijo = "", foto = new Map<string, Buffer>()): Map<string, Buffer> {
+  for (const entrada of readdirSync(path.join(carpeta, prefijo), { withFileTypes: true })) {
+    if (FUERA_DE_LA_RED.has(entrada.name)) continue;
+    const relativa = prefijo ? `${prefijo}/${entrada.name}` : entrada.name;
+    if (entrada.isDirectory()) fotoDe(carpeta, relativa, foto);
+    else foto.set(relativa, readFileSync(path.join(carpeta, relativa)));
+  }
+  return foto;
+}
+
+/** Quita las carpetas que se quedaron vacias, como `git clean -d`; la de arriba no. */
+function quitarCarpetasVacias(carpeta: string, esLaRaiz = false): void {
+  for (const entrada of readdirSync(carpeta, { withFileTypes: true })) {
+    if (entrada.isDirectory() && !FUERA_DE_LA_RED.has(entrada.name)) quitarCarpetasVacias(path.join(carpeta, entrada.name));
+  }
+  if (!esLaRaiz && readdirSync(carpeta).length === 0) rmdirSync(carpeta);
+}
+
+/** Las lineas que tiene uno y no el otro: [anadidas, quitadas]. Sin archivo, ninguna. */
+function lineasDistintas(viejo: Buffer | undefined, nuevo: Buffer | undefined): [number, number] {
+  const lineas = (b: Buffer | undefined): string[] => {
+    const partes = b?.length ? b.toString("utf8").split("\n") : [];
+    if (partes.at(-1) === "") partes.pop();
+    return partes;
+  };
+  const quedan = new Map<string, number>();
+  for (const l of lineas(viejo)) quedan.set(l, (quedan.get(l) ?? 0) + 1);
+  let anadidas = 0;
+  for (const l of lineas(nuevo)) {
+    const n = quedan.get(l) ?? 0;
+    if (n) quedan.set(l, n - 1);
+    else anadidas++;
+  }
+  return [anadidas, [...quedan.values()].reduce((a, b) => a + b, 0)];
 }
