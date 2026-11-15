@@ -632,6 +632,26 @@ describe("el hilo se guarda al acabar cada turno", () => {
     expect(guardados[1]!.creado).toBe(hilo.creado);
     expect(delUsuario(modelo).join("\n")).toContain("me llamo Ana");
   });
+
+  /**
+   * [auditoria, 15-11-2026] `estado()` y el titulo leen la marca de quien escribio
+   * cada mensaje (`marcas.ts`), y una que no casa con su texto lanza. Se leian
+   * fuera del `try` de `guardarElHilo`, y el fallo salia por el `finally` de
+   * `turno`: sin `listo` (la ventana esperando para siempre) y `atender` muerto.
+   */
+  it("una marca que ya no casa con su mensaje se dice como aviso, y la conversacion sigue", async () => {
+    const modelo = new ModeloDeMentira(contesta("Uno."), contesta("Dos."));
+    const s = sesion(modelo.pedir);
+    await s.turno("hola");
+    // Un fallo del codigo que se salta el tipo: el texto de un mensaje marcado, cambiado a mano.
+    (s.conversacion.mensajes[1] as { content: string }).content += " (cambiado)";
+
+    expect(await s.turno("sigue")).toBe("Dos.");
+    expect(eventos.filter((e) => e.tipo === "listo")).toHaveLength(2);
+    const avisos = textos("aviso").filter((t) => t.includes("No se pudo guardar el hilo"));
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toContain("no casa con su mensaje");
+  });
 });
 
 describe("repintar un hilo guardado", () => {

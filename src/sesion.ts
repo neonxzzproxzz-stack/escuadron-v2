@@ -406,18 +406,24 @@ export class Sesion {
    * Guarda el hilo al ACABAR un turno: es el unico momento en que el historial
    * es valido para la API. Si no se puede, se dice UNA vez y se sigue: perder
    * el hilo es malo, tumbar la conversacion en marcha por eso es peor.
+   *
+   * Todo dentro del `try`, tambien `estado()` y el titulo: leen la marca de quien
+   * escribio cada mensaje (`marcas.ts`), y una que no casa con su texto lanza. Se
+   * llama desde el `finally` de `turno`, y fuera del `try` ese fallo salia por ahi
+   * sin `listo` --la ventana esperando para siempre-- y con `atender` muerto
+   * [medido, auditoria del 15-11-2026, con un mensaje cambiado a mano].
    */
   private guardarElHilo(): void {
-    const estado = this.conversacion.estado();
-    if (!estado) return;
-    const ahora = new Date();
-    this.hilo ??= {
-      id: idNuevo(ahora),
-      creado: ahora.toISOString(),
-      titulo: tituloDe(estado.mensajes),
-      carpeta: this.opciones.carpeta,
-    };
     try {
+      const estado = this.conversacion.estado();
+      if (!estado) return;
+      const ahora = new Date();
+      this.hilo ??= {
+        id: idNuevo(ahora),
+        creado: ahora.toISOString(),
+        titulo: tituloDe(estado.mensajes),
+        carpeta: this.opciones.carpeta,
+      };
       (this.opciones.guardar ?? guardarHilo)({ version: 1, ...this.hilo, actualizado: ahora.toISOString(), estado });
       this.guardado = true;
     } catch (error) {

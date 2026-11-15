@@ -57,8 +57,16 @@ declare const marcado: unique symbol;
  * Un mensaje del usuario que ya dice quien escribio cada trozo. Solo existe en el
  * tipo (el simbolo no esta en el objeto): lo que lo hace imposible de fabricar sin
  * pasar por aqui es que ningun literal lo cumple.
+ *
+ * Y su texto, de solo lectura: cambiarlo sin cambiar su marca la descuadra, y solo
+ * lo cambian `anadir` y `quitarDelBucle`, con ella. [auditoria, 15-11-2026] Con el
+ * texto editable, recortar un mensaje del usuario compilaba sin un `as`, y al acabar
+ * el turno `estado()` lanzaba por la marca descuadrada.
  */
-export type MensajeMarcado = DeUsuario & { readonly [marcado]: true };
+export type MensajeMarcado = Readonly<DeUsuario> & { readonly [marcado]: true };
+
+/** Lo unico que escribe en el texto de un mensaje marcado: `anadir` y `quitarDelBucle`, que mueven su marca con el. */
+const editable = (mensaje: MensajeMarcado): DeUsuario => mensaje as DeUsuario;
 
 /** El historial de una conversacion: como `Mensaje`, salvo que cada `user` lleva su marca. */
 export type MensajeDelHistorial = Exclude<Mensaje, { role: "user" }> | MensajeMarcado;
@@ -132,7 +140,7 @@ export function marcaDe(mensaje: Mensaje): readonly Trozo[] | null {
 export function anadir(mensaje: MensajeMarcado, ...partes: Parte[]): void {
   const antes = trozosDe(mensaje);
   const validas = queValen(partes);
-  mensaje.content += validas.map((p) => p.texto).join("");
+  editable(mensaje).content += validas.map((p) => p.texto).join("");
   marcas.set(mensaje, [...antes, ...trozosDeLasPartes(validas)]);
 }
 
@@ -147,7 +155,7 @@ export function quitarDelBucle(mensaje: MensajeMarcado, desde: number, texto: st
   for (const [i, trozo] of trozos.entries()) {
     if (inicio > desde) break;
     if (inicio === desde && trozo.de === "bucle" && trozo.largo === texto.length && mensaje.content.startsWith(texto, desde)) {
-      mensaje.content = mensaje.content.slice(0, desde) + mensaje.content.slice(desde + texto.length);
+      editable(mensaje).content = mensaje.content.slice(0, desde) + mensaje.content.slice(desde + texto.length);
       marcas.set(mensaje, trozos.filter((_, j) => j !== i));
       return true;
     }

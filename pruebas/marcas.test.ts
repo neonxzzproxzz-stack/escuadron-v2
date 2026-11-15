@@ -159,6 +159,16 @@ describe("una sola puerta", () => {
     expect(colar).toBeTypeOf("function");
   });
 
+  it("y editar el texto de uno ya marcado tampoco: descuadraria su marca", () => {
+    const editar = (conversacion: Conversacion): void => {
+      for (const mensaje of conversacion.mensajes) {
+        // @ts-expect-error -- de solo lectura: solo lo cambian `anadir` y `quitarDelBucle`, con su marca
+        if (mensaje.role === "user") mensaje.content = mensaje.content.slice(0, 20);
+      }
+    };
+    expect(editar).toBeTypeOf("function");
+  });
+
   it("y el reconocimiento por el texto solo lo usa `leerHilo`, para los hilos de antes", () => {
     const src = path.join(import.meta.dirname, "..", "src");
     const quienes = readdirSync(src, { recursive: true, encoding: "utf8" })
