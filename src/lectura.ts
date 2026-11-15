@@ -206,10 +206,13 @@ function glob(patron: string): RegExp {
  * que estaba, y `listar` no ensenaba nada del proyecto. Encima de git siguen
  * valiendo `CARPETAS_IGNORADAS` y los binarios. Sin git, sin repositorio, o si
  * git falla o tarda, el recorrido del disco, sin avisar: es lo de antes.
+ *
+ * `plazoGitMs` existe para las pruebas: con `Infinity` lo que sale no depende de
+ * lo que tarde git en esa maquina, y con 0 git no llega a lanzarse.
  */
-export function recorrer(raiz: string, patronArchivo?: string): string[] {
+export function recorrer(raiz: string, patronArchivo?: string, plazoGitMs = PLAZO_GIT_MS): string[] {
   const encontrados: string[] = [];
-  const deGit = listaDeGit(raiz);
+  const deGit = listaDeGit(raiz, plazoGitMs);
   if (deGit) desdeLaLista(raiz, deGit, encontrados, patronArchivo);
   else bajar(raiz, raiz, encontrados, patronArchivo);
   return encontrados;
@@ -254,7 +257,7 @@ function bajar(raiz: string, carpeta: string, encontrados: string[], patronArchi
 }
 
 /** Lo que puede tardar git en dar la lista. Pasado, se recorre el disco. */
-const PLAZO_GIT_MS = 3_000;
+export const PLAZO_GIT_MS = 3_000;
 
 /**
  * Lo que git ve bajo `carpeta`, relativo a ella: lo del indice, lo nuevo sin
@@ -267,17 +270,18 @@ const PLAZO_GIT_MS = 3_000;
  * `core.fsmonitor` en el `.git/config` del proyecto, que puede ser un repo
  * recien bajado, hace que `ls-files --others` CORRA ese programa.
  */
-function listaDeGit(carpeta: string): string[] | null {
+function listaDeGit(carpeta: string, plazoMs: number): string[] | null {
   const git = resolverEjecutable("git");
   if (!git) return null;
-  const limite = Date.now() + PLAZO_GIT_MS;
+  const limite = Date.now() + plazoMs;
   const pedir = (...args: string[]): string[] | null => {
     const quedan = limite - Date.now();
     if (quedan <= 0) return null;
     const hecho = spawnSync(git, ["-c", "core.fsmonitor=false", "ls-files", "-z", ...args], {
       cwd: carpeta,
       env: entornoSinClaves(),
-      timeout: quedan,
+      // Sin plazo (`Infinity`), sin `timeout`: `spawnSync` no lo acepta infinito.
+      timeout: Number.isFinite(quedan) ? quedan : undefined,
       windowsHide: true,
       stdio: ["ignore", "pipe", "ignore"],
       maxBuffer: 64 * 1024 * 1024,
@@ -393,6 +397,8 @@ export async function buscar(
     ignorarMayusculas?: boolean;
     /** Milisegundos antes de parar. Existe para probar el corte; el modelo no lo ve. */
     presupuestoMs?: number;
+    /** Lo que puede tardar git en dar la lista (`recorrer`). Para las pruebas; el modelo no lo ve. */
+    plazoGitMs?: number;
   } = {},
 ): Promise<Resultado> {
   if (!patron) throw new Error("El patron esta vacio.");
@@ -409,7 +415,7 @@ export async function buscar(
     );
   }
 
-  const archivos = recorrer(raiz, opciones.en);
+  const archivos = recorrer(raiz, opciones.en, opciones.plazoGitMs);
   const resultado: Resultado = {
     coincidencias: [],
     archivosMirados: archivos.length,
@@ -609,7 +615,8 @@ export async function formatear(
   resultado: Resultado,
   patron: string,
   raiz: string,
-  opciones: { en?: string; ignorarMayusculas?: boolean } = {},
+  // `plazoGitMs`, el de la busqueda: sin nada, repite la busqueda para dar pistas.
+  opciones: { en?: string; ignorarMayusculas?: boolean; plazoGitMs?: number } = {},
 ): Promise<string> {
   if (!resultado.coincidencias.length) return await porQueNoHayNada(resultado, patron, raiz, opciones);
 
@@ -684,7 +691,7 @@ async function porQueNoHayNada(
   resultado: Resultado,
   patron: string,
   raiz: string,
-  opciones: { en?: string; ignorarMayusculas?: boolean },
+  opciones: { en?: string; ignorarMayusculas?: boolean; plazoGitMs?: number },
 ): Promise<string> {
   if (resultado.filtroSinArchivos) {
     return `Ningun archivo casa con \`en: "${opciones.en}"\`, asi que no se miro nada. ` +
@@ -715,7 +722,10 @@ async function porQueNoHayNada(
     }
   }
   if (opciones.en) {
-    const sinFiltro = await buscar(raiz, patron, { ignorarMayusculas: opciones.ignorarMayusculas });
+    const sinFiltro = await buscar(raiz, patron, {
+      ignorarMayusculas: opciones.ignorarMayusculas,
+      plazoGitMs: opciones.plazoGitMs,
+    });
     if (sinFiltro.coincidencias.length) {
       const ejemplos = [...new Set(sinFiltro.coincidencias.slice(0, 3).map((c) => c.ruta))].join(", ");
       return `${base}\nFuera de ese filtro si aparece: ${ejemplos}. Quita \`en\` o amplialo.`;
@@ -733,8 +743,14 @@ async function porQueNoHayNada(
  * copiar una ruta tal cual y pasarsela a `leer`. Un arbol con sangrias le
  * obliga a reconstruir la ruta juntando trozos, y ahi se equivoca.
  */
-export function arbol(raiz: string, carpeta: string, patron?: string, absolutas = false): string {
-  const archivos = recorrer(carpeta, patron);
+export function arbol(
+  raiz: string,
+  carpeta: string,
+  patron?: string,
+  absolutas = false,
+  plazoGitMs = PLAZO_GIT_MS,
+): string {
+  const archivos = recorrer(carpeta, patron, plazoGitMs);
   if (!archivos.length) {
     return patron ? `Ningun archivo casa con "${patron}".` : "(vacia, o solo tiene carpetas ignoradas)";
   }

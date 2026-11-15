@@ -160,6 +160,12 @@ export interface OpcionesDeCaja {
   /** Milisegundos antes de cortar un comando. Existe para probar el corte sin esperar dos minutos. */
   esperaComando?: number;
   /**
+   * Lo que puede tardar git en dar la lista de `buscar` y `listar` (`PLAZO_GIT_MS`). Existe
+   * para las pruebas: con `Infinity` lo que sale no depende de lo rapida que sea la maquina,
+   * y con 0 git no llega a lanzarse.
+   */
+  plazoGitMs?: number;
+  /**
    * Carpetas anadidas al arrancar (`--add-dir`, como en Claude Code): dentro de ellas
    * se lee y se escribe como en la de trabajo, sin preguntar. Tienen que existir.
    */
@@ -294,6 +300,7 @@ export class Caja {
   private vision: Vision | null = null;
   private readonly opcionesDeVision: OpcionesDeVision;
   private readonly esperaComando: number;
+  private readonly plazoGitMs: number;
 
   /**
    * Lo que el agente ha visto en esta sesion, y QUE PARTE.
@@ -340,6 +347,7 @@ export class Caja {
       return real;
     });
     this.esperaComando = opciones.esperaComando ?? ESPERA_COMANDO;
+    this.plazoGitMs = opciones.plazoGitMs ?? lectura.PLAZO_GIT_MS;
     this.opcionesDeVision = opciones.vision ?? {};
     this.shell = new Ejecutor({
       raiz: this.raiz,
@@ -1042,13 +1050,14 @@ export class Caja {
           resto = path.basename(base);
           base = path.dirname(base);
         }
-        const donde = { ...opciones, en: resto || undefined };
+        const donde = { ...opciones, en: resto || undefined, plazoGitMs: this.plazoGitMs };
         const resultado = await lectura.buscar(base, patron, donde);
         for (const c of resultado.coincidencias) c.ruta = path.join(base, c.ruta).split(path.sep).join("/");
         return await lectura.formatear(resultado, patron, base, donde);
       }
-      const resultado = await lectura.buscar(this.raiz, patron, opciones);
-      return await lectura.formatear(resultado, patron, this.raiz, opciones);
+      const conPlazo = { ...opciones, plazoGitMs: this.plazoGitMs };
+      const resultado = await lectura.buscar(this.raiz, patron, conPlazo);
+      return await lectura.formatear(resultado, patron, this.raiz, conPlazo);
     } catch (error) {
       return `ERROR: ${(error as Error).message}`;
     }
@@ -1113,8 +1122,8 @@ export class Caja {
       return `ERROR: no es una carpeta: ${carpeta}`;
     }
     // Fuera, rutas absolutas: relativas a la de trabajo serian `../../Downloads/x`.
-    if (this.deFuera(destino)) return lectura.arbol(this.raiz, rutaReal(destino), patron, true);
-    return lectura.arbol(this.raiz, destino, patron);
+    if (this.deFuera(destino)) return lectura.arbol(this.raiz, rutaReal(destino), patron, true, this.plazoGitMs);
+    return lectura.arbol(this.raiz, destino, patron, false, this.plazoGitMs);
   }
 
   // ── correr ─────────────────────────────────────────────────────────────────
