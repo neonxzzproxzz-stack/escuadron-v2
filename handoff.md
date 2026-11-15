@@ -1,5 +1,36 @@
 # Handoff — escuadron v2 (TypeScript)
 
+> **14 y 15-11, nube: la medida de `firma` con la forma nueva de `editar_archivo`, N=10 por lado.** La hizo la sesión «escuadron: probar editar_archivo nuevo con Nemotron de verdad», sin commits; la apunta la rama `claude/magical-keller-atzgfm`. Compara la forma nueva (una edición por llamada, con `viejo` y `nuevo` sueltos: `39f5831`, fusionada en `c1f8c6b`) con la de la lista `ediciones`.
+>
+> - **Cómo se midió**: 20 corridas de `node medir.js 1 firma`, alternadas (vieja, nueva, vieja…) en la misma tanda, para que la hora y la carga de NVIDIA caigan igual en los dos lados.
+>   - La forma vieja corrió con el código de `4b5622a` (el `master` de antes de fusionarla, que solo se diferencia en este cambio) y la nueva con `c1f8c6b`.
+>   - Nemotron 3 Ultra (`nvidia/nemotron-3-ultra-550b-a55b`) por NVIDIA, con la marca por corrida, desde un contenedor de la nube (entorno «escuadron-v2», donde la clave la pone el proxy), no desde el equipo del usuario.
+>   - La 7.ª corrida de la forma vieja se repitió: la cortó un reinicio del proceso de la sesión (`TypeError: terminated`, sin tokens).
+>   - «Suerte» es `probabilidadDeSuerte`, a una cola: primero la probabilidad de que la nueva salga mejor por pura suerte, luego la de que salga peor. Por debajo de 0,05, la diferencia es real.
+>
+>   | `firma` | forma vieja (`ediciones`) | forma nueva | suerte |
+>   |---|---|---|---|
+>   | acierta | 9/10 | 9/10 | |
+>   | cierra sin agotar los 40 pasos | 9/10 | 8/10 | |
+>   | pasos de las 10 | 26, 30, 30, 30, 31, 31, 32, 33, 36, 40 | 23, 29, 29, 29, 32, 32, 35, 38, 40, 40 | 0,66 / 0,37 |
+>   | pasos, mediana | 31 | 32 | |
+>   | tokens, mediana | 842.144 | 971.539 | 0,72 / 0,29 |
+>   | respuestas con `editar_archivo` | 104 (133 cambios) | 126 (125 cambios) | **0,028** (más en la nueva) |
+>   | respuestas con dos o más `editar_archivo` | 0 de 104 | 0 de 126 | |
+>   | ediciones rechazadas por el formato | **5** («expected array, received string») | **0** | |
+>   | otras ediciones fallidas | 0 | 1 («No se encontro `viejo`») | |
+>   | ediciones seguidas de `leer_archivo` | 52 de 104 | 58 de 126 | 0,76 / 0,31 |
+>
+> - **El error que motivó el cambio sigue en la forma vieja**: salieron los 5 rechazos en una sola corrida, seguidos (pasos 25 a 29), y es justo la que suspendió: agotó los 40 pasos y dejó mal `constanciaDeIca`. Con la forma nueva no hubo ninguno.
+> - **El coste de la forma nueva**: con la lista, el modelo metía a veces 2, 3 o 4 cambios en una llamada (133 cambios en 104 llamadas). Con la forma nueva, cada cambio es una respuesta, y nunca juntó dos, aunque la descripción de la herramienta dice que en la misma respuesta cuestan un solo paso. Esa diferencia de unas 2 respuestas por corrida sí es real (0,028). En el total de pasos no se nota, porque la compensan las ediciones que ya no fallan y algo menos de lecturas (128 frente a 135).
+> - **Los fallos de la forma nueva**: una corrida dejó mal `reporteCartera` (13 ediciones y 18 lecturas, agotó los 40 pasos). Otra acertó, pero también llegó a los 40 pasos sin cerrar.
+> - **Sin demostrar**:
+>   - Que el error haya desaparecido: los 5 rechazos de la forma vieja cayeron en una sola corrida, así que por corridas es 1 de 10 frente a 0 de 10, y eso todavía cabe en la suerte.
+>   - Los tokens: la forma nueva gasta un 15 % más en la mediana, y no se distingue de la suerte. Para afirmarlo, en un sentido o en otro, haría falta más N.
+>   - Las otras tareas del banco: no se midieron. En `lectura`, `edicion`, `turnos` y `shell` hay como mucho una edición por corrida, así que la forma no debería afectarlas.
+> - **No se puede recomprobar**: las trazas y el guion que las cuenta se quedaron en el contenedor de esa sesión, que se pierde al reciclarlo. Los números están copiados de su informe del 15-11.
+> - **De aquí sale lo siguiente**: el experimento del prompt para que junte las `editar_archivo` en una respuesta, en la rama `claude/prompt-agrupar-ediciones`. Si Nemotron las juntara, recuperaría esas 2 respuestas por corrida sin volver al error de la lista.
+
 > **12-11, en el equipo del usuario, rama `claude/distracted-greider-abcb0d` (fusionada por el usuario en cuatro veces, hasta `97ded1a`, y este handoff en `5fa90cc`; subida, con el CI en verde en la run 164): las dos primeras propuestas de la revisión del bucle, la A/B que las mide y lo que destapó medirla.**
 >
 > - **`editar_archivo` trae la zona editada** (`dae2b09`): cada zona cambiada como la enseña `leer_archivo`, con los números de después y 3 líneas de alrededor. Topes: 60 líneas, 6.000 caracteres y 500 por línea [SUPUESTO, sin medir]. Una zona que no cabe enseña sus dos bordes y dice el hueco con `leer_archivo` desde/hasta; las que no caben, cuántas y dónde; un `.env`, tapado. Va detrás del resumen: el aviso de saltos mezclados, `SIN_DESHACER` y los errores nuevos siguen saliendo, y un `ERROR` no cambia. El esquema lo dice en una frase (`NOTA_ZONA`); la ventana no la repite bajo el diff (`ZONA_EDITADA`, `filas.ts`). `ESCUADRON_SIN_ZONA=1` lo apaga y `medir.js` lo dice. `escribir_archivo` no la lleva: el modelo acaba de mandar el contenido entero.
