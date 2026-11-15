@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { archivoEn, commitDe, crearCopia, diferenciasDeHuella, git, huella, quitarCopia, quitarEnlace } from "../src/piloto/git.js";
 import { leerEncargo, leerTarea, listarTareas, rellenarEncargo } from "../src/piloto/tareas.js";
-import { repoDePrueba, type RepoDePrueba } from "./piloto-ayuda.js";
+import { repoDePlantilla, type RepoDePrueba } from "./piloto-ayuda.js";
 
 /**
  * [medido, 27-09-2026] Con la bateria entera y ~300 MB libres, las de git de
@@ -24,10 +24,13 @@ import { repoDePrueba, type RepoDePrueba } from "./piloto-ayuda.js";
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 let repo: RepoDePrueba;
+// Hecho una vez y copiado en cada prueba (ver `repoDePlantilla`): lo que se prueba son las ordenes del piloto.
+const conModulos = repoDePlantilla((r) => {
+  mkdirSync(path.join(r.raiz, "node_modules", "paquete"), { recursive: true });
+  writeFileSync(path.join(r.raiz, "node_modules", "paquete", "index.js"), "module.exports = 1;\n");
+});
 beforeEach(() => {
-  repo = repoDePrueba();
-  mkdirSync(path.join(repo.raiz, "node_modules", "paquete"), { recursive: true });
-  writeFileSync(path.join(repo.raiz, "node_modules", "paquete", "index.js"), "module.exports = 1;\n");
+  repo = conModulos();
 });
 afterEach(() => repo.borrar());
 

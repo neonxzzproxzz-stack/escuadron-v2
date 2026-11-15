@@ -31,14 +31,23 @@ export function sinMarco(resultado: string): string {
 }
 
 /**
- * La cabecera de una linea que acabo, en el orden en que la escribe `correr`: las
+ * Las piezas de la cabecera, una vez, en el orden en que las escribe `correr`: las
  * notas de escuadron entre parentesis, cada una en su linea (donde esta la salida
- * entera, desde el paso A; el aviso de un `cd` que ya no existe), donde corrio y el
- * codigo. Lo impreso va siempre detras, asi que nada suyo cae aqui. Lo de detras del
- * numero es la explicacion de una tuberia (`1 (lo dio ...)`); sin numero, una senal
+ * entera, desde el paso A; el aviso de un `cd` que ya no existe), donde corrio, y
+ * como acabo: con un codigo, o pasando a segundo plano por el plazo (paso B).
+ */
+const NOTAS = /(?:\([^\n]*\)\n){0,2}/.source;
+const SITIO = /(?:en [^\n]* -- )?/.source;
+const CODIGO = /codigo de salida: /.source;
+const AL_FONDO = /no acabo en [\d.]+ s y sigue en segundo plano como \[\d+\] /.source;
+
+/**
+ * La cabecera de una linea que acabo: las notas, donde corrio y el codigo. Lo
+ * impreso va siempre detras, asi que nada suyo cae aqui. Lo de detras del numero es
+ * la explicacion de una tuberia (`1 (lo dio ...)`); sin numero, una senal
  * (`ninguno (lo termino la senal SIGKILL)`), que no es un codigo.
  */
-const CABECERA = /^((?:\([^\n]*\)\n){0,2})(en [^\n]* -- )?codigo de salida: (-?\d+)([^\n]*)/;
+const CABECERA = new RegExp(`^(${NOTAS})(${SITIO})${CODIGO}(-?\\d+)([^\\n]*)`);
 
 /**
  * La cabecera de lo que paso a segundo plano por el plazo (paso B): las mismas notas
@@ -49,7 +58,7 @@ const CABECERA = /^((?:\([^\n]*\)\n){0,2})(en [^\n]* -- )?codigo de salida: (-?\
  * este repo) no se pintaba como fallo, y la ventana le ponia «en segundo plano»
  * [visto al revisar A y B, 07-11].
  */
-const SEGUNDO_PLANO = /^(?:\([^\n]*\)\n){0,2}(?:en [^\n]* -- )?no acabo en [\d.]+ s y sigue en segundo plano como \[\d+\] /;
+const SEGUNDO_PLANO = new RegExp(`^${NOTAS}${SITIO}${AL_FONDO}`);
 
 /** Si una linea de `correr` paso a segundo plano por el plazo: ni ha fallado ni ha demostrado nada. */
 export function pasoASegundoPlano(resultado: string): boolean {
@@ -72,6 +81,64 @@ export function codigoDeSalida(resultado: string): number | null {
 export function esFallo(nombre: string, resultado: string): boolean {
   return resultado.startsWith("ERROR") ||
     (nombre === "correr" && !pasoASegundoPlano(resultado) && codigoDeSalida(resultado) !== 0);
+}
+
+/**
+ * Las notas de delante de como acabo, con sus saltos: solo son cabecera si detras va
+ * un codigo (con numero o sin el: lo que mato una senal tambien lleva la ruta delante)
+ * o la frase del segundo plano. Una linea entre parentesis que imprimio el programa
+ * va detras de eso, y no cae aqui.
+ */
+const NOTAS_DELANTE = new RegExp(`^(${NOTAS})(?=${SITIO}(?:${CODIGO}|${AL_FONDO}))`);
+
+/**
+ * En un `ERROR`, la nota va en la primera linea, tras `ERROR: ` y con la razon en la
+ * siguiente (`correr`: el resultado tiene que seguir empezando por `ERROR`). Una
+ * sola: el aviso del `cd` no va en los errores.
+ */
+const NOTA_DEL_ERROR = /^ERROR: (\([^\n]*\)\n)/;
+
+/** Un `correr` por partes: el marco, las notas de delante y lo demas. */
+export interface PartesDeCorrer {
+  /** El marco de `enmarcarSiDaOrdenes` con el que empieza, o "". */
+  marco: string;
+  /** Las notas de escuadron de delante de como acabo, cada una sin su salto. */
+  notas: string[];
+  /** El resultado sin el marco ni esas notas: empieza por como acabo (el codigo, `ERROR`, la frase del segundo plano). */
+  resto: string;
+}
+
+/**
+ * El resultado de un `correr` con sus notas aparte. Para la terminal
+ * (`src/pantalla.ts`), que solo ensena el principio de cada resultado: con la ruta de
+ * la salida entera delante, que es donde la necesita el modelo, la persona veia la
+ * ruta y casi nada de como acabo ni de lo que imprimio [visto el 07-11]. Lo que no
+ * tiene esa cabecera vuelve entero en `resto`.
+ */
+export function partesDeCorrer(resultado: string): PartesDeCorrer {
+  const cuerpo = sinMarco(resultado);
+  const marco = resultado.slice(0, resultado.length - cuerpo.length);
+  const deError = NOTA_DEL_ERROR.exec(cuerpo);
+  if (deError) {
+    return { marco, notas: [deError[1]!.slice(0, -1)], resto: `ERROR: ${cuerpo.slice(deError[0].length)}` };
+  }
+  const delante = NOTAS_DELANTE.exec(cuerpo)?.[1] ?? "";
+  return { marco, notas: delante ? delante.slice(0, -1).split("\n") : [], resto: cuerpo.slice(delante.length) };
+}
+
+/**
+ * La ruta de una salida guardada, por la forma que le da `src/salidas.ts`: la carpeta
+ * de su caja (`<pid>-<azar>`) y un numero con `.txt`, con `/` (`rutaParaElModelo`).
+ * Por la forma y no por la frase que la nombra, que es texto para el modelo y cambia
+ * (entera, parada en su tope, a medias, lo que pasa a segundo plano). Solo el final:
+ * la carpeta de datos puede llevar espacios, y por delante no se sabe donde empieza.
+ */
+const RUTA_GUARDADA = /\/\d+-[0-9a-f]+\/\d+\.txt(?!\w|\.\w)/;
+
+/** Donde acaba, en `texto`, la ruta de una salida guardada, o -1 si no nombra ninguna. */
+export function finDeLaRutaGuardada(texto: string): number {
+  const encontrada = RUTA_GUARDADA.exec(texto);
+  return encontrada ? encontrada.index + encontrada[0].length : -1;
 }
 
 /**

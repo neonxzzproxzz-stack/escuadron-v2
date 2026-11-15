@@ -1,5 +1,50 @@
 # Handoff — escuadron v2 (TypeScript)
 
+> **15-11, nube, rama `claude/sharp-newton-q2gzis` (sale de `master` en `89139c1`; sin fusionar, subida, CI en verde en la run 186): las pruebas de git dejan de depender del plazo de 30 s, sin subir ninguno.** El usuario: «evitar que tolerar», quitar la dependencia. Ningún cambio en `src/`; ninguna prueba ni `expect` fuera.
+>
+> - **Cómo se midió**: en Linux, un `git` delante del PATH que espera antes de cada orden (`#!/bin/sh`, `sleep "${GIT_LENTO:-0.5}"`, `exec /usr/bin/git "$@"`) con `GIT_LENTO=0.7`, que imita lanzar git en su Windows con 4 GB y ~350 MB libres. Contadas las órdenes de cada prueba con otro que las apunta. Un punto son de 3 a 5 órdenes, lo que cambió al cerrar el turno 2, y volver 8 (con lo que cambiaría).
+> - **La preparación, una vez y copiada**: `repoDePlantilla` (`pruebas/piloto-ayuda.ts`) hace el repo del piloto en un `beforeAll` y cada prueba copia la carpeta con su `.git` (`215e307`); el remoto de `piloto-claude`, un `init --bare` copiado y `origin` escrito en `.git/config` (`247863a`); `piloto-revision`, 5 órdenes en vez de 9 (`8a2f59c`); `repoDelUsuario` de `puntos.test.ts`, igual (`26d8bca`).
+> - **Git solo donde la prueba mira lo que hace git**: las cuatro primeras de la poda miran de qué mensaje cuelga cada punto y van con `RedSinGit` (hashes, en `puntos.test.ts`; `e7b0429`). Las cinco de deshacer y rehacer que miran la conversación, la sesión o la puerta van con `RedEnMemoria` (`pruebas/banco.ts`; `dc5b597`, `e5aa221`, con el sí del usuario): guarda la carpeta en memoria y la devuelve byte a byte. **La sostiene «la red en memoria cuenta y devuelve lo mismo que la de git»**: la misma carpeta con `Puntos` y en memoria, y salen igual los cambios, deshacer y rehacer (18 órdenes, 12,8 s). Si cambia lo que hace `Puntos` al volver, esa lo dice. Las demás de deshacer siguen con git de verdad.
+> - **Con git a 0,7 s, de los 30 s del plazo** [medido, 15-11; 3 de 3 tandas en verde, 275 + 1 saltada]: «al reabrirlo, cada botón…» 22,7 → 0 s; «dos veces seguidas» 19,1 → 0; «en vivo, el de un turno ya podado» 18,4 → 0; «rehacer» 17,0 → 0; sesión «se dice a todas las caras» 17,0 → 0; servidor «antes enseña que cambiaría» 17,0 → 0. Las más lentas que quedan con 30 s: la nueva (12,8 s), «deshacer también se deshace» y «rehacer solo hasta el turno siguiente» (11,3 s), y varias de ~10 s.
+> - **El piloto**: «un arreglo bueno…» 24,3 → 18,7 s, y las demás de punta a punta, de 16 a 18 s; lo que queda son las 26 órdenes del piloto y su Claude de mentira. **Su plazo es de 120 s**, el de cada prueba (`}, 120_000)`): el `testTimeout: 30_000` de `piloto.test.ts` no lo usa ninguna, y su `hookTimeout` cubre ahora el `beforeAll` de la plantilla (8 órdenes).
+> - **Verificado** [VERIFICADO: sus salidas]: 47 roturas de `src/`, un fallo cada vez, todas en rojo (las 29 de los archivos del piloto, 7 de `puntos` y 11 de la red en memoria, cinco de ellas con la conversación sin volver: las cinco ven que el disco no vuelve). `npm run todo` 1.384 + 7 saltadas. CI de `e5aa221` (run 186) en verde en Linux con 22.13 y 24 y en Windows con 24.
+> - **Visto y sin tocar**:
+>   - Quitar `.git` de `BASURA` (`src/puntos.ts`) no pone en rojo «deshacer no se lleva su .git» [medido, git 2.43 en Linux]: `clean` no se lleva el `.git` del usuario aunque no esté en la lista. El comentario dice que esa exclusión es lo único que lo impide. En Windows no se ha mirado.
+>   - Quitar el `clean -qfd` de `volverA` no cambia lo que vuelve: el rescate ya añade todo lo de la carpeta, y el `reset --hard` se lleva lo creado.
+>   - La rama de `lectura.test.ts` (`claude/pruebas-sin-reloj-a6whsd`, sin fusionar) y esta tocan `pruebas/banco.ts`; `git merge-tree` las junta sin conflictos.
+>   - Los plazos de 30 s siguen puestos: con git a 0,7 s la que más gasta, 12,8 s, pasa de los 5 s por defecto, y en su Windows no se ha medido.
+
+> **14 y 15-11, nube: la medida de `firma` con la forma nueva de `editar_archivo`, N=10 por lado.** La hizo la sesión «escuadron: probar editar_archivo nuevo con Nemotron de verdad», sin commits; la apunta la rama `claude/magical-keller-atzgfm`. Compara la forma nueva (una edición por llamada, con `viejo` y `nuevo` sueltos: `39f5831`, fusionada en `c1f8c6b`) con la de la lista `ediciones`.
+>
+> - **Cómo se midió**: 20 corridas de `node medir.js 1 firma`, alternadas (vieja, nueva, vieja…) en la misma tanda, para que la hora y la carga de NVIDIA caigan igual en los dos lados.
+>   - La forma vieja corrió con el código de `4b5622a` (el `master` de antes de fusionarla, que solo se diferencia en este cambio) y la nueva con `c1f8c6b`.
+>   - Nemotron 3 Ultra (`nvidia/nemotron-3-ultra-550b-a55b`) por NVIDIA, con la marca por corrida, desde un contenedor de la nube (entorno «escuadron-v2», donde la clave la pone el proxy), no desde el equipo del usuario.
+>   - La 7.ª corrida de la forma vieja se repitió: la cortó un reinicio del proceso de la sesión (`TypeError: terminated`, sin tokens).
+>   - «Suerte» es `probabilidadDeSuerte`, a una cola: primero la probabilidad de que la nueva salga mejor por pura suerte, luego la de que salga peor. Por debajo de 0,05, la diferencia es real.
+>
+>   | `firma` | forma vieja (`ediciones`) | forma nueva | suerte |
+>   |---|---|---|---|
+>   | acierta | 9/10 | 9/10 | |
+>   | cierra sin agotar los 40 pasos | 9/10 | 8/10 | |
+>   | pasos de las 10 | 26, 30, 30, 30, 31, 31, 32, 33, 36, 40 | 23, 29, 29, 29, 32, 32, 35, 38, 40, 40 | 0,66 / 0,37 |
+>   | pasos, mediana | 31 | 32 | |
+>   | tokens, mediana | 842.144 | 971.539 | 0,72 / 0,29 |
+>   | respuestas con `editar_archivo` | 104 (133 cambios) | 126 (125 cambios) | **0,028** (más en la nueva) |
+>   | respuestas con dos o más `editar_archivo` | 0 de 104 | 0 de 126 | |
+>   | ediciones rechazadas por el formato | **5** («expected array, received string») | **0** | |
+>   | otras ediciones fallidas | 0 | 1 («No se encontro `viejo`») | |
+>   | ediciones seguidas de `leer_archivo` | 52 de 104 | 58 de 126 | 0,76 / 0,31 |
+>
+> - **El error que motivó el cambio sigue en la forma vieja**: salieron los 5 rechazos en una sola corrida, seguidos (pasos 25 a 29), y es justo la que suspendió: agotó los 40 pasos y dejó mal `constanciaDeIca`. Con la forma nueva no hubo ninguno.
+> - **El coste de la forma nueva**: con la lista, el modelo metía a veces 2, 3 o 4 cambios en una llamada (133 cambios en 104 llamadas). Con la forma nueva, cada cambio es una respuesta, y nunca juntó dos, aunque la descripción de la herramienta dice que en la misma respuesta cuestan un solo paso. Esa diferencia de unas 2 respuestas por corrida sí es real (0,028). En el total de pasos no se nota, porque la compensan las ediciones que ya no fallan y algo menos de lecturas (128 frente a 135).
+> - **Los fallos de la forma nueva**: una corrida dejó mal `reporteCartera` (13 ediciones y 18 lecturas, agotó los 40 pasos). Otra acertó, pero también llegó a los 40 pasos sin cerrar.
+> - **Sin demostrar**:
+>   - Que el error haya desaparecido: los 5 rechazos de la forma vieja cayeron en una sola corrida, así que por corridas es 1 de 10 frente a 0 de 10, y eso todavía cabe en la suerte.
+>   - Los tokens: la forma nueva gasta un 15 % más en la mediana, y no se distingue de la suerte. Para afirmarlo, en un sentido o en otro, haría falta más N.
+>   - Las otras tareas del banco: no se midieron. En `lectura`, `edicion`, `turnos` y `shell` hay como mucho una edición por corrida, así que la forma no debería afectarlas.
+> - **No se puede recomprobar**: las trazas y el guion que las cuenta se quedaron en el contenedor de esa sesión, que se pierde al reciclarlo. Los números están copiados de su informe del 15-11.
+> - **De aquí sale lo siguiente**: el experimento del prompt para que junte las `editar_archivo` en una respuesta, en la rama `claude/prompt-agrupar-ediciones`. Si Nemotron las juntara, recuperaría esas 2 respuestas por corrida sin volver al error de la lista.
+
 > **12-11, en el equipo del usuario, rama `claude/distracted-greider-abcb0d` (fusionada por el usuario en cuatro veces, hasta `97ded1a`, y este handoff en `5fa90cc`; subida, con el CI en verde en la run 164): las dos primeras propuestas de la revisión del bucle, la A/B que las mide y lo que destapó medirla.**
 >
 > - **`editar_archivo` trae la zona editada** (`dae2b09`): cada zona cambiada como la enseña `leer_archivo`, con los números de después y 3 líneas de alrededor. Topes: 60 líneas, 6.000 caracteres y 500 por línea [SUPUESTO, sin medir]. Una zona que no cabe enseña sus dos bordes y dice el hueco con `leer_archivo` desde/hasta; las que no caben, cuántas y dónde; un `.env`, tapado. Va detrás del resumen: el aviso de saltos mezclados, `SIN_DESHACER` y los errores nuevos siguen saliendo, y un `ERROR` no cambia. El esquema lo dice en una frase (`NOTA_ZONA`); la ventana no la repite bajo el diff (`ZONA_EDITADA`, `filas.ts`). `ESCUADRON_SIN_ZONA=1` lo apaga y `medir.js` lo dice. `escribir_archivo` no la lleva: el modelo acaba de mandar el contenido entero.
@@ -70,6 +115,83 @@
 >   - **Verificado** [VERIFICADO: sus salidas]: 12 roturas a propósito en el paso a segundo plano, todas en rojo. El bloque solo, 10/10 en su sesión y 11/11 dos veces en la revisión. Con 4 procesos quemando CPU, la nueva 5/5 y la vieja 5 de 11 en rojo. CI de la rama, run 161, y de `master`, run 162: en verde en Windows con 24 y en Linux con 24 y con 22.13.
 >   - **Sin demostrar**: que `muerto.js` espere en Linux a que se recoja el proceso muerto (razonado, no medido). En su `npm run todo`, un plazo agotado en `servidor.test.ts` con ~430 MB libres, que solo pasa 65/65.
 > - **Ramas**: `claude/cierre-del-bucle-ac3583`, `claude/resto-del-bucle-d54a66` y `claude/optimistic-curran-c48732` (también en el remoto), fusionadas; se borran cuando la app quite sus copias (`git branch -d` no deja mientras siguen abiertas). Este handoff y `CLAUDE.md` van en `claude/agent-loop-improvement-b79cac`.
+
+> **09/10-11, en el equipo del usuario, rama `claude/cli-resultados-8c743c` (sale de `master` en `42f19f8`): la terminal enseña de cada `correr` cómo acabó, el principio de lo impreso y dónde está la salida entera.** El fallo 4 de la revisión del 07-11 a los pasos A y B; los otros cinco ya estaban arreglados. A la vez, otra sesión cambia el texto de la línea de la ruta en `src/ejecutor.ts` y mide con el banco: aquí no se tocan ni ese archivo ni `src/herramientas.ts`, ni nada de lo que lee el modelo.
+>
+> - **El fallo** [reproducido, 09-11, con la CLI construida contra un proveedor de mentira en 127.0.0.1]: `cli.ts` pintaba los primeros 400 caracteres de cada resultado, y desde el paso A los de un `correr` con mucha salida se los come la línea de la ruta (unos 390 con una ruta del scratchpad). Salían la ruta, «codigo de salida: 1» y «ok 1 - el caso 1 h …»; en un `ERROR` con la ruta en su primera línea, de la razón solo «'.git' no se toca (.git/x): es  …»; de lo que pasó a segundo plano, la ruta y media frase, y nada de lo impreso. Abajo, lo pintado antes y después.
+> - **Cómo** (`src/pantalla.ts`, `resultadoEnPantalla`, pura; `cli.ts` solo la llama y pinta): de un `correr` que no cabe, las notas de delante (la ruta, el aviso del `cd`) no cuentan en los 400 y salen detrás, en gris aunque el comando fallara. La de la ruta, acortada hasta el final de la frase que la nombra («(La salida entera, 302 lineas, esta en <ruta> …)»): cómo leerla con `leer_archivo` es para el modelo. La ruta no se corta nunca. Y los 400 se reparten entre la primera línea (cómo acabó) y lo de detrás: con una primera línea corta («codigo de salida: 1») sale lo mismo que antes salía sin la ruta; con una larga (la razón de un `ERROR`, la frase del segundo plano), cada parte tiene hasta la mitad, y lo que a una le sobra es de la otra. El marco de `enmarcarSiDaOrdenes` sigue saliendo entero delante. Lo corto (hasta 400) y lo de las demás herramientas, como antes.
+> - **La lectura, en `src/ventana/salida.ts`**, como se pidió: `partesDeCorrer` (el marco, las notas y lo demás; son notas solo si detrás va un código, con número o de una señal, o la frase del segundo plano; en un `ERROR`, la de su primera línea, tras `ERROR: `) y `finDeLaRutaGuardada` (la ruta por su forma, `/<pid>-<azar>/<n>.txt`, y no por la frase, que es lo que cambia la otra sesión). `CABECERA` y `SEGUNDO_PLANO` se construyen ahora con las mismas piezas (`NOTAS`, `SITIO`, `CODIGO`, `AL_FONDO`) y leen lo mismo que antes: sus pruebas, sin tocar, en verde. La ventana no usa nada nuevo.
+> - **Pruebas** (33 nuevas): `pruebas/pantalla.test.ts` (16 puras, con cada caso del encargo, y 6 contra una caja de verdad: la salida entera, el archivo parado en un tope de 4 KiB, sin archivo con la carpeta de salidas bajo un archivo, un `ERROR` con `> .git/x`, el plazo y el marco); 10 en `salida.test.ts` (7 puras y 3 con una caja); y 1 en `cli.test.ts`, la CLI lanzada de verdad con un `correr` de unos 15.000 caracteres que sale con 1 y otro que acaba en `ERROR`. **En rojo contra el código de antes**: la de la CLI (`expected '…' to contain '     ok 6 - '`: salía «ok 2 - el caso 2 hace lo que  …» y ahí se cortaba), las 10 de `salida` (no existían las funciones) y `pantalla` entera (no existía el módulo). **21 roturas a propósito**, una por vez, restauradas y comprobadas byte a byte (guion en el scratchpad), **todas en rojo**: 12 de `pantalla.ts` (todo como antes; las notas enteras; la nota siempre cortada en la ruta; sin tope para buscar el final de la frase; un punto entre cifras como final; los dos puntos pegados a la ruta sin contar; sin repartir; la primera línea sin ceder lo que le sobra; lo impreso sin recibirlo; sin el marco; toda herramienta como `correr`; lo corto también por partes), 7 de `salida.ts` (el `ERROR` sin quitar su nota; notas sin mirar lo de detrás; notas solo delante de un código; la ruta sin mirar lo de detrás de `.txt`; la ruta en cualquier carpeta; tres notas de cabecera; `partesDeCorrer` sin el marco) y 2 de `cli.ts` (sin pintar las notas; las notas delante).
+> - **Batería** [VERIFICADO: sus salidas]: dos pasadas de `npm run todo`, tipos bien en las dos y **ninguna entera en verde, por la máquina**; cada prueba pasó en al menos una de las dos.
+>   1. Desde Git Bash, con 600 MB libres, 684 s: 41 de 42 archivos, **1223 pasan + 8 saltadas (1274)**; `servidor.test.ts` no acabó por el aborto nativo de vitest (`3221226505`): 43 pruebas sin correr. Solo, abortó otras 2 veces seguidas con el código nuevo y 0 de 2 con el de antes. Para no culpar a la máquina sin mirar, alternando el `src/` de antes y el de ahora 5 veces cada uno: **1 aborto con cada uno** (tras 8 y tras 10 pruebas). Con el nuevo murió cada vez en un sitio (tras 23, 24, 42 y 10 pruebas). No es el cambio, y `servidor` no carga `pantalla.ts`.
+>   2. Desde PowerShell con `npm.cmd`, con 446 MB libres, 1.453 s: **1262 pasan + 8 saltadas y 4 en rojo (1274)**, con `servidor` entero en verde. Tres, plazos agotados: en `caja`, «con los dos, gana `fd`» (8,9 s de 5) y «corre `npm`, que es un .cmd del sistema» (5,0 s); en `puntos`, «lo editado vuelve…» (30 s). La cuarta es una aserción de `lectura.test.ts` («una carpeta ignorada llena ya no tapa el proyecto…»: listó 4.000 archivos de `logs/`), y también es carga: `listaDeGit` le da 3 s a `git ls-files` y, si tarda más, recorre el disco sin el `.gitignore`. **Las cuatro, solas, en verde** (407 MB libres; `lectura` entera, 25 de 25, en 155 s).
+>
+>   `npm run construir`, bien: trae `dist/pantalla.js`, nuevo.
+> - **La CLI, mirada de verdad** [VERIFICADO: su salida]: `dist/` construido, lanzada desde PowerShell contra un proveedor de mentira en 127.0.0.1 con un guion de 7 llamadas, `LOCALAPPDATA` en el scratchpad; `mucho.js` imprime 300 líneas (unos 15.000 caracteres) y sale con 1, `lento.js` imprime 200 y sigue vivo. Sin la línea del punto de retorno, antes (pasos 1 a 3):
+>   ```
+>     ── paso 1/8 ──
+>      correr node mucho.js
+>        (La salida entera, 302 lineas, esta en C:/Users/samuel/AppData/Local/Temp/claude/67d2d977c94e6fdd/e34bca9b-9d66-4791-8564-2595b4bfb3ce/scratchpad/demo/datos/escuadron/salidas/9560-db3cf959/1.txt: aqui va recortada por el medio. `leer_archivo` con esa ruta (y `desde` para un trozo); para buscar en ella, `grep -n` con `correr` (`buscar` solo mira el proyecto).)
+>        codigo de salida: 1
+>        ok 1 - el caso 1 h …
+>
+>     ── paso 2/8 ──
+>      correr node mucho.js || echo x > .git/x
+>        ERROR: (La salida entera, 302 lineas, esta en C:/Users/samuel/AppData/Local/Temp/claude/67d2d977c94e6fdd/e34bca9b-9d66-4791-8564-2595b4bfb3ce/scratchpad/demo/datos/escuadron/salidas/9560-db3cf959/2.txt: aqui va recortada por el medio. `leer_archivo` con esa ruta (y `desde` para un trozo); para buscar en ella, `grep -n` con `correr` (`buscar` solo mira el proyecto).)
+>        '.git' no se toca (.git/x): es  …
+>
+>     ── paso 3/8 ──
+>      correr node lento.js
+>        (Todo lo que imprima, desde que empezo, va a C:/Users/samuel/AppData/Local/Temp/claude/67d2d977c94e6fdd/e34bca9b-9d66-4791-8564-2595b4bfb3ce/scratchpad/demo/datos/escuadron/salidas/9560-db3cf959/3.txt: `leer_archivo` con esa ruta (y `desde` para un trozo); para buscar en ella, `grep -n` con `correr` (`buscar` solo mira el proyecto).)
+>        no acabo en 3 s y sigue en segundo plano como [1] node lento.js: …
+>   ```
+>   Y después (pasos 1 a 4):
+>   ```
+>     ── paso 1/8 ──
+>      correr node mucho.js
+>        codigo de salida: 1
+>        ok 1 - el caso 1 hace lo que tiene que hacer
+>        ok 2 - el caso 2 hace lo que tiene que hacer
+>        ok 3 - el caso 3 hace lo que tiene que hacer
+>        ok 4 - el caso 4 hace lo que tiene que hacer
+>        ok 5 - el caso 5 hace lo que tiene que hacer
+>        ok 6 - el caso 6 hace lo que tiene que hacer
+>        ok 7 - el caso 7 hace lo que tiene que hacer
+>        ok 8 - el caso 8 hace lo que tiene que hacer
+>        ok 9 - el caso 9 hac …
+>        (La salida entera, 302 lineas, esta en C:/Users/samuel/AppData/Local/Temp/claude/67d2d977c94e6fdd/e34bca9b-9d66-4791-8564-2595b4bfb3ce/scratchpad/demo/datos/escuadron/salidas/7272-6ff08228/1.txt …)
+>
+>     ── paso 2/8 ──
+>      correr node mucho.js || echo x > .git/x
+>        ERROR: '.git' no se toca (.git/x): es el control de versiones, el unico deshacer que hay si algo sale mal.
+>        (Lo de antes en la linea ya habia corrido. Lo que imprimio:)
+>        ok 1 - el caso 1 hace lo que tiene que hacer
+>        ok 2 - el caso 2 hace lo que tiene que hacer
+>        ok 3 - el caso 3 hace lo que tiene que hacer
+>        ok 4 - el caso 4 hace lo que tiene que hacer
+>        ok 5 - el caso 5 hace lo que tiene que hacer
+>        ok 6 -  …
+>        (La salida entera, 302 lineas, esta en C:/Users/samuel/AppData/Local/Temp/claude/67d2d977c94e6fdd/e34bca9b-9d66-4791-8564-2595b4bfb3ce/scratchpad/demo/datos/escuadron/salidas/7272-6ff08228/2.txt …)
+>
+>     ── paso 3/8 ──
+>      correr node lento.js
+>        no acabo en 3 s y sigue en segundo plano como [1] node lento.js: no se ha cortado nada. Al pasar, llevaba 3 s sin imprimir nada (lo que mande a un archivo con `>` no se ve aqui; y callar no es colgar …
+>        Lo que alcanzo a imprimir (lo de despues, con `wait %1` o `jobs`):
+>        arrancando el servicio, paso 1 de 200
+>        arrancando el servicio, paso 2 de 200
+>        arrancando el servicio, paso 3 de 200
+>        arrancando el servi …
+>        (Todo lo que imprima, desde que empezo, va a C:/Users/samuel/AppData/Local/Temp/claude/67d2d977c94e6fdd/e34bca9b-9d66-4791-8564-2595b4bfb3ce/scratchpad/demo/datos/escuadron/salidas/7272-6ff08228/3.txt …)
+>
+>     ── paso 4/8 ──
+>      correr node corto.js
+>        codigo de salida: 0
+>        hola
+>   ```
+> - **Sin demostrar, y visto sin tocar**:
+>   - La nota acortada busca el final de su frase hasta 120 caracteres detrás de la ruta (los dos puntos pegados a ella, o el primer `.` o `;` que no va entre cifras). Si la otra sesión cambia el texto y ahí no hay final, la nota sale cortada justo detrás de la ruta («… <ruta> …)»): la ruta se sigue viendo entera. Si cambiara la FORMA de la ruta (`<pid>-<azar>/<n>.txt`, `src/salidas.ts`), la nota saldría recortada a 400 sin más: lo dirían las pruebas contra una caja de verdad de `pantalla.test.ts` y `salida.test.ts`.
+>   - La ventana no cambia (usa `salida.js` como antes; tipos bien): no se abrió. Sin prueba con el modelo de verdad: lo que lee no cambia.
+> - **Fusión** (14-11): `master` (`107f04e`) metido en la rama sin tocar código; el choque, solo en este handoff. Tras fusionar, `npm.cmd run construir`: la CLI corre de `dist/` y trae `dist/pantalla.js`, nuevo.
 
 > **08-11, nube, rama `claude/pensive-fermat-zh55fe` (sale de `claude/modest-curie-ztcpt1` en `d58c187`; juntada sobre `master`, `bf91e34`, en la rama `claude/trusting-mclaren-ec07b7`: ver «Al juntarla», al final): seis fallos pequeños de la revisión del 07-11 a los pasos A y B de `correr`.** Uno por commit, cada uno con su prueba vista en rojo antes del arreglo.
 >

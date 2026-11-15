@@ -22,6 +22,8 @@ import { alVacio } from "./eventos.js";
 import { diferencia } from "./diferencia.js";
 import type { LlamadaDeHerramienta, Mensaje } from "./historial.js";
 import { LIMITE_HISTORIAL, encogerResultadosViejos, historialRoto, podar } from "./historial.js";
+import { anadir, copiaMarcada, delBucle, mensajeDe, quitarDelBucle, marcasRotas } from "./marcas.js";
+import type { MensajeDelHistorial, MensajeMarcado, Parte } from "./marcas.js";
 import type { Caja, RutaDeFuera } from "./caja.js";
 import { PERMITIDOS } from "./caja.js";
 import { ejecutarHerramienta, nombresParaElModelo, soloLee } from "./herramientas.js";
@@ -530,21 +532,6 @@ function llamadaComoTexto(nombre: string): string {
 }
 
 /**
- * Si un mensaje de usuario del historial lo escribio el bucle y no la persona.
- * Para repintar un hilo guardado sin ensenarle como suyo lo que no dijo.
- */
-export function loEscribioElBucle(contenido: string): boolean {
-  return (
-    contenido === EMPUJE ||
-    contenido === CORTADA ||
-    contenido.startsWith(AVISO_DEL_FINAL) ||
-    contenido.startsWith(PREFIJO_SIN_CORRER) ||
-    contenido.startsWith(PREFIJO_PLAN_PENDIENTE) ||
-    (contenido.startsWith(PREFIJO_LLAMADA_EN_TEXTO) && contenido.includes(LLEGO_COMO_TEXTO))
-  );
-}
-
-/**
  * Si el resumen de `terminar` repite el texto de su MISMA respuesta, que ya
  * salio como `textoFin`. Es la regla de `resumenYaEnsenado` en vivo y la de
  * `repasar` (`sesion.ts`) al reabrir un hilo: una sola funcion, porque con dos
@@ -715,9 +702,10 @@ export interface OpcionesDeTurno {
  * de antes), el aviso de cambio va delante y lo nombra: ahi "el turno anterior
  * no era tuyo" es verdad se lea como se lea.
  *
- * Textos fijos, y todos aqui: al repintar un hilo, `repasar` (`sesion.ts`) los
- * reconoce por esta lista. Los dos primeros no cambian: los llevan los hilos
- * ya guardados.
+ * Todos aqui, y se pueden cambiar: cada uno va en el historial con su marca
+ * (`marcas.ts`), y al repintar un hilo se quita por ella, no por el texto. Los
+ * de los hilos de antes del 14-11 los reconoce `hilos-viejos.ts`, que tiene su
+ * propia copia.
  */
 export const TRAS_UN_CORTE = {
   usuario:
@@ -846,8 +834,8 @@ function notaTrasUnCorte(corte: Corte, ahora: string, ultimoQueContesto: string 
  * el historial (`podar` se lleva turnos enteros por el principio: lo que queda
  * detras de un aviso sigue siendo de quien nombra).
  *
- * Una sola linea y siempre con el mismo principio (`INICIO_DEL_CAMBIO`): al
- * repintar un hilo se reconoce y se quita (`repasar`, en `sesion.ts`).
+ * Una sola linea y siempre con el mismo principio (`INICIO_DEL_CAMBIO`). Al
+ * repintar un hilo se quita por su marca (`marcas.ts`), no por ese principio.
  */
 export const INICIO_DEL_CAMBIO = "(Cambio de modelo: ";
 export function notaDeCambioDeModelo(antes: string, ahora: string): string {
@@ -868,8 +856,8 @@ export function notaDeCambioDeModelo(antes: string, ahora: string): string {
  * vigente [medido por el usuario, 25-09-2026, ver `notaDeCambioDeModelo`]; con
  * el modo no se ha medido, y avisar cuesta una linea.
  *
- * Una sola linea y con el mismo principio, como el cambio de modelo: al
- * repintar un hilo se reconoce y se quita (`repasar`, en `sesion.ts`).
+ * Una sola linea y con el mismo principio, como el cambio de modelo, y al
+ * repintar un hilo se quita por su marca, como el.
  */
 export const INICIO_DEL_MODO = "(Cambio de modo: ";
 export function notaDeCambioDeModo(soloPlan: boolean): string {
@@ -888,9 +876,9 @@ export function notaDeCambioDeModo(soloPlan: boolean): string {
  * trabajo que se fue. [SUPUESTO: por lo medido con el cambio de modelo, ver
  * `notaDeCambioDeModelo`; con deshacer no se ha medido.]
  *
- * Una sola linea y con su principio, como las de modelo y modo: al repintar un
- * hilo se reconoce y se quita (`repasar`, en `sesion.ts`). Por eso se aplastan
- * los espacios: el mensaje o una ruta podrian traer un salto.
+ * Una sola linea y con su principio, como las de modelo y modo, y se aplastan
+ * los espacios: el mensaje o una ruta podrian traer un salto. Al repintar un
+ * hilo se quita por su marca, como ellas.
  */
 export const INICIO_DEL_DESHACER = "(Deshacer: ";
 export function notaDeDeshacer(antesDe: string, rutas: string[], hayMas: boolean): string {
@@ -927,6 +915,11 @@ const enUnaLinea = (texto: string): string => texto.replace(/\s+/g, " ").trim().
  * y el modo de AHORA, y guardarlo resucitaria unas instrucciones viejas.
  */
 export interface EstadoDeConversacion {
+  /**
+   * Cada `user` lleva pegada su marca (`marcas.ts`): de quien es cada trozo. No
+   * va en el objeto, asi que el JSON del hilo la lleva aparte (`estado.marcas`,
+   * en `hilos.ts`), y una copia que no pase por `copiaMarcada` la pierde.
+   */
   mensajes: Mensaje[];
   /** Como acabo el ultimo turno si no acabo bien: el siguiente se lo dice al modelo. */
   corte: ComoSeCorto | null;
@@ -980,7 +973,11 @@ export interface EstadoDeConversacion {
 }
 
 export class Conversacion {
-  readonly mensajes: Mensaje[];
+  /**
+   * El historial. Cada `user` es `MensajeMarcado`: dice quien escribio cada trozo
+   * (`marcas.ts`), y solo entra por `mensajeDe`, `delBucle` o `anadir`.
+   */
+  readonly mensajes: MensajeDelHistorial[];
   /** El bloque de notas del proyecto, leido UNA vez por conversacion. null = sin leer aun. */
   private notas: string | null = null;
   /**
@@ -1016,7 +1013,7 @@ export class Conversacion {
    * en que mensaje y en que posicion quedo, para retirarlo si el turno muere
    * antes (`retirarAvisoSinContestar`).
    */
-  private avisoSinContestar: { mensaje: { content: string }; desde: number; texto: string } | null = null;
+  private avisoSinContestar: { mensaje: MensajeMarcado; desde: number; texto: string } | null = null;
   /** Si el turno anterior fue en modo plan: si el siguiente va en el otro, se le dice. null = ninguno aun. */
   private ultimoModo: boolean | null = null;
   /**
@@ -1213,30 +1210,35 @@ export class Conversacion {
     const como = this.corte?.como ?? null;
     const corte = como === "usuario" || como === "error" ? como : null;
     const turno = this.corte?.turno ?? null;
-    return structuredClone({
-      mensajes,
-      corte,
-      ...(corte !== null && turno ? { turnoCortado: turno } : {}),
-      ...(como === "pasos" && turno ? { sinPasos: turno } : {}),
-      ...(this.ultimoQueContesto !== null ? { modelo: this.ultimoQueContesto } : {}),
-      ...(this.ultimoModo !== null ? { soloPlan: this.ultimoModo } : {}),
-      ...(puntos.length ? { puntos } : {}),
-      ...(this.deshecho ? { deshecho: this.deshecho } : {}),
-      ...(cambios.length ? { cambios } : {}),
-    });
+    return {
+      // Cada copia con la marca de su original (`marcas.ts`): `structuredClone` la perderia.
+      mensajes: copiaMarcada(mensajes),
+      ...structuredClone({
+        corte,
+        ...(corte !== null && turno ? { turnoCortado: turno } : {}),
+        ...(como === "pasos" && turno ? { sinPasos: turno } : {}),
+        ...(this.ultimoQueContesto !== null ? { modelo: this.ultimoQueContesto } : {}),
+        ...(this.ultimoModo !== null ? { soloPlan: this.ultimoModo } : {}),
+        ...(puntos.length ? { puntos } : {}),
+        ...(this.deshecho ? { deshecho: this.deshecho } : {}),
+        ...(cambios.length ? { cambios } : {}),
+      }),
+    };
   }
 
   /**
    * Mete una conversacion guardada, para que el turno siguiente la continue.
-   * Solo antes del primer turno, y solo si el historial es valido para la API:
-   * lo que viene de disco no se da por bueno.
+   * Solo antes del primer turno, y solo si el historial es valido para la API
+   * y cada mensaje del usuario dice quien lo escribio: lo que viene de disco no
+   * se da por bueno. Las marcas las pone `leerHilo` (`hilos.ts`), tambien a un
+   * hilo de antes de que las hubiera; aqui no se adivinan.
    */
   retomar(estado: EstadoDeConversacion): void {
     if (this.empezada) throw new Error("retomar solo vale antes del primer turno");
     if (estado.mensajes[0]?.role !== "user") throw new Error("el hilo no empieza por un mensaje del usuario");
-    const roto = historialRoto(estado.mensajes);
+    const roto = historialRoto(estado.mensajes) || marcasRotas(estado.mensajes);
     if (roto) throw new Error(`el hilo no se puede retomar: ${roto}`);
-    const copia = structuredClone(estado.mensajes);
+    const copia = copiaMarcada(estado.mensajes);
     this.mensajes.push(...copia);
     // Cada cambio, a su resultado; uno que no apunte a un `tool` no se toma (lo de disco no se da por bueno).
     for (const { mensaje, cambio } of estado.cambios ?? []) {
@@ -1381,10 +1383,9 @@ export class Conversacion {
     const { mensaje, desde, texto } = aviso;
     // Nada toca el contenido de un mensaje del usuario a mitad de turno (`podar`
     // quita turnos enteros y `encogerResultadosViejos` solo recorta `tool` y los
-    // argumentos de las escrituras), asi
-    // que sigue donde se puso. Si no, no se toca: podria ser texto de la persona.
-    if (!mensaje.content.startsWith(texto, desde)) return;
-    mensaje.content = mensaje.content.slice(0, desde) + mensaje.content.slice(desde + texto.length);
+    // argumentos de las escrituras), asi que sigue donde se puso. Si no, no se
+    // toca: lo que se quita es el trozo del bucle que se puso, y solo ese.
+    quitarDelBucle(mensaje, desde, texto);
   }
 
   private async turnoEnMarcha(texto: string, opciones: OpcionesDeTurno): Promise<string | null> {
@@ -1438,13 +1439,16 @@ export class Conversacion {
       ? `${notaTrasUnCorte(this.corte, this.modelo, this.ultimoQueContesto, juntado)}\n\n`
       : "";
     // El de modelo va el PRIMERO: `retirarAvisoSinContestar` lo busca al principio de la nota.
-    const nota = cambio + cambioDeModo + deshecho + corte;
+    // Cada una, un trozo del bucle (`marcas.ts`): asi se quita al repintar, y la de modelo, sola.
+    const notas: Parte[] = [cambio, cambioDeModo, deshecho, corte].map((texto) => ({ de: "bucle", texto }));
     this.corte = null;
     this.ultimoModo = enModoPlan;
     this.deshecho = null;
     this.rescates.clear();
     if (primero) {
-      this.mensajes.push({ role: "user", content: `Carpeta de trabajo: ${this.caja.raiz}\n\nMensaje del usuario: ${texto}` });
+      this.mensajes.push(
+        mensajeDe({ de: "bucle", texto: `Carpeta de trabajo: ${this.caja.raiz}\n\nMensaje del usuario: ` }, { de: "persona", texto }),
+      );
     } else if (juntado) {
       // El turno anterior murio antes de que el modelo contestara (un corte, un
       // fallo del proveedor): su mensaje se quedo el ultimo. Otro detras serian
@@ -1452,9 +1456,15 @@ export class Conversacion {
       // alternar usuario y assistant y los rechazan; no se ha comprobado con el
       // proveedor de aqui]. Se junta en ese mismo, sin borrar lo que dijo.
       if (cambio) this.avisoSinContestar = { mensaje: ultimo, desde: ultimo.content.length + 2, texto: cambio };
-      ultimo.content += `\n\n${nota}Mensaje nuevo del usuario: ${texto}`;
+      anadir(
+        ultimo,
+        { de: "bucle", texto: "\n\n" },
+        ...notas,
+        { de: "bucle", texto: "Mensaje nuevo del usuario: " },
+        { de: "persona", texto },
+      );
     } else {
-      const mensaje = { role: "user" as const, content: `${nota}${texto}` };
+      const mensaje = mensajeDe(...notas, { de: "persona", texto });
       this.mensajes.push(mensaje);
       if (cambio) this.avisoSinContestar = { mensaje, desde: 0, texto: cambio };
     }
@@ -1462,7 +1472,7 @@ export class Conversacion {
     // lo que quito: los puntos se mueven con sus mensajes. [medido, prueba en
     // rojo, 28-09-2026] Sin esto, al retomar el hilo cada boton salia bajo otro
     // mensaje o se perdia, y el de un turno ya podado, bajo el de uno que sigue.
-    const quitados = podar(this.mensajes, LIMITE_HISTORIAL, loEscribioElBucle);
+    const quitados = podar(this.mensajes, LIMITE_HISTORIAL);
     for (const de of this.puntosPropios.values()) de.mensaje -= quitados;
     // El mensaje del usuario de este turno, contado como en `estado` (sin el
     // sistema): de el colgara el punto. Siempre el ultimo, nuevo o juntado, y
@@ -1734,7 +1744,7 @@ export class Conversacion {
             texto: "la respuesta se corto al llegar al tope de tokens de salida; se le pide que lo haga por partes",
           });
           if (gastados >= maxPasos) break;
-          this.mensajes.push({ role: "user", content: CORTADA });
+          this.mensajes.push(delBucle(CORTADA));
           continue;
         }
         // Una llamada escrita como texto no es la respuesta ni el cierre: se le dice,
@@ -1747,7 +1757,7 @@ export class Conversacion {
             tipo: "aviso",
             texto: `El modelo escribio una llamada a «${enTexto}» como texto: no se ha ejecutado, y se le pide que la mande como herramienta.`,
           });
-          this.mensajes.push({ role: "user", content: llamadaComoTexto(enTexto) });
+          this.mensajes.push(delBucle(llamadaComoTexto(enTexto)));
           continue;
         }
         // Si en todo el turno solo ha mirado, esto no es un agente distraido: es
@@ -1794,16 +1804,13 @@ export class Conversacion {
             return resumen;
           }
           if (gastados >= maxPasos) break;
-          this.mensajes.push({ role: "user", content: freno });
+          this.mensajes.push(delBucle(freno));
           continue;
         }
         // Antes que el tope de pasos: si coinciden, esto dice mas que «se agotaron».
         if (vaciasSeguidas >= VACIAS_SEGUIDAS_MAX) return pararPorVacias();
         if (gastados >= maxPasos) break;
-        this.mensajes.push({
-          role: "user",
-          content: EMPUJE,
-        });
+        this.mensajes.push(delBucle(EMPUJE));
         continue;
       }
 
@@ -2199,12 +2206,12 @@ export class Conversacion {
       const quedan = maxPasos - gastados;
       if (quedan > 0 && quedan <= umbralDeAviso(maxPasos) && !avisadoDelFinal) {
         avisadoDelFinal = true;
-        this.mensajes.push({
-          role: "user",
-          content:
+        this.mensajes.push(
+          delBucle(
             `${AVISO_DEL_FINAL}${quedan} pasos de ${maxPasos}. Cierra ya con \`terminar\`, ` +
-            `diciendo honestamente que hiciste y que queda pendiente. No empieces nada nuevo.`,
-        });
+              `diciendo honestamente que hiciste y que queda pendiente. No empieces nada nuevo.`,
+          ),
+        );
         alEvento({
           tipo: "aviso",
           texto: `Quedan ${quedan} pasos de ${maxPasos}: se le ha pedido que cierre.`,

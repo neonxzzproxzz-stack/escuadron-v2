@@ -43,11 +43,12 @@ node --env-file=.env medir.js 5           lo mismo, con la clave del .env (medir
 ESCUADRON_MODELO=nvidia/nemotron-3-ultra-550b-a55b node medir.js 5
                                           el de referencia, por NVIDIA (no cobra), y el que va sin la variable: alli si NO hay
                                           OPENAI_BASE_URL en el entorno, y sin OPENAI_API_KEY usa NVIDIA_API_KEY_MUSE de ..\escuadron\.env
-node medir.js 5 edicion                   una tarea suelta (lectura, edicion, turnos, firma, shell)
+node medir.js 5 edicion                   una tarea suelta (lectura, edicion, turnos, firma, shell, lentas)
 ESCUADRON_SIN_INDICE=1 node medir.js 5    el mismo banco sin el indice (el A/B)
 ESCUADRON_TRAZAS=<carpeta> node medir.js 5    ademas, un JSON por corrida con sus eventos (lo que la tabla no dice)
 node banco/generar-tarifas.mjs            rehace el archivo grande de la tarea edicion
 node banco/generar-firma.mjs              rehace la partida y la solucion de la tarea firma
+node banco/generar-lentas.mjs             rehace el cotizador, la solucion y los casos de la tarea lentas
 node afinar.js lectura --control edicion  el agente afina su oficio y lo adopta si mejora lo medido (N=5). SÍ gasta API y EXIGE construir
 node afinar.js lectura --n 1              un ensayo del ciclo: no adopta nada
 node afinar.js --ver                      el oficio de ese modelo y lo intentado; --olvidar vuelve al de fábrica
@@ -712,7 +713,14 @@ su número, o no vale.
     solas y mira los MB libres. Una aserción fallida sí es un fallo; un `Test
     timed out` no lo dice. Las aserciones de tiempo (`expected 3147 to be less
     than 2000`) parecen fallos y son lo mismo [medido, 23-09]. Antes de la
-    batería, cierra la app, Edge de la demo y los servidores de prueba.
+    batería, cierra la app, Edge de la demo y los servidores de prueba. **Y se
+    evita, no se tolera subiendo el plazo** (usuario, 15-11): lo caro es lanzar
+    cada proceso, así que git solo donde la prueba mira lo que hace git (donde
+    mira la conversación, la sesión o la puerta, `RedEnMemoria` de
+    `pruebas/banco.ts`, que una prueba compara con `Puntos`) y la preparación una
+    vez y copiada (`repoDePlantilla`). Se ve en Linux con un `git` delante del
+    PATH que espera antes de cada orden (`sleep "$GIT_LENTO"; exec /usr/bin/git
+    "$@"`): a 0,7 s las de deshacer gastaban hasta 24 s de 30 [medido, 15-11].
   - **`Worker exited unexpectedly with exit code 3221226505` es un aborto
     nativo** (`0xC0000409`) de vitest, no una aserción: lo que no llegó a correr
     ni cuenta como fallado, y el `Tests` del resumen engaña (mira `Test Files` y

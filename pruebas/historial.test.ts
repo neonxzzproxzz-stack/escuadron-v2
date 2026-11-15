@@ -12,18 +12,22 @@ import {
   LIMITE_HISTORIAL, RECIENTES_INTOCABLES, RESTO_DE_RESULTADO, encogerResultadosViejos, historialRoto, podar, tamano,
 } from "../src/historial.js";
 import type { Mensaje } from "../src/historial.js";
-import { EMPUJE, TRAS_UN_CORTE, loEscribioElBucle, notaDeCambioDeModelo } from "../src/bucle.js";
+import { delBucle, loEscribioElBucle, mensajeDe } from "../src/marcas.js";
+import type { MensajeDelHistorial } from "../src/marcas.js";
+import { CORTADA, EMPUJE, TRAS_UN_CORTE, notaDeCambioDeModelo } from "../src/bucle.js";
 import { eventosRotos } from "../src/eventos.js";
 import type { Evento } from "../src/eventos.js";
 
-const sistema: Mensaje = { role: "system", content: "eres un agente" };
+const sistema: MensajeDelHistorial = { role: "system", content: "eres un agente" };
 const usuario = (t: string): Mensaje => ({ role: "user", content: t });
-const pide = (...ids: string[]): Mensaje => ({
+/** Uno de la persona, con su marca: los que `podar` mira. */
+const persona = (t: string): MensajeDelHistorial => mensajeDe({ de: "persona", texto: t });
+const pide = (...ids: string[]): MensajeDelHistorial => ({
   role: "assistant",
   content: null,
   tool_calls: ids.map((id) => ({ id, type: "function", function: { name: "leer", arguments: "{}" } })),
 });
-const responde = (id: string, contenido = "ok"): Mensaje => ({
+const responde = (id: string, contenido = "ok"): MensajeDelHistorial => ({
   role: "tool",
   tool_call_id: id,
   content: contenido,
@@ -80,24 +84,24 @@ describe("eventosRotos", () => {
 
 describe("podar", () => {
   it("tira turnos viejos enteros y corta siempre en un mensaje de usuario", () => {
-    const mensajes: Mensaje[] = [
+    const mensajes: MensajeDelHistorial[] = [
       sistema,
-      usuario("turno viejo " + "x".repeat(5_000)),
+      persona("turno viejo " + "x".repeat(5_000)),
       pide("a"),
       responde("a", "y".repeat(5_000)),
-      usuario("turno nuevo"),
+      persona("turno nuevo"),
       pide("b"),
       responde("b"),
     ];
-    podar(mensajes, 2_000, loEscribioElBucle);
+    podar(mensajes, 2_000);
     expect(mensajes[0]!.role).toBe("system");
-    expect(mensajes[1]).toEqual(usuario("turno nuevo"));
+    expect(mensajes[1]).toEqual(persona("turno nuevo"));
     expect(historialRoto(mensajes)).toBe("");
   });
 
   it("no se lleva el unico turno que queda, aunque se pase", () => {
-    const mensajes: Mensaje[] = [sistema, usuario("z".repeat(9_000))];
-    podar(mensajes, 100, loEscribioElBucle);
+    const mensajes: MensajeDelHistorial[] = [sistema, persona("z".repeat(9_000))];
+    podar(mensajes, 100);
     expect(mensajes).toHaveLength(2);
   });
 
@@ -105,20 +109,20 @@ describe("podar", () => {
     // Quien guarda la posicion de un mensaje la tiene que mover con el: los
     // puntos de deshacer (`bucle.ts`) se quedaban donde estaban, y al retomar
     // el hilo el boton de un turno salia bajo el mensaje de otro.
-    const tres = usuario("tres");
-    const mensajes: Mensaje[] = [
+    const tres = persona("tres");
+    const mensajes: MensajeDelHistorial[] = [
       sistema,
-      usuario("uno " + "x".repeat(5_000)), pide("a"), responde("a"),
-      usuario("dos " + "y".repeat(5_000)), pide("b"), responde("b"),
+      persona("uno " + "x".repeat(5_000)), pide("a"), responde("a"),
+      persona("dos " + "y".repeat(5_000)), pide("b"), responde("b"),
       tres, pide("c"), responde("c"),
     ];
-    expect(podar(mensajes, 2_000, loEscribioElBucle)).toBe(6);
+    expect(podar(mensajes, 2_000)).toBe(6);
     expect(mensajes.indexOf(tres)).toBe(7 - 6);
   });
 
   it("y cero si no quita nada", () => {
-    expect(podar([sistema, usuario("hola"), pide("a"), responde("a")], LIMITE_HISTORIAL, loEscribioElBucle)).toBe(0);
-    expect(podar([sistema, usuario("z".repeat(9_000))], 100, loEscribioElBucle)).toBe(0);
+    expect(podar([sistema, persona("hola"), pide("a"), responde("a")], LIMITE_HISTORIAL)).toBe(0);
+    expect(podar([sistema, persona("z".repeat(9_000))], 100)).toBe(0);
   });
 
   /**
@@ -135,41 +139,78 @@ describe("podar", () => {
     const grande = "x".repeat(5_000);
 
     it("un aviso del bucle a mitad del turno no es donde empieza un turno", () => {
-      const nuevo = usuario("ENCARGO 2: sigue");
-      const mensajes: Mensaje[] = [
+      const nuevo = persona("ENCARGO 2: sigue");
+      const aviso = delBucle(AVISO);
+      const mensajes: MensajeDelHistorial[] = [
         sistema,
-        usuario(`ENCARGO 1: ${grande}`), pide("a"), responde("a", grande),
-        usuario(AVISO), { role: "assistant", content: "Cierro: hice la mitad." },
+        persona(`ENCARGO 1: ${grande}`), pide("a"), responde("a", grande),
+        aviso, { role: "assistant", content: "Cierro: hice la mitad." },
         nuevo,
       ];
-      expect(loEscribioElBucle(AVISO)).toBe(true);
+      expect(loEscribioElBucle(aviso)).toBe(true);
 
-      expect(podar(mensajes, 2_000, loEscribioElBucle)).toBe(5);
+      expect(podar(mensajes, 2_000)).toBe(5);
       expect(mensajes).toEqual([sistema, nuevo]);
       expect(historialRoto(mensajes)).toBe("");
     });
 
     it("tampoco el empujon ni los frenos: si detras solo hay del bucle, el turno es uno y no se toca", () => {
-      const mensajes: Mensaje[] = [
+      const mensajes: MensajeDelHistorial[] = [
         sistema,
-        usuario(`ENCARGO 1: ${grande}`),
-        { role: "assistant", content: "Pienso." }, usuario(EMPUJE),
+        persona(`ENCARGO 1: ${grande}`),
+        { role: "assistant", content: "Pienso." }, delBucle(EMPUJE),
         pide("a"), responde("a", grande),
-        usuario(AVISO), { role: "assistant", content: "Cierro." },
+        delBucle(AVISO), { role: "assistant", content: "Cierro." },
       ];
-      expect(podar(mensajes, 2_000, loEscribioElBucle)).toBe(0);
+      expect(podar(mensajes, 2_000)).toBe(0);
       expect(mensajes[1]!.content).toContain("ENCARGO 1");
     });
 
     it("pero el de la persona con notas delante (cambio de modelo, un corte) sigue siendo suyo", () => {
-      const conNotas = usuario(`${notaDeCambioDeModelo("a", "b")}\n\n${TRAS_UN_CORTE.usuario}\n\nsigue`);
-      const mensajes: Mensaje[] = [
+      const conNotas = mensajeDe(
+        { de: "bucle", texto: `${notaDeCambioDeModelo("a", "b")}\n\n` },
+        { de: "bucle", texto: `${TRAS_UN_CORTE.usuario}\n\n` },
+        { de: "persona", texto: "sigue" },
+      );
+      const mensajes: MensajeDelHistorial[] = [
         sistema,
-        usuario(`ENCARGO 1: ${grande}`), pide("a"), responde("a", grande),
+        persona(`ENCARGO 1: ${grande}`), pide("a"), responde("a", grande),
         conNotas, { role: "assistant", content: "Sigo." },
       ];
-      expect(podar(mensajes, 2_000, loEscribioElBucle)).toBe(3);
+      expect(podar(mensajes, 2_000)).toBe(3);
       expect(mensajes[1]).toBe(conNotas);
+    });
+
+    /**
+     * Por la marca, no por el texto (14-11-2026). Hasta entonces, `podar` comparaba
+     * principios de frase: lo que la persona escribiera igual que un aviso no era
+     * suyo, y un mensaje nuevo del bucle que nadie anadiera a la lista si.
+     */
+    it("lo que escribe la persona es suyo aunque diga lo mismo que un aviso del bucle", () => {
+      const comoUnAviso = persona(AVISO);
+      const mensajes: MensajeDelHistorial[] = [
+        sistema,
+        persona(`ENCARGO 1: ${grande}`), pide("a"), responde("a", grande),
+        comoUnAviso, { role: "assistant", content: "Vale." },
+      ];
+      expect(podar(mensajes, 2_000)).toBe(3);
+      expect(mensajes[1]).toBe(comoUnAviso);
+    });
+
+    it("y lo que escribe el bucle es suyo aunque su texto no lo haya visto nunca nadie", () => {
+      const nuevo = delBucle("NOTA NUEVA DEL BUCLE: un texto que no esta en ninguna lista.");
+      const mensajes: MensajeDelHistorial[] = [
+        sistema,
+        persona(`ENCARGO 1: ${grande}`), pide("a"), responde("a", grande),
+        nuevo, { role: "assistant", content: "Cierro." },
+      ];
+      expect(podar(mensajes, 2_000)).toBe(0);
+      expect(mensajes[1]!.content).toContain("ENCARGO 1");
+    });
+
+    it("y CORTADA, tambien entera: ni el texto exacto de la persona es del bucle, ni al reves", () => {
+      expect(loEscribioElBucle(delBucle(CORTADA))).toBe(true);
+      expect(loEscribioElBucle(mensajeDe({ de: "persona", texto: CORTADA }))).toBe(false);
     });
   });
 });

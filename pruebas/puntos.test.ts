@@ -17,12 +17,13 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync,
+  cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * Estas pruebas lanzan `git` de verdad, y eso no cabe en los 5 s que vitest da
@@ -36,7 +37,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  */
 vi.setConfig({ testTimeout: 30_000 });
 
-import { Banco, ModeloDeMentira, contesta, deTipo, llamada } from "./banco.js";
+import { Banco, ModeloDeMentira, RedEnMemoria, contesta, deTipo, llamada } from "./banco.js";
 import { Conversacion } from "../src/bucle.js";
 import type { EstadoDeConversacion, Pedir } from "../src/bucle.js";
 import { eventosRotos } from "../src/eventos.js";
@@ -79,15 +80,36 @@ const nuevos = () => new Puntos(trabajo, { almacenes });
 
 /** Git del repositorio DEL USUARIO, para comprobar que no se toca. */
 function gitDelUsuario(...args: string[]): string {
-  return spawnSync("git", args, { cwd: trabajo, encoding: "utf8" }).stdout.trim();
+  return gitEn(trabajo, ...args);
+}
+
+function gitEn(carpeta: string, ...args: string[]): string {
+  return spawnSync("git", args, { cwd: carpeta, encoding: "utf8" }).stdout.trim();
+}
+
+/*
+ * El repositorio del usuario es preparacion: lo que se prueba es que los puntos no
+ * lo tocan. Se hace una vez (`hacerElDelUsuario`: init, add y commit, 3 ordenes de
+ * git, y cada una es un proceso) y cada prueba copia su `.git` y su archivo, sin
+ * lanzar git. Es el mismo repositorio, con el mismo commit. Lo que se mira antes y
+ * despues sigue saliendo de git, en la copia.
+ */
+let plantillaDelUsuario: string;
+function hacerElDelUsuario(): void {
+  beforeAll(() => {
+    plantillaDelUsuario = mkdtempSync(path.join(tmpdir(), "escuadron-puntos-usuario-"));
+    writeFileSync(path.join(plantillaDelUsuario, "suyo.txt"), "del usuario\n");
+    gitEn(plantillaDelUsuario, "init", "-q");
+    gitEn(plantillaDelUsuario, "add", "-A");
+    gitEn(plantillaDelUsuario, "-c", "user.name=Samuel", "-c", "user.email=s@ejemplo.com",
+      "commit", "-qm", "el commit del usuario");
+  });
+  afterAll(() => limpiar(plantillaDelUsuario));
 }
 
 function repoDelUsuario(): void {
-  gitDelUsuario("init", "-q");
+  cpSync(path.join(plantillaDelUsuario, ".git"), path.join(trabajo, ".git"), { recursive: true });
   escribir("suyo.txt", "del usuario\n");
-  gitDelUsuario("add", "-A");
-  gitDelUsuario("-c", "user.name=Samuel", "-c", "user.email=s@ejemplo.com",
-    "commit", "-qm", "el commit del usuario");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -120,6 +142,8 @@ describe("crear un punto", () => {
 });
 
 describe("el repositorio del usuario no se toca", () => {
+  hacerElDelUsuario();
+
   it("ni su historia, ni su HEAD, ni su area de preparacion", () => {
     repoDelUsuario();
     const antesLog = gitDelUsuario("log", "--oneline");
@@ -340,6 +364,75 @@ describe("vuelve byte a byte", () => {
   });
 });
 
+/**
+ * `RedEnMemoria` (banco.ts) hace de red sin git en las pruebas de la conversacion,
+ * la sesion y la ventana que miran lo que vuelve al disco y lo que se cuenta. Esto
+ * es lo que la sostiene: lo mismo en las dos carpetas, con git de verdad en una y
+ * en memoria en la otra, sale igual. Un archivo editado, uno borrado y uno creado
+ * en una carpeta nueva: lo que esas pruebas hacen y miran.
+ */
+describe("la red en memoria de las pruebas", () => {
+  /** Las carpetas y los archivos de una carpeta, con su contenido, sin lo que ninguna red guarda. */
+  function arbol(carpeta: string, prefijo = ""): string[] {
+    const salida: string[] = [];
+    for (const entrada of readdirSync(path.join(carpeta, prefijo), { withFileTypes: true })) {
+      const relativa = prefijo ? `${prefijo}/${entrada.name}` : entrada.name;
+      if (entrada.isDirectory()) salida.push(`${relativa}/`, ...arbol(carpeta, relativa));
+      else salida.push(`${relativa} = ${readFileSync(path.join(carpeta, relativa), "utf8")}`);
+    }
+    return salida.sort();
+  }
+
+  it("cuenta y devuelve lo mismo que la de git", () => {
+    const enMemoria = path.join(base, "en-memoria");
+    mkdirSync(enMemoria);
+    const enLasDos = (hacer: (carpeta: string) => void): void => [trabajo, enMemoria].forEach(hacer);
+    const escribirEn = (carpeta: string, ruta: string, texto: string): void => {
+      mkdirSync(path.dirname(path.join(carpeta, ruta)), { recursive: true });
+      writeFileSync(path.join(carpeta, ruta), texto);
+    };
+    enLasDos((c) => {
+      escribirEn(c, "lo_edita.ts", "uno\ndos\n");
+      escribirEn(c, "lo_borra.ts", "me van a borrar\n");
+      escribirEn(c, "sub/queda.md", "# queda\n");
+    });
+    const git = nuevos();
+    const memoria = new RedEnMemoria(enMemoria);
+    const deGit = git.crear("antes")!;
+    const deMemoria = memoria.crear();
+    expect(deMemoria).toMatch(/^[0-9a-f]{40}$/);
+    const antes = arbol(enMemoria);
+
+    enLasDos((c) => {
+      escribirEn(c, "lo_edita.ts", "uno\ntres\ncuatro\n");
+      rmSync(path.join(c, "lo_borra.ts"));
+      escribirEn(c, "sub/nueva/invento.ts", "x\n");
+    });
+    const despues = arbol(enMemoria);
+    expect(arbol(trabajo)).toEqual(despues);
+    expect(memoria.cambiosDesde(deMemoria)).toEqual(git.cambiosDesde(deGit));
+
+    // Deshacer: lo creado se va con su carpeta, y lo demas vuelve.
+    const rescateDeGit = git.volverA(deGit);
+    const rescateDeMemoria = memoria.volverA(deMemoria);
+    expect(rescateDeGit).toBeTruthy();
+    expect(rescateDeMemoria).toMatch(/^[0-9a-f]{40}$/);
+    expect(arbol(trabajo)).toEqual(antes);
+    expect(arbol(enMemoria)).toEqual(antes);
+
+    // Rehacer, con el rescate.
+    expect(git.volverA(rescateDeGit!)).toBeTruthy();
+    expect(memoria.volverA(rescateDeMemoria!)).toBeTruthy();
+    expect(arbol(trabajo)).toEqual(despues);
+    expect(arbol(enMemoria)).toEqual(despues);
+
+    // Un punto que no es suyo no vuelve, lo dice, y no toca nada.
+    expect(memoria.volverA(deGit)).toBeNull();
+    expect(memoria.motivoAlVolver).toContain("no existe");
+    expect(arbol(enMemoria)).toEqual(despues);
+  });
+});
+
 describe("cada carpeta lo suyo", () => {
   it("dos carpetas de trabajo no comparten puntos", () => {
     const otra = path.join(base, "otro");
@@ -447,6 +540,30 @@ class EspiaDePuntos implements RedDeSeguridad {
 
   get veces(): number {
     return this.vistas.length;
+  }
+}
+
+/**
+ * Una red sin git, para las pruebas que miran DONDE cuelga cada punto (de que
+ * mensaje, y que se ensena al volver) y no lo que guarda: cada punto, un hash de
+ * 40 como los de git (con otro, `leerHilo` rechaza el hilo), y volver siempre
+ * puede, sin tocar el disco. Lo que guarda y devuelve git lo prueban las de
+ * arriba, y las que miran el disco, con git de verdad.
+ */
+class RedSinGit implements RedDeSeguridad {
+  readonly motivo = "";
+  readonly motivoAlVolver = "";
+
+  crear(): string {
+    return randomBytes(20).toString("hex");
+  }
+
+  cambiosDesde(): Cambios {
+    return { archivos: 0, anadidas: 0, quitadas: 0, rutas: [] };
+  }
+
+  volverA(): string {
+    return this.crear();
   }
 }
 
@@ -621,8 +738,9 @@ describe("deshacer desde la conversacion, entre turnos", () => {
   const escribe = (ruta: string) => contesta("", [llamada("escribir_archivo", { ruta, contenido: "# x\n" })]);
   const termina = (resumen = "Ya.") => contesta("", [llamada("terminar", { resumen })]);
   const existe = (ruta: string) => existsSync(path.join(banco.carpeta, ruta));
-  const conGit = (modelo: { pedir: Pedir }) =>
-    new Conversacion(banco.caja, modelo.pedir, "(de mentira)", new Puntos(banco.carpeta, { almacenes }));
+  const conRed = (modelo: { pedir: Pedir }, red: RedDeSeguridad) =>
+    new Conversacion(banco.caja, modelo.pedir, "(de mentira)", red);
+  const conGit = (modelo: { pedir: Pedir }) => conRed(modelo, new Puntos(banco.carpeta, { almacenes }));
   const turnoDe = (c: Conversacion, texto: string) =>
     c.turno(texto, { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
   const puntos = () => deTipo(banco.eventos, "punto").map((p) => p.punto);
@@ -707,7 +825,8 @@ describe("deshacer desde la conversacion, entre turnos", () => {
 
   it("rehacer: el rescate devuelve lo deshecho, y entonces no hay nada que decirle", async () => {
     const modelo = new ModeloDeMentira(escribe("nuevo.md"), termina(), contesta("Vale."));
-    const c = conGit(modelo);
+    // En memoria (`RedEnMemoria`): con git, el turno, deshacer y rehacer eran 24 ordenes.
+    const c = conRed(modelo, new RedEnMemoria(banco.carpeta));
     await turnoDe(c, "crea nuevo.md");
     const vuelta = c.volverA(puntos()[0]!);
     if (!("tipo" in vuelta) || vuelta.tipo !== "deshecho") throw new Error(`no volvio: ${JSON.stringify(vuelta)}`);
@@ -752,7 +871,8 @@ describe("deshacer desde la conversacion, entre turnos", () => {
     const modelo = new ModeloDeMentira(
       escribe("a.md"), termina(), escribe("b.md"), termina(), contesta("Vale."),
     );
-    const c = conGit(modelo);
+    // En memoria (`RedEnMemoria`): con git, dos turnos y dos deshacer eran 27 ordenes.
+    const c = conRed(modelo, new RedEnMemoria(banco.carpeta));
     await turnoDe(c, "crea a.md");
     await turnoDe(c, "crea b.md");
     const [pa, pb] = puntos();
@@ -825,17 +945,25 @@ describe("deshacer desde la conversacion, entre turnos", () => {
    * tercero lo bastante grande para que al empezar se pase y se pode SOLO el
    * primero. Con los tres grandes se irian el primero y el segundo, y no
    * quedaria un turno del medio que ver moverse.
+   *
+   * Las cuatro primeras miran de que mensaje cuelga cada punto, y no lo que
+   * guarda: van con `RedSinGit`, y git no llega a lanzarse. Cada turno con su
+   * punto son 5 o 6 ordenes de git (crearlo, y lo que cambio al cerrar) y cada
+   * volver, 8; cada orden es un proceso, y en un Windows cargado cada uno cuesta
+   * [medido, 15-11, Linux con un `git` que espera 0,7 s antes de cada orden: «al
+   * reabrirlo» lanzaba 32 ordenes, 22,7 s de los 30 del plazo]. La ultima mira
+   * el disco: esa, con `RedEnMemoria`, que lo devuelve sin git.
    */
   describe("cuando podar se lleva los turnos viejos", () => {
     const uno = `uno: crea a.md ${"x".repeat(Math.round(LIMITE_HISTORIAL * 0.62))}`;
     const dos = "dos: crea b.md";
     const tres = `tres: crea c.md ${"z".repeat(Math.round(LIMITE_HISTORIAL * 0.42))}`;
 
-    /** Los tres turnos, cada uno con su punto, y el hilo antes y despues de podar. */
-    async function tresTurnos() {
-      const c = conGit(new ModeloDeMentira(
+    /** Los tres turnos, cada uno con su punto en esa red, y el hilo antes y despues de podar. */
+    async function tresTurnos(red: RedDeSeguridad) {
+      const c = conRed(new ModeloDeMentira(
         escribe("a.md"), termina(), escribe("b.md"), termina(), escribe("c.md"), termina(),
-      ));
+      ), red);
       await turnoDe(c, uno);
       await turnoDe(c, dos);
       const antes = c.estado()!;
@@ -864,12 +992,12 @@ describe("deshacer desde la conversacion, entre turnos", () => {
       estado.mensajes.findIndex((m) => m.role === "user" && m.content.endsWith(texto));
 
     it("el punto del turno que provoca la poda cuelga del mensaje de ESE turno", async () => {
-      const { despues, p3 } = await tresTurnos();
+      const { despues, p3 } = await tresTurnos(new RedSinGit());
       expect(colgadoDe(despues, p3)).toBe(posicionDe(despues, tres));
     });
 
     it("el de un turno que sigue en el historial cuelga del mismo mensaje que antes de podar", async () => {
-      const { antes, despues, p2 } = await tresTurnos();
+      const { antes, despues, p2 } = await tresTurnos(new RedSinGit());
       expect(colgadoDe(antes, p2)).toBe(posicionDe(antes, dos));
       expect(colgadoDe(despues, p2)).toBe(posicionDe(despues, dos));
     });
@@ -878,7 +1006,7 @@ describe("deshacer desde la conversacion, entre turnos", () => {
       // La trampa del arreglo obvio: mover las posiciones deja la del turno
       // podado en negativo, y `leerHilo` exige `nonnegative` y rechaza el hilo
       // ENTERO. La conversacion se perderia por culpa de un boton.
-      const { despues, p1, p2, p3 } = await tresTurnos();
+      const { despues, p1, p2, p3 } = await tresTurnos(new RedSinGit());
 
       // Lo mas grave primero: con ese arreglo, el rojo dice que el hilo no se lee.
       const hilos = path.join(base, "hilos");
@@ -902,7 +1030,7 @@ describe("deshacer desde la conversacion, entre turnos", () => {
     });
 
     it("al reabrirlo, cada boton sale bajo SU mensaje, y volver es volver a antes de el", async () => {
-      const { despues, p1, p2, p3 } = await tresTurnos();
+      const { despues, p1, p2, p3 } = await tresTurnos(new RedSinGit());
       const deQuien = new Map([[p1, uno], [p2, dos], [p3, tres]]);
 
       // Lo que pinta la ventana al reabrir el hilo: cada punto detras del
@@ -919,7 +1047,7 @@ describe("deshacer desde la conversacion, entre turnos", () => {
 
       // Y otra conversacion que lo retoma vuelve con cada uno a antes de SU
       // mensaje: lo que ensena al volver es el principio del de encima.
-      const otra = conGit(new ModeloDeMentira());
+      const otra = conRed(new ModeloDeMentira(), new RedSinGit());
       otra.retomar(despues);
       for (const { punto, mensaje } of despues.puntos ?? []) {
         const suyo = despues.mensajes[mensaje];
@@ -934,7 +1062,9 @@ describe("deshacer desde la conversacion, entre turnos", () => {
     it("en vivo, el de un turno ya podado sigue valiendo: la ventana aun ensena su boton", async () => {
       // Un guardian, no un rojo: con la posicion mal, `volverA` ya funcionaba,
       // porque no la mira. Lo que no puede hacer el arreglo es quitarlo.
-      const { c, p1 } = await tresTurnos();
+      // Mira lo que vuelve en el disco: en memoria (`RedEnMemoria`), que lo devuelve.
+      // Con git eran 26 ordenes.
+      const { c, p1 } = await tresTurnos(new RedEnMemoria(banco.carpeta));
 
       expect(c.cambiosAlVolver(p1)).toMatchObject({ cambios: { archivos: 3 } });
       expect(c.volverA(p1)).toMatchObject({ tipo: "deshecho", antesDe: expect.stringMatching(/^uno: crea a\.md x/) });

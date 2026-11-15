@@ -20,6 +20,12 @@
  * ya llegan tapados al historial (`lectura.ts`); lo que pegues tu en el chat,
  * no. Es una copia de contenido del proyecto FUERA del proyecto, junto a los
  * puntos de retorno.
+ *
+ * **Quien escribio cada mensaje del usuario** va en `estado.marcas` (`marcas.ts`):
+ * en memoria la marca va pegada al mensaje y no sale en su JSON, asi que al
+ * guardar se escribe aparte y al leer se vuelve a pegar. Un hilo de antes del
+ * 14-11-2026 no la trae: se le pone al leerlo, por el texto, como se decidia
+ * entonces (`hilos-viejos.ts`), y es el UNICO sitio que lo mira.
  */
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -31,6 +37,8 @@ import { z } from "zod";
 
 import type { EstadoDeConversacion } from "./bucle.js";
 import { historialRoto } from "./historial.js";
+import { marcaPorElTexto } from "./hilos-viejos.js";
+import { marcar, marcasParaGuardar, ponerMarcasGuardadas, marcasRotas } from "./marcas.js";
 import { TOPE_RUTAS } from "./puntos.js";
 import { TOPE_LARGO_DE_LINEA, TOPE_LINEAS_ENSENADAS } from "./diferencia.js";
 
@@ -44,6 +52,23 @@ export interface Hilo {
   /** El primer encargo, recortado: lo que sale en `--hilos`. */
   titulo: string;
   estado: EstadoDeConversacion;
+}
+
+/**
+ * Lo que la lista ensena de un hilo (`--hilos`, el lateral de la ventana, las
+ * carpetas recientes), sin la conversacion, que es lo que pesa. Para retomarlo,
+ * `leerHilo` con su id, que lo valida entero.
+ *
+ * De solo lectura: es el mismo objeto que se guarda en `leidos`, y cambiarlo en
+ * una lista lo cambiaria en las siguientes.
+ */
+export interface ResumenDeHilo {
+  readonly id: string;
+  readonly carpeta: string;
+  readonly titulo: string;
+  readonly actualizado: string;
+  /** Cuantos mensajes tiene la conversacion. */
+  readonly mensajes: number;
 }
 
 /** `AAAAMMDD-HHMMSS-xxxx`, en UTC. Sin puntos ni barras: ver `leerHilo`. */
@@ -133,6 +158,14 @@ const CAMBIO = z.object({
   sinEnsenar: CUENTA,
   aproximado: z.boolean(),
 });
+/**
+ * La marca de un mensaje del usuario (`marcas.ts`): de quien es cada trozo, por su
+ * largo. Aqui la forma; que case con su mensaje lo mira `ponerMarcasGuardadas`.
+ */
+const MARCA = z.object({
+  mensaje: z.number().int().nonnegative(),
+  trozos: z.array(z.object({ de: z.enum(["persona", "bucle"]), largo: z.number().int().nonnegative() })).min(1),
+});
 /** El nombre de un modelo: una linea, corta y no vacia. */
 const NOMBRE_DE_MODELO = /^[^\r\n]{1,200}$/;
 
@@ -180,13 +213,16 @@ const HILO = z.object({
       .optional(),
     // Sin esto zod lo quitaria al leer, y las filas de un hilo retomado salian sin «+10 −13».
     cambios: z.array(z.object({ mensaje: z.number().int().nonnegative(), cambio: CAMBIO })).optional(),
+    // Quien escribio cada mensaje del usuario. Desde el 14-11-2026; un hilo sin
+    // esto es de antes, y se le pone al leerlo. Una version de antes lo ignora.
+    marcas: z.array(MARCA).optional(),
   }),
 });
 
 /** El problema de un estado para volver al modelo, o "" si vale. */
 function estadoRoto(estado: EstadoDeConversacion): string {
   if (estado.mensajes[0]?.role !== "user") return "no empieza por un mensaje del usuario";
-  return historialRoto(estado.mensajes);
+  return historialRoto(estado.mensajes) || marcasRotas(estado.mensajes);
 }
 
 /**
@@ -202,8 +238,11 @@ export function guardarHilo(hilo: Hilo, carpeta = carpetaDeHilos()): void {
   mkdirSync(carpeta, { recursive: true });
   const destino = path.join(carpeta, `${hilo.id}.json`);
   const temporal = `${destino}.${process.pid}.tmp`;
-  writeFileSync(temporal, JSON.stringify(hilo), "utf8");
+  // Las marcas, aparte: pegadas al mensaje, `JSON.stringify` no las ve.
+  const enDisco = { ...hilo, estado: { ...hilo.estado, marcas: marcasParaGuardar(hilo.estado.mensajes) } };
+  writeFileSync(temporal, JSON.stringify(enDisco), "utf8");
   renameSync(temporal, destino);
+  olvidar(carpeta, hilo.id);
 }
 
 /**
@@ -230,7 +269,17 @@ export function leerHilo(id: string, carpeta = carpetaDeHilos()): { hilo: Hilo }
   if (!leido.success || leido.data.id !== id) {
     return { motivo: `el archivo de '${id}' no es un hilo valido` };
   }
-  const hilo = leido.data as Hilo;
+  const { marcas, ...estado } = leido.data.estado;
+  const hilo = { ...leido.data, estado } as Hilo;
+  // Las guardadas, si las trae, o las de su texto si es de antes de que las hubiera.
+  // Unas que no casan no se cambian por las del texto: el hilo se escribio con
+  // ellas, y adivinar seria peor que rechazarlo.
+  if (marcas) {
+    const problema = ponerMarcasGuardadas(hilo.estado.mensajes, marcas);
+    if (problema) return { motivo: `el hilo '${id}' no se puede retomar: ${problema}` };
+  } else {
+    for (const mensaje of hilo.estado.mensajes) if (mensaje.role === "user") marcar(mensaje, marcaPorElTexto(mensaje.content));
+  }
   const roto = estadoRoto(hilo.estado);
   if (roto) return { motivo: `el hilo '${id}' no se puede retomar: ${roto}` };
   return { hilo };
@@ -274,16 +323,15 @@ export function eliminarHilo(id: string, carpeta = carpetaDeHilos()): string | n
   const ruta = path.join(carpeta, `${id}.json`);
   if (!existsSync(ruta)) return `no hay ningun hilo '${id}' en ${carpeta}`;
   rmSync(ruta);
+  olvidar(carpeta, id);
   return null;
 }
 
 /**
- * Los hilos de una carpeta de trabajo, el mas reciente primero.
- *
- * Uno que no se puede leer no tumba la lista: se salta. Lee cada archivo
- * entero; con cientos de hilos grandes habria que guardar un indice aparte.
+ * Los hilos de una carpeta de trabajo, el mas reciente primero: su resumen.
+ * Uno que no se puede leer no tumba la lista: se salta.
  */
-export function hilosDe(carpetaDeTrabajo: string, carpeta = carpetaDeHilos()): Hilo[] {
+export function hilosDe(carpetaDeTrabajo: string, carpeta = carpetaDeHilos()): ResumenDeHilo[] {
   return todos(carpeta).filter((hilo) => mismaCarpeta(hilo.carpeta, carpetaDeTrabajo));
 }
 
@@ -301,18 +349,83 @@ export function carpetasRecientes(carpeta = carpetaDeHilos(), tope = 8): string[
   return vistas;
 }
 
-/** Todos los hilos que se pueden leer, el mas reciente primero. */
-function todos(carpeta: string): Hilo[] {
+/** Lo que dio `leerHilo` con un archivo, resumido, y la firma que tenia antes de leerlo. */
+type Leido = { firma: string } & ({ resumen: ResumenDeHilo } | { motivo: string });
+
+/**
+ * Lo leido de cada carpeta de hilos, por nombre de archivo.
+ *
+ * La ventana pide la lista al acabar CADA turno y al conectar, y leerlos todos
+ * cada vez era releer, parsear y validar decenas de MB, sincrono, en el bucle
+ * de eventos del servidor. Asi un listado cuesta un `stat` por archivo y relee
+ * solo lo que cambio [medido, 15-11-2026, 200 hilos de 222 KB: una mediana de
+ * 142 a 167 ms por listado sin esto, y de 1,2 a 1,3 ms con esto]. En memoria y
+ * no en un indice en disco: lo caro es el servidor, que vive lo que la app, y
+ * un indice seria otro archivo de disco que validar y tener al dia entre la CLI
+ * y la app, y aun asi haria falta el `stat` para saber si sigue valiendo.
+ */
+const leidos = new Map<string, Map<string, Leido>>();
+
+/**
+ * Lo que `stat` cambia cuando alguien escribe o sustituye el archivo: tamano,
+ * fecha de modificacion e inodo (`guardarHilo` sustituye con `rename`). Un
+ * cambio de mas solo cuesta releer uno; uno de menos dejaria en la lista un
+ * hilo viejo.
+ *
+ * Sin `ctime`: en Windows es la ChangeTime de NTFS, y si la moviera quien solo
+ * lee (un antivirus que deja la fecha de acceso como estaba), aqui no se
+ * acertaria nunca [SUPUESTO: no se ha visto, y no se ha mirado en Windows].
+ */
+function firma(ruta: string): string {
+  const { size, mtimeMs, ino } = statSync(ruta);
+  return `${size}:${mtimeMs}:${ino}`;
+}
+
+/**
+ * Lo que escribe o borra este proceso se relee aunque la firma no lo note: con
+ * fechas gruesas (FAT) y sin inodos, un nombre cambiado por otro igual de largo
+ * deja el archivo con el mismo tamano y la misma fecha.
+ */
+function olvidar(carpeta: string, id: string): void {
+  leidos.get(path.resolve(carpeta))?.delete(`${id}.json`);
+}
+
+/** Lo que la lista necesita de lo que dio `leerHilo`: el resumen, o por que no vale. */
+function resumir(leido: { hilo: Hilo } | { motivo: string }): { resumen: ResumenDeHilo } | { motivo: string } {
+  if ("motivo" in leido) return leido;
+  const { id, carpeta, titulo, actualizado, estado } = leido.hilo;
+  return { resumen: { id, carpeta, titulo, actualizado, mensajes: estado.mensajes.length } };
+}
+
+/** Todos los hilos que se pueden leer, resumidos y el mas reciente primero. */
+function todos(carpeta: string): ResumenDeHilo[] {
+  const clave = path.resolve(carpeta);
   let archivos: string[];
   try {
     archivos = readdirSync(carpeta).filter((a) => a.endsWith(".json"));
   } catch {
+    leidos.delete(clave);
     return []; // no esta la carpeta: no es un fallo, es que no hay ninguno
   }
-  const hilos: Hilo[] = [];
+  const antes = leidos.get(clave);
+  // Se rehace entero: lo que ya no esta en la carpeta sale tambien de aqui.
+  const ahora = new Map<string, Leido>();
   for (const archivo of archivos) {
-    const leido = leerHilo(archivo.slice(0, -".json".length), carpeta);
-    if ("hilo" in leido) hilos.push(leido.hilo);
+    const id = archivo.slice(0, -".json".length);
+    if (!ID_VALIDO.test(id)) continue; // `leerHilo` lo rechazaria sin abrirlo
+    let deAhora: string;
+    try {
+      deAhora = firma(path.join(carpeta, archivo));
+    } catch {
+      continue; // se borro entre `readdirSync` y `statSync`
+    }
+    const visto = antes?.get(archivo);
+    // La firma, ANTES de leer: si otro lo reescribe mientras se lee, la del
+    // listado siguiente ya no casa y se relee. Tomada despues, se quedaria lo viejo.
+    ahora.set(archivo, visto?.firma === deAhora ? visto : { firma: deAhora, ...resumir(leerHilo(id, carpeta)) });
   }
-  return hilos.sort((a, b) => b.actualizado.localeCompare(a.actualizado));
+  leidos.set(clave, ahora);
+  const resumenes: ResumenDeHilo[] = [];
+  for (const leido of ahora.values()) if ("resumen" in leido) resumenes.push(leido.resumen);
+  return resumenes.sort((a, b) => b.actualizado.localeCompare(a.actualizado));
 }
