@@ -18,7 +18,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 
 import { CajaDePrueba } from "./banco.js";
 import { Caja } from "../src/caja.js";
-import { TOPE_ARCHIVOS, buscar, formatear } from "../src/lectura.js";
+import { TOPE_ARCHIVOS, TOPE_LINEA_REGEX, buscar, formatear } from "../src/lectura.js";
 
 /*
  * Git, solo donde la prueba trata de git; y alli, sin plazo.
@@ -54,10 +54,16 @@ describe("buscar con regex no cuelga el agente", () => {
   cajaPorPrueba(SIN_GIT);
 
   it("una linea minificada larguisima no se le pasa a la regex, y se dice", async () => {
-    writeFileSync(dentro("vendor.min.js"), "x".repeat(40_000), "utf8");
-    const arranque = Date.now();
+    // Que no se le paso, sin cronometro: [medido, 23-09] `expected 3147 to be less
+    // than 2000` en una maquina cargada, con git dentro de lo medido. Se ve en lo
+    // que dice: la linea se salto, y no hizo falta cortar. 200.000 y no 40.000:
+    // [medido, 14-11, Node 22] sobre 40.000 esta regex tarda ya 2 s, menos que el
+    // presupuesto de la busqueda; es cuadratica, y sobre 200.000 son unos 50 s. Si
+    // se le pasara, el presupuesto la cortaria en cualquier maquina, y lo diria.
+    writeFileSync(dentro("vendor.min.js"), "x".repeat(200_000), "utf8");
     const salida = await prueba.caja.buscar(".*function.*export", { regex: true });
-    expect(Date.now() - arranque).toBeLessThan(2_000);
+    expect(salida).toContain(`1 linea(s) de mas de ${TOPE_LINEA_REGEX} caracteres`);
+    expect(salida).not.toContain("se paro por tiempo");
     // Un "no aparece" a secas mentiria: esa linea no se miro. Y se ofrece la
     // salida que si funciona.
     expect(salida).toContain("no se miraron");
