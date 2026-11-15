@@ -712,7 +712,14 @@ su número, o no vale.
     solas y mira los MB libres. Una aserción fallida sí es un fallo; un `Test
     timed out` no lo dice. Las aserciones de tiempo (`expected 3147 to be less
     than 2000`) parecen fallos y son lo mismo [medido, 23-09]. Antes de la
-    batería, cierra la app, Edge de la demo y los servidores de prueba.
+    batería, cierra la app, Edge de la demo y los servidores de prueba. **Y se
+    evita, no se tolera subiendo el plazo** (usuario, 15-11): lo caro es lanzar
+    cada proceso, así que git solo donde la prueba mira lo que hace git (donde
+    mira la conversación, la sesión o la puerta, `RedEnMemoria` de
+    `pruebas/banco.ts`, que una prueba compara con `Puntos`) y la preparación una
+    vez y copiada (`repoDePlantilla`). Se ve en Linux con un `git` delante del
+    PATH que espera antes de cada orden (`sleep "$GIT_LENTO"; exec /usr/bin/git
+    "$@"`): a 0,7 s las de deshacer gastaban hasta 24 s de 30 [medido, 15-11].
   - **`Worker exited unexpectedly with exit code 3221226505` es un aborto
     nativo** (`0xC0000409`) de vitest, no una aserción: lo que no llegó a correr
     ni cuenta como fallado, y el `Tests` del resumen engaña (mira `Test Files` y
