@@ -89,9 +89,12 @@ no se vio fallar, se reinició antes; es como Node carga `dist/servidor.js`].
 tras cambiar de rama o un `git checkout` de `src/`, que reescriben las fechas
 aunque el contenido sea el mismo [medido, 22-09]: construye otra vez.
 
-**La batería corre en GitHub en cada push, en cualquier rama**
-(`.github/workflows/pruebas.yml`): Linux con Node 22.13 y 24, Windows con 24;
-macOS solo a mano (pestaña Actions). El remoto es privado y no hay `gh`: el CI
+**La batería corre en GitHub** (`.github/workflows/pruebas.yml`): en cada push,
+Linux con Node 24; en `master` y a mano (pestaña Actions, en cualquier rama),
+también Linux con 22.13 y Windows con 24; macOS, solo a mano; un push que solo
+toca documentos, nada. Son 2.000 minutos al mes, Windows cuenta doble, y el
+15-11 se acabaron [medido: ~2.305, la run 194 no arrancó]: para ver Windows en
+una rama, se lanza a mano. El remoto es privado y no hay `gh`: el CI
 se lee por la API de GitHub con el token de `GITHUB_PERSONAL_ACCESS_TOKEN`, sin
 imprimirlo, no con la sesión del navegador (usuario, 31-10): `actions/runs`,
 `actions/runs/<id>/jobs` y el FINAL de `actions/jobs/<id>/logs`, que entero no

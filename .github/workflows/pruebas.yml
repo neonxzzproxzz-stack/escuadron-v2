@@ -1,18 +1,34 @@
-# La bateria entera en cada push, sin gastar API: ninguna prueba sale de
-# 127.0.0.1. Lo que contesta, y hasta el 14-09-2026 no se sabia: si lo que solo
-# se ha corrido en Windows 11 con Node 24 aguanta en Linux y macOS (la rama
-# POSIX de matar el arbol, `--permission`, la jaula de Python), y si arranca en
-# el suelo de `engines`, Node 22.13 (las pruebas de la CLI usan
-# `--experimental-transform-types`).
+# La bateria, sin gastar API: ninguna prueba sale de 127.0.0.1. Lo que contesta,
+# y hasta el 14-09-2026 no se sabia: si lo que solo se ha corrido en Windows 11
+# con Node 24 aguanta en Linux y macOS (la rama POSIX de matar el arbol,
+# `--permission`, la jaula de Python), y si arranca en el suelo de `engines`,
+# Node 22.13 (las pruebas de la CLI usan `--experimental-transform-types`).
 #
-# macOS va aparte y solo a mano: en un repo privado sus minutos cuentan varias
-# veces mas que los de Linux, y con cada push se comeria el cupo gratis.
-# Windows con Node 24 solo, porque es la maquina donde ya corre todo a diario.
+# Cuanto corre y cuando, por los minutos (usuario, 15-11-2026): el repo es
+# privado y la cuenta trae 2.000 al mes, con Windows contando doble. [medido,
+# 15-11, por la API] En noviembre iban 129 runs, unos 851 min de Linux y 727 de
+# Windows: ~2.305 facturables, y la run 194 ya no arranco (los trabajos, muertos
+# en 2 s sin un paso). Windows era mas de la mitad del gasto.
+#   - En cada push, en cualquier rama: Linux con Node 24, lo que mas pilla por
+#     lo que menos cuesta (~4 min).
+#   - En `master` (cada fusion) y a mano (pestana Actions, «Run workflow», en la
+#     rama que sea): ademas Linux con Node 22.13 y Windows con Node 24. Windows
+#     sigue haciendo falta: el 15-11 fue el unico que pillo la prueba de `podar`
+#     que dependia del largo del prompt (run 184).
+#   - macOS, solo a mano: sus minutos cuentan varias veces mas que los de Linux.
+#   - Un push que solo toca documentos no lanza nada (`paths-ignore`). Solo los
+#     que ninguna prueba lee: `piloto/*.md` no va aqui, que lo leen las del piloto.
 
 name: pruebas
 
 on:
   push:
+    paths-ignore:
+      - "handoff.md"
+      - "CLAUDE.md"
+      - "README.md"
+      - "docs/**"
+      - "notas/**"
   workflow_dispatch:
 
 permissions:
@@ -23,7 +39,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  todo:
+  # En cada push.
+  linux:
+    name: ubuntu-latest · node 24
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+      # Sin `python` en el PATH, las pruebas de la jaula se SALTAN solas
+      # (`describe.skipIf` en pruebas/caja.test.ts) y el verde no diria nada de
+      # ella. En ubuntu-latest `python` a secas no esta garantizado.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: npm run todo
+
+  # En `master` y a mano. Un trabajo aparte, y no un `if` dentro de la matriz: el
+  # `if` de un trabajo no ve `matrix`, y uno que se salta por pasos ya ha cogido
+  # su maquina y cobra su minuto.
+  resto:
+    if: github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
     name: ${{ matrix.os }} · node ${{ matrix.node }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
@@ -34,8 +74,6 @@ jobs:
         include:
           - os: ubuntu-latest
             node: "22.13.0"
-          - os: ubuntu-latest
-            node: "24"
           - os: windows-latest
             node: "24"
     steps:
@@ -44,9 +82,6 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-      # Sin `python` en el PATH, las pruebas de la jaula se SALTAN solas
-      # (`describe.skipIf` en pruebas/caja.test.ts) y el verde no diria nada de
-      # ella. En ubuntu-latest `python` a secas no esta garantizado.
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
