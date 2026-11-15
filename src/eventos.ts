@@ -170,6 +170,72 @@ export interface CambioDeArchivo {
   aproximado: boolean;
 }
 
+/**
+ * Lo que una herramienta dice de su resultado APARTE del texto que lee el modelo:
+ * si fallo, con que codigo acabo un `correr`, si paso a segundo plano, donde esta su
+ * salida guardada, y de que esta hecho el texto. Lo pone quien lo sabe (la caja, el
+ * ejecutor, el bucle) al escribir el texto, y lo leen el bucle, la sesion y las caras.
+ *
+ * Hasta el 15-11-2026 todo eso se sacaba DEL TEXTO: «empieza por ERROR», la cabecera
+ * «codigo de salida: N», la frase del segundo plano, la forma de la ruta de una salida
+ * guardada. Cada frase nueva de una herramienta era un sitio mas donde equivocarse, y
+ * de ahi salieron tres fallos el 07 y el 08-11. El texto ya no se mira: solo al leer
+ * un hilo guardado antes de que hubiera datos (`resultados-viejos.ts`), una vez.
+ *
+ * Aqui y no en otro sitio por lo mismo que `CambioDeArchivo`: el contrato entre el
+ * motor y sus caras no depende de nadie, y la ventana solo importa tipos.
+ */
+export interface DatosDeResultado {
+  /**
+   * Si se pinta como fallo: un `ERROR` de la herramienta o del bucle, o un `correr`
+   * que no acabo con 0 y no siguio en segundo plano.
+   */
+  fallo: boolean;
+  /** Solo `terminar`: el que cerro el turno. Al reabrir un hilo, su resumen se ensena; el frenado y el no ejecutado, no. */
+  cierra?: true;
+  /** Solo `correr`. */
+  correr?: DatosDeCorrer;
+  /**
+   * De que esta hecho el texto, en orden y por su largo: suman lo que el texto. Lo
+   * que no sea `texto` lo trata alguna cara de otra forma (ver `QueEsElTramo`).
+   */
+  tramos: TramoDeResultado[];
+}
+
+export interface DatosDeCorrer {
+  /**
+   * El codigo con el que acabo la linea, o null si no acabo con uno: un `ERROR` (un
+   * rechazo, un corte, el plazo), lo que mato una senal, lo que paso a segundo plano.
+   */
+  codigo: number | null;
+  /** Si no acabo en su plazo y sigue en segundo plano: ni ha fallado ni ha demostrado nada. */
+  segundoPlano: boolean;
+  /** La ruta de su salida guardada (`salidas.ts`), como la ve el modelo, si el resultado la nombra. */
+  salida?: string;
+}
+
+/**
+ * Lo que es cada tramo del texto de un resultado:
+ * - `texto`: lo de la herramienta (lo leido, lo que imprimio, la razon de un ERROR);
+ * - `marco`: lo que pone `enmarcarSiDaOrdenes` alrededor de un texto que da ordenes
+ *   (el aviso delante y la raya del final). La terminal ensena entero el de delante;
+ * - `nota`: una nota de escuadron delante de como acabo un `correr` (donde esta su
+ *   salida entera, el aviso de un `cd` que ya no existe), lo que le sirve a la
+ *   persona. La terminal las saca y las pone detras;
+ * - `notaDelModelo`: el resto de la nota de delante, como leer la salida guardada: la
+ *   terminal lo cambia por « …)»;
+ * - `codigo`: la linea que solo dice el codigo de salida, con su salto: la ventana
+ *   ya lo pone junto al comando, y no la repite;
+ * - `loDiceElDiff`: de escribir y editar, lo que el diff de la ventana ya cuenta (la
+ *   primera linea, el recuento de caracteres, la zona editada): no se repite debajo.
+ */
+export type QueEsElTramo = "texto" | "marco" | "nota" | "notaDelModelo" | "codigo" | "loDiceElDiff";
+
+export interface TramoDeResultado {
+  es: QueEsElTramo;
+  largo: number;
+}
+
 export type AlEvento = (evento: Evento) => void;
 
 /**

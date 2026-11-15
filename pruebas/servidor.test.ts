@@ -1093,7 +1093,7 @@ describe("elegir la carpeta desde la ventana", () => {
         new Sesion(new Conversacion(cajas.get(carpeta)!, pedir, m), { carpeta, base: { maxPasos: 8 }, preguntar: true, alEvento }),
     });
     banco.caja.escribirArchivo("servidor.js", "require('fs').writeFileSync('pid.txt', String(process.pid)); setInterval(() => {}, 1000)");
-    expect(await banco.caja.correr("node servidor.js &")).toContain("[1]");
+    expect((await banco.caja.correr("node servidor.js &")).texto).toContain("[1]");
     const archivo = path.join(banco.carpeta, "pid.txt");
     for (let i = 0; i < 100 && !existsSync(archivo); i++) await esperar(100);
     const pid = Number(readFileSync(archivo, "utf8"));
@@ -1103,7 +1103,7 @@ describe("elegir la carpeta desde la ventana", () => {
       for (let i = 0; i < 50 && sigueVivo(pid); i++) await esperar(100);
       expect(sigueVivo(pid)).toBe(false);
       // Y la caja de A vuelve sin trabajos: si se vuelve a ella, `jobs` no los ve.
-      expect(await banco.caja.correr("jobs")).not.toContain("[1]");
+      expect((await banco.caja.correr("jobs")).texto).not.toContain("[1]");
     } finally {
       // Lo mata y espera: en Windows, mientras muere tiene tomada la carpeta y el `rmSync` daba EPERM.
       if (sigueVivo(pid)) process.kill(pid);

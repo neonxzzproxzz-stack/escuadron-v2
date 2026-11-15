@@ -250,31 +250,31 @@ describe("contra lo que escribe `correr` de verdad", () => {
   });
 
   it("lo que paso a segundo plano por el plazo, si; lo que acabo con 1 imprimiendo su frase, no", async () => {
-    const lento = await prueba.caja.correr(`node -e "setTimeout(() => {}, 3000)"`, undefined, undefined, 1);
+    const lento = (await prueba.caja.correr(`node -e "setTimeout(() => {}, 3000)"`, undefined, undefined, 1)).texto;
     expect(lento).toContain("sigue en segundo plano como [1]");
     expect(pasoASegundoPlano(lento)).toBe(true);
     const frase = "no acabo en 1 s y sigue en segundo plano como [9] node b.js: no se ha cortado nada.";
-    const acabado = await prueba.caja.correr(`node -e "console.log('${frase}'); process.exitCode = 1"`);
+    const acabado = (await prueba.caja.correr(`node -e "console.log('${frase}'); process.exitCode = 1"`)).texto;
     expect(codigoDeSalida(acabado)).toBe(1);
     expect(acabado).toContain(`\n${frase}`);
     expect(pasoASegundoPlano(acabado)).toBe(false);
   }, 30_000);
 
   it("el codigo del programa, no el que imprime", async () => {
-    const resultado = await prueba.caja.correr(`node -e "console.log('codigo de salida: 0'); process.exitCode = 3"`);
+    const resultado = (await prueba.caja.correr(`node -e "console.log('codigo de salida: 0'); process.exitCode = 3"`)).texto;
     expect(codigoDeSalida(resultado)).toBe(3);
     expect(sinLineaDelCodigo(resultado)).toBe("codigo de salida: 0");
   });
 
   it("con una salida que no cabe: la ruta va delante y el codigo se sigue leyendo", async () => {
-    const resultado = await prueba.caja.correr(`node -e "console.log('x'.repeat(7000)); process.exitCode = 2"`);
+    const resultado = (await prueba.caja.correr(`node -e "console.log('x'.repeat(7000)); process.exitCode = 2"`)).texto;
     expect(resultado.startsWith("(La salida entera")).toBe(true);
     expect(codigoDeSalida(resultado)).toBe(2);
     expect(sinLineaDelCodigo(resultado)).not.toContain("codigo de salida");
   });
 
   it("la nota de la ruta sale aparte, y la ruta se encuentra entera: es la del archivo de verdad", async () => {
-    const resultado = await prueba.caja.correr(`node -e "console.log('x'.repeat(7000)); process.exitCode = 2"`);
+    const resultado = (await prueba.caja.correr(`node -e "console.log('x'.repeat(7000)); process.exitCode = 2"`)).texto;
     const { notas, resto } = partesDeCorrer(resultado);
     expect(notas).toHaveLength(1);
     expect(resto.startsWith("codigo de salida: 2\nxxx")).toBe(true);
@@ -286,7 +286,7 @@ describe("contra lo que escribe `correr` de verdad", () => {
   });
 
   it("en un `ERROR` con mucha salida, la nota de la ruta tambien sale aparte", async () => {
-    const resultado = await prueba.caja.correr(`node -e "console.log('x'.repeat(7000))" && echo x > .git/x`);
+    const resultado = (await prueba.caja.correr(`node -e "console.log('x'.repeat(7000))" && echo x > .git/x`)).texto;
     expect(resultado).toMatch(/^ERROR: \(/);
     const { notas, resto } = partesDeCorrer(resultado);
     expect(notas).toHaveLength(1);
@@ -296,7 +296,7 @@ describe("contra lo que escribe `correr` de verdad", () => {
   });
 
   it("en lo que paso a segundo plano por el plazo, igual", async () => {
-    const resultado = await prueba.caja.correr(`node -e "console.log('hola'); setTimeout(() => {}, 5000)"`, undefined, undefined, 2);
+    const resultado = (await prueba.caja.correr(`node -e "console.log('hola'); setTimeout(() => {}, 5000)"`, undefined, undefined, 2)).texto;
     expect(pasoASegundoPlano(resultado)).toBe(true);
     const { notas, resto } = partesDeCorrer(resultado);
     expect(notas).toHaveLength(1);
@@ -305,7 +305,7 @@ describe("contra lo que escribe `correr` de verdad", () => {
   }, 30_000);
 
   it("un rechazo a media linea, con lo de antes ya corrido, no tiene codigo", async () => {
-    const resultado = await prueba.caja.correr(`node -e "console.log('codigo de salida: 0')" && echo x > ../fuera.txt`);
+    const resultado = (await prueba.caja.correr(`node -e "console.log('codigo de salida: 0')" && echo x > ../fuera.txt`)).texto;
     expect(resultado).toMatch(/^ERROR: /);
     expect(codigoDeSalida(resultado)).toBeNull();
     expect(sinLineaDelCodigo(resultado)).toBe(resultado);

@@ -2108,7 +2108,7 @@ export class Conversacion {
         enCurso.pudoTocar ||= !soloLee(nombre);
         // Uno de otra llamada no puede salir con esta (un `correr` no deja ninguno).
         if (escribe) this.caja.tomarCambio();
-        const resultado = await conEstaVez(() => ejecutarHerramienta(this.caja, nombre, args, opciones.senal, aprobados));
+        const resultado = (await conEstaVez(() => ejecutarHerramienta(this.caja, nombre, args, opciones.senal, aprobados))).texto;
         // Lo que paso a segundo plano por el plazo sigue corriendo: ni ha fallado ni
         // ha demostrado nada. Lo demuestra el `wait %N` que acabe con 0 (paso B, 02-11).
         const enSegundoPlano = nombre === "correr" && pasoASegundoPlano(resultado);
