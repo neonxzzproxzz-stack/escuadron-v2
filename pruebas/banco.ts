@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { Caja } from "../src/caja.js";
+import type { OpcionesDeCaja } from "../src/caja.js";
 import { Conversacion } from "../src/bucle.js";
 import type { Pedir, Respuesta } from "../src/bucle.js";
 import type { Evento } from "../src/eventos.js";
@@ -131,10 +132,11 @@ export class CajaDePrueba {
   readonly salidas: string;
   readonly caja: Caja;
 
-  constructor() {
+  /** `opciones`, las de la caja salvo donde guarda las salidas, que es siempre al lado. */
+  constructor(opciones: Omit<OpcionesDeCaja, "salidas"> = {}) {
     this.base = mkdtempSync(path.join(tmpdir(), "escuadron-caja-"));
     this.salidas = path.join(this.base, "salidas");
-    this.caja = new Caja(path.join(this.base, "trabajo"), { salidas: { carpeta: this.salidas } });
+    this.caja = new Caja(path.join(this.base, "trabajo"), { ...opciones, salidas: { carpeta: this.salidas } });
   }
 
   get canario(): string {
