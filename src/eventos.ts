@@ -53,11 +53,15 @@ export type Evento =
    */
   | { tipo: "herramienta"; paso: number; nombre: string; pista: string; archivoNuevo?: boolean }
   /**
+   * `texto`, lo que lee el modelo; `datos`, lo que el resultado dice de si (si fallo,
+   * el codigo de un `correr`, de que esta hecho el texto...): las caras pintan por
+   * ellos, nunca por el texto (`DatosDeResultado`).
+   *
    * `cambio`, lo que `escribir_archivo` o `editar_archivo` le hicieron al archivo,
    * contado como un diff: el «+10 −13» y lo que se ensena al abrir la fila. Solo si
    * se escribio de verdad: un ERROR no lo trae.
    */
-  | { tipo: "resultado"; paso: number; nombre: string; texto: string; fallo: boolean; cambio?: CambioDeArchivo }
+  | { tipo: "resultado"; paso: number; nombre: string; texto: string; datos: DatosDeResultado; cambio?: CambioDeArchivo }
   | { tipo: "aviso"; texto: string }
   /**
    * El punto de retorno, en cuanto existe. No espera al cierre: un Ctrl+C a

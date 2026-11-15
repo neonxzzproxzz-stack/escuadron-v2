@@ -44,7 +44,7 @@ export function trazaDe(eventos: Evento[]): string {
         lineas.push(`[paso ${e.paso}] ${e.nombre}(${e.pista})`);
         break;
       case "resultado":
-        lineas.push(`  ${e.fallo ? "FALLO" : "->"} ${corto(e.texto, TOPE_RESULTADO_EN_TRAZA).replace(/\r?\n/g, "\n  ")}`);
+        lineas.push(`  ${e.datos.fallo ? "FALLO" : "->"} ${corto(e.texto, TOPE_RESULTADO_EN_TRAZA).replace(/\r?\n/g, "\n  ")}`);
         break;
       case "textoFin":
       case "charla":

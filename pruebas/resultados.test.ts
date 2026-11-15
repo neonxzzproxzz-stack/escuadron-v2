@@ -35,13 +35,17 @@ afterEach(() => {
 
 type DeResultado = Extract<Evento, { tipo: "resultado" }>;
 
-/** Lo que pintan las dos caras de un resultado: la ventana (`filaAcabada`) y la terminal (`resultadoEnPantalla`). */
+/**
+ * Lo que pintan las dos caras de un resultado: la ventana (`filaAcabada`) y la
+ * terminal (`resultadoEnPantalla`), y si se pinta como fallo. Antes, del texto;
+ * ahora, de sus datos: las referencias, sacadas antes, no cambian.
+ */
 function caras(evento: DeResultado): unknown {
   return {
     nombre: evento.nombre,
-    fallo: evento.fallo,
+    fallo: evento.datos.fallo,
     ventana: filaAcabada(evento),
-    terminal: resultadoEnPantalla(evento.nombre, evento.texto),
+    terminal: resultadoEnPantalla(evento.nombre, evento.texto, evento.datos),
   };
 }
 

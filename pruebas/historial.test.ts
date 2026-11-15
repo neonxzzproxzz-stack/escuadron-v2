@@ -14,6 +14,7 @@ import {
 import type { Mensaje } from "../src/historial.js";
 import { delBucle, loEscribioElBucle, mensajeDe } from "../src/marcas.js";
 import type { MensajeDelHistorial } from "../src/marcas.js";
+import { bien, mensajeDeResultado } from "../src/resultado.js";
 import { CORTADA, EMPUJE, TRAS_UN_CORTE, notaDeCambioDeModelo } from "../src/bucle.js";
 import { eventosRotos } from "../src/eventos.js";
 import type { Evento } from "../src/eventos.js";
@@ -27,11 +28,8 @@ const pide = (...ids: string[]): MensajeDelHistorial => ({
   content: null,
   tool_calls: ids.map((id) => ({ id, type: "function", function: { name: "leer", arguments: "{}" } })),
 });
-const responde = (id: string, contenido = "ok"): MensajeDelHistorial => ({
-  role: "tool",
-  tool_call_id: id,
-  content: contenido,
-});
+/** El resultado de una llamada, con sus datos pegados (`resultado.ts`): sin ellos no entra en el historial. */
+const responde = (id: string, contenido = "ok"): MensajeDelHistorial => mensajeDeResultado(id, bien(contenido));
 
 describe("historialRoto", () => {
   it("acepta un turno bien formado", () => {
@@ -68,7 +66,7 @@ describe("eventosRotos", () => {
   it("un resultado sin su herramienta delante deja a la interfaz sin donde pintarlo", () => {
     const eventos: Evento[] = [
       { tipo: "paso", n: 1, de: 8 },
-      { tipo: "resultado", paso: 1, nombre: "correr", texto: "ok", fallo: false },
+      { tipo: "resultado", paso: 1, nombre: "correr", ...bien("ok") },
     ];
     expect(eventosRotos(eventos)).toContain("sin su `herramienta`");
   });
@@ -76,7 +74,7 @@ describe("eventosRotos", () => {
   it("con su herramienta delante, la traza es pintable", () => {
     const eventos: Evento[] = [
       { tipo: "herramienta", paso: 1, nombre: "correr", pista: "node x.js" },
-      { tipo: "resultado", paso: 1, nombre: "correr", texto: "ok", fallo: false },
+      { tipo: "resultado", paso: 1, nombre: "correr", ...bien("ok") },
     ];
     expect(eventosRotos(eventos)).toBe("");
   });
@@ -222,9 +220,9 @@ describe("encogerResultadosViejos", () => {
    * presupuesto-- en tres llamadas: dos asi y la peticion se pasa del contexto,
    * el error no es transitorio, y el turno muere con lo escrito a medias.
    */
-  const conCuatroLecturas = (): Mensaje[] => [
+  const conCuatroLecturas = (): MensajeDelHistorial[] => [
     sistema,
-    usuario("mira ese archivo"),
+    persona("mira ese archivo"),
     pide("a"), responde("a", "L".repeat(24_000)),
     pide("b"), responde("b", "L".repeat(24_000)),
     pide("c"), responde("c", "L".repeat(24_000)),
@@ -263,7 +261,7 @@ describe("encogerResultadosViejos", () => {
   });
 
   it("un historial que cabe no se toca", () => {
-    const mensajes: Mensaje[] = [sistema, usuario("hola"), pide("a"), responde("a", "una linea")];
+    const mensajes: MensajeDelHistorial[] = [sistema, persona("hola"), pide("a"), responde("a", "una linea")];
     const antes = JSON.stringify(mensajes);
     encogerResultadosViejos(mensajes, LIMITE_HISTORIAL);
     expect(JSON.stringify(mensajes)).toBe(antes);
@@ -278,14 +276,14 @@ describe("encogerResultadosViejos", () => {
    */
   describe("tambien lo escrito: los argumentos de escrituras y ediciones viejas", () => {
     const ARCHIVO = "y".repeat(20_000);
-    const llama = (id: string, name: string, args: unknown): Mensaje => ({
+    const llama = (id: string, name: string, args: unknown): MensajeDelHistorial => ({
       role: "assistant",
       content: null,
       tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }],
     });
-    const conEscrituras = (n: number): Mensaje[] => [
+    const conEscrituras = (n: number): MensajeDelHistorial[] => [
       sistema,
-      usuario("haz la web"),
+      persona("haz la web"),
       ...Array.from({ length: n }, (_, i) => [
         llama(`w${i}`, "escribir_archivo", { ruta: `f${i}.html`, contenido: ARCHIVO }),
         responde(`w${i}`, `Escrito f${i}.html (20000 caracteres)`),
@@ -324,9 +322,9 @@ describe("encogerResultadosViejos", () => {
     it("una edicion de ahora encoge `viejo` y `nuevo` sueltos, con la ruta y `todas` intactas", () => {
       // [usuario, 12-11] Una edicion por llamada, con los campos sueltos.
       const grande = "z".repeat(5_000);
-      const mensajes: Mensaje[] = [
+      const mensajes: MensajeDelHistorial[] = [
         sistema,
-        usuario("cambialo"),
+        persona("cambialo"),
         llama("e", "editar_archivo", { ruta: "src/app.ts", viejo: grande, nuevo: `${grande}!`, todas: true }),
         responde("e", "Editado src/app.ts: 2 sustitucion(es)."),
         pide("l1"), responde("l1", "L".repeat(4_000)),
@@ -347,9 +345,9 @@ describe("encogerResultadosViejos", () => {
 
     it("una edicion de antes (`ediciones`, en un hilo guardado) conserva su forma: cuantas son, `todas`, y los textos cortos tal cual", () => {
       const grande = "z".repeat(5_000);
-      const mensajes: Mensaje[] = [
+      const mensajes: MensajeDelHistorial[] = [
         sistema,
-        usuario("cambialo"),
+        persona("cambialo"),
         llama("e", "editar_archivo", {
           ruta: "src/app.ts",
           ediciones: [{ viejo: grande, nuevo: `${grande}!`, todas: true }, { viejo: "a", nuevo: "b" }],
@@ -374,9 +372,9 @@ describe("encogerResultadosViejos", () => {
     });
 
     it("si no basta, tambien lo reciente, MENOS la ultima escritura: el modelo la tiene que ver", () => {
-      const mensajes: Mensaje[] = [
+      const mensajes: MensajeDelHistorial[] = [
         sistema,
-        usuario("haz la web"),
+        persona("haz la web"),
         llama("a", "escribir_archivo", { ruta: "a.html", contenido: ARCHIVO }),
         responde("a", "Escrito a.html"),
         llama("b", "escribir_archivo", { ruta: "b.html", contenido: ARCHIVO }),
@@ -393,9 +391,9 @@ describe("encogerResultadosViejos", () => {
     it("con el mismo criterio que los resultados: lo reciente espera a que no baste con lo viejo", () => {
       // Una escritura reciente (no la ultima) y una lectura reciente delante de ella:
       // en la segunda pasada va primero lo mas viejo, la lectura, y con eso basta.
-      const mensajes: Mensaje[] = [
+      const mensajes: MensajeDelHistorial[] = [
         sistema,
-        usuario("haz la web"),
+        persona("haz la web"),
         pide("viejo"), responde("viejo", "V".repeat(10_000)),
         pide("r"), responde("r", "R".repeat(10_000)),
         llama("w", "escribir_archivo", { ruta: "w.html", contenido: "W".repeat(10_000) }),
@@ -413,9 +411,9 @@ describe("encogerResultadosViejos", () => {
 
     it("unos argumentos que no son JSON (llegaron cortados) no se tocan: no tienen forma que conservar", () => {
       const cortados = '{"ruta": "a.html", "contenido": "' + "c".repeat(20_000);
-      const mensajes: Mensaje[] = [
+      const mensajes: MensajeDelHistorial[] = [
         sistema,
-        usuario("haz la web"),
+        persona("haz la web"),
         { role: "assistant", content: null, tool_calls: [{ id: "x", type: "function", function: { name: "escribir_archivo", arguments: cortados } }] },
         responde("x", "ERROR: los argumentos llegaron cortados"),
         ...conEscrituras(1).slice(2),

@@ -23,7 +23,6 @@ import {
   PLAZO_MAXIMO, dondeVaElTrabajo, dondeVaLoQuePasoAlFondo, dondeVerLoRecortado, queHacerConLoEsperado,
   queHacerTrasElPlazo,
 } from "../src/ejecutor.js";
-import { pasoASegundoPlano } from "../src/ventana/salida.js";
 import type { Evento } from "../src/eventos.js";
 import { HERRAMIENTAS, ejecutarHerramienta } from "../src/herramientas.js";
 import { FIN_DEL_CONTENIDO } from "../src/notas.js";
@@ -2344,10 +2343,12 @@ describe("la salida que no cabe se guarda entera, fuera del proyecto", () => {
       "mucho.js",
       "for (let i = 0; i < 5000; i++) console.log('linea ' + i);\nsetTimeout(() => console.log('EL FINAL'), 4000);\n",
     );
-    const salida = (await topes.correr("node mucho.js", undefined, undefined, 3)).texto;
+    const hecho = await topes.correr("node mucho.js", undefined, undefined, 3);
+    const salida = hecho.texto;
     expect(salida).toContain("sigue en segundo plano como [1]");
-    // La linea sigue delante y aparte: el bucle y la ventana la reconocen asi.
-    expect(pasoASegundoPlano(salida)).toBe(true);
+    // La linea sigue delante y aparte, como nota; que paso a segundo plano lo dicen los datos.
+    expect(hecho.datos.correr).toMatchObject({ codigo: null, segundoPlano: true });
+    expect(hecho.datos.tramos[0]?.es).toBe("nota");
     const primera = salida.split("\n")[0]!;
     const ruta = rutaDe(primera);
     expect(ruta, salida.slice(0, 400)).not.toBeNull();

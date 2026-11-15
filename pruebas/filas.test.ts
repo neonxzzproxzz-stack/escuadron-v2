@@ -12,7 +12,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Caja } from "../src/caja.js";
 import { diferencia } from "../src/diferencia.js";
 import { HERRAMIENTAS } from "../src/herramientas.js";
-import { VERBOS, cuentas, restoDelResultado, verbo } from "../src/ventana/filas.js";
+import type { CambioDeArchivo } from "../src/eventos.js";
+import { conMas, type Resultado } from "../src/resultado.js";
+import { datosPorElTexto } from "../src/resultados-viejos.js";
+import { VERBOS, cuentas, filaAcabada, verbo } from "../src/ventana/filas.js";
 
 describe("el verbo de cada fila", () => {
   it("se conjuga con lo que pasa: haciendo, hecho, o el infinitivo si fallo", () => {
@@ -79,46 +82,56 @@ describe("lo que queda del resultado bajo el diff", () => {
   });
   afterEach(() => rmSync(carpeta, { recursive: true, force: true }));
 
-  // Con los textos de la caja de verdad: si un dia cambian, esto sale en rojo y
+  /** Un cambio cualquiera: con el, la fila ensena el diff y debajo lo que el diff no dice. */
+  const CAMBIO: CambioDeArchivo = { creado: false, anadidas: 1, quitadas: 1, tramos: [], sinEnsenar: 0, aproximado: false };
+  /** Lo que sale bajo el diff, por los datos del resultado; "" si nada. */
+  const debajo = ({ texto, datos }: Resultado): string => filaAcabada({ texto, datos, cambio: CAMBIO }).cuerpo ?? "";
+  /** Lo mismo con un texto de un hilo de antes, con los datos que le pone `leerHilo`. */
+  const debajoDeAntes = (nombre: string, texto: string): string => debajo({ texto, datos: datosPorElTexto(nombre, texto) });
+  /** Los errores nuevos, como los anade `conErroresNuevos` (`herramientas.ts`). */
+  const conErrores = (r: Resultado, ruta: string): Resultado =>
+    conMas(r, [{ es: "texto", texto: `\n\nTras este cambio, ${ruta} tiene 1 error(es) que antes no tenia` }]);
+
+  // Con los datos de la caja de verdad: si un dia cambian, esto sale en rojo y
   // no una ventana que repite «Editado a.txt: 1 sustitucion(es)…» debajo del diff.
   it("sin la linea que ya dice el diff, al escribir y al editar", () => {
-    expect(restoDelResultado("escribir_archivo", caja.escribirArchivo("a.txt", "uno\ndos\n").texto)).toBe("");
+    expect(debajo(caja.escribirArchivo("a.txt", "uno\ndos\n"))).toBe("");
     caja.leerArchivo("a.txt");
-    const editado = caja.editarArchivo("a.txt", { viejo: "dos", nuevo: "tres" }).texto;
-    expect(editado).toContain("Editado"); // que de verdad es el texto de una edicion que salio bien
-    expect(restoDelResultado("editar_archivo", editado)).toBe("");
+    const editado = caja.editarArchivo("a.txt", { viejo: "dos", nuevo: "tres" });
+    expect(editado.texto).toContain("Editado"); // que de verdad es el texto de una edicion que salio bien
+    expect(debajo(editado)).toBe("");
   });
 
   it("lo que el diff no dice se queda: el aviso de los saltos y los errores nuevos", () => {
     writeFileSync(path.join(carpeta, "b.txt"), "uno\r\ndos\nTres\r\n");
     caja.leerArchivo("b.txt");
-    const conAviso = caja.editarArchivo("b.txt", { viejo: "dos", nuevo: "DOS" }).texto;
-    expect(restoDelResultado("editar_archivo", conAviso)).toMatch(/^Aviso: el archivo mezclaba finales de linea/);
-
-    const conErrores = `${caja.escribirArchivo("c.ts", "x\n").texto}\n\nTras este cambio, c.ts tiene 1 error(es) que antes no tenia`;
-    expect(restoDelResultado("escribir_archivo", conErrores)).toBe("Tras este cambio, c.ts tiene 1 error(es) que antes no tenia");
+    const conAviso = caja.editarArchivo("b.txt", { viejo: "dos", nuevo: "DOS" });
+    expect(debajo(conAviso)).toMatch(/^Aviso: el archivo mezclaba finales de linea/);
+    expect(debajo(conErrores(caja.escribirArchivo("c.ts", "x\n"), "c.ts"))).toBe(
+      "Tras este cambio, c.ts tiene 1 error(es) que antes no tenia",
+    );
   });
 
   it("la zona editada tampoco: el diff ya la ensena; lo de alrededor se queda", () => {
     writeFileSync(path.join(carpeta, "d.txt"), "uno\r\ndos\nTres\r\n");
     caja.leerArchivo("d.txt");
-    const editado = caja.editarArchivo("d.txt", { viejo: "dos", nuevo: "DOS" }).texto;
-    const conErrores = `${editado}\n\nTras este cambio, d.txt tiene 1 error(es) que antes no tenia`;
-    expect(restoDelResultado("editar_archivo", conErrores)).toBe(
+    const editado = caja.editarArchivo("d.txt", { viejo: "dos", nuevo: "DOS" });
+    expect(editado.texto).toContain("Asi queda"); // que de verdad trae la zona
+    expect(debajo(conErrores(editado, "d.txt"))).toBe(
       "Aviso: el archivo mezclaba finales de linea; ahora son todos CRLF.\n\n" +
       "Tras este cambio, d.txt tiene 1 error(es) que antes no tenia",
     );
   });
 
-  it("la linea de editar de ahora y la de los hilos de antes, las dos", () => {
+  it("en un hilo de antes, la linea de editar de entonces y la de antes del 12-11, las dos", () => {
     // [usuario, 12-11] Una edicion por llamada: la linea ya no dice «en N edicion(es)». Un
     // hilo guardado antes trae la de antes, y al reabrirlo tampoco se repite bajo el diff.
     const resumen = "\n(8 -> 8 caracteres, mismas lineas)";
-    expect(restoDelResultado("editar_archivo", `Editado a.txt: 1 sustitucion(es).${resumen}`)).toBe("");
-    expect(restoDelResultado("editar_archivo", `Editado a.txt: 2 sustitucion(es) en 2 edicion(es).${resumen}`)).toBe("");
+    expect(debajoDeAntes("editar_archivo", `Editado a.txt: 1 sustitucion(es).${resumen}`)).toBe("");
+    expect(debajoDeAntes("editar_archivo", `Editado a.txt: 2 sustitucion(es) en 2 edicion(es).${resumen}`)).toBe("");
   });
 
-  it("un texto que no conoce se ensena entero: mejor de mas que comerse algo", () => {
-    expect(restoDelResultado("editar_archivo", "otra cosa")).toBe("otra cosa");
+  it("un texto de antes que no conoce se ensena entero: mejor de mas que comerse algo", () => {
+    expect(debajoDeAntes("editar_archivo", "otra cosa")).toBe("otra cosa");
   });
 });

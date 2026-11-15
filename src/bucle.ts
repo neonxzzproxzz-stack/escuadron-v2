@@ -17,7 +17,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import type { AlEvento, CambioDeArchivo, EventoDeSesion, PasoDelPlan, ResumenDeCambios } from "./eventos.js";
+import type { AlEvento, CambioDeArchivo, DatosDeResultado, EventoDeSesion, PasoDelPlan, ResumenDeCambios } from "./eventos.js";
 import { alVacio } from "./eventos.js";
 import { diferencia } from "./diferencia.js";
 import type { LlamadaDeHerramienta, Mensaje } from "./historial.js";
@@ -40,7 +40,8 @@ import type { UsoDelTurno } from "./eventos.js";
 import { TOPE_RUTAS, describirCambios } from "./puntos.js";
 import { visionApagada } from "./vision/vision.js";
 import type { RedDeSeguridad } from "./puntos.js";
-import { codigoDeSalida, esFallo, pasoASegundoPlano } from "./ventana/salida.js";
+import { bien, fallido, mensajeDeResultado, resultado as resultadoDe, resultadosRotos } from "./resultado.js";
+import type { Resultado } from "./resultado.js";
 
 export const MAX_PASOS = 24;
 /**
@@ -427,16 +428,16 @@ function frenoSinCorrer(archivos: string[], fallida: CorridaFallida | null): str
 }
 
 /**
- * Las llamadas de la tanda que fallaron, con la regla de la ventana (`esFallo`) y
- * dichas como su fila: el nombre y su pista, en una linea. `contenidos` es lo que
- * recibio cada una, por su id; sin `plan` (decidido el 10-11: su error ni se pinta,
- * y no es el trabajo) ni `terminar`.
+ * Las llamadas de la tanda que fallaron, por lo que dicen sus datos (`fallo`, el
+ * mismo que pinta la fila) y dichas como su fila: el nombre y su pista, en una
+ * linea. `datos` es lo que dijo cada resultado, por su id; sin `plan` (decidido el
+ * 10-11: su error ni se pinta, y no es el trabajo) ni `terminar`.
  */
-function fallidasEn(llamadas: LlamadaDeHerramienta[], contenidos: ReadonlyMap<string, string>): string[] {
+function fallidasEn(llamadas: LlamadaDeHerramienta[], datos: ReadonlyMap<string, DatosDeResultado>): string[] {
   const fallidas = llamadas.flatMap((llamada) => {
     const nombre = llamada.function.name;
-    const contenido = contenidos.get(llamada.id);
-    if (nombre === "plan" || nombre === "terminar" || contenido === undefined || !esFallo(nombre, contenido)) return [];
+    const suyos = datos.get(llamada.id);
+    if (nombre === "plan" || nombre === "terminar" || suyos === undefined || !suyos.fallo) return [];
     let pista = "";
     try {
       pista = pistaDe(JSON.parse(llamada.function.arguments || "{}") as Record<string, unknown>);
@@ -1236,7 +1237,7 @@ export class Conversacion {
   retomar(estado: EstadoDeConversacion): void {
     if (this.empezada) throw new Error("retomar solo vale antes del primer turno");
     if (estado.mensajes[0]?.role !== "user") throw new Error("el hilo no empieza por un mensaje del usuario");
-    const roto = historialRoto(estado.mensajes) || marcasRotas(estado.mensajes);
+    const roto = historialRoto(estado.mensajes) || marcasRotas(estado.mensajes) || resultadosRotos(estado.mensajes);
     if (roto) throw new Error(`el hilo no se puede retomar: ${roto}`);
     const copia = copiaMarcada(estado.mensajes);
     this.mensajes.push(...copia);
@@ -1829,12 +1830,13 @@ export class Conversacion {
       let planUtil = false;
       let cerro: string | null = null;
       const respondidas = new Set<string>();
-      /** Lo que recibio cada llamada de la tanda: `terminar` mira si algo fallo (`fallidasEn`). */
-      const contenidos = new Map<string, string>();
-      const responder = (id: string, contenido: string): Mensaje => {
+      /** Lo que dijo el resultado de cada llamada de la tanda: `terminar` mira si algo fallo (`fallidasEn`). */
+      const datosDeLaTanda = new Map<string, DatosDeResultado>();
+      /** Su mensaje `tool`, con los datos pegados (`resultado.ts`): un texto suelto no entra en el historial. */
+      const responder = (id: string, de: Resultado): Mensaje => {
         respondidas.add(id);
-        contenidos.set(id, contenido);
-        const respuesta: Mensaje = { role: "tool", tool_call_id: id, content: contenido };
+        datosDeLaTanda.set(id, de.datos);
+        const respuesta = mensajeDeResultado(id, de);
         this.mensajes.push(respuesta);
         return respuesta;
       };
@@ -1843,6 +1845,12 @@ export class Conversacion {
         // Entre herramienta y herramienta: lo de detras del corte no se ejecuta.
         if (cortado()) break;
         const nombre = llamada.function.name;
+        /** Lo que el bucle no deja ejecutar: un ERROR, con su fila (la `herramienta` va delante). */
+        const negar = (texto: string): void => {
+          const negado = fallido(texto);
+          alEvento({ tipo: "resultado", paso, nombre, texto: negado.texto, datos: negado.datos });
+          responder(llamada.id, negado);
+        };
         let args: unknown = {};
         let argsRotos = "";
         try {
@@ -1853,7 +1861,7 @@ export class Conversacion {
 
         if (nombre === "plan") {
           const pasos = normalizarPlan((args as { pasos?: unknown }).pasos);
-          let resultado: string;
+          let resultado: Resultado;
           if (pasos) {
             // Repetir el plan tal cual no es informar: es la forma que tendria
             // el turno de no avanzar nunca sin que el presupuesto se entere.
@@ -1863,11 +1871,12 @@ export class Conversacion {
             pendientesDelPlan = pasos.filter((p) => p.estado !== "hecho").map((p) => p.texto);
             alEvento({ tipo: "plan", paso, pasos });
             const hechos = pasos.filter((p) => p.estado === "hecho").length;
-            resultado = `Plan actualizado: ${hechos}/${pasos.length} pasos hechos.`;
+            resultado = bien(`Plan actualizado: ${hechos}/${pasos.length} pasos hechos.`);
           } else {
-            resultado =
+            resultado = fallido(
               "ERROR: `pasos` tiene que ser una lista de objetos con `texto` y `estado`. " +
-              "Vuelve a llamar a plan con ese formato.";
+                "Vuelve a llamar a plan con ese formato.",
+            );
           }
           responder(llamada.id, resultado);
           continue;
@@ -1886,25 +1895,25 @@ export class Conversacion {
             frenadoUnaVez = true;
             freno = frenoSinCorrer(sinVerificar, ultimaFallida);
           } else if (!frenadoTrasUnFallo && maxPasos - paso >= 2) {
-            const fallidas = fallidasEn(llamadas, contenidos);
+            const fallidas = fallidasEn(llamadas, datosDeLaTanda);
             if (fallidas.length) {
               frenadoTrasUnFallo = true;
               freno = frenoTrasUnFallo(fallidas);
             }
           }
           if (freno !== null) {
-            responder(llamada.id, freno);
             // Los dos eventos, y en este orden: la interfaz tira el `resultado`
             // que no traiga su `herramienta` delante, y un agente que se frena
             // sin que se vea es un agente que parece colgado.
             alEvento({ tipo: "herramienta", paso, nombre: "terminar", pista: PISTA_DEL_FRENO });
-            alEvento({ tipo: "resultado", paso, nombre: "terminar", texto: freno, fallo: true });
+            negar(freno);
             continue;
           }
           // Su `tool` se anade aunque el turno acabe aqui: el historial se
           // manda entero en el turno siguiente, y un `tool_call` sin respuesta
-          // detras es justo lo que hace que la API devuelva 400.
-          responder(llamada.id, TURNO_CERRADO);
+          // detras es justo lo que hace que la API devuelva 400. Dice que cerro:
+          // al reabrir el hilo, su resumen se ensena (`repasar`).
+          responder(llamada.id, resultadoDe(false, [{ es: "texto", texto: TURNO_CERRADO }], { cierra: true }));
           cerro = resumen;
           break;
         }
@@ -1923,8 +1932,7 @@ export class Conversacion {
             `grande entero, no cabe en una respuesta: escribe una primera parte con ` +
             `escribir_archivo y anade el resto por trozos con editar_archivo.`;
           alEvento({ tipo: "herramienta", paso, nombre, pista: "argumentos cortados" });
-          alEvento({ tipo: "resultado", paso, nombre, texto: cortados, fallo: true });
-          responder(llamada.id, cortados);
+          negar(cortados);
           continue;
         }
 
@@ -1940,8 +1948,7 @@ export class Conversacion {
             `cierra con \`terminar\` explicando el plan que seguirias: los pasos en orden y ` +
             `que archivos tocarias. El usuario lo ejecutara despues, fuera del modo plan.`;
           alEvento({ tipo: "herramienta", paso, nombre, pista });
-          alEvento({ tipo: "resultado", paso, nombre, texto: negado, fallo: true });
-          responder(llamada.id, negado);
+          negar(negado);
           continue;
         }
 
@@ -1956,8 +1963,7 @@ export class Conversacion {
             `de otra forma ni busques un rodeo. Sigue con el resto del trabajo y dilo en tu ` +
             `resumen.`;
           alEvento({ tipo: "herramienta", paso, nombre, pista });
-          alEvento({ tipo: "resultado", paso, nombre, texto: negado, fallo: true });
-          responder(llamada.id, negado);
+          negar(negado);
           continue;
         }
 
@@ -2001,8 +2007,7 @@ export class Conversacion {
           }
           if (negado !== null) {
             alEvento({ tipo: "herramienta", paso, nombre, pista });
-            alEvento({ tipo: "resultado", paso, nombre, texto: negado, fallo: true });
-            responder(llamada.id, negado);
+            negar(negado);
             continue;
           }
         }
@@ -2021,8 +2026,7 @@ export class Conversacion {
           if (pedido !== null && "error" in pedido) {
             const negado = `ERROR: ${pedido.error}`;
             alEvento({ tipo: "herramienta", paso, nombre, pista });
-            alEvento({ tipo: "resultado", paso, nombre, texto: negado, fallo: true });
-            responder(llamada.id, negado);
+            negar(negado);
             continue;
           }
           if (pedido !== null && "pedir" in pedido && pedido.pedir.herramienta === "correr") {
@@ -2040,8 +2044,7 @@ export class Conversacion {
                 `fuera de la caja), asi que no se ha ejecutado nada de ella. No insistas ni lo intentes por otra ` +
                 `via: si de verdad lo necesitas, pideselo al usuario en tu resumen y sigue con el resto del trabajo.`;
               alEvento({ tipo: "herramienta", paso, nombre, pista });
-              alEvento({ tipo: "resultado", paso, nombre, texto: negado, fallo: true });
-              responder(llamada.id, negado);
+              negar(negado);
               continue;
             }
             // Solo estos, y solo para esta linea: la caja no se lo guarda.
@@ -2072,8 +2075,7 @@ export class Conversacion {
               `lo intentes por otra via (tampoco con \`correr\`): sigue con el resto del trabajo ` +
               `y dilo en tu resumen.`;
             alEvento({ tipo: "herramienta", paso, nombre, pista });
-            alEvento({ tipo: "resultado", paso, nombre, texto: negado, fallo: true });
-            responder(llamada.id, negado);
+            negar(negado);
             continue;
           }
         }
@@ -2108,18 +2110,20 @@ export class Conversacion {
         enCurso.pudoTocar ||= !soloLee(nombre);
         // Uno de otra llamada no puede salir con esta (un `correr` no deja ninguno).
         if (escribe) this.caja.tomarCambio();
-        const resultado = (await conEstaVez(() => ejecutarHerramienta(this.caja, nombre, args, opciones.senal, aprobados))).texto;
+        const resultado = await conEstaVez(() => ejecutarHerramienta(this.caja, nombre, args, opciones.senal, aprobados));
+        // Lo que dice el resultado de si, por sus datos: el texto es para el modelo.
+        const { datos } = resultado;
         // Lo que paso a segundo plano por el plazo sigue corriendo: ni ha fallado ni
         // ha demostrado nada. Lo demuestra el `wait %N` que acabe con 0 (paso B, 02-11).
-        const enSegundoPlano = nombre === "correr" && pasoASegundoPlano(resultado);
+        const enSegundoPlano = datos.correr?.segundoPlano === true;
         const tocado = escribe ? this.caja.tomarCambio() : null;
         const cambio = tocado ? diferencia(tocado.antes, tocado.despues) : null;
         alEvento({
           tipo: "resultado",
           paso,
           nombre,
-          texto: resultado,
-          fallo: esFallo(nombre, resultado),
+          texto: resultado.texto,
+          datos,
           ...(cambio ? { cambio } : {}),
         });
 
@@ -2131,7 +2135,7 @@ export class Conversacion {
         if (nombre === "correr" && verificaAlgo(comando)) {
           // Sin codigo no se apunta nada: lo que paso a segundo plano sigue corriendo,
           // y un `ERROR` (un rechazo, un corte) o una senal no dicen con cual acabo.
-          const codigo = enSegundoPlano ? null : codigoDeSalida(resultado);
+          const codigo = enSegundoPlano ? null : (datos.correr?.codigo ?? null);
           if (codigo === 0) {
             if (!verificado.includes(comando)) verificado.push(comando);
             sinVerificar.length = 0;
@@ -2141,7 +2145,7 @@ export class Conversacion {
           }
         } else if (
           (nombre === "escribir_archivo" || nombre === "editar_archivo") &&
-          !resultado.startsWith("ERROR") &&
+          !datos.fallo &&
           esCodigo(ruta) &&
           !sinVerificar.includes(ruta)
         ) {
@@ -2156,7 +2160,7 @@ export class Conversacion {
         // Un segundo `terminar` en la misma tanda se queda detras del `break`:
         // tambien necesita su `tool`, o el turno siguiente es un 400.
         for (const llamada of llamadas) {
-          if (!respondidas.has(llamada.id)) responder(llamada.id, "No ejecutado: el turno ya estaba cerrado.");
+          if (!respondidas.has(llamada.id)) responder(llamada.id, bien("No ejecutado: el turno ya estaba cerrado."));
         }
         avisarDelCierre();
         alEvento({
@@ -2180,7 +2184,7 @@ export class Conversacion {
         // 400. Dicho para el modelo, que lo leera al volver.
         for (const llamada of llamadas) {
           if (!respondidas.has(llamada.id)) {
-            responder(llamada.id, "No ejecutado: el usuario interrumpio el turno antes de llegar aqui.");
+            responder(llamada.id, bien("No ejecutado: el usuario interrumpio el turno antes de llegar aqui."));
           }
         }
         // Tambien cobrado: la vuelta se pidio y se hizo en parte.

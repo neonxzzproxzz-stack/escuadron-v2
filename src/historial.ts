@@ -9,6 +9,7 @@
 
 import { loEscribioElBucle } from "./marcas.js";
 import type { MensajeDelHistorial } from "./marcas.js";
+import { recortarResultado } from "./resultado.js";
 
 export interface LlamadaDeHerramienta {
   id: string;
@@ -144,9 +145,13 @@ export function podar(mensajes: MensajeDelHistorial[], limite: number): number {
  * (`argumentosEncogidos`). [revision del 10-11, con el modelo de mentira] Con
  * solo los `tool`, 14 escrituras de 20.000 caracteres dejaban el historial en
  * 283.683 con el limite en 240.000, igual antes y despues de encoger.
+ *
+ * Un resultado se recorta con `recortarResultado`, que mueve sus tramos con su
+ * texto (`resultado.ts`): lo que dice de si --si fallo, su codigo-- no cambia, y
+ * al reabrir el hilo se pinta como se pinto, aunque el texto ya no lo diga.
  */
 export function encogerResultadosViejos(
-  mensajes: Mensaje[],
+  mensajes: MensajeDelHistorial[],
   limite = LIMITE_HISTORIAL,
 ): void {
   let queda = tamano(mensajes);
@@ -174,7 +179,7 @@ export function encogerResultadosViejos(
 
 /** Encoge los `tool` de antes de `hastaResultado` y las llamadas de antes de `hastaLlamada`, de lo mas viejo a lo nuevo. */
 function encogerHasta(
-  mensajes: Mensaje[],
+  mensajes: MensajeDelHistorial[],
   queda: number,
   limite: number,
   hastaResultado: number,
@@ -186,10 +191,12 @@ function encogerHasta(
       const contenido = mensaje.content;
       if (contenido.length <= RESTO_DE_RESULTADO * 2) continue; // encogerlo no daria sitio
 
-      mensaje.content =
-        contenido.slice(0, RESTO_DE_RESULTADO) +
+      recortarResultado(
+        mensaje,
+        RESTO_DE_RESULTADO,
         `\n[...recortado para hacer sitio: eran ${contenido.length} caracteres. ` +
-        `Si te hace falta entero, vuelve a pedirlo.]`;
+          `Si te hace falta entero, vuelve a pedirlo.]`,
+      );
       queda -= contenido.length - mensaje.content.length;
     } else if (mensaje.role === "assistant" && i < hastaLlamada && mensaje.tool_calls) {
       // En su sitio, sin sustituir la llamada: su id y su orden no cambian.

@@ -780,7 +780,7 @@ describe("repintar un hilo guardado: cada resultado falla o no como en vivo", ()
     } finally {
       await banco.caja.pararSegundoPlano();
     }
-    const fallos = (de: EventoDeSesion[]) => de.flatMap((e) => (e.tipo === "resultado" ? [[e.nombre, e.fallo]] : []));
+    const fallos = (de: EventoDeSesion[]) => de.flatMap((e) => (e.tipo === "resultado" ? [[e.nombre, e.datos.fallo]] : []));
     const enVivo = fallos(eventos);
     expect(enVivo).toEqual([["correr", true], ["correr", false], ["correr", false], ["leer_archivo", true]]);
     expect(fallos(repasar(guardados.at(-1)!.estado.mensajes))).toEqual(enVivo);
@@ -860,7 +860,7 @@ describe("repintar un hilo guardado: un `terminar` que no cerro sale como en viv
       if (e.tipo === "textoFin") return [`texto: ${e.texto}`];
       if (e.tipo === "fin" && !e.resumenYaEnsenado) return [`texto: ${e.resumen.trim()}`];
       if (e.tipo === "herramienta") return [`fila: ${e.nombre} ${e.pista}`];
-      if (e.tipo === "resultado") return [`${e.fallo ? "falla" : "bien"}: ${e.texto}`];
+      if (e.tipo === "resultado") return [`${e.datos.fallo ? "falla" : "bien"}: ${e.texto}`];
       return [];
     });
   const alReabrir = (): string[] => pintado(repasar(guardados.at(-1)!.estado.mensajes));

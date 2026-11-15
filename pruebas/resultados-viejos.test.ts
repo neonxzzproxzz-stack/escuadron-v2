@@ -19,7 +19,7 @@ import {
   pasoASegundoPlano,
   sinLineaDelCodigo,
   sinMarco,
-} from "../src/ventana/salida.js";
+} from "../src/resultados-viejos.js";
 import { CajaDePrueba } from "./banco.js";
 
 /** Las dos notas que pueden ir delante del codigo, como las escribe `correr`. */
