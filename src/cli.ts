@@ -495,7 +495,7 @@ async function main(): Promise<number> {
     }
     console.log(negrita(`\n  Hilos de ${carpeta}`) + gris("  (el mas reciente arriba)\n"));
     for (const h of hilos) {
-      const cuantos = `${h.estado.mensajes.length} mensajes`;
+      const cuantos = `${h.mensajes} mensajes`;
       console.log(`   ${h.id}  ${gris(fechaCorta(h.actualizado))}  ${gris(cuantos.padEnd(12))}  ${h.titulo}`);
     }
     console.log(gris(`\n  para seguir el ultimo: ${LLAMADA} --seguir --dir "${carpeta}"`));
@@ -581,14 +581,21 @@ async function main(): Promise<number> {
     }
     retomado = leido.hilo;
   } else if (values.seguir) {
-    retomado = hilosDe(carpeta)[0] ?? null;
-    if (!retomado) {
+    const ultimo = hilosDe(carpeta)[0];
+    if (!ultimo) {
       console.error(
         rojo(`\n  ✗ No hay ningun hilo guardado para ${carpeta}.`) +
           gris(" Se guardan al acabar cada turno; los que hay salen con --hilos.\n"),
       );
       return 2;
     }
+    // La lista trae solo el resumen: retomarlo es leerlo entero, y validarlo.
+    const leido = leerHilo(ultimo.id);
+    if ("motivo" in leido) {
+      console.error(rojo(`\n  ✗ No se puede retomar: ${leido.motivo}.\n`));
+      return 2;
+    }
+    retomado = leido.hilo;
   }
 
   // Node trae lector de .env desde la 20.12: una dependencia menos, y en un

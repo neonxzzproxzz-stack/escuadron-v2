@@ -46,6 +46,20 @@ export interface Hilo {
   estado: EstadoDeConversacion;
 }
 
+/**
+ * Lo que la lista ensena de un hilo (`--hilos`, el lateral de la ventana, las
+ * carpetas recientes), sin la conversacion, que es lo que pesa. Para retomarlo,
+ * `leerHilo` con su id, que lo valida entero.
+ */
+export interface ResumenDeHilo {
+  id: string;
+  carpeta: string;
+  titulo: string;
+  actualizado: string;
+  /** Cuantos mensajes tiene la conversacion. */
+  mensajes: number;
+}
+
 /** `AAAAMMDD-HHMMSS-xxxx`, en UTC. Sin puntos ni barras: ver `leerHilo`. */
 const ID_VALIDO = /^\d{8}-\d{6}-[0-9a-f]{4}$/;
 
@@ -278,12 +292,12 @@ export function eliminarHilo(id: string, carpeta = carpetaDeHilos()): string | n
 }
 
 /**
- * Los hilos de una carpeta de trabajo, el mas reciente primero.
+ * Los hilos de una carpeta de trabajo, el mas reciente primero: su resumen.
  *
  * Uno que no se puede leer no tumba la lista: se salta. Lee cada archivo
  * entero; con cientos de hilos grandes habria que guardar un indice aparte.
  */
-export function hilosDe(carpetaDeTrabajo: string, carpeta = carpetaDeHilos()): Hilo[] {
+export function hilosDe(carpetaDeTrabajo: string, carpeta = carpetaDeHilos()): ResumenDeHilo[] {
   return todos(carpeta).filter((hilo) => mismaCarpeta(hilo.carpeta, carpetaDeTrabajo));
 }
 
@@ -301,18 +315,25 @@ export function carpetasRecientes(carpeta = carpetaDeHilos(), tope = 8): string[
   return vistas;
 }
 
-/** Todos los hilos que se pueden leer, el mas reciente primero. */
-function todos(carpeta: string): Hilo[] {
+/** Lo que la lista necesita de lo que dio `leerHilo`: el resumen, o por que no vale. */
+function resumir(leido: { hilo: Hilo } | { motivo: string }): { resumen: ResumenDeHilo } | { motivo: string } {
+  if ("motivo" in leido) return leido;
+  const { id, carpeta, titulo, actualizado, estado } = leido.hilo;
+  return { resumen: { id, carpeta, titulo, actualizado, mensajes: estado.mensajes.length } };
+}
+
+/** Todos los hilos que se pueden leer, resumidos y el mas reciente primero. */
+function todos(carpeta: string): ResumenDeHilo[] {
   let archivos: string[];
   try {
     archivos = readdirSync(carpeta).filter((a) => a.endsWith(".json"));
   } catch {
     return []; // no esta la carpeta: no es un fallo, es que no hay ninguno
   }
-  const hilos: Hilo[] = [];
+  const resumenes: ResumenDeHilo[] = [];
   for (const archivo of archivos) {
-    const leido = leerHilo(archivo.slice(0, -".json".length), carpeta);
-    if ("hilo" in leido) hilos.push(leido.hilo);
+    const leido = resumir(leerHilo(archivo.slice(0, -".json".length), carpeta));
+    if ("resumen" in leido) resumenes.push(leido.resumen);
   }
-  return hilos.sort((a, b) => b.actualizado.localeCompare(a.actualizado));
+  return resumenes.sort((a, b) => b.actualizado.localeCompare(a.actualizado));
 }

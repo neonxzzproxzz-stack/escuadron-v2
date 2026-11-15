@@ -384,7 +384,7 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
           id: h.id,
           titulo: h.titulo,
           actualizado: h.actualizado,
-          mensajes: h.estado.mensajes.length,
+          mensajes: h.mensajes,
         })),
       );
     }
