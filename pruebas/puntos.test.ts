@@ -18,11 +18,11 @@
 
 import { spawnSync } from "node:child_process";
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync,
+  cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * Estas pruebas lanzan `git` de verdad, y eso no cabe en los 5 s que vitest da
@@ -79,15 +79,36 @@ const nuevos = () => new Puntos(trabajo, { almacenes });
 
 /** Git del repositorio DEL USUARIO, para comprobar que no se toca. */
 function gitDelUsuario(...args: string[]): string {
-  return spawnSync("git", args, { cwd: trabajo, encoding: "utf8" }).stdout.trim();
+  return gitEn(trabajo, ...args);
+}
+
+function gitEn(carpeta: string, ...args: string[]): string {
+  return spawnSync("git", args, { cwd: carpeta, encoding: "utf8" }).stdout.trim();
+}
+
+/*
+ * El repositorio del usuario es preparacion: lo que se prueba es que los puntos no
+ * lo tocan. Se hace una vez (`hacerElDelUsuario`: init, add y commit, 3 ordenes de
+ * git, y cada una es un proceso) y cada prueba copia su `.git` y su archivo, sin
+ * lanzar git. Es el mismo repositorio, con el mismo commit. Lo que se mira antes y
+ * despues sigue saliendo de git, en la copia.
+ */
+let plantillaDelUsuario: string;
+function hacerElDelUsuario(): void {
+  beforeAll(() => {
+    plantillaDelUsuario = mkdtempSync(path.join(tmpdir(), "escuadron-puntos-usuario-"));
+    writeFileSync(path.join(plantillaDelUsuario, "suyo.txt"), "del usuario\n");
+    gitEn(plantillaDelUsuario, "init", "-q");
+    gitEn(plantillaDelUsuario, "add", "-A");
+    gitEn(plantillaDelUsuario, "-c", "user.name=Samuel", "-c", "user.email=s@ejemplo.com",
+      "commit", "-qm", "el commit del usuario");
+  });
+  afterAll(() => limpiar(plantillaDelUsuario));
 }
 
 function repoDelUsuario(): void {
-  gitDelUsuario("init", "-q");
+  cpSync(path.join(plantillaDelUsuario, ".git"), path.join(trabajo, ".git"), { recursive: true });
   escribir("suyo.txt", "del usuario\n");
-  gitDelUsuario("add", "-A");
-  gitDelUsuario("-c", "user.name=Samuel", "-c", "user.email=s@ejemplo.com",
-    "commit", "-qm", "el commit del usuario");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -120,6 +141,8 @@ describe("crear un punto", () => {
 });
 
 describe("el repositorio del usuario no se toca", () => {
+  hacerElDelUsuario();
+
   it("ni su historia, ni su HEAD, ni su area de preparacion", () => {
     repoDelUsuario();
     const antesLog = gitDelUsuario("log", "--oneline");
