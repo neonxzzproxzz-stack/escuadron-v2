@@ -630,10 +630,6 @@ svg {
   transform: rotate(45deg);
 }
 
-.boton-ajustes > span {
-  flex: 1;
-}
-
 /* Su atajo, como el de «Nueva conversación»: al pasar o con el foco; sin raton, siempre. */
 @media (hover: hover) {
   .boton-ajustes .atajo {
