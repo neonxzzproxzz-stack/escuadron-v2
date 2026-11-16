@@ -242,7 +242,7 @@ describe("el archivo", () => {
 describe("el fondo de cada tema", () => {
   it("se guarda aparte: guardar la carpeta, el modelo o el tema no lo borra, ni el a ellos", () => {
     recordar({ carpeta: guardada, modelo: "z-ai/glm-5.3", proveedor: NVIDIA }, archivo);
-    recordarFondo({ fondos: { escuadron: "ilustracion", oscuro: "imagen" }, oscurecer: 40 }, archivo);
+    recordarFondo({ fondos: { escuadron: "ilustracion", oscuro: "imagen", espejo: "liso" }, oscurecer: 40 }, archivo);
     recordarTema("oscuro", archivo);
     recordar({ carpeta: guardada, modelo: "deepseek-chat", proveedor: HARBOR }, archivo);
 
@@ -250,20 +250,31 @@ describe("el fondo de cada tema", () => {
       recuerdo({
         modelos: { [NVIDIA]: "z-ai/glm-5.3", [HARBOR]: "deepseek-chat" },
         tema: "oscuro",
-        fondos: { escuadron: "ilustracion", oscuro: "imagen" },
+        fondos: { escuadron: "ilustracion", oscuro: "imagen", espejo: "liso" },
         oscurecer: 40,
       }),
     );
   });
 
   it("la primera vez, sin nada mas guardado", () => {
-    recordarFondo({ fondos: { escuadron: "liso", oscuro: "liso" }, oscurecer: 30 }, archivo);
+    recordarFondo({ fondos: { escuadron: "liso", oscuro: "liso", espejo: "imagen" }, oscurecer: 30 }, archivo);
     expect(leerRecuerdo(archivo).recuerdo).toEqual({
       version: 1,
       modelos: {},
-      fondos: { escuadron: "liso", oscuro: "liso" },
+      fondos: { escuadron: "liso", oscuro: "liso", espejo: "imagen" },
       oscurecer: 30,
     });
+  });
+
+  // [usuario, 16-11-2026] El tercero: el oscuro con el vidrio de los selectores en el hilo.
+  it("Espejo y su fondo se guardan y se leen como los de los otros temas", () => {
+    recordar({ carpeta: guardada, modelo: "z-ai/glm-5.3", proveedor: NVIDIA }, archivo);
+    recordarTema("espejo", archivo);
+    recordarFondo({ fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "ilustracion" }, oscurecer: 50 }, archivo);
+
+    expect(leerRecuerdo(archivo).recuerdo).toEqual(
+      recuerdo({ tema: "espejo", fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "ilustracion" }, oscurecer: 50 }),
+    );
   });
 
   it("lo que no se conoce se ignora sin tirar lo demas: un fondo, un tema que no hay, un oscurecer fuera de los pasos", () => {
@@ -277,6 +288,10 @@ describe("el fondo de cada tema", () => {
 
     writeFileSync(archivo, JSON.stringify({ ...recuerdo(), fondos: "liso", oscurecer: "40" }));
     expect(leerRecuerdo(archivo).recuerdo).toStrictEqual(recuerdo());
+
+    // El de Espejo, por su lado: uno roto de otro tema no se lo lleva.
+    writeFileSync(archivo, JSON.stringify({ ...recuerdo(), fondos: { oscuro: "rosa", espejo: "imagen" } }));
+    expect(leerRecuerdo(archivo).recuerdo).toStrictEqual(recuerdo({ fondos: { espejo: "imagen" } }));
 
     // Sin ninguno que valga, tampoco queda un `fondos: {}`.
     writeFileSync(archivo, JSON.stringify({ ...recuerdo(), fondos: { escuadron: "rosa", claro: "liso" } }));

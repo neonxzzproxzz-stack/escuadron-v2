@@ -475,7 +475,10 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
       if (!leida || "motivo" in leida) {
         if (imagen !== null) {
           imagen = null;
-          for (const deTema of TEMAS) fondos[deTema] = fondoQueSeVe({ fondos, imagen }, deTema);
+          // El de siempre de cada tema que la usaba. El de Espejo es la imagen
+          // misma (`FONDO_DE_SIEMPRE`): se ve la ilustracion, y con la siguiente
+          // que se suba vuelve a ella, como si no la hubiera tenido nunca.
+          for (const deTema of TEMAS) if (fondos[deTema] === "imagen") fondos[deTema] = FONDO_DE_SIEMPRE[deTema];
           cambioElFondo();
         }
         return json(res, 404, { motivo: "no hay imagen de fondo" });

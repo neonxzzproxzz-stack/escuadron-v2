@@ -10,13 +10,17 @@
 
 import { describe, expect, it } from "vitest";
 
+import { readFileSync } from "node:fs";
+
 import {
   FONDO_DE_SIEMPRE,
   OSCURECER,
+  TEMAS,
   TOPE_ARCHIVO_IMAGEN,
   TOPE_IMAGEN,
   detalleDelFondo,
   esOscurecer,
+  esTema,
   esWebp,
   fondoQueSeVe,
   medidaDelFondo,
@@ -115,22 +119,37 @@ describe("a que tamano se guarda", () => {
 });
 
 describe("que fondo se ve", () => {
-  const fondos = { escuadron: "imagen", oscuro: "ilustracion" } as const;
+  const fondos = { escuadron: "imagen", oscuro: "ilustracion", espejo: "liso" } as const;
 
   it("el del tema de ahora: cada tema recuerda el suyo", () => {
     expect(fondoQueSeVe({ fondos, imagen: "abc" }, "escuadron")).toBe("imagen");
     expect(fondoQueSeVe({ fondos, imagen: "abc" }, "oscuro")).toBe("ilustracion");
+    expect(fondoQueSeVe({ fondos, imagen: "abc" }, "espejo")).toBe("liso");
   });
 
   it("si el suyo es una imagen que no hay, el de siempre de ese tema", () => {
     expect(fondoQueSeVe({ fondos, imagen: null }, "escuadron")).toBe(FONDO_DE_SIEMPRE.escuadron);
-    expect(fondoQueSeVe({ fondos: { escuadron: "liso", oscuro: "imagen" }, imagen: null }, "oscuro")).toBe(
+    expect(fondoQueSeVe({ fondos: { escuadron: "liso", oscuro: "imagen", espejo: "liso" }, imagen: null }, "oscuro")).toBe(
       FONDO_DE_SIEMPRE.oscuro,
     );
   });
 
-  it("los de siempre son los de antes de poder elegir: la ilustracion y el oscuro liso", () => {
-    expect(FONDO_DE_SIEMPRE).toEqual({ escuadron: "ilustracion", oscuro: "liso" });
+  it("los de siempre: los de antes de poder elegir (la ilustracion y el oscuro liso) y, en Espejo, tu imagen", () => {
+    expect(FONDO_DE_SIEMPRE).toEqual({ escuadron: "ilustracion", oscuro: "liso", espejo: "imagen" });
+  });
+
+  /**
+   * [usuario, 16-11-2026] El oscuro con su imagen, y el vidrio de los
+   * selectores en el plan y las filas. El vidrio desenfoca lo de detras: sin
+   * imagen se queda en el liso de siempre, asi que mientras no haya ninguna,
+   * Espejo lleva la ilustracion, y en cuanto la hay, la suya.
+   */
+  it("Espejo sin elegir: tu imagen si la hay; si no, la ilustracion, nunca el liso", () => {
+    const sinElegir = { ...FONDO_DE_SIEMPRE };
+    expect(fondoQueSeVe({ fondos: sinElegir, imagen: "abc" }, "espejo")).toBe("imagen");
+    expect(fondoQueSeVe({ fondos: sinElegir, imagen: null }, "espejo")).toBe("ilustracion");
+    // Uno elegido a mano se respeta, liso incluido.
+    expect(fondoQueSeVe({ fondos: { ...sinElegir, espejo: "liso" }, imagen: "abc" }, "espejo")).toBe("liso");
   });
 
   it("lo que dice la muestra de cada tema", () => {
@@ -147,5 +166,39 @@ describe("cuanto se oscurece la imagen", () => {
     for (const malo of [5, 85, 90, -10, 100, 30.5, "30", null, undefined, Number.NaN]) {
       expect(esOscurecer(malo), String(malo)).toBe(false);
     }
+  });
+});
+
+/**
+ * Los temas (usuario, 03-11 y 16-11-2026): Escuadron, Oscuro y Espejo. La
+ * lista vive aqui y no en `recuerdo.ts` porque la ventana tambien la necesita
+ * (lee el tema de `data-tema`), y `recuerdo.ts` usa `node:fs`.
+ */
+describe("los temas", () => {
+  const ventana = (archivo: string): string => readFileSync(new URL(`../src/ventana/${archivo}`, import.meta.url), "utf8");
+
+  it("son tres, y lo que no es uno de ellos no lo es", () => {
+    expect(TEMAS).toEqual(["escuadron", "oscuro", "espejo"]);
+    for (const tema of TEMAS) expect(esTema(tema), tema).toBe(true);
+    for (const malo of ["rosa", "Espejo", "ESPEJO", " oscuro", "", null, undefined, 1, ["oscuro"]]) {
+      expect(esTema(malo), String(malo)).toBe(false);
+    }
+  });
+
+  it("cada uno tiene su muestra en Configuracion, con sus colores, y no hay muestras de otros", () => {
+    // Uno sin boton no se puede elegir; un boton de uno que no hay da un 400 al pulsarlo.
+    const muestras = [...ventana("index.html").matchAll(/<button class="tema-opcion"[^>]*\sdata-tema="([^"]+)"/g)].map((m) => m[1]);
+    expect(muestras).toEqual([...TEMAS]);
+    const css = ventana("estilo.css");
+    for (const tema of TEMAS) expect(css, tema).toContain(`.tema-opcion[data-tema="${tema}"] {`);
+  });
+
+  it("Espejo lleva todo lo del oscuro: ninguna regla del oscuro se queda solo para el", () => {
+    // Es el oscuro que le gusto, con el vidrio encima (usuario, 16-11): una regla
+    // nueva del oscuro que no nombre a Espejo lo dejaria a medias sin que nada
+    // lo dijera, porque las pruebas no ven la ventana.
+    const css = ventana("estilo.css");
+    expect(css).not.toMatch(/:root\[data-tema="oscuro"\]/);
+    expect(css).toMatch(/:root:is\(\[data-tema="oscuro"\], \[data-tema="espejo"\]\)/);
   });
 });

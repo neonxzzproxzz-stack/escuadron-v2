@@ -8,7 +8,8 @@
  * - **Vidrio con desenfoque solo en lo que no se mueve** (lateral, redactor y
  *   el inicio). Lo que pasa con el scroll del hilo lleva un fondo translucido
  *   sin `backdrop-filter`: re-desenfocar en cada fotograma del scroll es lo que
- *   mas le cuesta a un Celeron con 4 GB.
+ *   mas le cuesta a un Celeron con 4 GB. La excepcion es el tema Espejo, que
+ *   existe para eso (usuario, 16-11): se elige sabiendolo (ver su seccion).
  * - **Una sola letra, Segoe UI, y tres tamanos** (usuario, 03-11, con una
  *   captura de referencia): 14 px lo que se lee, 13 lo de la maquina y el
  *   armazon, 12 las pistas y las cifras, y 28 solo el saludo. La jerarquia va
@@ -3089,11 +3090,12 @@ svg {
   gap: 1.25rem;
 }
 
-/* Las muestras de tema son la ventana en pequeno, con el fondo de SU tema. */
+/* Las muestras de tema son la ventana en pequeno, con el fondo de SU tema. Las
+   tres en una fila, como las de fondo. */
 .temas {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.9rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
 }
 
 .fondos {
@@ -3176,6 +3178,15 @@ svg {
   --muestra-velo: rgba(12, 12, 14, 0.46);
 }
 
+/* Espejo, con los colores del oscuro: lo suyo es la pieza de vidrio (`muestra-pieza`). */
+.tema-opcion[data-tema="espejo"] {
+  --muestra-base: #151517;
+  --muestra-vidrio: rgba(22, 22, 24, 0.72);
+  --muestra-filo: rgba(255, 255, 255, 0.13);
+  --muestra-caja: #1f1f22;
+  --muestra-velo: rgba(12, 12, 14, 0.46);
+}
+
 .tema-opcion[data-fondo="ilustracion"] .muestra,
 .fondo-opcion[data-fondo="ilustracion"] .fondo-muestra {
   background-image: url("/fondo.webp");
@@ -3202,8 +3213,24 @@ svg {
 /* El lateral, el titulo y la caja de escribir, en trazos. */
 .muestra-lateral,
 .muestra-titulo,
+.muestra-pieza,
 .muestra-caja {
   position: absolute;
+}
+
+/* Solo en la de Espejo: una pieza del hilo con su vidrio, que es lo que lo
+   distingue del oscuro. El desenfoque, a la escala de la muestra: los 24 px de
+   la ventana, en una de unos 170 px de ancho, son 3. */
+.muestra-pieza {
+  top: 27%;
+  left: 33%;
+  width: 46%;
+  height: 30%;
+  background: rgba(255, 255, 255, 0.085);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 4px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(3px);
 }
 
 .muestra-lateral {
@@ -3578,8 +3605,12 @@ svg {
  * el desenfoque del lateral, que sin nada detras no hace nada. El acento
  * lavanda se queda: es de escuadron. La pregunta de ejecutar no cambia
  * (`:not(.pregunta-correr)`): ese diseno es suyo y solo para esa pieza (02-11).
+ *
+ * Cada regla de aqui vale tambien para Espejo (16-11), que es este tema con el
+ * vidrio encima (su seccion, despues): una que nombre solo al oscuro dejaria
+ * Espejo a medias, y lo vigila `pruebas/aspecto.test.ts`.
  */
-:root[data-tema="oscuro"] {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) {
   --noche: #151517;
   --tinta-2: rgba(255, 255, 255, 0.78);
   --tinta-3: rgba(255, 255, 255, 0.56);
@@ -3596,15 +3627,15 @@ svg {
  * de la persona lleva el negro de arriba, el mismo en los dos temas; liso,
  * como antes, sin velo (`data-fondo="liso"`).
  */
-:root[data-tema="oscuro"][data-fondo="ilustracion"] .app::before {
+:root:is([data-tema="oscuro"], [data-tema="espejo"])[data-fondo="ilustracion"] .app::before {
   background: linear-gradient(180deg, rgba(12, 12, 14, 0.42) 0%, rgba(12, 12, 14, 0.52) 55%, rgba(12, 12, 14, 0.72) 100%);
 }
 
-:root[data-tema="oscuro"][data-fondo="ilustracion"] .app::after {
+:root:is([data-tema="oscuro"], [data-tema="espejo"])[data-fondo="ilustracion"] .app::after {
   background: rgba(14, 14, 16, 0.66);
 }
 
-:root[data-tema="oscuro"] .lateral {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .lateral {
   background: rgba(255, 255, 255, 0.025);
   border-right-color: rgba(255, 255, 255, 0.07);
   backdrop-filter: none;
@@ -3614,24 +3645,24 @@ svg {
    escuadron: sin el, las conversaciones irian encima del dibujo. Solo en
    ancho: en estrecho es un cajon que tapa (abajo). */
 @media (min-width: 821px) {
-  :root[data-tema="oscuro"]:not([data-fondo="liso"]) .lateral {
+  :root:is([data-tema="oscuro"], [data-tema="espejo"]):not([data-fondo="liso"]) .lateral {
     background: rgba(20, 20, 22, 0.6);
     border-right-color: rgba(255, 255, 255, 0.08);
     backdrop-filter: blur(2px);
   }
 }
 
-:root[data-tema="oscuro"] .vacio,
-:root[data-tema="oscuro"] .prosa {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .vacio,
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .prosa {
   text-shadow: none;
 }
 
-:root[data-tema="oscuro"] .prosa pre {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .prosa pre {
   background: rgba(0, 0, 0, 0.35);
 }
 
-:root[data-tema="oscuro"] .herramienta-salida,
-:root[data-tema="oscuro"] .cambio {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .herramienta-salida,
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .cambio {
   background: rgba(0, 0, 0, 0.28);
 }
 
@@ -3641,7 +3672,7 @@ svg {
    abierto. El borde se queda transparente para no mover nada, y lo usa la
    espera del selector de Windows. Con la ilustracion siguen con su vidrio: sin
    fondo, el texto iria encima del dibujo. */
-:root[data-tema="oscuro"] .chip {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .chip {
   background: transparent;
   border-color: transparent;
   color: var(--tinta);
@@ -3649,46 +3680,46 @@ svg {
   backdrop-filter: none;
 }
 
-:root[data-tema="oscuro"] .chip svg {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .chip svg {
   color: var(--tinta-2);
 }
 
 /* Sin caja tambien encima de una imagen (es su diseno, 06-11), pero con una
    sombra que los despega del dibujo. */
-:root[data-tema="oscuro"]:not([data-fondo="liso"]) .chip {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]):not([data-fondo="liso"]) .chip {
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
 }
 
 /* Sin «Local» (usuario, 06-11): no abre nada y siempre dice lo mismo, y en este
    tema la fila es solo lo que se elige (la carpeta) y lo que no es lo normal. */
-:root[data-tema="oscuro"] .chip-local {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .chip-local {
   display: none;
 }
 
-:root[data-tema="oscuro"] .chip-boton:hover:not(:disabled),
-:root[data-tema="oscuro"] .chip-boton[aria-expanded="true"] {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .chip-boton:hover:not(:disabled),
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .chip-boton[aria-expanded="true"] {
   background: rgba(255, 255, 255, 0.1);
   border-color: transparent;
 }
 
-:root[data-tema="oscuro"] .chip .chip-flecha {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .chip .chip-flecha {
   transition: transform 180ms var(--suave);
 }
 
-:root[data-tema="oscuro"] .chip-boton[aria-expanded="true"] .chip-flecha {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .chip-boton[aria-expanded="true"] .chip-flecha {
   transform: rotate(180deg);
 }
 
-:root[data-tema="oscuro"] .chip-boton[data-esperando] {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .chip-boton[data-esperando] {
   border-color: var(--borde-fuerte);
 }
 
-:root[data-tema="oscuro"] .chip-alerta,
-:root[data-tema="oscuro"] .chip-alerta svg {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .chip-alerta,
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .chip-alerta svg {
   color: var(--alerta);
 }
 
-:root[data-tema="oscuro"] .chip-plan {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .chip-plan {
   color: var(--acento);
 }
 
@@ -3696,7 +3727,7 @@ svg {
    Y el suyo hacia de marco al del menu del «+», que va dentro: fuera de la
    caja no veia nada, y la prosa del hilo salia nitida entre sus opciones
    [medido, 03-11, con una captura]. */
-:root[data-tema="oscuro"] .caja {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .caja {
   backdrop-filter: none;
 }
 
@@ -3710,7 +3741,7 @@ svg {
  * sombra larga que la levanta del fondo; al enfocar solo se aclara el filo.
  * La pista se queda para el lector de pantalla (`aria-describedby`).
  */
-:root[data-tema="oscuro"] .caja {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .caja {
   padding: 0.6rem;
   background: #1f1f22;
   border-color: rgba(255, 255, 255, 0.1);
@@ -3721,18 +3752,18 @@ svg {
     0 14px 36px -14px rgba(0, 0, 0, 0.7);
 }
 
-:root[data-tema="oscuro"] .caja:focus-within {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .caja:focus-within {
   border-color: rgba(255, 255, 255, 0.2);
 }
 
 /* Lo de arriba gana por especificidad a `.caja[data-arrastrando]`: se repite
    aqui, para que soltar archivos se siga viendo. */
-:root[data-tema="oscuro"] .caja[data-arrastrando] {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .caja[data-arrastrando] {
   border-color: rgba(165, 180, 255, 0.75);
   box-shadow: 0 0 0 4px rgba(165, 180, 255, 0.16);
 }
 
-:root[data-tema="oscuro"] .pista {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .pista {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -3741,7 +3772,7 @@ svg {
 }
 
 /* Sin la pista, que empujaba: el modo y el modelo, a la derecha como antes. */
-:root[data-tema="oscuro"] .caja-pie {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .caja-pie {
   justify-content: flex-end;
 }
 
@@ -3756,7 +3787,7 @@ svg {
  * los dos temas, y no le gusto (03-11). Abierto no se mueve: el desenfoque no
  * se rehace al desplazar el hilo.
  */
-:root[data-tema="oscuro"] .menu {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .menu {
   --borde: rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.085);
   border-color: rgba(255, 255, 255, 0.2);
@@ -3767,16 +3798,16 @@ svg {
   backdrop-filter: blur(24px);
 }
 
-:root[data-tema="oscuro"] .dialogo {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .dialogo {
   background: rgba(28, 28, 28, 0.98);
 }
 
-:root[data-tema="oscuro"] .dialogo::backdrop {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .dialogo::backdrop {
   background: rgba(0, 0, 0, 0.6);
 }
 
 /* Configuracion, con el vidrio gris de los menus de este tema. */
-:root[data-tema="oscuro"] .ajustes {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .ajustes {
   background: rgba(30, 30, 32, 0.9);
   border-color: rgba(255, 255, 255, 0.14);
   box-shadow:
@@ -3785,19 +3816,19 @@ svg {
   backdrop-filter: blur(28px) saturate(1.1);
 }
 
-:root[data-tema="oscuro"] .ajustes::backdrop {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .ajustes::backdrop {
   background: rgba(0, 0, 0, 0.45);
 }
 
-:root[data-tema="oscuro"] .ajustes-lado {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .ajustes-lado {
   background: rgba(255, 255, 255, 0.025);
 }
 
-:root[data-tema="oscuro"] .ajuste-fondo[data-arrastrando]::after {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .ajuste-fondo[data-arrastrando]::after {
   background: rgba(26, 26, 28, 0.92);
 }
 
-:root[data-tema="oscuro"] .pregunta:not(.pregunta-correr) {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .pregunta:not(.pregunta-correr) {
   background: rgba(36, 36, 36, 0.72);
   box-shadow:
     0 18px 48px rgba(0, 0, 0, 0.5),
@@ -3805,16 +3836,16 @@ svg {
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-:root[data-tema="oscuro"] .pregunta:not(.pregunta-correr) .pregunta-linea {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .pregunta:not(.pregunta-correr) .pregunta-linea {
   background: rgba(0, 0, 0, 0.3);
 }
 
-:root[data-tema="oscuro"] .pregunta:not(.pregunta-correr)[data-contestada] {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .pregunta:not(.pregunta-correr)[data-contestada] {
   background: var(--panel);
   box-shadow: none;
 }
 
-:root[data-tema="oscuro"] .lateral-pie {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .lateral-pie {
   border-top-color: rgba(255, 255, 255, 0.07);
 }
 
@@ -3829,19 +3860,19 @@ svg {
  * caja baja a su sitio. Si no cabe (una ventana baja), los margenes se quedan
  * en cero y lo de debajo se desplaza dentro de su bloque, sin tapar la caja.
  */
-:root[data-tema="oscuro"] .app[data-vista="inicio"] .principal {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .app[data-vista="inicio"] .principal {
   padding-bottom: 9vh;
 }
 
-:root[data-tema="oscuro"] .app[data-vista="inicio"] .hilo {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .app[data-vista="inicio"] .hilo {
   display: none;
 }
 
-:root[data-tema="oscuro"] .app[data-vista="inicio"] .redactor {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .app[data-vista="inicio"] .redactor {
   margin-top: auto;
 }
 
-:root[data-tema="oscuro"] .app[data-vista="inicio"] .inicio {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .app[data-vista="inicio"] .inicio {
   display: block;
   min-height: 0;
   margin-bottom: auto;
@@ -3850,19 +3881,99 @@ svg {
 }
 
 /* Los chips de lo que no es como siempre, junto a la carpeta. */
-:root[data-tema="oscuro"] .app[data-vista="inicio"] .excepciones {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .app[data-vista="inicio"] .excepciones {
   display: flex;
 }
 
 @media (max-height: 560px) {
-  :root[data-tema="oscuro"] .app[data-vista="inicio"] .principal {
+  :root:is([data-tema="oscuro"], [data-tema="espejo"]) .app[data-vista="inicio"] .principal {
     padding-bottom: 0;
   }
 }
 
 /* En estrecho el lateral es un cajon encima del hilo: tiene que tapar. */
 @media (max-width: 820px) {
-  :root[data-tema="oscuro"] .lateral {
+  :root:is([data-tema="oscuro"], [data-tema="espejo"]) .lateral {
     background: rgba(26, 26, 26, 0.97);
   }
+}
+
+/* ── Tema espejo ─────────────────────────────────────────── */
+
+/*
+ * El tercero (usuario, 16-11, con una captura de su oscuro con imagen y un
+ * recorte del vidrio de un selector abierto): «el de personalizar de oscuro me
+ * gusto, pero tambien meterle este efecto espejo, como el de los selectores, a
+ * esto: lo de plan, lo de creo, lo que corre python». Es el oscuro entero (sus
+ * reglas, arriba, nombran a los dos) y encima, las piezas del hilo con el
+ * vidrio de los menus de ese tema (`.menu`): blanco al 8,5 % sobre lo de detras
+ * desenfocado 24 px, un filo claro y su luz arriba por dentro. Sin la sombra
+ * larga de los menus: ellos flotan y las piezas van en la columna. Lo que no
+ * tiene caja (la prosa, «Penso», el punto de retorno) sigue sin ella, como en
+ * el oscuro, y la pregunta de correr, con su diseno (02-11). Por defecto lleva
+ * la imagen de la persona (`FONDO_DE_SIEMPRE`): encima del liso, el vidrio no
+ * tendria nada que desenfocar.
+ *
+ * **Cuesta, y se elige sabiendolo**: aqui SI se desenfoca lo que se mueve con
+ * el scroll, lo que este archivo evita en los otros dos temas (su cabecera).
+ * Cada pieza a la vista se desenfoca otra vez en cada fotograma mientras se
+ * desplaza el hilo o crece lo de debajo. Fuera de la vista no cuesta: no se
+ * pinta. [SIN MEDIR en su equipo de 4 GB: si el scroll va a tirones, el oscuro
+ * es esto mismo sin el vidrio.]
+ */
+:root[data-tema="espejo"] {
+  --espejo-fondo: rgba(255, 255, 255, 0.085);
+  --espejo-filo: rgba(255, 255, 255, 0.2);
+  --espejo-luz: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --espejo-desenfoque: blur(24px);
+}
+
+/* El plan, cada fila de herramienta (crear, editar, correr…), el parte del
+   turno y la pregunta ya contestada. La pregunta, en su regla: dentro del
+   `:is()`, su especificidad pasaria a todas, y lo de abajo (las filas pegadas,
+   el parte sin caja) ya no podria con ella. */
+:root[data-tema="espejo"] :is(.plan, .herramienta, .parte),
+:root[data-tema="espejo"] .pregunta:not(.pregunta-correr)[data-contestada] {
+  background: var(--espejo-fondo);
+  border-color: var(--espejo-filo);
+  box-shadow: var(--espejo-luz);
+  backdrop-filter: var(--espejo-desenfoque);
+}
+
+/* Las filas seguidas son un solo bloque: la luz, solo en el borde de arriba
+   del primero. */
+:root[data-tema="espejo"] .herramienta + .herramienta {
+  box-shadow: none;
+}
+
+/* Lo de la persona, del mismo vidrio y un punto mas claro: se sigue viendo
+   suyo sin leer de que lado esta. */
+:root[data-tema="espejo"] .usuario {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: var(--espejo-filo);
+  box-shadow: var(--espejo-luz);
+  backdrop-filter: var(--espejo-desenfoque);
+}
+
+/* El codigo de la prosa, vidrio oscuro: el texto en monoespaciada pide mas
+   fondo que una fila. */
+:root[data-tema="espejo"] .prosa pre {
+  background: rgba(0, 0, 0, 0.3);
+  border-color: rgba(255, 255, 255, 0.14);
+  backdrop-filter: var(--espejo-desenfoque);
+}
+
+/* Un turno que fallo, con su rojo de siempre encima del vidrio. */
+:root[data-tema="espejo"] .cierre-error {
+  box-shadow: var(--espejo-luz);
+  backdrop-filter: var(--espejo-desenfoque);
+}
+
+/* Una respuesta sin trabajo lleva lo gastado en una linea, sin caja: tampoco
+   de vidrio. */
+:root[data-tema="espejo"] .cierre-charla .parte {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
 }

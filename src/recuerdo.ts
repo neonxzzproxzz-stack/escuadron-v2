@@ -28,7 +28,7 @@ import { z } from "zod";
 
 import type { Fondo, Tema } from "./eventos.js";
 import { carpetaDeHilos } from "./hilos.js";
-import { FONDOS, OSCURECER, pasaDelTope, revisarImagen } from "./ventana/aspecto.js";
+import { FONDOS, OSCURECER, TEMAS, pasaDelTope, revisarImagen } from "./ventana/aspecto.js";
 
 export interface Recuerdo {
   version: 1;
@@ -44,8 +44,11 @@ export interface Recuerdo {
   oscurecer?: number;
 }
 
-/** Los temas que hay. Lo que llega de la ventana o del archivo se mira contra esto. */
-export const TEMAS = ["escuadron", "oscuro"] as const satisfies readonly Tema[];
+/** Los temas que hay. La lista vive en `ventana/aspecto.ts`, porque la ventana tambien la lee. */
+export { TEMAS };
+
+/** El fondo guardado de un tema: uno que no es de `FONDOS` se ignora, sin llevarse el de los otros. */
+const FONDO_GUARDADO = z.enum(FONDOS).optional().catch(() => undefined);
 
 /** Son una carpeta y unos nombres: pasado esto, alguien lo inflo a mano. */
 const TOPE_ARCHIVO = 64 * 1024;
@@ -73,12 +76,10 @@ const RECUERDO = z.object({
     .optional()
     .catch(() => undefined),
   // Igual, cada tema por su lado: uno roto no se lleva el del otro. Un tema que
-  // no hay se cae al leer (`z.object` no deja pasar claves que no conoce).
+  // no hay se cae al leer (`z.object` no deja pasar claves que no conoce), y por
+  // eso el `satisfies`: sin la clave de uno nuevo, cada arranque perderia su fondo.
   fondos: z
-    .object({
-      escuadron: z.enum(FONDOS).optional().catch(() => undefined),
-      oscuro: z.enum(FONDOS).optional().catch(() => undefined),
-    })
+    .object({ escuadron: FONDO_GUARDADO, oscuro: FONDO_GUARDADO, espejo: FONDO_GUARDADO } satisfies Record<Tema, typeof FONDO_GUARDADO>)
     .optional()
     .catch(() => undefined),
   oscurecer: z

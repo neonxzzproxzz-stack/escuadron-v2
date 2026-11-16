@@ -1466,6 +1466,25 @@ describe("el tema de la ventana (con la imagen u oscuro)", () => {
     expect((await tema("oscuro")).estado).toBe(200);
     expect(await pagina()).toContain('data-tema="oscuro"');
   });
+
+  // [usuario, 16-11-2026] El tercero: el oscuro con el vidrio de los selectores en el hilo.
+  it("Espejo se elige como los otros, se guarda, y la pagina llega con el; guardado, arranca con el", async () => {
+    await arrancar({ alCambiarTema: (t) => recordados.push(t) });
+    const r = await tema("espejo");
+
+    expect(r.estado).toBe(200);
+    expect(JSON.parse(r.cuerpo)).toEqual({ tema: "espejo" });
+    expect(recordados).toEqual(["espejo"]);
+    expect(await pagina()).toMatch(/<html [^>]*data-tema="espejo"[^>]*lang="es">/);
+
+    await servidor.cerrar();
+    await arrancar({ tema: "espejo" });
+    const escucha = await escuchar();
+    await escucha.hasta((e) => e.tipo === "hola");
+    escucha.cerrar();
+    expect(await pagina()).toMatch(/<html [^>]*data-tema="espejo"[^>]*lang="es">/);
+    expect(escucha.eventos[0]).toMatchObject({ tipo: "hola", tema: "espejo" });
+  });
 });
 
 describe("el fondo de la ventana: el de cada tema y la imagen de la persona", () => {
@@ -1522,7 +1541,11 @@ describe("el fondo de la ventana: el de cada tema y la imagen de la persona", ()
     await arrancar();
 
     expect(await pagina()).toMatch(/<html [^>]*data-fondo="ilustracion"[^>]*lang="es">/);
-    expect(await saludoDe()).toEqual({ fondos: { escuadron: "ilustracion", oscuro: "liso" }, imagen: null, oscurecer: 30 });
+    expect(await saludoDe()).toEqual({
+      fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "imagen" },
+      imagen: null,
+      oscurecer: 30,
+    });
   });
 
   it("en el tema oscuro, la pagina llega con el suyo", async () => {
@@ -1534,7 +1557,11 @@ describe("el fondo de la ventana: el de cada tema y la imagen de la persona", ()
     await arrancar({ tema: "oscuro", fondos: { escuadron: "imagen", oscuro: "ilustracion" }, oscurecer: 50, archivoDeImagen: imagen });
 
     expect(await pagina()).toContain('data-tema="oscuro" data-fondo="ilustracion"');
-    expect(await saludoDe()).toEqual({ fondos: { escuadron: "ilustracion", oscuro: "ilustracion" }, imagen: null, oscurecer: 50 });
+    expect(await saludoDe()).toEqual({
+      fondos: { escuadron: "ilustracion", oscuro: "ilustracion", espejo: "imagen" },
+      imagen: null,
+      oscurecer: 50,
+    });
   });
 
   it("con la imagen guardada, el tema que la tiene la ensena desde que se abre la pagina", async () => {
@@ -1562,13 +1589,13 @@ describe("el fondo de la ventana: el de cada tema y la imagen de la persona", ()
     await escucha.hasta((e) => e.tipo === "fondo");
     const mismo = await api("/api/fondo", { tema: "escuadron", fondo: "liso" });
     escucha.cerrar();
-    const ahora = { fondos: { escuadron: "liso", oscuro: "liso" }, imagen: null, oscurecer: 30 };
+    const ahora = { fondos: { escuadron: "liso", oscuro: "liso", espejo: "imagen" }, imagen: null, oscurecer: 30 };
 
     expect(r.estado).toBe(200);
     expect(JSON.parse(r.cuerpo)).toEqual({ fondo: ahora });
     expect(escucha.eventos).toContainEqual({ tipo: "fondo", fondo: ahora });
     expect(mismo.estado).toBe(200);
-    expect(recordados).toEqual([{ fondos: { escuadron: "liso", oscuro: "liso" }, oscurecer: 30 }]);
+    expect(recordados).toEqual([{ fondos: { escuadron: "liso", oscuro: "liso", espejo: "imagen" }, oscurecer: 30 }]);
     expect(await pagina()).toContain('data-tema="escuadron" data-fondo="liso"');
 
     // El de otro tema se elige sin cambiar de tema, y se ve al cambiar.
@@ -1588,10 +1615,14 @@ describe("el fondo de la ventana: el de cada tema y la imagen de la persona", ()
     const { fondo } = JSON.parse(r.cuerpo) as { fondo: EstadoDelFondo };
 
     expect(r.estado).toBe(200);
-    expect(fondo).toEqual({ fondos: { escuadron: "ilustracion", oscuro: "imagen" }, imagen: expect.stringMatching(/^[0-9a-f]{16}$/), oscurecer: 30 });
+    expect(fondo).toEqual({
+      fondos: { escuadron: "ilustracion", oscuro: "imagen", espejo: "imagen" },
+      imagen: expect.stringMatching(/^[0-9a-f]{16}$/),
+      oscurecer: 30,
+    });
     expect(escucha.eventos).toContainEqual({ tipo: "fondo", fondo });
     expect(readFileSync(imagen)).toEqual(foto);
-    expect(recordados).toEqual([{ fondos: { escuadron: "ilustracion", oscuro: "imagen" }, oscurecer: 30 }]);
+    expect(recordados).toEqual([{ fondos: { escuadron: "ilustracion", oscuro: "imagen", espejo: "imagen" }, oscurecer: 30 }]);
 
     const conLlave = await bajar({ "x-escuadron-token": TOKEN });
     expect(conLlave.estado).toBe(200);
@@ -1605,7 +1636,7 @@ describe("el fondo de la ventana: el de cada tema y la imagen de la persona", ()
     const otra = await subir(webp("otra foto"), "escuadron");
     const despues = (JSON.parse(otra.cuerpo) as { fondo: EstadoDelFondo }).fondo;
     expect(despues.imagen).not.toBe(fondo.imagen);
-    expect(despues.fondos).toEqual({ escuadron: "imagen", oscuro: "imagen" });
+    expect(despues.fondos).toEqual({ escuadron: "imagen", oscuro: "imagen", espejo: "imagen" });
     expect((await bajar({ "x-escuadron-token": TOKEN })).bytes).toEqual(webp("otra foto"));
     expect(await pagina()).toContain('data-fondo="imagen"');
   });
@@ -1674,7 +1705,7 @@ describe("el fondo de la ventana: el de cada tema y la imagen de la persona", ()
     expect(r.estado).toBe(200);
     expect((JSON.parse(r.cuerpo) as { fondo: EstadoDelFondo }).fondo.oscurecer).toBe(60);
     expect(malos.map((m) => m.estado)).toEqual([400, 400, 400, 400, 400]);
-    expect(recordados).toEqual([{ fondos: { escuadron: "ilustracion", oscuro: "liso" }, oscurecer: 60 }]);
+    expect(recordados).toEqual([{ fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "imagen" }, oscurecer: 60 }]);
     expect((await saludoDe())?.oscurecer).toBe(60);
   });
 
@@ -1720,10 +1751,52 @@ describe("el fondo de la ventana: el de cada tema y la imagen de la persona", ()
     expect((await bajar({ "x-escuadron-token": TOKEN })).estado).toBe(404);
     await escucha.hasta((e) => e.tipo === "fondo");
     escucha.cerrar();
-    const ahora = { fondos: { escuadron: "ilustracion", oscuro: "liso" }, imagen: null, oscurecer: 30 };
+    const ahora = { fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "imagen" }, imagen: null, oscurecer: 30 };
     expect(escucha.eventos).toContainEqual({ tipo: "fondo", fondo: ahora });
     expect(recordados).toEqual([{ fondos: ahora.fondos, oscurecer: 30 }]);
     expect((await api("/api/fondo", { tema: "oscuro", fondo: "imagen" })).estado).toBe(400);
+
+    // Espejo, que no tenia otro elegido, se queda con la ilustracion mientras
+    // no haya imagen, y con la siguiente vuelve a ella, la suba quien la suba.
+    expect((await api("/api/tema", { tema: "espejo" })).estado).toBe(200);
+    expect(await pagina()).toContain('data-tema="espejo" data-fondo="ilustracion"');
+    expect((await subir(webp("otra foto"), "escuadron")).estado).toBe(200);
+    expect(await pagina()).toContain('data-tema="espejo" data-fondo="imagen"');
+  });
+
+  /**
+   * [usuario, 16-11-2026] Espejo: el oscuro con su imagen, y el vidrio de los
+   * selectores en el plan y las filas. El vidrio desenfoca lo de detras, y
+   * encima del liso no se veria: sin elegirle otro, lleva la imagen de la
+   * persona, y la ilustracion mientras no hay ninguna.
+   */
+  it("Espejo sin fondo elegido: la ilustracion mientras no hay imagen, y la imagen en cuanto la hay, la suba el tema que la suba", async () => {
+    await conImagen({ tema: "espejo" });
+    expect(await pagina()).toContain('data-tema="espejo" data-fondo="ilustracion"');
+
+    expect((await subir(webp(), "oscuro")).estado).toBe(200);
+    expect(await pagina()).toContain('data-tema="espejo" data-fondo="imagen"');
+  });
+
+  it("con la imagen ya guardada, Espejo la ensena desde que se abre la pagina", async () => {
+    mkdirSync(path.dirname(imagen), { recursive: true });
+    writeFileSync(imagen, webp());
+    await arrancar({ tema: "espejo", archivoDeImagen: imagen });
+
+    expect(await pagina()).toContain('data-tema="espejo" data-fondo="imagen"');
+  });
+
+  it("el fondo de Espejo se elige y se guarda como el de los otros, el liso incluido", async () => {
+    await conImagen();
+    const r = await api("/api/fondo", { tema: "espejo", fondo: "liso" });
+
+    expect(r.estado).toBe(200);
+    expect(recordados).toEqual([{ fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "liso" }, oscurecer: 30 }]);
+    expect((await api("/api/tema", { tema: "espejo" })).estado).toBe(200);
+    expect(await pagina()).toContain('data-tema="espejo" data-fondo="liso"');
+    // Elegido a mano, una imagen nueva no se lo cambia.
+    expect((await subir(webp(), "oscuro")).estado).toBe(200);
+    expect(await pagina()).toContain('data-tema="espejo" data-fondo="liso"');
   });
 
   it("sin donde guardarla, subir una se rechaza y no hay ninguna que bajar", async () => {
