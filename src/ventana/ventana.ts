@@ -25,7 +25,7 @@ import {
   pasaDelTope, revisarArchivoDeImagen,
 } from "./aspecto.js";
 import { esperaTras, textoDeEspera } from "./espera.js";
-import { cuentas, restoDelResultado, verbo } from "./filas.js";
+import { cuentas, filaAcabada, verbo } from "./filas.js";
 import { excepcionesDe, filasDeLaFicha, haceCuanto } from "./inicio.js";
 import type { Excepcion, FilaDeFicha } from "./inicio.js";
 import { aLaVista, cuandoCorto } from "./lateral.js";
@@ -34,7 +34,6 @@ import { colocar } from "./menus.js";
 import { bloques } from "./marcado.js";
 import type { Bloque, Parte } from "./marcado.js";
 import { Seguimiento } from "./seguir.js";
-import { codigoDeSalida, pasoASegundoPlano, sinLineaDelCodigo } from "./salida.js";
 
 // ── Lo que hay en la pagina ────────────────────────────────────
 
@@ -1348,35 +1347,23 @@ function pintar(evento: EventoDeVentana): void {
       const caja = turno.herramienta;
       if (!caja) break; // `eventosRotos` lo impide en el motor; si pasara, no hay donde ponerlo
       const meta = caja.querySelector<HTMLSpanElement>(".herramienta-meta")!;
-      const codigo = codigoDeSalida(evento.texto);
-      const sigue = evento.nombre === "correr" && !evento.fallo && pasoASegundoPlano(evento.texto);
+      // Que se ensena lo decide `filaAcabada` (`filas.ts`, puro y con sus pruebas); aqui solo se monta.
+      const fila = filaAcabada(evento);
       // Al acabar manda lo que paso de verdad: si lo creo o no lo dice el cambio.
       if (evento.cambio) {
         if (evento.cambio.creado) caja.dataset["nuevo"] = "";
         else delete caja.dataset["nuevo"];
         ponerCuentas(caja, evento.cambio);
       }
-      marcar(caja, sigue ? "sigue" : evento.fallo ? "falla" : "bien");
-      if (sigue) {
-        meta.textContent = "en segundo plano";
-      } else if (codigo !== null) {
-        meta.textContent = `salida ${codigo}`;
-        meta.dataset["salida"] = codigo === 0 ? "bien" : "falla";
-      } else if (evento.fallo) {
-        meta.textContent = "falló";
-        meta.dataset["salida"] = "falla";
+      marcar(caja, fila.estado);
+      if (fila.meta) {
+        meta.textContent = fila.meta.texto;
+        if (fila.meta.salida) meta.dataset["salida"] = fila.meta.salida;
       }
-      if (evento.cambio) {
-        // Abierta, el cambio como lo ensena un editor; debajo, solo lo que el
-        // diff no dice (los errores nuevos, el aviso de los saltos de linea).
-        caja.append(vistaDelCambio(evento.cambio));
-        const resto = restoDelResultado(evento.nombre, evento.texto);
-        if (resto) caja.append(el("pre", "herramienta-salida", resto));
-      } else {
-        const esComando = caja.querySelector(".es-comando") !== null;
-        const salida = esComando ? sinLineaDelCodigo(evento.texto) : evento.texto;
-        caja.append(el("pre", "herramienta-salida", salida || "(sin salida)"));
-      }
+      // Con un cambio, abierta, el cambio como lo ensena un editor; debajo, solo lo
+      // que el diff no dice (los errores nuevos, el aviso de los saltos de linea).
+      if (evento.cambio) caja.append(vistaDelCambio(evento.cambio));
+      if (fila.cuerpo !== null) caja.append(el("pre", "herramienta-salida", fila.cuerpo));
       turno.herramienta = null;
       break;
     }

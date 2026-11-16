@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Mensaje } from "../src/historial.js";
 import { delBucle, loEscribioElBucle, marcaDe, mensajeDe } from "../src/marcas.js";
+import { bien, mensajeDeResultado } from "../src/resultado.js";
 import { EMPUJE } from "../src/bucle.js";
 import {
   carpetasRecientes,
@@ -50,7 +51,8 @@ const conversacion = (): Mensaje[] => [
     content: null,
     tool_calls: [{ id: "call_1", type: "function", function: { name: "listar", arguments: "{}" } }],
   },
-  { role: "tool", tool_call_id: "call_1", content: "1 archivo:\ncarrito.js" },
+  // Con sus datos pegados (`resultado.ts`), como lo mete el bucle.
+  mensajeDeResultado("call_1", bien("1 archivo:\ncarrito.js")),
   { role: "assistant", content: "Listo." },
 ];
 

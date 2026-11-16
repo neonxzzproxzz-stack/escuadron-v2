@@ -32,7 +32,13 @@
 
 import { readFileSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 
-import { ZONA_EDITADA } from "./ventana/filas.js";
+/**
+ * La linea que abre la zona editada en el resultado de `editar_archivo`. Vivia en
+ * `ventana/filas.ts`, porque la ventana la buscaba en el texto para no repetir bajo
+ * el diff lo que el diff ya ensena; desde el 15-11-2026 eso lo dicen los datos del
+ * resultado (`loDiceElDiff`, `caja.ts`), y es solo texto para el modelo.
+ */
+export const ZONA_EDITADA = "Asi queda, con su alrededor (para seguir editando ahi no hace falta releerlo):";
 
 export class EdicionImposible extends Error {}
 

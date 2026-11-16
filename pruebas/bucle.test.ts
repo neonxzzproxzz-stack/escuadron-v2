@@ -207,7 +207,7 @@ describe("modo plan: mira pero no toca", () => {
 
     expect(archivos()).not.toContain("nuevo.txt");
     const suyo = deTipo(banco.eventos, "resultado").find((r) => r.nombre === "escribir_archivo")!;
-    expect(suyo.fallo).toBe(true);
+    expect(suyo.datos.fallo).toBe(true);
     expect(suyo.texto).toContain("MODO PLAN");
   });
 
@@ -229,7 +229,7 @@ describe("modo plan: mira pero no toca", () => {
 
     expect(archivos()).not.toContain("hecho.txt");
     const suyo = deTipo(banco.eventos, "resultado").find((r) => r.nombre === "correr")!;
-    expect(suyo.fallo).toBe(true);
+    expect(suyo.datos.fallo).toBe(true);
     expect(suyo.texto).toContain("MODO PLAN");
   });
 
@@ -254,7 +254,7 @@ describe("modo plan: mira pero no toca", () => {
 
     for (const nombre of ["leer_archivo", "listar", "buscar"]) {
       const suyo = deTipo(banco.eventos, "resultado").find((r) => r.nombre === nombre)!;
-      expect(suyo.fallo, `${nombre} deberia funcionar en modo plan`).toBe(false);
+      expect(suyo.datos.fallo, `${nombre} deberia funcionar en modo plan`).toBe(false);
     }
   });
 
@@ -312,7 +312,7 @@ describe("reglas de permiso del proyecto", () => {
 
     expect(archivos()).not.toContain("salio.txt");
     const suyo = deTipo(banco.eventos, "resultado").find((r) => r.nombre === "correr")!;
-    expect(suyo.fallo).toBe(true);
+    expect(suyo.datos.fallo).toBe(true);
     // Que diga DE DONDE sale la regla: si no, el modelo cree que fallo el
     // comando y lo reintenta de otra forma, gastando pasos.
     expect(suyo.texto).toContain("escuadron.json");
@@ -328,7 +328,7 @@ describe("reglas de permiso del proyecto", () => {
 
     expect(existsSync(path.join(banco.carpeta, "migraciones", "001.sql"))).toBe(false);
     const suyo = deTipo(banco.eventos, "resultado").find((r) => r.nombre === "escribir_archivo")!;
-    expect(suyo.fallo).toBe(true);
+    expect(suyo.datos.fallo).toBe(true);
   });
 
   it("un `allow` del proyecto NO levanta un `deny`: un repo ajeno no se autoriza solo", async () => {
@@ -344,7 +344,7 @@ describe("reglas de permiso del proyecto", () => {
     await banco.turno("corre eso", modelo);
 
     expect(archivos()).not.toContain("colado.txt");
-    expect(deTipo(banco.eventos, "resultado").find((r) => r.nombre === "correr")!.fallo).toBe(true);
+    expect(deTipo(banco.eventos, "resultado").find((r) => r.nombre === "correr")!.datos.fallo).toBe(true);
   });
 
   it("pero lo que la regla no nombra sigue funcionando", async () => {
@@ -583,7 +583,7 @@ describe("no se cierra afirmando lo que no se ha visto correr", () => {
     expect(salida).toBe("Hecho y corrido.");
     const frenos = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar");
     expect(frenos).toHaveLength(1);
-    expect(frenos[0]).toMatchObject({ fallo: true });
+    expect(frenos[0]).toMatchObject({ datos: { fallo: true } });
     invariantes(conversacion);
   });
 
@@ -633,7 +633,7 @@ describe("no se cierra afirmando lo que no se ha visto correr", () => {
     const salida = await conversacion.turno("arregla z.js", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
 
     const edicion = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "editar_archivo");
-    expect(edicion).toMatchObject({ fallo: true });
+    expect(edicion).toMatchObject({ datos: { fallo: true } });
     expect(edicion?.texto).toMatch(/^ERROR/);
     expect(salida).toBe("Listo.");
     expect(deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar")).toHaveLength(0);
@@ -689,7 +689,7 @@ describe("el freno dice lo que paso, y si aun asi se cierra sin verificar, lo di
     const corrida = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "correr")!;
     expect(corrida.texto).toMatch(/^codigo de salida: 1\n/);
     expect(frenos()).toHaveLength(1);
-    expect(frenos()[0]?.fallo).toBe(true);
+    expect(frenos()[0]?.datos.fallo).toBe(true);
     expect(frenos()[0]?.texto).toMatch(/^ERROR: todavia no\. /);
     expect(frenos()[0]?.texto).toContain("a.js");
     expect(frenos()[0]?.texto).toContain("`node a.js`");
@@ -1479,7 +1479,7 @@ describe("`terminar` en la misma respuesta que una herramienta que falla", () =>
     expect(salida).toBe("No pude: el texto no estaba en c.txt.");
     expect(modelo.llamadas).toBe(3);
     expect(frenos()).toHaveLength(1);
-    expect(frenos()[0]?.fallo).toBe(true);
+    expect(frenos()[0]?.datos.fallo).toBe(true);
     expect(frenos()[0]?.texto).toMatch(/^ERROR: todavia no\. /);
     expect(frenos()[0]?.texto).toContain("`editar_archivo c.txt`");
     expect(frenos()[0]?.texto).toContain("lee");
@@ -1645,7 +1645,7 @@ describe("editar_archivo, una edicion por llamada", () => {
 
     expect(notas()).toBe("UNO\nDOS\n");
     const resultados = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "editar_archivo");
-    expect(resultados.map((e) => e.fallo)).toEqual([false, false]);
+    expect(resultados.map((e) => e.datos.fallo)).toEqual([false, false]);
     // Las dos en el mismo paso: lo que cuesta es la respuesta, no cada llamada.
     const pasos = deTipo(banco.eventos, "herramienta").filter((e) => e.nombre === "editar_archivo").map((e) => e.paso);
     expect(pasos).toEqual([2, 2]);
@@ -1683,7 +1683,7 @@ describe("editar_archivo, una edicion por llamada", () => {
     await conversacion.turno("ahora dos", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
 
     const resultados = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "editar_archivo");
-    expect(resultados.map((e) => e.fallo)).toEqual([true, false]);
+    expect(resultados.map((e) => e.datos.fallo)).toEqual([true, false]);
     expect(resultados[0]?.texto).toContain("ya no lleva `ediciones`");
     expect(notas()).toBe("UNO\nDOS\n");
     invariantes(conversacion);
@@ -1807,7 +1807,7 @@ describe("un programa fuera de la lista corre con permiso, fuera de la caja", ()
     expect(aviso).toContain("la red");
     expect(lineasDeDocker()).toEqual(["ps -a"]);
     expect(resultados[0]?.texto).toContain("docker de mentira");
-    expect(resultados[0]?.fallo).toBe(false);
+    expect(resultados[0]?.datos.fallo).toBe(false);
     invariantes(conversacion);
   });
 
@@ -1879,7 +1879,7 @@ describe("un programa fuera de la lista corre con permiso, fuera de la caja", ()
 
     expect(peticiones).toHaveLength(0);
     expect(resultados[0]?.texto).toContain("2");
-    expect(resultados[0]?.fallo).toBe(false);
+    expect(resultados[0]?.datos.fallo).toBe(false);
   });
 
   it("la caja de node sigue rechazando `--allow-fs-write=*` aunque se diga que si, y antes de preguntar", async () => {
@@ -2168,7 +2168,7 @@ describe("que cuenta como verificar", () => {
     const corrida = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "correr")!;
     expect(corrida.texto).toMatch(/^ERROR: /);
     expect(corrida.texto).toContain("\ncodigo de salida: 0");
-    expect(corrida.fallo).toBe(true);
+    expect(corrida.datos.fallo).toBe(true);
     const terminares = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar");
     expect(terminares[0]?.texto ?? "(terminar cerro sin frenar)").toContain("no lo has ejecutado");
   }, 30_000);
@@ -2182,7 +2182,7 @@ describe("que cuenta como verificar", () => {
     await banco.turno("escribe a.js", modelo, 10);
     const corrida = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "correr")!;
     expect(corrida.texto).toMatch(/^\(La salida entera/);
-    expect(corrida.fallo).toBe(false);
+    expect(corrida.datos.fallo).toBe(false);
     expect(deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar")).toEqual([]);
     expect(banco.tipos()).toContain("fin");
   }, 30_000);
@@ -2221,7 +2221,7 @@ describe("que cuenta como verificar", () => {
     await banco.turno("escribe a.js", modelo, 10);
     const corrida = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "correr")!;
     expect(corrida.texto).toMatch(/^AVISO: /);
-    expect(corrida.fallo).toBe(false);
+    expect(corrida.datos.fallo).toBe(false);
     expect(deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar")).toEqual([]);
     expect(banco.tipos()).toContain("fin");
   }, 30_000);
@@ -2249,12 +2249,12 @@ describe("lo que pasa a segundo plano por el plazo", () => {
       await banco.turno("escribe lento.js", modelo, 10);
       const corridas = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "correr");
       expect(corridas[0]?.texto).toContain("sigue en segundo plano como [1]");
-      expect(corridas[0]?.fallo).toBe(false);
+      expect(corridas[0]?.datos.fallo).toBe(false);
       // El freno: lo que paso a segundo plano no cuenta como haberlo corrido.
       const terminares = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar");
       expect(terminares[0]?.texto).toContain("no lo has ejecutado");
       expect(corridas[1]?.texto).toContain("codigo de salida: 0");
-      expect(corridas[1]?.fallo).toBe(false);
+      expect(corridas[1]?.datos.fallo).toBe(false);
     } finally {
       await banco.caja.pararSegundoPlano();
     }
@@ -2273,7 +2273,7 @@ describe("lo que pasa a segundo plano por el plazo", () => {
       await banco.turno("escribe lento.js", modelo, 10);
       const corridas = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "correr");
       expect(corridas[0]?.texto).toContain("sigue en segundo plano como [1]");
-      expect(corridas[0]?.fallo).toBe(false);
+      expect(corridas[0]?.datos.fallo).toBe(false);
       expect(corridas[1]?.texto).toContain("codigo de salida: 0");
       expect(deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar")).toEqual([]);
       expect(banco.tipos()).toContain("fin");
@@ -2300,7 +2300,7 @@ describe("lo que pasa a segundo plano por el plazo", () => {
     const corrida = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "correr")!;
     expect(corrida.texto).toMatch(/^codigo de salida: 1\n/);
     expect(corrida.texto).toContain(`\n${FRASE_DE_B}`);
-    expect(corrida.fallo).toBe(true);
+    expect(corrida.datos.fallo).toBe(true);
   }, 30_000);
 
   it("y uno que acabo con 0 verifica, aunque lo impreso traiga la frase de B", async () => {
@@ -2313,7 +2313,7 @@ describe("lo que pasa a segundo plano por el plazo", () => {
     await banco.turno("escribe a.js", modelo, 10);
     const corrida = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "correr")!;
     expect(corrida.texto).toMatch(/^codigo de salida: 0\n/);
-    expect(corrida.fallo).toBe(false);
+    expect(corrida.datos.fallo).toBe(false);
     // El freno de `terminar` no salta: el `correr` cuenta como haberlo corrido.
     expect(deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar")).toEqual([]);
     expect(banco.tipos()).toContain("fin");
@@ -2338,7 +2338,7 @@ describe("lo que pasa a segundo plano por el plazo", () => {
       });
       const leido = deTipo(banco.eventos, "resultado").find((e) => e.nombre === "leer_archivo");
       expect(leido?.texto).toMatch(/\(escuadron: \[1\] .* acabo con codigo 2 tras \d+ s/);
-      expect(leido?.fallo).toBe(false);
+      expect(leido?.datos.fallo).toBe(false);
     } finally {
       await banco.caja.pararSegundoPlano();
     }
@@ -3648,7 +3648,7 @@ describe("lo que escribe, contado como un diff (el «Editó estilo.css +10 −13
     );
     await banco.turno("cambialo", modelo);
     const fallido = deTipo(banco.eventos, "resultado")[0]!;
-    expect(fallido.fallo).toBe(true);
+    expect(fallido.datos.fallo).toBe(true);
     expect(fallido.cambio).toBeUndefined();
   });
 

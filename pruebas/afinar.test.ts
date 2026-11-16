@@ -28,6 +28,7 @@ import {
 } from "../src/oficio/afinar.js";
 import { correrEnCopia, paraAfinar, prohibidasDe, trazaDe } from "../src/oficio/corrida.js";
 import type { Decision, Intento, Oficio } from "../src/oficio/oficio.js";
+import { bien, fallido } from "../src/resultado.js";
 import { TAREAS } from "../banco/tareas.mjs";
 import { contesta, llamada } from "./banco.js";
 
@@ -370,8 +371,8 @@ describe("lo que no puede salir del juez", () => {
   it("la traza dice lo que hizo el agente, y ningun evento queda sin decidir", () => {
     const eventos: Evento[] = [
       { tipo: "herramienta", paso: 1, nombre: "buscar", pista: "total" },
-      { tipo: "resultado", paso: 1, nombre: "buscar", texto: "a.js:3", fallo: false },
-      { tipo: "resultado", paso: 2, nombre: "correr", texto: "x".repeat(1000), fallo: true },
+      { tipo: "resultado", paso: 1, nombre: "buscar", ...bien("a.js:3") },
+      { tipo: "resultado", paso: 2, nombre: "correr", ...fallido("x".repeat(1000)) },
     ];
     const traza = trazaDe(eventos);
     expect(traza).toContain("[paso 1] buscar(total)");

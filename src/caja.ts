@@ -46,6 +46,7 @@ import type { Fallo } from "./vision/lenguaje.js";
 import { Vision, visionApagada, type OpcionesDeVision, type QueVer } from "./vision/vision.js";
 import { carpetasDeProgramasDeUnix, comoLanzar, nombreDelPrograma, nuloDeWindows, resolverEjecutable } from "./comando.js";
 import { Ejecutor, INTERNOS, PLAZO_MAXIMO, Rechazo, type Preparado } from "./ejecutor.js";
+import { bien, conMas, fallido, resultado, type Resultado } from "./resultado.js";
 import { rutaParaElModelo, type OpcionesDeSalidas } from "./salidas.js";
 import { analizar, expandir, literal, programasDe, type Linea } from "./shell.js";
 import { MARCA, banderaQueApaga, entornoDeJaula } from "./jaula.js";
@@ -252,9 +253,10 @@ function pistaDeCarpetaPersonal(destino: string): string | null {
 export const SIN_DESHACER =
   "\n(Esto es fuera de la carpeta de trabajo, y ahi no hay deshacer: el punto de retorno solo la cubre a ella.)";
 
-const noSeTocaUnSecreto = (ruta: string): string =>
+const noSeTocaUnSecreto = (ruta: string): Resultado => fallido(
   `ERROR: ${ruta} guarda claves que no has visto (te llegan tapadas), asi que no lo borras ni ` +
-  `lo mueves: si hay que hacerlo, diselo al usuario en tu resumen.`;
+  `lo mueves: si hay que hacerlo, diselo al usuario en tu resumen.`,
+);
 
 /**
  * El primer caracter de la ruta que Windows no admite en un nombre, o null.
@@ -655,25 +657,25 @@ export class Caja {
   leerArchivo(
     ruta: string,
     opciones: { desde?: number; hasta?: number; esquema?: boolean } = {},
-  ): string {
+  ): Resultado {
     // La salida entera de un comando de ESTA conversacion (paso A, 07-11): esta fuera
     // de la caja y es la unica excepcion, solo para leer. Escribir, editar, mover,
     // borrar y `>` siguen pasando por `resolver`, que la deja fuera.
     const salida = this.shell.salidaPropia(ruta);
     if (salida === null && this.shell.esDeLasSalidas(ruta)) {
-      return `ERROR: ${ruta} no es de esta conversacion (o ya se borro): de las salidas guardadas solo se leen ` +
-        "las de los comandos de esta conversacion. Si te hace falta, vuelve a correr el comando.";
+      return fallido(`ERROR: ${ruta} no es de esta conversacion (o ya se borro): de las salidas guardadas solo se leen ` +
+        "las de los comandos de esta conversacion. Si te hace falta, vuelve a correr el comando.");
     }
     const destino = salida ?? this.resolver(ruta);
-    if (!existsSync(destino) || !statSync(destino).isFile()) return `ERROR: no existe ${ruta}`;
+    if (!existsSync(destino) || !statSync(destino).isFile()) return fallido(`ERROR: no existe ${ruta}`);
 
     // Se pregunta ANTES de leer, y por eso solo mira los primeros 8 KB: cargar
     // 3 MB de binario en memoria para luego decidir que no servian es el gasto
     // que se esta evitando.
     const motivo = lectura.motivoNoTexto(destino);
     if (motivo) {
-      return `ERROR: no puedo leer ${ruta}: ${motivo}. Si buscas algo dentro, usa ` +
-        `\`buscar\`; para ver que hay al lado, \`listar\`.`;
+      return fallido(`ERROR: no puedo leer ${ruta}: ${motivo}. Si buscas algo dentro, usa ` +
+        `\`buscar\`; para ver que hay al lado, \`listar\`.`);
     }
 
     let lineas = readFileSync(destino, "utf8").split(/\r?\n/);
@@ -685,7 +687,7 @@ export class Caja {
     const secreto = lectura.esSecreto(ruta);
     if (secreto) lineas = lineas.map(lectura.ocultar);
 
-    if (opciones.esquema) return this.esqueleto(ruta, lineas);
+    if (opciones.esquema) return bien(this.esqueleto(ruta, lineas));
 
     // Pedir un archivo que no has visto y que NO CABE en una llamada es pedir
     // su indice, lo supieras o no.
@@ -716,17 +718,17 @@ export class Caja {
       // devolverlo seria cambiar un gasto por una llamada inutil. Se cae al
       // contenido, que es lo que habia antes.
       if (!indice.includes("no se le ve estructura")) {
-        return (
+        return bien(
           `${ruta} son ${total} lineas: no cabe en una llamada, asi que esto es su ` +
           `INDICE, no su contenido. Ve directo a lo que te interese con \`desde\` y ` +
           `\`hasta\` alrededor de su linea; si de verdad lo quieres entero, empieza ` +
-          `por \`desde: 1\`.\n\n${indice}`
+          `por \`desde: 1\`.\n\n${indice}`,
         );
       }
     }
 
     const arranque = Math.max(1, opciones.desde ?? 1);
-    if (arranque > total) return `ERROR: ${ruta} tiene ${total} lineas; pediste desde la ${arranque}.`;
+    if (arranque > total) return fallido(`ERROR: ${ruta} tiene ${total} lineas; pediste desde la ${arranque}.`);
 
     const pedido = opciones.hasta && opciones.hasta >= arranque ? opciones.hasta : total;
     const final = Math.min(total, pedido, arranque + lectura.TOPE_LINEAS_LECTURA - 1);
@@ -779,8 +781,8 @@ export class Caja {
         `texto EXACTO, asi que esas lineas no se pueden cambiar asi.)`;
     }
 
-    return `${avisoSecreto}${ruta}: lineas ${arranque}-${ultima} de ${total}\n` +
-      cuerpo.join("\n") + cola;
+    return bien(`${avisoSecreto}${ruta}: lineas ${arranque}-${ultima} de ${total}\n` +
+      cuerpo.join("\n") + cola);
   }
 
   /**
@@ -832,16 +834,16 @@ export class Caja {
 
   private ultimoCambio: { antes: string | null; despues: string } | null = null;
 
-  escribirArchivo(ruta: string, contenido: string): string {
+  escribirArchivo(ruta: string, contenido: string): Resultado {
     this.ultimoCambio = null;
     const destino = this.resolver(ruta);
     if (existsSync(destino) && !this.vistoEntero(destino)) {
       const cuantas = readFileSync(destino, "utf8").split(/\r?\n/).length;
       const visto = this.leidos.has(destino) ? "solo has visto una parte" : "no lo has leido";
-      return `ERROR: ${ruta} ya existe (${cuantas} lineas) y ${visto} en esta sesion. ` +
+      return fallido(`ERROR: ${ruta} ya existe (${cuantas} lineas) y ${visto} en esta sesion. ` +
         `Para cambiar un trozo usa editar_archivo, que es lo normal y no necesita esto; ` +
         `si de verdad quieres reemplazarlo entero, leelo entero antes con leer_archivo ` +
-        `(por tramos vale: desde=1, luego desde=801, y asi).`;
+        `(por tramos vale: desde=1, luego desde=801, y asi).`);
     }
     // Lo que habia, para contar el cambio. Si no se deja leer, no se cuenta: un
     // null diria que lo creo, y no es verdad.
@@ -864,19 +866,23 @@ export class Caja {
     this.tocados.add(destino);
     // Lo acaba de escribir: sabe que hay dentro, entero y sin huecos.
     this.leidos.set(destino, [[1, Math.max(1, contenido.split("\n").length)]]);
-    return `Escrito ${ruta} (${contenido.length} caracteres)${this.deFuera(destino) ? SIN_DESHACER : ""}`;
+    // La primera linea ya la cuenta el diff de la ventana; lo de fuera de la carpeta, no.
+    return resultado(false, [
+      { es: "loDiceElDiff", texto: `Escrito ${ruta} (${contenido.length} caracteres)` },
+      { es: "texto", texto: this.deFuera(destino) ? SIN_DESHACER : "" },
+    ]);
   }
 
   /** UNA edicion (usuario, 12-11): varios cambios son varias llamadas, cada una sobre lo que dejo la anterior. */
-  editarArchivo(ruta: string, cambio: edicion.Edicion): string {
+  editarArchivo(ruta: string, cambio: edicion.Edicion): Resultado {
     this.ultimoCambio = null;
     const destino = this.resolver(ruta);
     if (!existsSync(destino) || !statSync(destino).isFile()) {
-      return `ERROR: no existe ${ruta}. Para crearlo desde cero usa escribir_archivo.`;
+      return fallido(`ERROR: no existe ${ruta}. Para crearlo desde cero usa escribir_archivo.`);
     }
     if (!this.leidos.has(destino)) {
-      return `ERROR: no has leido ${ruta} en esta sesion. Leelo primero con leer_archivo: ` +
-        `editar de memoria cambia lo que no era.`;
+      return fallido(`ERROR: no has leido ${ruta} en esta sesion. Leelo primero con leer_archivo: ` +
+        `editar de memoria cambia lo que no era.`);
     }
 
     let archivo: edicion.Archivo;
@@ -886,7 +892,7 @@ export class Caja {
       hecho = edicion.aplicar(archivo, cambio);
       edicion.guardar(destino, archivo, hecho.contenido);
     } catch (error) {
-      if (error instanceof edicion.EdicionImposible) return `ERROR: ${error.message}`;
+      if (error instanceof edicion.EdicionImposible) return fallido(`ERROR: ${error.message}`);
       throw error;
     }
 
@@ -902,10 +908,13 @@ export class Caja {
     const zona = edicion.zonaApagada()
       ? ""
       : `\n${edicion.zona(ruta, hecho.contenido, hecho.tramos, lectura.esSecreto(ruta) ? lectura.ocultar : undefined)}`;
-    // Sin «en N edicion(es)»: es siempre una. La ventana reconoce esta linea y la de antes
-    // (`YA_LO_DICE_EL_DIFF`, `filas.ts`), que es la que traen los hilos guardados.
-    return `Editado ${ruta}: ${hecho.veces} sustitucion(es).${aviso}${this.deFuera(destino) ? SIN_DESHACER : ""}` +
-      `\n${edicion.resumen(archivo.contenido, hecho.contenido)}${zona}`;
+    // Sin «en N edicion(es)»: es siempre una. La primera linea, el recuento y la zona ya
+    // los cuenta el diff de la ventana: no los repite debajo. El aviso y lo de fuera, si.
+    return resultado(false, [
+      { es: "loDiceElDiff", texto: `Editado ${ruta}: ${hecho.veces} sustitucion(es).` },
+      { es: "texto", texto: `${aviso}${this.deFuera(destino) ? SIN_DESHACER : ""}` },
+      { es: "loDiceElDiff", texto: `\n${edicion.resumen(archivo.contenido, hecho.contenido)}${zona}` },
+    ]);
   }
 
   // ── mover y borrar ─────────────────────────────────────────────────────────
@@ -917,32 +926,32 @@ export class Caja {
    * coincidencia" para archivos enteros: nadie se entera hasta mucho despues,
    * cuando ya no se puede atribuir el dano a este paso.
    */
-  mover(origen: string, destino: string): string {
+  mover(origen: string, destino: string): Resultado {
     const fuente = this.resolver(origen);
     const meta = this.resolver(destino);
 
     if (this.esCarpetaRaiz(fuente) || this.esCarpetaRaiz(meta)) {
-      return "ERROR: la carpeta de trabajo, y una de fuera aprobada entera, no se mueve ni se reemplaza.";
+      return fallido("ERROR: la carpeta de trabajo, y una de fuera aprobada entera, no se mueve ni se reemplaza.");
     }
     for (const [ruta, nombre] of [[origen, this.protegido(fuente)], [destino, this.protegido(meta)]] as const) {
       if (nombre) {
-        return `ERROR: '${nombre}' no se toca (${ruta}): es el control de versiones, ` +
-          `el unico deshacer que hay si algo sale mal.`;
+        return fallido(`ERROR: '${nombre}' no se toca (${ruta}): es el control de versiones, ` +
+          `el unico deshacer que hay si algo sale mal.`);
       }
     }
     if (!existsSync(fuente)) {
-      return `ERROR: no existe ${origen}. Mira que hay con listar antes de moverlo.`;
+      return fallido(`ERROR: no existe ${origen}. Mira que hay con listar antes de moverlo.`);
     }
     // Un archivo de claves no lo ha visto (le llega tapado), y lo que mas suele
     // ignorar el `.gitignore` es justo eso: moverlo es perderlo de vista.
     if (statSync(fuente).isFile() && lectura.esSecreto(origen)) return noSeTocaUnSecreto(origen);
     if (existsSync(meta)) {
-      return `ERROR: ${destino} ya existe y no lo piso. Elige otro nombre, o borralo ` +
-        `antes con borrar si de verdad quieres reemplazarlo.`;
+      return fallido(`ERROR: ${destino} ya existe y no lo piso. Elige otro nombre, o borralo ` +
+        `antes con borrar si de verdad quieres reemplazarlo.`);
     }
     if (statSync(fuente).isDirectory() && dentroDe(fuente, meta)) {
-      return `ERROR: ${destino} esta dentro de ${origen}; una carpeta no se puede mover ` +
-        `dentro de si misma.`;
+      return fallido(`ERROR: ${destino} esta dentro de ${origen}; una carpeta no se puede mover ` +
+        `dentro de si misma.`);
     }
 
     mkdirSync(path.dirname(meta), { recursive: true });
@@ -962,24 +971,24 @@ export class Caja {
     }
     this.tocados.add(fuente);
     this.tocados.add(meta);
-    return `Movido ${origen} -> ${destino}.${this.deFuera(fuente) || this.deFuera(meta) ? SIN_DESHACER : ""}`;
+    return bien(`Movido ${origen} -> ${destino}.${this.deFuera(fuente) || this.deFuera(meta) ? SIN_DESHACER : ""}`);
   }
 
   /** Borra un archivo, o una carpeta si esta vacia. No hay papelera. */
-  borrar(ruta: string, recursivo = false): string {
+  borrar(ruta: string, recursivo = false): Resultado {
     const destino = this.resolver(ruta);
 
     if (this.esCarpetaRaiz(destino)) {
-      return "ERROR: la carpeta de trabajo entera, y una de fuera aprobada entera, no se borra. Borra lo de dentro, uno a uno.";
+      return fallido("ERROR: la carpeta de trabajo entera, y una de fuera aprobada entera, no se borra. Borra lo de dentro, uno a uno.");
     }
     const nota = this.deFuera(destino) ? SIN_DESHACER : "";
     const nombre = this.protegido(destino);
     if (nombre) {
-      return `ERROR: '${nombre}' no se toca: es el control de versiones, el unico ` +
-        `deshacer que hay si algo sale mal.`;
+      return fallido(`ERROR: '${nombre}' no se toca: es el control de versiones, el unico ` +
+        `deshacer que hay si algo sale mal.`);
     }
     if (!existsSync(destino)) {
-      return `ERROR: no existe ${ruta}. Mira que hay con listar antes de borrar.`;
+      return fallido(`ERROR: no existe ${ruta}. Mira que hay con listar antes de borrar.`);
     }
 
     if (statSync(destino).isDirectory()) {
@@ -988,14 +997,14 @@ export class Caja {
         // Se dicen los nombres: con ellos puede ver que se llevaria por delante
         // y decidir, en vez de reintentar a ciegas con el flag.
         const muestra = dentro.slice(0, 5).map((p) => path.relative(destino, p).split(path.sep).join("/"));
-        return `ERROR: ${ruta} no esta vacia: ${dentro.length} archivo(s) dentro ` +
+        return fallido(`ERROR: ${ruta} no esta vacia: ${dentro.length} archivo(s) dentro ` +
           `(${muestra.join(", ")}${dentro.length > 5 ? ", ..." : ""}). Si de verdad quieres ` +
-          `borrarla con todo lo que hay, vuelve a llamar con recursivo=true.`;
+          `borrarla con todo lo que hay, vuelve a llamar con recursivo=true.`);
       }
       rmSync(destino, { recursive: true, force: true });
       this.olvidar(destino);
       this.tocados.add(destino);
-      return `Borrada la carpeta ${ruta} con ${dentro.length} archivo(s) dentro.${nota}`;
+      return bien(`Borrada la carpeta ${ruta} con ${dentro.length} archivo(s) dentro.${nota}`);
     }
 
     // Lo que no ha visto no lo borra: le llega tapado, y un `.env` perdido son
@@ -1005,7 +1014,7 @@ export class Caja {
     rmSync(destino);
     this.olvidar(destino);
     this.tocados.add(destino);
-    return `Borrado ${ruta}.${nota}`;
+    return bien(`Borrado ${ruta}.${nota}`);
   }
 
   private archivosDe(carpeta: string): string[] {
@@ -1023,7 +1032,7 @@ export class Caja {
   async buscar(
     patron: string,
     opciones: { en?: string; regex?: boolean; ignorarMayusculas?: boolean } = {},
-  ): Promise<string> {
+  ): Promise<Resultado> {
     // `buscar` recorre el proyecto: una salida guardada (`src/salidas.ts`) no esta en
     // el. [medido, 07-11, la prueba corta con Nemotron] Vio la ruta y fue a buscar ahi
     // con `en`; «Ningun archivo casa con en» no le dijo como, y se quedo sin pasos.
@@ -1034,9 +1043,9 @@ export class Caja {
       // (un usuario «Juan Perez» en Windows), `grep` la tomaba por dos y salia con 2
       // [visto al revisar A y B, 07-11]. Una `'` dentro, como en sh: `'\''`.
       const citada = `'${ruta.replace(/'/g, "'\\''")}'`;
-      return `ERROR: \`buscar\` solo mira los archivos del proyecto, y ${ruta} es la salida guardada de un ` +
+      return fallido(`ERROR: \`buscar\` solo mira los archivos del proyecto, y ${ruta} es la salida guardada de un ` +
         `comando. Para buscar en ella, \`correr\` con \`grep -n "${texto}" ${citada}\`; para leer un trozo, ` +
-        "`leer_archivo` con esa ruta y `desde`.";
+        "`leer_archivo` con esa ruta y `desde`.");
     }
     try {
       // `en` con una ruta de fuera (`~/Downloads`, `C:/x/*.md`): se busca ALLI, y las
@@ -1053,13 +1062,13 @@ export class Caja {
         const donde = { ...opciones, en: resto || undefined, plazoGitMs: this.plazoGitMs };
         const resultado = await lectura.buscar(base, patron, donde);
         for (const c of resultado.coincidencias) c.ruta = path.join(base, c.ruta).split(path.sep).join("/");
-        return await lectura.formatear(resultado, patron, base, donde);
+        return bien(await lectura.formatear(resultado, patron, base, donde));
       }
       const conPlazo = { ...opciones, plazoGitMs: this.plazoGitMs };
       const resultado = await lectura.buscar(this.raiz, patron, conPlazo);
-      return await lectura.formatear(resultado, patron, this.raiz, conPlazo);
+      return bien(await lectura.formatear(resultado, patron, this.raiz, conPlazo));
     } catch (error) {
-      return `ERROR: ${(error as Error).message}`;
+      return fallido(`ERROR: ${(error as Error).message}`);
     }
   }
 
@@ -1071,7 +1080,7 @@ export class Caja {
   verCodigo(
     peticion: { que: QueVer; simbolo?: string | undefined; ruta?: string | undefined },
     corte?: AbortSignal,
-  ): Promise<string> {
+  ): Promise<Resultado> {
     const ruta = peticion.ruta === undefined ? undefined : this.resolver(peticion.ruta);
     return this.visionPara(ruta).pedir({ que: peticion.que, simbolo: peticion.simbolo, ruta }, corte);
   }
@@ -1116,14 +1125,14 @@ export class Caja {
     return this.vision?.abierta === true || [...this.visionesDeFuera.values()].some((v) => v.abierta);
   }
 
-  listar(carpeta = ".", patron?: string): string {
+  listar(carpeta = ".", patron?: string): Resultado {
     const destino = this.resolver(carpeta);
     if (!existsSync(destino) || !statSync(destino).isDirectory()) {
-      return `ERROR: no es una carpeta: ${carpeta}`;
+      return fallido(`ERROR: no es una carpeta: ${carpeta}`);
     }
     // Fuera, rutas absolutas: relativas a la de trabajo serian `../../Downloads/x`.
-    if (this.deFuera(destino)) return lectura.arbol(this.raiz, rutaReal(destino), patron, true, this.plazoGitMs);
-    return lectura.arbol(this.raiz, destino, patron, false, this.plazoGitMs);
+    if (this.deFuera(destino)) return bien(lectura.arbol(this.raiz, rutaReal(destino), patron, true, this.plazoGitMs));
+    return bien(lectura.arbol(this.raiz, destino, patron, false, this.plazoGitMs));
   }
 
   // ── correr ─────────────────────────────────────────────────────────────────
@@ -1171,10 +1180,14 @@ export class Caja {
     senal?: AbortSignal,
     plazo?: number,
     aprobados?: ReadonlySet<string>,
-  ): Promise<string> {
+  ): Promise<Resultado> {
     const desde = carpeta ? this.resolver(carpeta) : undefined;
     if (desde !== undefined && (!existsSync(desde) || !statSync(desde).isDirectory())) {
-      return `ERROR: '${carpeta}' no es una carpeta de la caja. Usa \`listar\` para ver las que hay.`;
+      return resultado(
+        true,
+        [{ es: "texto", texto: `ERROR: '${carpeta}' no es una carpeta de la caja. Usa \`listar\` para ver las que hay.` }],
+        { correr: { codigo: null, segundoPlano: false } },
+      );
     }
     this.escribioFuera = false;
     const salida = await this.shell.correr(comando, {
@@ -1183,7 +1196,7 @@ export class Caja {
       senal,
       aprobados,
     });
-    return this.escribioFuera ? salida + SIN_DESHACER : salida;
+    return this.escribioFuera ? conMas(salida, [{ es: "texto", texto: SIN_DESHACER }]) : salida;
   }
 
   /**

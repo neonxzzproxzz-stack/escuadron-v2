@@ -11,21 +11,21 @@
  * doble Ctrl+C para salir son de la terminal; los botones, de la ventana.
  */
 
-import { PISTA_DEL_FRENO, TURNO_CERRADO, normalizarPlan, pistaDe, resumenRepiteElTexto } from "./bucle.js";
+import { PISTA_DEL_FRENO, normalizarPlan, pistaDe, resumenRepiteElTexto } from "./bucle.js";
 import type {
   Conversacion, EstadoDeConversacion, OpcionesDeTurno, Permiso, PeticionDePermiso, RespuestaDePermiso, Vuelta,
 } from "./bucle.js";
 import { aprobadosEn, aprobarParaSiempre, estanAprobados, leerAprobados, rutaDeAprobados } from "./aprobados.js";
 import { PERMITIDOS, banderasDeCaja } from "./caja.js";
 import { carpetaDeComandos, expandir, leerComando, noExiste, nombreInvocado } from "./comandos.js";
-import type { EventoDeSesion, FichaDeCarpeta, ResumenDeCambios } from "./eventos.js";
+import type { DatosDeResultado, EventoDeSesion, FichaDeCarpeta, ResumenDeCambios } from "./eventos.js";
 import { guardarHilo, idNuevo } from "./hilos.js";
 import type { Hilo } from "./hilos.js";
 import type { Mensaje } from "./historial.js";
 import { loEscribioElBucle, loQueEscribio, partesDe } from "./marcas.js";
 import { leerReglas } from "./permisos.js";
+import { datosDe } from "./resultado.js";
 import { conAdjuntos, separarAdjuntos } from "./ventana/adjuntos.js";
-import { esFallo } from "./ventana/salida.js";
 import type { Adjunto } from "./ventana/adjuntos.js";
 
 /** Lo unico que cuenta como "si" al preguntar en una linea. Lo demas, un Enter incluido, es no. */
@@ -457,6 +457,10 @@ export class Sesion {
  * el que cerro, su resumen; el frenado, su fila con el freno. [bug (b) del handoff,
  * arreglado el 11-11] Antes salia el resumen de todos, y el de uno frenado era un
  * «Arreglado.» escrito a ciegas que en vivo nunca se vio.
+ *
+ * Cada resultado, por sus datos (`resultado.ts`), como en vivo: si fallo, su codigo,
+ * de que esta hecho. Los de un hilo guardado los trae `leerHilo`, tambien los de uno
+ * de antes de que los hubiera; aqui no se mira el texto, y uno sin datos LANZA.
  */
 export function repasar(
   mensajes: Mensaje[],
@@ -497,10 +501,11 @@ export function repasar(
         }
       }
     } else if (mensaje.role === "tool") {
+      const datos = datosDe(mensaje);
       const cierre = cierres.get(mensaje.tool_call_id);
       if (cierre) {
         cierres.delete(mensaje.tool_call_id);
-        eventos.push(...loQuePintaUnTerminar(cierre.resumen, cierre.texto, mensaje.content));
+        eventos.push(...loQuePintaUnTerminar(cierre.resumen, cierre.texto, mensaje.content, datos));
         continue;
       }
       const llamada = pendientes.get(mensaje.tool_call_id);
@@ -513,8 +518,8 @@ export function repasar(
         paso: 0,
         nombre: llamada.nombre,
         texto: mensaje.content,
-        // La misma regla que en vivo: tambien el codigo de un `correr`.
-        fallo: esFallo(llamada.nombre, mensaje.content),
+        // Los mismos datos que en vivo: los puso quien escribio el texto.
+        datos,
         ...(cambio ? { cambio } : {}),
       });
     }
@@ -524,21 +529,27 @@ export function repasar(
 }
 
 /**
- * Lo que se pinta de un `terminar` al reabrir, segun lo que recibio, como en vivo:
- * - el que cerro el turno (`TURNO_CERRADO`): su resumen, salvo que repita el texto
- *   de su misma respuesta, que ya salio arriba (`resumenYaEnsenado`, con la misma funcion);
- * - uno frenado (su `ERROR`): su fila con el freno, como la pinta el bucle;
+ * Lo que se pinta de un `terminar` al reabrir, segun lo que dicen los datos de lo que
+ * recibio, como en vivo:
+ * - el que cerro el turno (`cierra`): su resumen, salvo que repita el texto de su
+ *   misma respuesta, que ya salio arriba (`resumenYaEnsenado`, con la misma funcion);
+ * - uno frenado (`fallo`): su fila con el freno, como la pinta el bucle;
  * - el de detras de un cierre o de un corte («No ejecutado»): nada, en vivo tampoco.
  * Sale donde su respuesta, detras de lo demas de la tanda: en vivo, el cierre va el ultimo.
  */
-function loQuePintaUnTerminar(resumen: string, texto: string | null, recibido: string): EventoDeSesion[] {
-  if (recibido === TURNO_CERRADO) {
+function loQuePintaUnTerminar(
+  resumen: string,
+  texto: string | null,
+  recibido: string,
+  datos: DatosDeResultado,
+): EventoDeSesion[] {
+  if (datos.cierra) {
     return resumen && !resumenRepiteElTexto(resumen, texto) ? [{ tipo: "textoFin", paso: 0, texto: resumen }] : [];
   }
-  if (!esFallo("terminar", recibido)) return [];
+  if (!datos.fallo) return [];
   return [
     { tipo: "herramienta", paso: 0, nombre: "terminar", pista: PISTA_DEL_FRENO },
-    { tipo: "resultado", paso: 0, nombre: "terminar", texto: recibido, fallo: true },
+    { tipo: "resultado", paso: 0, nombre: "terminar", texto: recibido, datos },
   ];
 }
 

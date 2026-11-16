@@ -273,7 +273,7 @@ lo estrecho, en el panel.
   sistema, o gasta el turno chocando con herramientas apagadas.
 - **Una declaración por herramienta** (`src/herramientas.ts`): de ahí salen el
   esquema, el tipo de los argumentos y el despachador. Todo resultado pasa por
-  `enmarcarSiDaOrdenes`.
+  el marco de `enmarcarSiDaOrdenes` (`avisoSiDaOrdenes`, que lo pone como tramo).
 - **El bucle no imprime: emite eventos** (`src/eventos.ts`). Uno nuevo sin
   pintar no compila (el `default` con `never` de `cli.ts` y `ventana.ts`), y
   hay que decidir en `src/ventana/espera.ts` si con él se sigue esperando al

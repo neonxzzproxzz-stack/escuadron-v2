@@ -7,7 +7,7 @@
  * Aparte de `ventana.ts` y sin DOM, para probarlo (`pruebas/filas.test.ts`).
  */
 
-import type { CambioDeArchivo } from "../eventos.js";
+import type { CambioDeArchivo, DatosDeResultado, QueEsElTramo } from "../eventos.js";
 
 export interface Conjugacion {
   haciendo: string;
@@ -65,43 +65,52 @@ export function cuentas(cambio: CambioDeArchivo): { texto: [string | null, strin
   };
 }
 
-/**
- * La linea que abre la zona editada en el resultado de `editar_archivo` (`zona`, en
- * `src/edicion.ts`). Aqui y no alli porque la ventana no puede importar lo de Node, y
- * tiene que reconocerla para no repetir bajo el diff lo que el diff ya ensena.
- */
-export const ZONA_EDITADA = "Asi queda, con su alrededor (para seguir editando ahi no hace falta releerlo):";
+/** El texto de un resultado sin los tramos de un tipo, por sus datos (`DatosDeResultado.tramos`). */
+function sinTramos(texto: string, datos: DatosDeResultado, quitar: QueEsElTramo): string {
+  let queda = "";
+  let desde = 0;
+  for (const { es, largo } of datos.tramos) {
+    if (es !== quitar) queda += texto.slice(desde, desde + largo);
+    desde += largo;
+  }
+  return queda + texto.slice(desde);
+}
+
+/** Lo que la fila de una herramienta ensena al acabar (`ventana.ts` lo monta en el DOM). */
+export interface FilaAcabada {
+  estado: Exclude<EstadoDeFila, "corriendo">;
+  /** Lo que va junto a la ruta: «salida 0», «en segundo plano», «falló»; `salida` lo colorea. */
+  meta: { texto: string; salida?: "bien" | "falla" } | null;
+  /**
+   * Lo que se ensena al abrirla: con un cambio, lo que el diff no dice (los errores
+   * nuevos, el aviso de los saltos de linea), o null si no queda nada; sin el, la
+   * salida, sin la linea del codigo, que ya va junto al comando.
+   */
+  cuerpo: string | null;
+}
 
 /**
- * Las lineas de resumen que la caja le da al modelo y que el diff ya dice, por
- * herramienta (`escribirArchivo` y `editarArchivo`, en `caja.ts`), y la zona editada
- * (`ZONA_EDITADA`). Lo demas se queda: el aviso de los finales de linea, lo de fuera
- * de la carpeta, los errores nuevos tras editar.
+ * Como acaba la fila de un `resultado`, por sus datos y nunca por su texto: si fallo,
+ * con que codigo acabo, si sigue en segundo plano y que tramos no se repiten. Hasta el
+ * 15-11-2026 todo eso se buscaba en el texto (`src/ventana/salida.ts`, y aqui
+ * `restoDelResultado`).
  */
-const YA_LO_DICE_EL_DIFF: Record<string, RegExp[]> = {
-  escribir_archivo: [/^Escrito .* \(\d+ caracteres\)$/],
-  // Con «en N edicion(es)», la de antes del 12-11, que traen los hilos guardados; sin el, la
-  // de ahora (una edicion por llamada).
-  editar_archivo: [/^Editado .*: \d+ sustitucion\(es\)( en \d+ edicion\(es\))?\.$/, /^\(\d+ -> \d+ caracteres, [^)\n]*\)$/],
-};
-
-/** Lo que se ensena bajo el diff: el resultado sin lo que el diff ya cuenta, o "" si no queda nada. */
-export function restoDelResultado(nombre: string, texto: string): string {
-  const lineas = texto.split("\n");
-  // La zona va de su linea de entrada a la primera vacia: los errores nuevos vienen
-  // detras de una linea en blanco, y ninguna linea de la zona esta vacia (cada una
-  // lleva su numero).
-  if (nombre === "editar_archivo") {
-    const desde = lineas.indexOf(ZONA_EDITADA);
-    if (desde !== -1) {
-      const vacia = lineas.indexOf("", desde);
-      lineas.splice(desde, (vacia === -1 ? lineas.length : vacia) - desde);
-    }
-  }
-  // Solo la primera de cada una: un error de debajo podria parecerse.
-  for (const patron of YA_LO_DICE_EL_DIFF[nombre] ?? []) {
-    const i = lineas.findIndex((linea) => patron.test(linea));
-    if (i !== -1) lineas.splice(i, 1);
-  }
-  return lineas.join("\n").trim();
+export function filaAcabada(evento: {
+  texto: string;
+  datos: DatosDeResultado;
+  cambio?: CambioDeArchivo;
+}): FilaAcabada {
+  const { datos } = evento;
+  const codigo = datos.correr?.codigo ?? null;
+  const sigue = datos.correr?.segundoPlano === true && !datos.fallo;
+  const estado = sigue ? "sigue" : datos.fallo ? "falla" : "bien";
+  const meta: FilaAcabada["meta"] = sigue
+    ? { texto: "en segundo plano" }
+    : codigo !== null
+      ? { texto: `salida ${codigo}`, salida: codigo === 0 ? "bien" : "falla" }
+      : datos.fallo
+        ? { texto: "falló", salida: "falla" }
+        : null;
+  if (evento.cambio) return { estado, meta, cuerpo: sinTramos(evento.texto, datos, "loDiceElDiff").trim() || null };
+  return { estado, meta, cuerpo: sinTramos(evento.texto, datos, "codigo") || "(sin salida)" };
 }

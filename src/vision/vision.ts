@@ -18,6 +18,7 @@ import { statSync } from "node:fs";
 import path from "node:path";
 
 import { esSecreto, recorrer, TOPE_ARCHIVOS } from "../lectura.js";
+import { bien, conMas, fallido, type Resultado } from "../resultado.js";
 import { FalloDeVision, type Declaracion, type Fallo, type Lenguaje, type Uso } from "./lenguaje.js";
 import { VisionPython, type OpcionesPython } from "./python.js";
 import { VisionTs, type OpcionesTs } from "./typescript.js";
@@ -98,7 +99,7 @@ export class Vision {
    * lanza, como todo lo que espera: la respuesta que no llega no se puede cobrar
    * como si hubiera llegado.
    */
-  pedir(peticion: PeticionDeVision, corte?: AbortSignal): Promise<string> {
+  pedir(peticion: PeticionDeVision, corte?: AbortSignal): Promise<Resultado> {
     const turno = this.cola.then(() => this.atender(peticion, corte));
     this.cola = turno.catch(() => undefined);
     return turno;
@@ -171,40 +172,42 @@ export class Vision {
     return { porLenguaje, recortado: todos.length >= TOPE_ARCHIVOS };
   }
 
-  private async atender(peticion: PeticionDeVision, corte?: AbortSignal): Promise<string> {
+  private async atender(peticion: PeticionDeVision, corte?: AbortSignal): Promise<Resultado> {
     const { que, simbolo, ruta } = peticion;
     if ((que === "definicion" || que === "referencias") && !simbolo?.trim()) {
-      return `ERROR: \`${que}\` necesita \`simbolo\`: el nombre, o \`Clase.metodo\`.`;
+      return fallido(`ERROR: \`${que}\` necesita \`simbolo\`: el nombre, o \`Clase.metodo\`.`);
     }
     if (que === "simbolos" && ruta === undefined) {
-      return "ERROR: `simbolos` necesita `ruta`: el archivo del que quieres el indice.";
+      return fallido("ERROR: `simbolos` necesita `ruta`: el archivo del que quieres el indice.");
     }
     if (ruta !== undefined) {
       const relativa = this.relativa(ruta);
       if (!this.lenguajeDe(ruta)) {
-        return `ERROR: ${relativa} no es TypeScript, JavaScript ni Python, que es lo unico que esto entiende. ${PARA_OTROS}`;
+        return fallido(`ERROR: ${relativa} no es TypeScript, JavaScript ni Python, que es lo unico que esto entiende. ${PARA_OTROS}`);
       }
-      if (esSecreto(ruta)) return `ERROR: ${relativa} lleva nombre de secreto: no se analiza.`;
-      if (statSync(ruta, { throwIfNoEntry: false })?.isFile() !== true) return `ERROR: no existe ${relativa}.`;
+      if (esSecreto(ruta)) return fallido(`ERROR: ${relativa} lleva nombre de secreto: no se analiza.`);
+      if (statSync(ruta, { throwIfNoEntry: false })?.isFile() !== true) return fallido(`ERROR: no existe ${relativa}.`);
     }
     if (corte?.aborted) throw new Error("Interrumpido por el usuario.");
 
     const { porLenguaje, recortado } = this.archivos(ruta);
     const enJuego = ruta !== undefined ? [this.lenguajeDe(ruta)!] : this.lenguajes.filter((l) => porLenguaje.get(l)!.length);
     if (!enJuego.length) {
-      return `ERROR: aqui no hay archivos TypeScript, JavaScript ni Python. ${PARA_OTROS}`;
+      return fallido(`ERROR: aqui no hay archivos TypeScript, JavaScript ni Python. ${PARA_OTROS}`);
     }
 
     const consulta: Consulta = { ruta, enJuego, porLenguaje, avisos: [], corte };
-    let texto: string;
+    let respuesta: Resultado;
     try {
-      texto = await this.responder(que, simbolo, consulta);
+      respuesta = await this.responder(que, simbolo, consulta);
     } catch (error) {
-      if (error instanceof FalloDeVision) return `ERROR: ${error.message}`;
+      if (error instanceof FalloDeVision) return fallido(`ERROR: ${error.message}`);
       throw error;
     }
     if (recortado) consulta.avisos.push(`(Proyecto recortado: solo se miraron los primeros ${TOPE_ARCHIVOS} archivos.)`);
-    return [texto, ...consulta.avisos].join("\n");
+    // Los avisos van detras de la respuesta, tambien de un ERROR: lo que no se miro explica por que no esta.
+    if (!consulta.avisos.length) return respuesta;
+    return conMas(respuesta, [{ es: "texto", texto: `\n${consulta.avisos.join("\n")}` }]);
   }
 
   /**
@@ -227,7 +230,7 @@ export class Vision {
     return juntos;
   }
 
-  private async responder(que: QueVer, simbolo: string | undefined, c: Consulta): Promise<string> {
+  private async responder(que: QueVer, simbolo: string | undefined, c: Consulta): Promise<Resultado> {
     const { ruta, enJuego, porLenguaje, corte } = c;
     const cuantos = enJuego.reduce((n, l) => n + porLenguaje.get(l)!.length, 0);
 
@@ -239,7 +242,7 @@ export class Vision {
     if (que === "errores") {
       const aMirar = (suyos: string[]): string[] => (ruta === undefined ? suyos : [conBarras(ruta)]);
       const fallos = await this.enCada(c, (l, suyos) => l.errores(aMirar(suyos), suyos, corte));
-      return this.errores(fallos, ruta === undefined ? `${cuantos} archivo(s)` : this.relativa(ruta), enJuego);
+      return bien(this.errores(fallos, ruta === undefined ? `${cuantos} archivo(s)` : this.relativa(ruta), enJuego));
     }
 
     // definicion y referencias: las declaraciones con ese nombre en todo el
@@ -282,10 +285,10 @@ export class Vision {
     if (que === "definicion") {
       const lineas = exactas.slice(0, TOPE_RESULTADOS).map((d) => this.enUnaLinea(d));
       const resto = exactas.length - lineas.length;
-      return (
+      return bien(
         `${exactas.length} declaracion(es) de \`${simbolo}\` (archivo:desde-hasta):\n${lineas.join("\n")}` +
-        (resto > 0 ? `\n...y ${resto} mas: acota con \`ruta\` o con \`Clase.metodo\`.` : "") +
-        "\nPara leerla, `leer_archivo` con ese `desde` y `hasta`."
+          (resto > 0 ? `\n...y ${resto} mas: acota con \`ruta\` o con \`Clase.metodo\`.` : "") +
+          "\nPara leerla, `leer_archivo` con ese `desde` y `hasta`.",
       );
     }
 
@@ -298,10 +301,10 @@ export class Vision {
     }
     const lista = [...unicas.values()];
     if (lista.length > 1) {
-      return (
+      return fallido(
         `ERROR: \`${simbolo}\` esta declarado ${lista.length} veces, y sus referencias no son las mismas. ` +
-        "Di cual con `ruta`, con `Clase.metodo` o, la que no esta en una clase, con `modulo.nombre`:\n" +
-        `${lista.slice(0, 20).map((d) => this.enUnaLinea(d)).join("\n")}`
+          "Di cual con `ruta`, con `Clase.metodo` o, la que no esta en una clase, con `modulo.nombre`:\n" +
+          `${lista.slice(0, 20).map((d) => this.enUnaLinea(d)).join("\n")}`,
       );
     }
     const elegida = lista[0]!;
@@ -311,43 +314,43 @@ export class Vision {
     const homonimas = lenguaje.referenciasPorNombre
       ? parecidas.filter((d) => d.nombre === nombre && duenos.get(d) === lenguaje && !unicas.has(`${d.archivo}|${nombreCompleto(d)}`))
       : [];
-    return this.referencias(elegida, usos, lenguaje, homonimas);
+    return bien(this.referencias(elegida, usos, lenguaje, homonimas));
   }
 
   private enUnaLinea(d: Declaracion): string {
     return `${this.relativa(d.archivo)}:${d.desde}-${d.hasta}  ${d.clase} ${nombreCompleto(d)}  |  ${d.cabecera}`;
   }
 
-  private noEncontrado(simbolo: string, ruta: string | undefined, parecidas: Declaracion[], cuantos: number): string {
+  private noEncontrado(simbolo: string, ruta: string | undefined, parecidas: Declaracion[], cuantos: number): Resultado {
     const parecidos = new Set<string>();
     for (const d of parecidas) {
       parecidos.add(nombreCompleto(d));
       if (parecidos.size >= 10) break;
     }
     const dondeMire = ruta === undefined ? `los ${cuantos} archivos del proyecto` : this.relativa(ruta);
-    return (
+    return fallido(
       `ERROR: no encuentro ninguna declaracion de \`${simbolo}\` en ${dondeMire}. ` +
-      (parecidos.size ? `Se parecen: ${[...parecidos].join(", ")}. ` : "") +
-      "Las variables locales y lo de fuera del proyecto (node_modules, paquetes instalados) no cuentan: para eso, `buscar`."
+        (parecidos.size ? `Se parecen: ${[...parecidos].join(", ")}. ` : "") +
+        "Las variables locales y lo de fuera del proyecto (node_modules, paquetes instalados) no cuentan: para eso, `buscar`.",
     );
   }
 
-  private simbolos(ruta: string, lista: Declaracion[], rotos: Fallo[]): string {
+  private simbolos(ruta: string, lista: Declaracion[], rotos: Fallo[]): Resultado {
     const relativa = this.relativa(ruta);
     if (!lista.length) {
       const roto = rotos[0];
       return roto
-        ? `ERROR: ${relativa} no se puede leer: ${roto.codigo} en la linea ${roto.linea}: ${roto.texto}. Arreglalo antes de pedir su indice.`
-        : `${relativa} no declara nada que se pueda nombrar.`;
+        ? fallido(`ERROR: ${relativa} no se puede leer: ${roto.codigo} en la linea ${roto.linea}: ${roto.texto}. Arreglalo antes de pedir su indice.`)
+        : bien(`${relativa} no declara nada que se pueda nombrar.`);
     }
     const lineas = lista.slice(0, TOPE_SIMBOLOS).map((d) => {
       const nivel = d.contenedor ? d.contenedor.split(".").length : 0;
       return `${"  ".repeat(nivel)}${d.desde}-${d.hasta}  ${d.clase} ${d.nombre}`;
     });
     const resto = lista.length - lineas.length;
-    return (
+    return bien(
       `${relativa}, desde-hasta de cada declaracion:\n${lineas.join("\n")}` +
-      (resto > 0 ? `\n...y ${resto} mas: el archivo declara ${lista.length}.` : "")
+        (resto > 0 ? `\n...y ${resto} mas: el archivo declara ${lista.length}.` : ""),
     );
   }
 

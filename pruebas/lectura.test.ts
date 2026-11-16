@@ -61,7 +61,7 @@ describe("buscar con regex no cuelga el agente", () => {
     // presupuesto de la busqueda; es cuadratica, y sobre 200.000 son unos 50 s. Si
     // se le pasara, el presupuesto la cortaria en cualquier maquina, y lo diria.
     writeFileSync(dentro("vendor.min.js"), "x".repeat(200_000), "utf8");
-    const salida = await prueba.caja.buscar(".*function.*export", { regex: true });
+    const salida = (await prueba.caja.buscar(".*function.*export", { regex: true })).texto;
     expect(salida).toContain(`1 linea(s) de mas de ${TOPE_LINEA_REGEX} caracteres`);
     expect(salida).not.toContain("se paro por tiempo");
     // Un "no aparece" a secas mentiria: esa linea no se miro. Y se ofrece la
@@ -72,7 +72,7 @@ describe("buscar con regex no cuelga el agente", () => {
 
   it("la busqueda literal SI mira dentro de esa linea: es lineal", async () => {
     writeFileSync(dentro("vendor.min.js"), "x".repeat(40_000) + "AGUJA" + "x".repeat(100), "utf8");
-    expect(await prueba.caja.buscar("AGUJA")).toContain("vendor.min.js");
+    expect((await prueba.caja.buscar("AGUJA")).texto).toContain("vendor.min.js");
   });
 
   it("se para por tiempo y lo dice, en vez de devolver un 'no aparece' que miente", async () => {
@@ -171,19 +171,19 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     });
 
     it("buscar", async () => {
-      const texto = await prueba.caja.buscar("AGUJA");
+      const texto = (await prueba.caja.buscar("AGUJA")).texto;
       expect(texto).toContain("src/app.ts");
       expect(texto).not.toContain("logs/");
     });
 
     it("buscar con regex", async () => {
-      const regex = await prueba.caja.buscar("AGU.A", { regex: true });
+      const regex = (await prueba.caja.buscar("AGU.A", { regex: true })).texto;
       expect(regex).toContain("src/app.ts");
       expect(regex).not.toContain("logs/");
     });
 
     it("listar", () => {
-      const listado = prueba.caja.listar();
+      const listado = prueba.caja.listar().texto;
       expect(listado).toContain("src/app.ts");
       expect(listado).not.toContain("logs/");
     });
@@ -197,16 +197,16 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     for (let i = 0; i <= TOPE_ARCHIVOS; i++) writeFileSync(dentro(`logs/l${i}.log`), "x\n", "utf8");
     escribir(dentro("src/app.ts"), "// AGUJA\n");
 
-    expect(await prueba.caja.buscar("AGUJA")).toContain("src/app.ts");
-    expect(prueba.caja.listar()).toMatch(/^2 archivos:/);
+    expect((await prueba.caja.buscar("AGUJA")).texto).toContain("src/app.ts");
+    expect(prueba.caja.listar().texto).toMatch(/^2 archivos:/);
   }, 60_000);
 
   it("sin repositorio, un .gitignore no cambia nada: se recorre como siempre", async () => {
     escribir(dentro(".gitignore"), "logs/\n");
     escribir(dentro("logs/hoy.log"), "AGUJA\n");
 
-    expect(await prueba.caja.buscar("AGUJA")).toContain("logs/hoy.log");
-    expect(prueba.caja.listar()).toContain("logs/hoy.log");
+    expect((await prueba.caja.buscar("AGUJA")).texto).toContain("logs/hoy.log");
+    expect(prueba.caja.listar().texto).toContain("logs/hoy.log");
   });
 
   it("si git falla en esa carpeta, se recorre como siempre, sin avisar", async () => {
@@ -216,8 +216,8 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     escribir(dentro("logs/hoy.log"), "AGUJA\n");
 
     // Lo mismo que el recorrido de siempre, sin una linea de mas.
-    expect(prueba.caja.listar()).toBe("3 archivos:\n.git\n.gitignore\nlogs/hoy.log");
-    expect(await prueba.caja.buscar("AGUJA")).toContain("logs/hoy.log");
+    expect(prueba.caja.listar().texto).toBe("3 archivos:\n.git\n.gitignore\nlogs/hoy.log");
+    expect((await prueba.caja.buscar("AGUJA")).texto).toContain("logs/hoy.log");
   });
 
   it("si git no da la lista a tiempo, se recorre el disco como siempre, sin avisar", async () => {
@@ -226,11 +226,11 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     escribir(dentro(".gitignore"), "logs/\n");
     escribir(dentro("logs/hoy.log"), "AGUJA\n");
     // Con tiempo, git oculta lo ignorado: el repositorio esta bien.
-    expect(prueba.caja.listar()).toBe("1 archivo:\n.gitignore");
+    expect(prueba.caja.listar().texto).toBe("1 archivo:\n.gitignore");
 
     const tarde = delDisco();
-    expect(tarde.listar()).toBe("2 archivos:\n.gitignore\nlogs/hoy.log");
-    expect(await tarde.buscar("AGUJA")).toContain("logs/hoy.log");
+    expect(tarde.listar().texto).toBe("2 archivos:\n.gitignore\nlogs/hoy.log");
+    expect((await tarde.buscar("AGUJA")).texto).toContain("logs/hoy.log");
   });
 
   describe("un node_modules que el proyecto no ignora se salta igual", () => {
@@ -241,13 +241,13 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     });
 
     it("buscar", async () => {
-      const texto = await prueba.caja.buscar("AGUJA");
+      const texto = (await prueba.caja.buscar("AGUJA")).texto;
       expect(texto).toContain("app.js");
       expect(texto).not.toContain("node_modules");
     });
 
     it("listar", () => {
-      expect(prueba.caja.listar()).not.toContain("node_modules");
+      expect(prueba.caja.listar().texto).not.toContain("node_modules");
     });
   });
 
@@ -257,7 +257,7 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     escribir(dentro("app.js"), "x\n");
     git(prueba.caja.raiz, "add", "-A");
 
-    const listado = prueba.caja.listar();
+    const listado = prueba.caja.listar().texto;
     expect(listado).toContain("app.js");
     expect(listado).not.toContain("logo.png");
   });
@@ -271,13 +271,13 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     });
 
     it("listar", () => {
-      const listado = prueba.caja.listar();
+      const listado = prueba.caja.listar().texto;
       expect(listado).toContain(".env");
       expect(listado).toContain("config/.env");
     });
 
     it("buscar", async () => {
-      const texto = await prueba.caja.buscar("KEY");
+      const texto = (await prueba.caja.buscar("KEY")).texto;
       expect(texto).toContain("API_KEY=<oculto");
       expect(texto).toContain("OTRA_KEY=<oculto");
       expect(texto).not.toContain("secreto-de-verdad");
@@ -295,13 +295,13 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     });
 
     it("listar", () => {
-      const listado = prueba.caja.listar();
+      const listado = prueba.caja.listar().texto;
       expect(listado).toContain("sigue.ts");
       expect(listado).not.toContain("viejo.ts");
     });
 
     it("buscar", async () => {
-      expect(await prueba.caja.buscar("AGUJA")).not.toContain("viejo.ts");
+      expect((await prueba.caja.buscar("AGUJA")).texto).not.toContain("viejo.ts");
     });
   });
 
@@ -314,11 +314,11 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     });
 
     it("listar", () => {
-      expect(prueba.caja.listar()).toContain("nuevo/recien.ts");
+      expect(prueba.caja.listar().texto).toContain("nuevo/recien.ts");
     });
 
     it("buscar", async () => {
-      expect(await prueba.caja.buscar("AGUJA")).toContain("nuevo/recien.ts");
+      expect((await prueba.caja.buscar("AGUJA")).texto).toContain("nuevo/recien.ts");
     });
   });
 
@@ -335,12 +335,12 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     });
 
     it("listar", () => {
-      const listado = prueba.caja.listar();
+      const listado = prueba.caja.listar().texto;
       expect(listado).toMatch(/^1 archivo:\ndentro\.ts$/);
     });
 
     it("buscar", async () => {
-      const texto = await prueba.caja.buscar("AGUJA");
+      const texto = (await prueba.caja.buscar("AGUJA")).texto;
       expect(texto).toContain("dentro.ts");
       expect(texto).not.toMatch(/fuera|cosa|logs/);
     });
@@ -352,17 +352,17 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     escribir(dentro("web/index.html"), "x\n");
     escribir(dentro("web/cache/a.txt"), "x\n");
 
-    expect(prueba.caja.listar("web")).toMatch(/^1 archivo:\nweb\/index\.html$/);
+    expect(prueba.caja.listar("web").texto).toMatch(/^1 archivo:\nweb\/index\.html$/);
   });
 
   it("con git, el mismo orden que el recorrido del disco", () => {
     // Por la ruta entera, `a-b.ts` iria antes que `a/c.ts`; en el arbol, despues.
     for (const r of ["a-b.ts", "a/c.ts", "a/b/d.ts", "B.ts", "a.ts", "a/_x.ts"]) escribir(dentro(r), "x\n");
-    const sinGit = delDisco().listar();
+    const sinGit = delDisco().listar().texto;
     repo(prueba.caja.raiz);
     git(prueba.caja.raiz, "add", "a/c.ts", "B.ts");
 
-    expect(prueba.caja.listar()).toBe(sinGit);
+    expect(prueba.caja.listar().texto).toBe(sinGit);
   });
 
   it("un archivo en conflicto sale una vez, aunque el indice lo tenga tres", () => {
@@ -379,7 +379,7 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     expect(indice.subarray(0, 4).toString("latin1")).toBe("DIRC");
     expect(indice.readUInt32BE(8)).toBe(3);
 
-    expect(prueba.caja.listar()).toBe("1 archivo:\nchoque.ts");
+    expect(prueba.caja.listar().texto).toBe("1 archivo:\nchoque.ts");
   });
 
   it("un repositorio dentro, sin anadir, se recorre del disco", () => {
@@ -389,7 +389,7 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     repo(dentro("otro"));
     escribir(dentro("otro/suyo.ts"), "x\n");
 
-    expect(prueba.caja.listar()).toBe("2 archivos:\napp.ts\notro/suyo.ts");
+    expect(prueba.caja.listar().texto).toBe("2 archivos:\napp.ts\notro/suyo.ts");
   });
 
   it("no ejecuta el core.fsmonitor de la configuracion del repositorio", () => {
@@ -408,7 +408,7 @@ describe("buscar y listar respetan el .gitignore del proyecto", () => {
     const valor = `"${barras(process.execPath)}" "${barras(guion)}"`.replace(/[\\"]/g, (c) => `\\${c}`);
     appendFileSync(dentro(".git/config"), `[core]\n\tfsmonitor = ${valor}\n`, "utf8");
 
-    expect(prueba.caja.listar()).toContain("app.js");
+    expect(prueba.caja.listar().texto).toContain("app.js");
     expect(existsSync(canario)).toBe(false);
   });
 });
@@ -432,7 +432,7 @@ describe("buscar y listar dicen que se pararon en el tope de archivos", () => {
   it("sin coincidencias no dice 'no aparece en 4000 archivos': dice que es parcial y como acotar", async () => {
     llenar();
     for (const opciones of [{}, { regex: true }]) {
-      const texto = await prueba.caja.buscar("AGUJA", opciones);
+      const texto = (await prueba.caja.buscar("AGUJA", opciones)).texto;
       expect(texto).not.toMatch(/no aparece en \d+ archivos\./);
       expect(texto).toContain(`${TOPE_ARCHIVOS} archivos`);
       expect(texto).toContain("PARCIAL");
@@ -444,7 +444,7 @@ describe("buscar y listar dicen que se pararon en el tope de archivos", () => {
   it("con coincidencias tambien lo dice: lo encontrado no es todo", async () => {
     llenar();
     for (const opciones of [{}, { regex: true }]) {
-      const texto = await prueba.caja.buscar("PRIMERO", opciones);
+      const texto = (await prueba.caja.buscar("PRIMERO", opciones)).texto;
       expect(texto).toContain("a.txt");
       expect(texto).toContain("PARCIAL");
       expect(texto).toContain(`${TOPE_ARCHIVOS} archivos`);
@@ -454,7 +454,7 @@ describe("buscar y listar dicen que se pararon en el tope de archivos", () => {
   it("listar tampoco dice '4000 archivos' como si fueran todos", () => {
     llenar();
     for (const patron of [undefined, "*.txt"]) {
-      const texto = prueba.caja.listar(".", patron);
+      const texto = prueba.caja.listar(".", patron).texto;
       expect(texto).not.toMatch(/^4000 archivos/);
       expect(texto).toMatch(new RegExp(`^Al menos ${TOPE_ARCHIVOS} archivos`));
       expect(texto.split("\n")[0]).toContain("tope");
@@ -466,7 +466,7 @@ describe("buscar y listar dicen que se pararon en el tope de archivos", () => {
 
   it("listar por debajo del tope cuenta como siempre", () => {
     for (let i = 0; i < 300; i++) writeFileSync(dentro(`f${String(i).padStart(3, "0")}.txt`), "x\n", "utf8");
-    const texto = prueba.caja.listar();
+    const texto = prueba.caja.listar().texto;
     expect(texto).toMatch(/^300 archivos:\n/);
     expect(texto).toContain("... y 50 mas. Acota con `carpeta`");
     expect(texto).not.toContain("tope");
@@ -475,8 +475,8 @@ describe("buscar y listar dicen que se pararon en el tope de archivos", () => {
   it("por debajo del tope no dice nada de el", async () => {
     writeFileSync(dentro("a.txt"), "PRIMERO\n", "utf8");
     writeFileSync(dentro("b.txt"), "x\n", "utf8");
-    expect(await prueba.caja.buscar("PRIMERO")).not.toMatch(/PARCIAL|tope/);
-    const nada = await prueba.caja.buscar("AGUJA");
+    expect((await prueba.caja.buscar("PRIMERO")).texto).not.toMatch(/PARCIAL|tope/);
+    const nada = (await prueba.caja.buscar("AGUJA")).texto;
     expect(nada).toMatch(/no aparece en 2 archivos\./);
     expect(nada).toContain("se llame de otra forma");
   });
@@ -500,7 +500,7 @@ describe("buscar en un solo archivo lo ensena entero; en varios, dice como ver e
     writeFileSync(dentro("a.ts"), conUsos(15), "utf8");
     writeFileSync(dentro("b.ts"), conUsos(3), "utf8");
     for (const { patron, regex } of LAS_DOS) {
-      const texto = await prueba.caja.buscar(patron, { en: "a.ts", regex });
+      const texto = (await prueba.caja.buscar(patron, { en: "a.ts", regex })).texto;
       expect(texto, patron).toContain("15 coincidencias en 1 archivo");
       expect(texto, patron).toContain("uso(15)");
       expect(texto, patron).not.toContain("solo las primeras");
@@ -511,7 +511,7 @@ describe("buscar en un solo archivo lo ensena entero; en varios, dice como ver e
     writeFileSync(dentro("notas.md"), conUsos(10), "utf8");
     writeFileSync(dentro("b.ts"), conUsos(10), "utf8");
     for (const { patron, regex } of LAS_DOS) {
-      const texto = await prueba.caja.buscar(patron, { en: "*.md", regex });
+      const texto = (await prueba.caja.buscar(patron, { en: "*.md", regex })).texto;
       expect(texto, patron).toContain("10 coincidencias en 1 archivo");
       expect(texto, patron).toContain("uso(10)");
     }
@@ -522,7 +522,7 @@ describe("buscar en un solo archivo lo ensena entero; en varios, dice como ver e
     writeFileSync(dentro("src/[id]/a.ts"), conUsos(15), "utf8");
     writeFileSync(dentro("b.ts"), conUsos(3), "utf8");
     for (const { patron, regex } of LAS_DOS) {
-      const texto = await prueba.caja.buscar(patron, { regex });
+      const texto = (await prueba.caja.buscar(patron, { regex })).texto;
       expect(texto, patron).toContain("uso(6)");
       expect(texto, patron).not.toContain("uso(7)");
       // b.ts no llega al tope: sin linea de recorte.
@@ -531,7 +531,7 @@ describe("buscar en un solo archivo lo ensena entero; en varios, dice como ver e
       expect(pista, patron).not.toBeNull();
       expect(pista![1]).toBe("src/[id]/a.ts");
       // Lo que dice, tal cual, da las 15.
-      const todas = await prueba.caja.buscar(patron, { en: pista![1], regex });
+      const todas = (await prueba.caja.buscar(patron, { en: pista![1], regex })).texto;
       expect(todas, patron).toContain("15 coincidencias en 1 archivo");
     }
   });
@@ -539,7 +539,7 @@ describe("buscar en un solo archivo lo ensena entero; en varios, dice como ver e
   it("en un solo archivo, el tope total sigue: lo cortado dice desde donde seguir, no que acote con `en`", async () => {
     writeFileSync(dentro("a.ts"), conUsos(70), "utf8");
     for (const { patron, regex } of LAS_DOS) {
-      const texto = await prueba.caja.buscar(patron, { en: "a.ts", regex });
+      const texto = (await prueba.caja.buscar(patron, { en: "a.ts", regex })).texto;
       expect(texto, patron).toContain("60 coincidencias en 1 archivo");
       expect(texto, patron).not.toContain("uso(61)");
       expect(texto, patron).not.toContain("Acota con `en`");
