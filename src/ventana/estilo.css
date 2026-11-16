@@ -500,6 +500,20 @@ svg {
   text-overflow: ellipsis;
 }
 
+/*
+ * Los nombres que se cortan con «…», con su propia altura de linea. Con la de la
+ * fila (1), su caja medía lo que la letra, y `overflow: hidden`, que pone el «…»,
+ * se comia lo que baja de la linea: la «p» y la «j» salian cortadas por abajo
+ * (usuario, 16-11, con captura de Windows). Con Segoe UI la «p» baja 1,7 px por
+ * debajo de esa caja a 13 px [medido con sus metricas]; aqui, con las letras de
+ * Linux, cortaba todos los titulos [visto, comparando con y sin el recorte]. En la
+ * fila de 32 px cabe de sobra, y la fila no cambia.
+ */
+.grupo-nombre,
+.hilo-titulo {
+  line-height: 1.4;
+}
+
 /* Por la fila y no por el boton, como en las conversaciones: con el puntero en
    «…» sigue iluminada. Tambien con el foco del teclado dentro, con su menu
    abierto y al pulsarla (sin raton, es lo unico que hay). A la derecha, el sitio
