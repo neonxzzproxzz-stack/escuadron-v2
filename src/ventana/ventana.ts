@@ -12,12 +12,18 @@
  * agente.
  */
 
-import type { CambioDeArchivo, EventoDeVentana, PasoDelPlan, ResumenDeCambios, Saludo, Tema, UsoDelTurno } from "../eventos.js";
+import type {
+  CambioDeArchivo, EstadoDelFondo, EventoDeVentana, Fondo, PasoDelPlan, ResumenDeCambios, Saludo, Tema, UsoDelTurno,
+} from "../eventos.js";
 import {
   TOPE_ADJUNTOS, TOPE_BYTES_ADJUNTO, TOPE_CARACTERES_ADJUNTOS, contarLineas, esImagen, miles, normalizarAdjunto,
   revisarAdjunto,
 } from "./adjuntos.js";
 import type { AdjuntoVisto } from "./adjuntos.js";
+import {
+  FONDO_DE_SIEMPRE, OSCURECER_DE_SIEMPRE, TOPE_IMAGEN, detalleDelFondo, esTema, fondoQueSeVe, medidaDelFondo,
+  pasaDelTope, revisarArchivoDeImagen,
+} from "./aspecto.js";
 import { esperaTras, textoDeEspera } from "./espera.js";
 import { cuentas, restoDelResultado, verbo } from "./filas.js";
 import { excepcionesDe, filasDeLaFicha, haceCuanto } from "./inicio.js";
@@ -87,9 +93,22 @@ const modoNombre = $<HTMLSpanElement>("modo-nombre");
 const menuModos = $<HTMLDivElement>("menu-modos");
 const opcionesDeModo = [...menuModos.querySelectorAll<HTMLButtonElement>(".modo-opcion")];
 const ajustesBoton = $<HTMLButtonElement>("ajustes-boton");
-const menuAjustes = $<HTMLDivElement>("menu-ajustes");
-const opcionesDeTema = [...menuAjustes.querySelectorAll<HTMLButtonElement>(".tema-opcion")];
+const ajustes = $<HTMLDialogElement>("ajustes");
+const ajustesCerrar = $<HTMLButtonElement>("ajustes-cerrar");
+const seccionesDeAjustes = [...ajustes.querySelectorAll<HTMLButtonElement>(".ajustes-seccion")];
+const opcionesDeTema = [...ajustes.querySelectorAll<HTMLButtonElement>(".tema-opcion")];
+const opcionesDeFondo = [...ajustes.querySelectorAll<HTMLButtonElement>(".fondo-opcion")];
+const ajusteFondo = $<HTMLDivElement>("ajuste-fondo");
+const fondoExplicacion = $<HTMLParagraphElement>("fondo-explicacion");
+const elegirImagen = $<HTMLButtonElement>("elegir-imagen");
+const elegirImagenTexto = $<HTMLSpanElement>("elegir-imagen-texto");
+const archivoFondo = $<HTMLInputElement>("archivo-fondo");
+const avisoFondo = $<HTMLParagraphElement>("aviso-fondo");
+const ajusteOscurecer = $<HTMLDivElement>("ajuste-oscurecer");
+const oscurecerEntrada = $<HTMLInputElement>("oscurecer");
+const oscurecerValor = $<HTMLOutputElement>("oscurecer-valor");
 const ficha = $<HTMLDListElement>("ficha");
+const carpetaNombre = $<HTMLSpanElement>("carpeta-nombre");
 const seguir = $<HTMLButtonElement>("seguir");
 const seguirTitulo = $<HTMLSpanElement>("seguir-titulo");
 const seguirCuando = $<HTMLSpanElement>("seguir-cuando");
@@ -485,6 +504,8 @@ function vacio(): void {
  * montan, con `textContent` como todo lo demas.
  */
 function pintarFicha(): void {
+  carpetaNombre.textContent = saludo ? nombreDe(saludo.carpeta) : "esta carpeta";
+  carpetaNombre.title = saludo?.carpeta ?? "";
   ficha.replaceChildren(...(saludo ? filasDeLaFicha(saludo.ficha, saludo.soloPlan).map(filaDeFicha) : []));
 }
 
@@ -1189,12 +1210,14 @@ function pintar(evento: EventoDeVentana): void {
     case "hola": {
       const otraCarpeta = saludo !== null && saludo.carpeta !== evento.carpeta;
       saludo = evento;
+      fondoAhora = evento.fondo;
       nuevaSinGuardar = null;
       if (otraCarpeta) {
         verTodas = false;
         if (!buscarCampo.hidden) cerrarBusqueda(false);
       }
       ponerTema(evento.tema);
+      void cargarImagen();
       turno = turnoNuevo();
       enviados.length = 0;
       ultimoMensaje = null;
@@ -1468,6 +1491,13 @@ function pintar(evento: EventoDeVentana): void {
       // Sin nota en el hilo: es el aspecto, no cambia nada de la conversacion.
       if (saludo) saludo.tema = evento.tema;
       ponerTema(evento.tema);
+      break;
+    case "fondo":
+      // Tampoco: el fondo de un tema, la imagen o lo oscurecido, de esta ventana o de otra.
+      fondoAhora = evento.fondo;
+      if (saludo) saludo.fondo = evento.fondo;
+      pintarAspecto();
+      void cargarImagen();
       break;
     default: {
       // Un evento nuevo sin pintar no compila, como en la terminal.
@@ -2130,7 +2160,7 @@ function moverActivo(nuevo: number): void {
 }
 
 /**
- * Un menu de la caja (o el de Configuracion, que crece con los permisos), hacia
+ * Un menu de la caja, hacia
  * donde haya sitio (`menus.ts`): conversando, arriba; en el inicio del tema
  * oscuro, con la caja en el centro, abajo. Se mide desde
  * lo que lo contiene (`offsetParent`), que es de donde cuelgan su `top` y su
@@ -2139,7 +2169,7 @@ function moverActivo(nuevo: number): void {
  */
 const HUECO_MENU = 8; // el 0,5rem entre el menu y lo que lo abre
 const MARGEN_MENU = 8; // lo que se deja hasta el borde de la ventana
-const MENUS_COLOCADOS = [menuModelos, menuModos, menuCarpetas, menuMas, menuExcepcion, menuAjustes];
+const MENUS_COLOCADOS = [menuModelos, menuModos, menuCarpetas, menuMas, menuExcepcion];
 
 function colocarMenu(menu: HTMLElement): void {
   const ancla = menu.offsetParent;
@@ -2312,75 +2342,409 @@ document.addEventListener("click", (e) => {
   if (!menuModos.hidden && !(e.target as HTMLElement).closest("#selector-modo")) cerrarMenuModos();
 });
 
-// ── La configuracion: el tema ──────────────────────────────────
+// ── La configuracion ───────────────────────────────────────────
 
 /**
- * Abajo del lateral, como en Claude (usuario, 03-11): el de escuadron, con la
- * ilustracion, u oscuro. La pagina ya llega con el suyo (`data-tema`, lo pone
- * el servidor al servirla); aqui se cambia. Se pinta al elegirlo, sin esperar
- * al servidor, y el menu se queda abierto para ver el cambio y poder volver.
+ * Abajo del lateral, como en Claude (usuario, 03-11), y desde el 15-11 una
+ * ventana con sus secciones (usuario: «mas estructurado y no asi tan tosco»):
+ * Apariencia (el tema y el fondo de cada tema) y Esta carpeta (lo que puede
+ * hacer el agente aqui). Es un `<dialog>`: oscurece lo de detras, no deja
+ * salir el foco y se cierra con Escape. Lo que se elige se ve al momento,
+ * detras, sin esperar al servidor.
  */
+const NOMBRE_DEL_TEMA: Record<Tema, string> = { escuadron: "Escuadron", oscuro: "Oscuro", espejo: "Espejo" };
+
+/** El fondo de cada tema, la imagen y lo oscurecido, segun el servidor (el saludo y el evento `fondo`). */
+let fondoAhora: EstadoDelFondo = {
+  fondos: { ...FONDO_DE_SIEMPRE },
+  imagen: null,
+  oscurecer: OSCURECER_DE_SIEMPRE,
+};
+/** La imagen de la persona ya cargada en esta ventana: su huella y el `blob:` con que se pinta. */
+let imagenCargada: { huella: string; url: string } | null = null;
+/** Mientras se prepara y se guarda una: el boton dice en que va, y no se empieza otra. */
+let subiendoImagen = false;
+
+/** El que se ve: el de la pagina (lo pone el servidor al servirla), no el del saludo, que llega despues. */
+function temaQueSeVe(): Tema {
+  const tema = document.documentElement.dataset["tema"];
+  return esTema(tema) ? tema : "escuadron";
+}
+
+/** El tema de una muestra de Configuracion: su `data-tema`, que tiene que ser uno de los que hay. */
+function temaDe(opcion: HTMLElement): Tema | null {
+  const tema = opcion.dataset["tema"];
+  return esTema(tema) ? tema : null;
+}
+
 function ponerTema(tema: Tema): void {
   document.documentElement.dataset["tema"] = tema;
+  pintarAspecto();
+}
+
+/**
+ * El tema y el fondo, en la pagina y en Configuracion, con lo de `fondoAhora`:
+ * `data-fondo` y lo oscurecido (`--oscurecer`) los lee estilo.css. Cada muestra
+ * de tema ensena el fondo de ESE tema, y las de fondo, el del tema de ahora.
+ * Lo oscurecido va por el CSSOM, que la CSP no bloquea (un `style` escrito en
+ * el HTML, si).
+ */
+function pintarAspecto(): void {
+  const raiz = document.documentElement;
+  const tema = temaQueSeVe();
+  const elegido = fondoQueSeVe(fondoAhora, tema);
+  const hayImagen = fondoAhora.imagen !== null;
+  raiz.dataset["fondo"] = elegido;
+  raiz.style.setProperty("--oscurecer", String(fondoAhora.oscurecer / 100));
+
   for (const opcion of opcionesDeTema) {
-    opcion.setAttribute("aria-checked", String(opcion.dataset["tema"] === tema));
+    const suyo = temaDe(opcion);
+    if (!suyo) continue;
+    const fondo = fondoQueSeVe(fondoAhora, suyo);
+    opcion.dataset["fondo"] = fondo;
+    opcion.setAttribute("aria-checked", String(suyo === tema));
+    opcion.tabIndex = suyo === tema ? 0 : -1;
+    const detalle = opcion.querySelector(".tema-detalle");
+    if (detalle) detalle.textContent = detalleDelFondo(fondo);
   }
+  for (const opcion of opcionesDeFondo) {
+    const este = opcion.dataset["fondo"];
+    opcion.setAttribute("aria-checked", String(este === elegido));
+    opcion.tabIndex = este === elegido ? 0 : -1;
+    if (este !== "imagen") continue;
+    // Sin imagen, la muestra es el «+» que la pide: elegirla abre el selector.
+    if (hayImagen) delete opcion.dataset["vacia"];
+    else opcion.dataset["vacia"] = "";
+    opcion.setAttribute("aria-label", hayImagen ? "Tu imagen" : "Tu imagen: todavía no hay ninguna, elige una");
+  }
+  fondoExplicacion.textContent = `Lo que va detrás en el tema ${NOMBRE_DEL_TEMA[tema]}.`;
+  // Un `fondo` de otra ventana a mitad de una subida no le quita al boton lo que esta haciendo.
+  if (!subiendoImagen) elegirImagenTexto.textContent = hayImagen ? "Cambiar imagen…" : "Elegir imagen…";
+  ajusteOscurecer.hidden = elegido !== "imagen";
+  // Con el deslizador cogido, lo que llegue de otra ventana no se lo mueve debajo.
+  if (!oscurecerEntrada.matches(":active")) ponerOscurecer(fondoAhora.oscurecer);
 }
 
-function abrirMenuAjustes(): void {
-  pintarFicha();
-  menuAjustes.hidden = false;
-  ajustesBoton.setAttribute("aria-expanded", "true");
-  colocarMenu(menuAjustes);
-  (opcionesDeTema.find((o) => o.getAttribute("aria-checked") === "true") ?? opcionesDeTema[0])?.focus();
+/** El deslizador, su cifra y lo que dice el lector de pantalla. */
+function ponerOscurecer(valor: number): void {
+  oscurecerEntrada.value = String(valor);
+  oscurecerValor.textContent = `${valor} %`;
+  oscurecerEntrada.setAttribute("aria-valuetext", `${valor} %`);
 }
 
-function cerrarMenuAjustes(devolverFoco = false): void {
-  if (menuAjustes.hidden) return;
-  menuAjustes.hidden = true;
-  ajustesBoton.setAttribute("aria-expanded", "false");
-  if (devolverFoco) ajustesBoton.focus();
+/**
+ * La imagen de la persona llega por la API, con la llave, y se pinta desde un
+ * `blob:`: un `url()` del CSS no puede mandar la llave. Se pide cuando cambia
+ * su huella (otra ventana pudo subir otra), se decodifica antes de ponerla
+ * (sin parpadeo) y se suelta la de antes.
+ */
+async function cargarImagen(): Promise<void> {
+  const huella = fondoAhora.imagen;
+  if (huella === (imagenCargada?.huella ?? null)) return;
+  if (huella === null) {
+    document.documentElement.style.removeProperty("--imagen-propia");
+    if (imagenCargada) URL.revokeObjectURL(imagenCargada.url);
+    imagenCargada = null;
+    return;
+  }
+  let url: string | null = null;
+  try {
+    const res = await fetch("/api/imagen", { headers: { "x-escuadron-token": token } });
+    if (!res.ok) throw new Error(`el servidor contestó ${res.status}`);
+    url = URL.createObjectURL(await res.blob());
+    const prueba = new Image();
+    prueba.src = url;
+    await prueba.decode();
+  } catch (error) {
+    if (url) URL.revokeObjectURL(url);
+    if (fondoAhora.imagen === huella) avisarFondo(`No se pudo cargar tu imagen de fondo: ${(error as Error).message}.`);
+    return;
+  }
+  // Mientras llegaba, pudo subirse otra: esa se pide aparte.
+  if (fondoAhora.imagen !== huella || imagenCargada?.huella === huella) {
+    URL.revokeObjectURL(url);
+    return;
+  }
+  const anterior = imagenCargada;
+  imagenCargada = { huella, url };
+  document.documentElement.style.setProperty("--imagen-propia", `url("${url}")`);
+  if (anterior) URL.revokeObjectURL(anterior.url);
+}
+
+/** Lo que salio mal con el fondo, en su sitio de Configuracion, o nada. */
+function avisarFondo(texto: string | null): void {
+  avisoFondo.textContent = texto ?? "";
+  avisoFondo.hidden = texto === null;
 }
 
 function elegirTema(tema: Tema): void {
   // El que se ve, no el del saludo: el evento `tema` llega despues, y elegir
   // otro y volver antes de que llegue no haria nada.
-  const antes = document.documentElement.dataset["tema"] as Tema | undefined;
+  const antes = temaQueSeVe();
   if (tema === antes) return;
   ponerTema(tema);
   llamar("/api/tema", { tema }).catch((error: Error) => {
-    if (antes) ponerTema(antes);
-    nota(`No se cambió el tema: ${error.message}`);
+    ponerTema(antes);
+    avisarFondo(`No se cambió el tema: ${error.message}`);
   });
 }
 
-ajustesBoton.addEventListener("click", () => {
-  if (menuAjustes.hidden) abrirMenuAjustes();
-  else cerrarMenuAjustes();
-});
-
-for (const opcion of opcionesDeTema) {
-  opcion.addEventListener("click", () => elegirTema(opcion.dataset["tema"] as Tema));
+function elegirFondo(fondo: Fondo): void {
+  const tema = temaQueSeVe();
+  // Sin imagen guardada, elegir «Tu imagen» es pedir una.
+  if (fondo === "imagen" && fondoAhora.imagen === null) {
+    archivoFondo.click();
+    return;
+  }
+  if (fondoQueSeVe(fondoAhora, tema) === fondo) return;
+  avisarFondo(null);
+  const antes = fondoAhora;
+  const pedido: EstadoDelFondo = { ...fondoAhora, fondos: { ...fondoAhora.fondos, [tema]: fondo } };
+  fondoAhora = pedido;
+  pintarAspecto();
+  llamar("/api/fondo", { tema, fondo }).catch((error: Error) => {
+    // Si entre medias llego otro estado del servidor, ese manda.
+    if (fondoAhora === pedido) fondoAhora = antes;
+    pintarAspecto();
+    avisarFondo(`No se cambió el fondo: ${error.message}`);
+  });
 }
 
-menuAjustes.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
-    e.preventDefault();
-    e.stopPropagation();
-    cerrarMenuAjustes(true);
-  } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
-    // Un grupo de radios: las flechas mueven y eligen, como en el sistema.
-    e.preventDefault();
-    const i = opcionesDeTema.indexOf(document.activeElement as HTMLButtonElement);
-    const n = opcionesDeTema.length;
-    const siguiente = opcionesDeTema[(i + (e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1) + n) % n];
-    siguiente?.focus();
-    if (siguiente) elegirTema(siguiente.dataset["tema"] as Tema);
+/**
+ * La imagen que elige la persona, reducida (`medidaDelFondo`) y en WebP, en
+ * base64: una foto del movil de 12 MB se queda en unos cientos de KB, que es
+ * lo que se guarda y lo que se pinta en un equipo de 4 GB. Si no cabe en el
+ * tope, se baja la calidad; si aun asi no, se dice.
+ */
+async function prepararImagen(archivo: File): Promise<string> {
+  let mapa: ImageBitmap;
+  let ancho: number;
+  let alto: number;
+  try {
+    // Primero la medida, que sale de la cabecera, y despues la imagen ya
+    // reducida: abierta entera, una panoramica de 12.000 x 9.000 son 430 MB
+    // de pixeles en un equipo de 4 GB.
+    ({ ancho, alto } = medidaDelFondo(...(await medidaDe(archivo))));
+    mapa = await createImageBitmap(archivo, { resizeWidth: ancho, resizeHeight: alto, resizeQuality: "high" });
+  } catch {
+    throw new Error(`No se pudo abrir «${archivo.name}»: puede que esté dañada o que no sea una imagen.`);
   }
+  const lienzo = document.createElement("canvas");
+  lienzo.width = ancho;
+  lienzo.height = alto;
+  const pincel = lienzo.getContext("2d");
+  if (!pincel) {
+    mapa.close();
+    throw new Error("Esta ventana no puede preparar la imagen (sin lienzo 2D).");
+  }
+  pincel.imageSmoothingQuality = "high";
+  pincel.drawImage(mapa, 0, 0, ancho, alto);
+  mapa.close();
+  try {
+    for (const calidad of [0.86, 0.72, 0.55]) {
+      const blob = await new Promise<Blob | null>((listo) => lienzo.toBlob(listo, "image/webp", calidad));
+      if (!blob || blob.type !== "image/webp") throw new Error("Esta ventana no sabe guardar la imagen en WebP.");
+      if (blob.size <= TOPE_IMAGEN) return await enBase64(blob);
+    }
+    throw new Error(`«${archivo.name}»: ${pasaDelTope(TOPE_IMAGEN + 1) ?? "pesa demasiado"}, aun reducida. Prueba con otra.`);
+  } finally {
+    // El lienzo de una foto grande son decenas de MB: se suelta ya.
+    lienzo.width = 0;
+    lienzo.height = 0;
+  }
+}
+
+/** Ancho y alto de una imagen sin decodificarla entera: un `<img>` los sabe por la cabecera. */
+async function medidaDe(archivo: File): Promise<[number, number]> {
+  const url = URL.createObjectURL(archivo);
+  try {
+    const img = new Image();
+    await new Promise<void>((listo, fallo) => {
+      img.onload = () => listo();
+      img.onerror = () => fallo(new Error("no es una imagen"));
+      img.src = url;
+    });
+    if (!img.naturalWidth || !img.naturalHeight) throw new Error("no es una imagen");
+    return [img.naturalWidth, img.naturalHeight];
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function enBase64(blob: Blob): Promise<string> {
+  return new Promise((listo, fallo) => {
+    const lector = new FileReader();
+    lector.onload = () => listo(String(lector.result).replace(/^data:[^,]*,/, ""));
+    lector.onerror = () => fallo(lector.error ?? new Error("no se pudo leer la imagen"));
+    lector.readAsDataURL(blob);
+  });
+}
+
+/** Usa `archivo` de fondo en el tema de ahora: se dice que no antes de abrirlo si no vale. */
+async function usarImagen(archivo: File): Promise<void> {
+  if (subiendoImagen) return;
+  const motivo = revisarArchivoDeImagen({ nombre: archivo.name, tipo: archivo.type, bytes: archivo.size });
+  if (motivo) return avisarFondo(motivo);
+  avisarFondo(null);
+  subiendoImagen = true;
+  ajusteFondo.dataset["subiendo"] = "";
+  elegirImagen.disabled = true;
+  elegirImagenTexto.textContent = "Preparando…";
+  try {
+    const imagen = await prepararImagen(archivo);
+    elegirImagenTexto.textContent = "Guardando…";
+    // Lo demas llega con el evento `fondo`, a esta ventana y a las otras.
+    await llamar("/api/imagen", { tema: temaQueSeVe(), imagen });
+  } catch (error) {
+    avisarFondo(error instanceof RespuestaMala ? `No se guardó la imagen: ${error.message}` : (error as Error).message);
+  } finally {
+    subiendoImagen = false;
+    delete ajusteFondo.dataset["subiendo"];
+    elegirImagen.disabled = false;
+    pintarAspecto();
+  }
+}
+
+/** La seccion que se ve. Las pestanas, como en el sistema: la elegida en el Tab, las demas con las flechas. */
+function abrirSeccion(boton: HTMLButtonElement, foco = false): void {
+  for (const seccion of seccionesDeAjustes) {
+    const esta = seccion === boton;
+    seccion.setAttribute("aria-selected", String(esta));
+    seccion.tabIndex = esta ? 0 : -1;
+    const panel = document.getElementById(seccion.getAttribute("aria-controls") ?? "");
+    if (panel) panel.hidden = !esta;
+  }
+  if (boton.id === "seccion-carpeta") pintarFicha();
+  if (foco) boton.focus();
+}
+
+function abrirAjustes(): void {
+  if (ajustes.open) return;
+  // Lo que estuviera abierto se queda debajo, sin poder cerrarse: se cierra antes.
+  cerrarMenu();
+  cerrarMenuModos();
+  cerrarMenuCarpetas();
+  cerrarMenuMas();
+  cerrarMenuExcepcion();
+  cerrarMenuHilo();
+  cerrarLateral();
+  avisarFondo(null);
+  pintarAspecto();
+  pintarFicha();
+  const primera = seccionesDeAjustes[0];
+  if (primera) abrirSeccion(primera);
+  ajustes.showModal();
+  ajustesBoton.setAttribute("aria-expanded", "true");
+  primera?.focus();
+}
+
+ajustesBoton.addEventListener("click", abrirAjustes);
+ajustesCerrar.addEventListener("click", () => ajustes.close());
+
+ajustes.addEventListener("close", () => {
+  ajustesBoton.setAttribute("aria-expanded", "false");
+  delete ajusteFondo.dataset["arrastrando"];
 });
 
-document.addEventListener("click", (e) => {
-  if (!menuAjustes.hidden && !(e.target as HTMLElement).closest("#selector-ajustes")) cerrarMenuAjustes();
+// Un clic en lo de fuera cierra, como la pregunta de eliminar.
+ajustes.addEventListener("click", (e) => {
+  if (e.target !== ajustes) return;
+  const caja = ajustes.getBoundingClientRect();
+  if (e.clientX < caja.left || e.clientX > caja.right || e.clientY < caja.top || e.clientY > caja.bottom) ajustes.close();
+});
+
+// Las teclas de la ventana no son para aqui: su Escape detendria el turno en
+// marcha y Ctrl+K abriria otra conversacion debajo. Lo del navegador sigue.
+ajustes.addEventListener("keydown", (e) => e.stopPropagation());
+
+// En estrecho las secciones van en fila (estilo.css): el lector de pantalla lo sabe.
+const ajustesEstrechos = matchMedia("(max-width: 640px)");
+function orientarSecciones(): void {
+  ajustes.querySelector(".ajustes-secciones")?.setAttribute("aria-orientation", ajustesEstrechos.matches ? "horizontal" : "vertical");
+}
+ajustesEstrechos.addEventListener("change", orientarSecciones);
+orientarSecciones();
+
+for (const seccion of seccionesDeAjustes) {
+  seccion.addEventListener("click", () => abrirSeccion(seccion));
+  seccion.addEventListener("keydown", (e) => {
+    const i = seccionesDeAjustes.indexOf(seccion);
+    const n = seccionesDeAjustes.length;
+    const destino =
+      e.key === "ArrowDown" || e.key === "ArrowRight" ? seccionesDeAjustes[(i + 1) % n]
+      : e.key === "ArrowUp" || e.key === "ArrowLeft" ? seccionesDeAjustes[(i - 1 + n) % n]
+      : e.key === "Home" ? seccionesDeAjustes[0]
+      : e.key === "End" ? seccionesDeAjustes[n - 1]
+      : undefined;
+    if (!destino) return;
+    e.preventDefault();
+    abrirSeccion(destino, true);
+  });
+}
+
+/**
+ * Un grupo de radios: las flechas mueven el foco y eligen, como en el sistema.
+ * `saltar` dice cual no se elige con las flechas: «Tu imagen» sin imagen
+ * abriria el selector de archivos al pasar por encima.
+ */
+function flechasDeRadios(opciones: HTMLButtonElement[], elegir: (o: HTMLButtonElement) => void, saltar = (_o: HTMLButtonElement) => false): void {
+  for (const opcion of opciones) {
+    opcion.addEventListener("click", () => elegir(opcion));
+    opcion.addEventListener("keydown", (e) => {
+      const paso = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+      if (!paso) return;
+      e.preventDefault();
+      const n = opciones.length;
+      let i = opciones.indexOf(opcion);
+      for (let vueltas = 0; vueltas < n; vueltas++) {
+        i = (i + paso + n) % n;
+        const siguiente = opciones[i];
+        if (!siguiente || saltar(siguiente)) continue;
+        siguiente.focus();
+        elegir(siguiente);
+        return;
+      }
+    });
+  }
+}
+
+flechasDeRadios(opcionesDeTema, (o) => {
+  const tema = temaDe(o);
+  if (tema) elegirTema(tema);
+});
+flechasDeRadios(
+  opcionesDeFondo,
+  (o) => elegirFondo((o.dataset["fondo"] ?? "liso") as Fondo),
+  (o) => o.dataset["fondo"] === "imagen" && fondoAhora.imagen === null,
+);
+
+elegirImagen.addEventListener("click", () => archivoFondo.click());
+archivoFondo.addEventListener("change", () => {
+  const archivo = archivoFondo.files?.[0];
+  archivoFondo.value = ""; // elegir la misma otra vez tambien avisa
+  if (archivo) void usarImagen(archivo);
+});
+
+// Mientras se arrastra, se ve detras al momento; al soltarlo (`change`), se guarda.
+oscurecerEntrada.addEventListener("input", () => {
+  const valor = Number(oscurecerEntrada.value);
+  document.documentElement.style.setProperty("--oscurecer", String(valor / 100));
+  oscurecerValor.textContent = `${valor} %`;
+  oscurecerEntrada.setAttribute("aria-valuetext", `${valor} %`);
+});
+
+oscurecerEntrada.addEventListener("change", () => {
+  const valor = Number(oscurecerEntrada.value);
+  if (valor === fondoAhora.oscurecer) return;
+  avisarFondo(null);
+  const antes = fondoAhora;
+  const pedido: EstadoDelFondo = { ...fondoAhora, oscurecer: valor };
+  fondoAhora = pedido;
+  llamar("/api/oscurecer", { oscurecer: valor }).catch((error: Error) => {
+    if (fondoAhora === pedido) fondoAhora = antes;
+    pintarAspecto();
+    avisarFondo(`No se guardó cuánto oscurecer: ${error.message}`);
+  });
 });
 
 // ── El menu de la carpeta ──────────────────────────────────────
@@ -2640,37 +3004,52 @@ async function adjuntar(archivos: File[]): Promise<void> {
 /**
  * Arrastrar archivos a cualquier sitio de la ventana los adjunta, como en
  * Claude. Sin esto, Edge abria el archivo soltado EN LUGAR de la ventana: la
- * persona se quedaba sin escuadron. Arrastrar texto no se toca.
+ * persona se quedaba sin escuadron. Arrastrar texto no se toca. Con
+ * Configuracion abierta en Apariencia, la imagen soltada es el fondo; en otra
+ * seccion, soltar no hace nada (la caja esta debajo, y no se ve).
  */
 const llevaArchivos = (e: DragEvent): boolean => Boolean(e.dataTransfer?.types.includes("Files"));
 /** `dragenter` y `dragleave` llegan por cada elemento que se cruza: se cuentan. */
 let arrastres = 0;
 
+/** A donde va lo que se suelte: la caja, el fondo de Configuracion, o nada. */
+function destinoDelArrastre(): HTMLElement | null {
+  if (!ajustes.open) return caja;
+  return ajusteFondo.closest<HTMLElement>("[hidden]") ? null : ajusteFondo;
+}
+
 document.addEventListener("dragenter", (e) => {
   if (!llevaArchivos(e)) return;
   e.preventDefault();
   arrastres++;
-  caja.dataset["arrastrando"] = "";
+  const destino = destinoDelArrastre();
+  if (destino) destino.dataset["arrastrando"] = "";
 });
 
 document.addEventListener("dragover", (e) => {
   if (!llevaArchivos(e)) return;
   e.preventDefault();
-  if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+  if (e.dataTransfer) e.dataTransfer.dropEffect = destinoDelArrastre() ? "copy" : "none";
 });
 
 document.addEventListener("dragleave", (e) => {
   if (!llevaArchivos(e)) return;
   arrastres = Math.max(0, arrastres - 1);
-  if (arrastres === 0) delete caja.dataset["arrastrando"];
+  if (arrastres > 0) return;
+  delete caja.dataset["arrastrando"];
+  delete ajusteFondo.dataset["arrastrando"];
 });
 
 document.addEventListener("drop", (e) => {
   if (!llevaArchivos(e)) return;
   e.preventDefault();
   arrastres = 0;
+  const destino = destinoDelArrastre();
   delete caja.dataset["arrastrando"];
-  void adjuntar([...(e.dataTransfer?.files ?? [])]);
+  delete ajusteFondo.dataset["arrastrando"];
+  const archivos = [...(e.dataTransfer?.files ?? [])];
+  if (destino === caja) void adjuntar(archivos);
+  else if (destino === ajusteFondo && archivos[0]) void usarImagen(archivos[0]);
 });
 
 // Pegar un archivo copiado en el Explorador lo adjunta. Si el portapapeles trae
@@ -2746,6 +3125,11 @@ document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
     e.preventDefault();
     if (!nueva.disabled) nueva.click();
+  }
+  // Ctrl+,: Configuracion, como en Claude y en tantos programas.
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === ",") {
+    e.preventDefault();
+    abrirAjustes();
   }
 });
 

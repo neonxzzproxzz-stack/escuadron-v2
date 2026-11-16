@@ -104,7 +104,7 @@ function cuerpoDelHilo(ts: Ts, disco: Disco, rutas: Rutas, puerto: Puerto, datos
     "requestAnimationFrame", "cancelAnimationFrame", "innerWidth", "innerHeight", "outerWidth", "outerHeight",
     "scrollX", "scrollY", "scrollTo", "devicePixelRatio", "addEventListener", "removeEventListener", "dispatchEvent",
     "matchMedia", "getSelection", "open", "close", "print", "screen", "self", "top", "parent", "origin", "indexedDB",
-    "caches",
+    "caches", "createImageBitmap",
   ]);
 
   const enWindows = process.platform === "win32";

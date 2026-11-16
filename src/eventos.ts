@@ -249,6 +249,8 @@ export interface Saludo {
   soloPlan: boolean;
   /** El aspecto de la ventana. La pagina ya lo trae al cargar; esto es para quien sigue abierta. */
   tema: Tema;
+  /** Lo que va detras en cada tema, y la imagen de la persona si hay. Como `tema`, la pagina ya trae el de ahora. */
+  fondo: EstadoDelFondo;
   /** Si al conectarse ya hay un turno en marcha. */
   ocupada: boolean;
   /**
@@ -307,10 +309,11 @@ export interface CambioDeModo {
 
 /**
  * El aspecto de la ventana (usuario, 03-11-2026): el de escuadron, con la
- * imagen, u oscuro. La lista de verdad es `TEMAS`, en `recuerdo.ts`: la ventana
- * solo importa tipos de aqui.
+ * imagen, u oscuro; y desde el 16-11, espejo: el oscuro con el vidrio de los
+ * selectores en las piezas del hilo. La lista de verdad es `TEMAS`, en
+ * `ventana/aspecto.ts`: la ventana solo importa tipos de aqui.
  */
-export type Tema = "escuadron" | "oscuro";
+export type Tema = "escuadron" | "oscuro" | "espejo";
 
 /** Se eligio otro tema en una ventana: todas lo pintan. Como `CambioDeModo`, no va al registro. */
 export interface CambioDeTema {
@@ -318,8 +321,31 @@ export interface CambioDeTema {
   tema: Tema;
 }
 
+/**
+ * Lo que va detras de la ventana (usuario, 15-11-2026: «que se pueda elegir la
+ * imagen de fondo que se quiera», tambien en el tema oscuro): la ilustracion
+ * de escuadron, una imagen de la persona o nada. La lista de verdad es
+ * `FONDOS`, en `ventana/aspecto.ts`.
+ */
+export type Fondo = "liso" | "ilustracion" | "imagen";
+
+export interface EstadoDelFondo {
+  /** El de cada tema: cada uno recuerda el suyo, y cambiar de tema cambia de fondo. */
+  fondos: Record<Tema, Fondo>;
+  /** La huella de la imagen de la persona, o null si no hay: cuando cambia, la ventana la pide otra vez. */
+  imagen: string | null;
+  /** Cuanto se oscurece esa imagen, en % (`OSCURECER`), para que el texto se lea encima. */
+  oscurecer: number;
+}
+
+/** Cambio el fondo de un tema, la imagen o lo oscurecido: todas lo pintan. Como `CambioDeTema`, no va al registro. */
+export interface CambioDeFondo {
+  tipo: "fondo";
+  fondo: EstadoDelFondo;
+}
+
 /** Lo que viaja del servidor a la ventana, una linea JSON por evento. */
-export type EventoDeVentana = Saludo | CambioDeModelo | CambioDeModo | CambioDeTema | EventoDeSesion;
+export type EventoDeVentana = Saludo | CambioDeModelo | CambioDeModo | CambioDeTema | CambioDeFondo | EventoDeSesion;
 
 /** Receptor por defecto: si nadie escucha, los eventos se tiran. */
 export const alVacio: AlEvento = () => {};

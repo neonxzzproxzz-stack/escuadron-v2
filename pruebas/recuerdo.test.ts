@@ -19,8 +19,20 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { carpetaDeHilos } from "../src/hilos.js";
-import { claveDeProveedor, decidirArranque, leerRecuerdo, recordar, recordarTema, rutaDelRecuerdo } from "../src/recuerdo.js";
+import {
+  claveDeProveedor,
+  decidirArranque,
+  guardarImagen,
+  leerImagen,
+  leerRecuerdo,
+  recordar,
+  recordarFondo,
+  recordarTema,
+  rutaDeLaImagen,
+  rutaDelRecuerdo,
+} from "../src/recuerdo.js";
 import type { Recuerdo } from "../src/recuerdo.js";
+import { TOPE_IMAGEN } from "../src/ventana/aspecto.js";
 
 let base: string;
 /** En una subcarpeta que aun no existe: la primera vez, la de datos tampoco existe. */
@@ -218,5 +230,122 @@ describe("el archivo", () => {
 
   it("vive al lado de los hilos, como el registro", () => {
     expect(rutaDelRecuerdo()).toBe(path.join(path.dirname(carpetaDeHilos()), "recuerdo.json"));
+  });
+});
+
+/**
+ * [usuario, 15-11-2026] «Que se pueda elegir la imagen de fondo que se quiera,
+ * y que al estilo oscuro tambien se le pueda poner una imagen.» El fondo de
+ * cada tema y lo oscurecida que va la imagen se recuerdan como el tema; la
+ * imagen, aparte, en su archivo.
+ */
+describe("el fondo de cada tema", () => {
+  it("se guarda aparte: guardar la carpeta, el modelo o el tema no lo borra, ni el a ellos", () => {
+    recordar({ carpeta: guardada, modelo: "z-ai/glm-5.3", proveedor: NVIDIA }, archivo);
+    recordarFondo({ fondos: { escuadron: "ilustracion", oscuro: "imagen", espejo: "liso" }, oscurecer: 40 }, archivo);
+    recordarTema("oscuro", archivo);
+    recordar({ carpeta: guardada, modelo: "deepseek-chat", proveedor: HARBOR }, archivo);
+
+    expect(leerRecuerdo(archivo).recuerdo).toEqual(
+      recuerdo({
+        modelos: { [NVIDIA]: "z-ai/glm-5.3", [HARBOR]: "deepseek-chat" },
+        tema: "oscuro",
+        fondos: { escuadron: "ilustracion", oscuro: "imagen", espejo: "liso" },
+        oscurecer: 40,
+      }),
+    );
+  });
+
+  it("la primera vez, sin nada mas guardado", () => {
+    recordarFondo({ fondos: { escuadron: "liso", oscuro: "liso", espejo: "imagen" }, oscurecer: 30 }, archivo);
+    expect(leerRecuerdo(archivo).recuerdo).toEqual({
+      version: 1,
+      modelos: {},
+      fondos: { escuadron: "liso", oscuro: "liso", espejo: "imagen" },
+      oscurecer: 30,
+    });
+  });
+
+  // [usuario, 16-11-2026] El tercero: el oscuro con el vidrio de los selectores en el hilo.
+  it("Espejo y su fondo se guardan y se leen como los de los otros temas", () => {
+    recordar({ carpeta: guardada, modelo: "z-ai/glm-5.3", proveedor: NVIDIA }, archivo);
+    recordarTema("espejo", archivo);
+    recordarFondo({ fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "ilustracion" }, oscurecer: 50 }, archivo);
+
+    expect(leerRecuerdo(archivo).recuerdo).toEqual(
+      recuerdo({ tema: "espejo", fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "ilustracion" }, oscurecer: 50 }),
+    );
+  });
+
+  it("lo que no se conoce se ignora sin tirar lo demas: un fondo, un tema que no hay, un oscurecer fuera de los pasos", () => {
+    mkdirSync(path.dirname(archivo), { recursive: true });
+    writeFileSync(
+      archivo,
+      JSON.stringify({ ...recuerdo(), tema: "oscuro", fondos: { escuadron: "rosa", oscuro: "imagen", claro: "liso" }, oscurecer: 45 }),
+    );
+    // Estricto: un `escuadron: undefined` que se quedara se escribiria otra vez al guardar.
+    expect(leerRecuerdo(archivo).recuerdo).toStrictEqual(recuerdo({ tema: "oscuro", fondos: { oscuro: "imagen" } }));
+
+    writeFileSync(archivo, JSON.stringify({ ...recuerdo(), fondos: "liso", oscurecer: "40" }));
+    expect(leerRecuerdo(archivo).recuerdo).toStrictEqual(recuerdo());
+
+    // El de Espejo, por su lado: uno roto de otro tema no se lo lleva.
+    writeFileSync(archivo, JSON.stringify({ ...recuerdo(), fondos: { oscuro: "rosa", espejo: "imagen" } }));
+    expect(leerRecuerdo(archivo).recuerdo).toStrictEqual(recuerdo({ fondos: { espejo: "imagen" } }));
+
+    // Sin ninguno que valga, tampoco queda un `fondos: {}`.
+    writeFileSync(archivo, JSON.stringify({ ...recuerdo(), fondos: { escuadron: "rosa", claro: "liso" } }));
+    expect(leerRecuerdo(archivo).recuerdo).toStrictEqual(recuerdo());
+  });
+});
+
+describe("la imagen de fondo en el disco", () => {
+  /** Lo que reconoce `esWebp`: `RIFF`, el tamano y `WEBP`. Lo de detras distingue una de otra. */
+  const webp = (contenido: string): Buffer => Buffer.concat([Buffer.from("RIFF\x00\x00\x00\x00WEBPVP8 ", "latin1"), Buffer.from(contenido)]);
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  let imagen: string;
+
+  beforeEach(() => {
+    imagen = path.join(base, "escuadron", "fondo.webp");
+  });
+
+  it("se guarda entera y se lee con su huella, que cambia si cambia la imagen", () => {
+    const una = webp("una");
+    const otra = webp("otra");
+    const huella = guardarImagen(una, imagen);
+
+    expect(leerImagen(imagen)).toEqual({ bytes: una, huella });
+    const otraHuella = guardarImagen(otra, imagen);
+    expect(otraHuella).not.toBe(huella);
+    expect(leerImagen(imagen)).toEqual({ bytes: otra, huella: otraHuella });
+    // Por un temporal y `rename`, sin dejar el temporal al lado.
+    expect(readdirSync(path.dirname(imagen))).toEqual(["fondo.webp"]);
+  });
+
+  it("sin imagen no es un fallo: no hay nada, sin motivo", () => {
+    expect(leerImagen(imagen)).toBeNull();
+  });
+
+  it("una que no es WebP o que pasa del tope no se guarda, y la de antes sigue entera", () => {
+    const buena = webp("buena");
+    guardarImagen(buena, imagen);
+
+    expect(() => guardarImagen(PNG, imagen)).toThrow(/WebP/);
+    expect(() => guardarImagen(Buffer.concat([webp(""), Buffer.alloc(TOPE_IMAGEN)]), imagen)).toThrow(/MB/);
+    expect(readFileSync(imagen)).toEqual(buena);
+    expect(readdirSync(path.dirname(imagen))).toEqual(["fondo.webp"]);
+  });
+
+  it("una del disco que no vale (cambiada a mano, enorme) no se usa, y se dice por que", () => {
+    mkdirSync(path.dirname(imagen), { recursive: true });
+    writeFileSync(imagen, PNG);
+    expect(leerImagen(imagen)).toEqual({ motivo: expect.stringMatching(/WebP/) });
+
+    writeFileSync(imagen, Buffer.concat([webp(""), Buffer.alloc(TOPE_IMAGEN)]));
+    expect(leerImagen(imagen)).toEqual({ motivo: expect.stringMatching(/MB/) });
+  });
+
+  it("vive al lado del recuerdo", () => {
+    expect(rutaDeLaImagen()).toBe(path.join(path.dirname(rutaDelRecuerdo()), "fondo.webp"));
   });
 });
