@@ -18,6 +18,7 @@
  */
 
 import { spawn } from "node:child_process";
+import path from "node:path";
 
 import { entornoSinClaves } from "./caja.js";
 
@@ -106,17 +107,37 @@ const GUION = [
   "if ($ruta) { [Console]::Out.Write($ruta) }",
 ].join("\n");
 
+/**
+ * Como se lanza el selector, aparte para probarlo en cualquier sistema.
+ *
+ * PowerShell, por su ruta entera y no por el nombre: en Windows, `spawn` busca
+ * un nombre sin ruta PRIMERO en la carpeta actual y despues en el PATH (libuv,
+ * `search_path` en `src/win/process.c`) [leido en su fuente, de la 1.49 a la
+ * 1.51, 16-11; no visto en Windows]. La app se puede lanzar desde un repo
+ * bajado o desde la carpeta de trabajo, donde escribe el agente, y un
+ * `powershell.exe` de ahi correria fuera de la caja al pulsar «Elegir otra
+ * carpeta…». Como `taskkill` en `matarArbol`.
+ *
+ * Recibe `process.env` y no una copia (`entornoSinClaves()`): en Windows solo
+ * el de verdad no distingue mayusculas, y en una copia un `SYSTEMROOT` no
+ * contaria como `SystemRoot`. Y `||`, no `??`: con `SystemRoot` vacio la ruta
+ * saldria relativa, y libuv le pone delante la carpeta actual.
+ */
+export function ordenParaElegir(entorno: NodeJS.ProcessEnv): { programa: string; argumentos: string[] } {
+  return {
+    programa: path.win32.join(entorno["SystemRoot"] || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+    argumentos: ["-NoProfile", "-NonInteractive", "-STA", "-OutputFormat", "Text", "-EncodedCommand", Buffer.from(GUION, "utf16le").toString("base64")],
+  };
+}
+
 /** La carpeta que elija la persona, o null si cancela. */
 export function elegirCarpetaEnWindows(actual: string): Promise<string | null> {
   return new Promise((listo, fallo) => {
-    const hijo = spawn(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-STA", "-OutputFormat", "Text", "-EncodedCommand", Buffer.from(GUION, "utf16le").toString("base64")],
-      {
-        env: { ...entornoSinClaves(), ESCUADRON_PUENTE_SELECTOR: PUENTE, ESCUADRON_CARPETA_INICIAL: actual },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
+    const orden = ordenParaElegir(process.env);
+    const hijo = spawn(orden.programa, orden.argumentos, {
+      env: { ...entornoSinClaves(), ESCUADRON_PUENTE_SELECTOR: PUENTE, ESCUADRON_CARPETA_INICIAL: actual },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     let salida = "";
     let errores = "";
     hijo.stdout.setEncoding("utf8").on("data", (trozo: string) => (salida += trozo));
