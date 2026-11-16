@@ -13,12 +13,17 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 
 import {
+  AL_CONVERSAR_DE_SIEMPRE,
+  ENCUADRES,
+  ENCUADRE_DE_SIEMPRE,
   FONDO_DE_SIEMPRE,
   OSCURECER,
+  OSCURECER_DE_SIEMPRE,
   TEMAS,
   TOPE_ARCHIVO_IMAGEN,
   TOPE_IMAGEN,
   detalleDelFondo,
+  esEncuadre,
   esOscurecer,
   esTema,
   esWebp,
@@ -160,12 +165,73 @@ describe("que fondo se ve", () => {
 });
 
 describe("cuanto se oscurece la imagen", () => {
+  const ventana = (archivo: string): string => readFileSync(new URL(`../src/ventana/${archivo}`, import.meta.url), "utf8");
+
   it("solo los pasos del deslizador, de 0 a 80 de 10 en 10", () => {
     expect(OSCURECER).toEqual([0, 10, 20, 30, 40, 50, 60, 70, 80]);
     for (const bueno of OSCURECER) expect(esOscurecer(bueno), String(bueno)).toBe(true);
     for (const malo of [5, 85, 90, -10, 100, 30.5, "30", null, undefined, Number.NaN]) {
       expect(esOscurecer(malo), String(malo)).toBe(false);
     }
+  });
+
+  /**
+   * [usuario, 16-11-2026] «Cuando uno crea una sesion se ve mas claro, y cuando
+   * escribe la IA el fondo se pone mas oscuro: ponlo para que se pueda
+   * personalizar, sin que se oscurezca o en modo oscuro.» Lo que se oscurece
+   * de mas al conversar va en otro deslizador, con los mismos pasos, y el 0 es
+   * que no cambia. Sin tocarlo, el 50 de antes.
+   */
+  it("al conversar, los mismos pasos, y sin tocarlo, como se veia: 50 encima de los 30 de siempre", () => {
+    expect(AL_CONVERSAR_DE_SIEMPRE).toBe(50);
+    expect(OSCURECER_DE_SIEMPRE).toBe(30);
+    expect(esOscurecer(AL_CONVERSAR_DE_SIEMPRE)).toBe(true);
+    expect(esOscurecer(0)).toBe(true);
+  });
+
+  it("los deslizadores de la ventana dan justo esos pasos, y empiezan en los de siempre", () => {
+    // Un paso que el deslizador da y el servidor no admite seria un 400 al soltarlo.
+    const html = ventana("index.html");
+    for (const [id, deSiempre] of [
+      ["oscurecer", OSCURECER_DE_SIEMPRE],
+      ["al-conversar", AL_CONVERSAR_DE_SIEMPRE],
+    ] as const) {
+      const entrada = html.match(new RegExp(`<input id="${id}" [^>]*>`))?.[0] ?? "";
+      expect(entrada, id).toContain('type="range" min="0" max="80" step="10"');
+      expect(entrada, id).toContain(`value="${deSiempre}"`);
+    }
+  });
+
+  it("la ventana pinta lo de conversar y lo completo: estilo.css usa los dos", () => {
+    // Las pruebas no ven la ventana: sin esto, quitar la regla dejaria el ajuste sin hacer nada.
+    const css = ventana("estilo.css");
+    expect(css).toMatch(/:root\[data-fondo="imagen"\] \.app::after \{\s*background: rgba\(0, 0, 0, var\(--al-conversar, 0\.5\)\);/);
+    // La capa de la completa: se enciende solo con la imagen y completa, y esta en la pagina.
+    expect(css).toMatch(/:root\[data-fondo="imagen"\]\[data-encuadre="completa"\] \.fondo-completo \{\s*display: block;/);
+    expect(ventana("index.html")).toContain('<div class="fondo-completo" aria-hidden="true"></div>');
+  });
+});
+
+/**
+ * [usuario, 16-11-2026] «Para que la imagen se pueda ver bien… no digo de
+ * calidad, sino como se ve, como que no completa.» Llenar la ventana recorta
+ * lo que no cabe en ella (una foto vertical pierde casi todo); completa la
+ * ensena entera, con lo que sobra hecho de ella misma, desenfocado.
+ */
+describe("el encuadre de la imagen", () => {
+  it("llenar o completa, y sin elegir, llenar: como se veia", () => {
+    expect(ENCUADRES).toEqual(["llenar", "completa"]);
+    expect(ENCUADRE_DE_SIEMPRE).toBe("llenar");
+    for (const bueno of ENCUADRES) expect(esEncuadre(bueno), bueno).toBe(true);
+    for (const malo of ["Completa", "cover", "contain", " llenar", "", null, undefined, 1, ["llenar"]]) {
+      expect(esEncuadre(malo), String(malo)).toBe(false);
+    }
+  });
+
+  it("cada uno tiene su boton en Configuracion, y no hay botones de otros", () => {
+    const html = readFileSync(new URL("../src/ventana/index.html", import.meta.url), "utf8");
+    const botones = [...html.matchAll(/<button class="segmento"[^>]*\sdata-encuadre="([^"]+)"/g)].map((m) => m[1]);
+    expect(botones).toEqual([...ENCUADRES]);
   });
 });
 

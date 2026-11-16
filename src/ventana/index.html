@@ -10,6 +10,10 @@
   </head>
   <body>
     <div class="app" id="app" data-vista="inicio">
+      <!-- Tu imagen completa, cuando se elige (usuario, 16-11): entera a la derecha
+           del lateral y, alrededor, ella misma desenfocada. Solo pinta (estilo.css). -->
+      <div class="fondo-completo" aria-hidden="true"></div>
+
       <!-- El boton de plegar el lateral, fuera de el y fijo: con el lateral a la
            vista se sienta en su cabecera y al plegarse viaja con su borde hasta la
            barra (estilo.css). Primero en el DOM: el Tab lo encuentra arriba, donde
@@ -336,7 +340,21 @@
               <input class="solo-lector" id="archivo-fondo" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif" tabindex="-1" aria-hidden="true" />
             </div>
 
-            <!-- Solo con una imagen tuya: la ilustracion trae su velo hecho con ella. -->
+            <!-- Los tres de abajo, solo con una imagen tuya: la ilustracion se dibujo
+                 para la ventana y trae su velo hecho con ella. -->
+
+            <!-- Llenar la ventana o completa (usuario, 16-11: «como que no completa»). -->
+            <div class="ajuste ajuste-fila" id="ajuste-encuadre" hidden>
+              <div class="ajuste-texto">
+                <h4 id="rotulo-encuadre">Encuadre</h4>
+                <p id="encuadre-pista">Llenar ocupa toda la ventana y recorta lo que no cabe; Completa la enseña entera.</p>
+              </div>
+              <div class="segmentos" role="radiogroup" aria-labelledby="rotulo-encuadre" aria-describedby="encuadre-pista">
+                <button class="segmento" type="button" role="radio" aria-checked="true" data-encuadre="llenar">Llenar</button>
+                <button class="segmento" type="button" role="radio" aria-checked="false" data-encuadre="completa" tabindex="-1">Completa</button>
+              </div>
+            </div>
+
             <div class="ajuste ajuste-fila" id="ajuste-oscurecer" hidden>
               <div class="ajuste-texto">
                 <h4 id="rotulo-oscurecer">Oscurecer la imagen</h4>
@@ -345,6 +363,19 @@
               <div class="deslizador">
                 <input id="oscurecer" type="range" min="0" max="80" step="10" value="30" aria-labelledby="rotulo-oscurecer" aria-describedby="oscurecer-pista" />
                 <output id="oscurecer-valor" for="oscurecer" aria-hidden="true">30 %</output>
+              </div>
+            </div>
+
+            <!-- Lo de mas al conversar (usuario, 16-11: «sin que se oscurezca o en modo
+                 oscuro»). Mientras se toca, se ve detras aunque aun no haya conversacion. -->
+            <div class="ajuste ajuste-fila" id="ajuste-al-conversar" hidden>
+              <div class="ajuste-texto">
+                <h4 id="rotulo-al-conversar">Oscurecer al conversar</h4>
+                <p id="al-conversar-pista">Lo que se oscurece de más cuando hay mensajes. Con 0 %, igual que al empezar.</p>
+              </div>
+              <div class="deslizador">
+                <input id="al-conversar" type="range" min="0" max="80" step="10" value="50" aria-labelledby="rotulo-al-conversar" aria-describedby="al-conversar-pista" />
+                <output id="al-conversar-valor" for="al-conversar" aria-hidden="true">50 %</output>
               </div>
             </div>
           </section>

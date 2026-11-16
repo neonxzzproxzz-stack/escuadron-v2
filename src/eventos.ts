@@ -407,6 +407,13 @@ export interface CambioDeTema {
  */
 export type Fondo = "liso" | "ilustracion" | "imagen";
 
+/**
+ * Como se pone la imagen de la persona (usuario, 16-11-2026: «como que no
+ * completa»): llenando la ventana, que recorta lo que no cabe, o completa. La
+ * lista de verdad es `ENCUADRES`, en `ventana/aspecto.ts`.
+ */
+export type Encuadre = "llenar" | "completa";
+
 export interface EstadoDelFondo {
   /** El de cada tema: cada uno recuerda el suyo, y cambiar de tema cambia de fondo. */
   fondos: Record<Tema, Fondo>;
@@ -414,9 +421,13 @@ export interface EstadoDelFondo {
   imagen: string | null;
   /** Cuanto se oscurece esa imagen, en % (`OSCURECER`), para que el texto se lea encima. */
   oscurecer: number;
+  /** Cuanto MAS se oscurece mientras hay conversacion, en %, con los mismos pasos: 0 es que no cambia. */
+  alConversar: number;
+  /** Si llena la ventana o se ve completa. */
+  encuadre: Encuadre;
 }
 
-/** Cambio el fondo de un tema, la imagen o lo oscurecido: todas lo pintan. Como `CambioDeTema`, no va al registro. */
+/** Cambio el fondo de un tema, la imagen o un ajuste suyo: todas lo pintan. Como `CambioDeTema`, no va al registro. */
 export interface CambioDeFondo {
   tipo: "fondo";
   fondo: EstadoDelFondo;

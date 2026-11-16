@@ -26,9 +26,9 @@ import path from "node:path";
 
 import { z } from "zod";
 
-import type { Fondo, Tema } from "./eventos.js";
+import type { Encuadre, EstadoDelFondo, Fondo, Tema } from "./eventos.js";
 import { carpetaDeHilos, tituloPuesto } from "./hilos.js";
-import { FONDOS, OSCURECER, TEMAS, pasaDelTope, revisarImagen } from "./ventana/aspecto.js";
+import { ENCUADRES, FONDOS, OSCURECER, TEMAS, pasaDelTope, revisarImagen } from "./ventana/aspecto.js";
 
 export interface Recuerdo {
   version: 1;
@@ -42,6 +42,10 @@ export interface Recuerdo {
   fondos?: Partial<Record<Tema, Fondo>>;
   /** Cuanto se oscurece la imagen de fondo, uno de `OSCURECER`. */
   oscurecer?: number;
+  /** Cuanto mas se oscurece al conversar (usuario, 16-11-2026), con los mismos pasos. */
+  alConversar?: number;
+  /** Si la imagen llena la ventana o se ve completa (usuario, 16-11-2026). */
+  encuadre?: Encuadre;
   /**
    * El nombre que la persona le puso a cada carpeta, por su ruta resuelta
    * (usuario, 16-11-2026: «Cambiar nombre» en el menu de la carpeta del
@@ -56,6 +60,13 @@ export { TEMAS };
 
 /** El fondo guardado de un tema: uno que no es de `FONDOS` se ignora, sin llevarse el de los otros. */
 const FONDO_GUARDADO = z.enum(FONDOS).optional().catch(() => undefined);
+
+/** Lo oscurecido, con o sin conversacion: uno fuera de los pasos se ignora, sin llevarse lo demas. */
+const PASO_GUARDADO = z
+  .number()
+  .refine((n) => (OSCURECER as readonly number[]).includes(n))
+  .optional()
+  .catch(() => undefined);
 
 /** Son una carpeta y unos nombres: pasado esto, alguien lo inflo a mano. */
 const TOPE_ARCHIVO = 64 * 1024;
@@ -110,9 +121,10 @@ const RECUERDO = z.object({
     .object({ escuadron: FONDO_GUARDADO, oscuro: FONDO_GUARDADO, espejo: FONDO_GUARDADO } satisfies Record<Tema, typeof FONDO_GUARDADO>)
     .optional()
     .catch(() => undefined),
-  oscurecer: z
-    .number()
-    .refine((n) => (OSCURECER as readonly number[]).includes(n))
+  oscurecer: PASO_GUARDADO,
+  alConversar: PASO_GUARDADO,
+  encuadre: z
+    .enum(ENCUADRES)
     .optional()
     .catch(() => undefined),
   // Cada uno se mira al leerlo (`nombresQueValen`): uno roto no se lleva los otros.
@@ -171,7 +183,7 @@ export function leerRecuerdo(ruta = rutaDelRecuerdo()): { recuerdo: Recuerdo | n
   const leido = RECUERDO.safeParse(crudo);
   if (!leido.success) return { recuerdo: null, motivo: `${ruta} no tiene la forma que se espera` };
   // Lo ignorado no se queda como clave vacia: guardar lo de ahora lo copiaria tal cual.
-  const { tema, fondos, oscurecer, nombres, ...resto } = leido.data;
+  const { tema, fondos, oscurecer, alConversar, encuadre, nombres, ...resto } = leido.data;
   const fondosQueValen = Object.fromEntries(Object.entries(fondos ?? {}).filter(([, fondo]) => fondo !== undefined));
   const nombresValidos = nombresQueValen(nombres);
   return {
@@ -180,6 +192,8 @@ export function leerRecuerdo(ruta = rutaDelRecuerdo()): { recuerdo: Recuerdo | n
       ...(tema ? { tema } : {}),
       ...(Object.keys(fondosQueValen).length ? { fondos: fondosQueValen } : {}),
       ...(oscurecer !== undefined ? { oscurecer } : {}),
+      ...(alConversar !== undefined ? { alConversar } : {}),
+      ...(encuadre ? { encuadre } : {}),
       ...(Object.keys(nombresValidos).length ? { nombres: nombresValidos } : {}),
     },
   };
@@ -218,13 +232,20 @@ export function recordarTema(tema: Tema, ruta = rutaDelRecuerdo()): void {
   escribir(ruta, { ...(anterior ?? { version: 1, modelos: {} }), tema });
 }
 
-/** Guarda el fondo de cada tema y lo oscurecida que va la imagen, sin tocar lo demas, como el tema. */
-export function recordarFondo(
-  fondo: { fondos: Record<Tema, Fondo>; oscurecer: number },
-  ruta = rutaDelRecuerdo(),
-): void {
+/**
+ * Guarda el fondo de cada tema y como va la imagen (lo oscurecida, lo que se
+ * oscurece al conversar y su encuadre), sin tocar lo demas, como el tema. La
+ * imagen ya esta en su archivo.
+ */
+export function recordarFondo(fondo: Omit<EstadoDelFondo, "imagen">, ruta = rutaDelRecuerdo()): void {
   const anterior = leerRecuerdo(ruta).recuerdo;
-  escribir(ruta, { ...(anterior ?? { version: 1, modelos: {} }), fondos: { ...fondo.fondos }, oscurecer: fondo.oscurecer });
+  escribir(ruta, {
+    ...(anterior ?? { version: 1, modelos: {} }),
+    fondos: { ...fondo.fondos },
+    oscurecer: fondo.oscurecer,
+    alConversar: fondo.alConversar,
+    encuadre: fondo.encuadre,
+  });
 }
 
 /**

@@ -25,7 +25,7 @@ import { Conversacion } from "../src/bucle.js";
 import { Caja } from "../src/caja.js";
 import type { Pedir } from "../src/bucle.js";
 import { eventosRotos } from "../src/eventos.js";
-import type { EstadoDelFondo, Evento, EventoDeSesion } from "../src/eventos.js";
+import type { Encuadre, EstadoDelFondo, Evento, EventoDeSesion } from "../src/eventos.js";
 import { guardarHilo } from "../src/hilos.js";
 import { mensajeDe } from "../src/marcas.js";
 import { arrancarServidor } from "../src/servidor.js";
@@ -2027,8 +2027,10 @@ describe("el fondo de la ventana: el de cada tema y la imagen de la persona", ()
    * tema: sin esperar al saludo. La imagen viaja en base64 dentro de un JSON
    * (los POST, solo JSON) y sale por la API, con la llave: es de la persona.
    */
-  let recordados: Array<{ fondos: Record<string, string>; oscurecer: number }>;
+  let recordados: Array<Omit<EstadoDelFondo, "imagen">>;
   let imagen: string;
+  /** Lo de la imagen sin tocar (16-11): lo que se oscurece al conversar y el encuadre, como se veian. */
+  const deSiempre = { alConversar: 50, encuadre: "llenar" } as const;
 
   beforeEach(() => {
     recordados = [];
@@ -2077,6 +2079,7 @@ describe("el fondo de la ventana: el de cada tema y la imagen de la persona", ()
       fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "imagen" },
       imagen: null,
       oscurecer: 30,
+      ...deSiempre,
     });
   });
 
@@ -2086,14 +2089,28 @@ describe("el fondo de la ventana: el de cada tema y la imagen de la persona", ()
   });
 
   it("arranca con lo guardado; si el de un tema es una imagen que ya no esta, el de siempre de ese tema", async () => {
-    await arrancar({ tema: "oscuro", fondos: { escuadron: "imagen", oscuro: "ilustracion" }, oscurecer: 50, archivoDeImagen: imagen });
+    await arrancar({
+      tema: "oscuro",
+      fondos: { escuadron: "imagen", oscuro: "ilustracion" },
+      oscurecer: 50,
+      alConversar: 0,
+      encuadre: "completa",
+      archivoDeImagen: imagen,
+    });
 
     expect(await pagina()).toContain('data-tema="oscuro" data-fondo="ilustracion"');
     expect(await saludoDe()).toEqual({
       fondos: { escuadron: "ilustracion", oscuro: "ilustracion", espejo: "imagen" },
       imagen: null,
       oscurecer: 50,
+      alConversar: 0,
+      encuadre: "completa",
     });
+  });
+
+  it("lo guardado de la imagen que no es de la lista deja lo de siempre, sin llevarse lo demas", async () => {
+    await arrancar({ oscurecer: 60, alConversar: 45, encuadre: "rosa" as string as Encuadre });
+    expect(await saludoDe()).toMatchObject({ oscurecer: 60, ...deSiempre });
   });
 
   it("con la imagen guardada, el tema que la tiene la ensena desde que se abre la pagina", async () => {
@@ -2121,13 +2138,13 @@ describe("el fondo de la ventana: el de cada tema y la imagen de la persona", ()
     await escucha.hasta((e) => e.tipo === "fondo");
     const mismo = await api("/api/fondo", { tema: "escuadron", fondo: "liso" });
     escucha.cerrar();
-    const ahora = { fondos: { escuadron: "liso", oscuro: "liso", espejo: "imagen" }, imagen: null, oscurecer: 30 };
+    const ahora = { fondos: { escuadron: "liso", oscuro: "liso", espejo: "imagen" }, imagen: null, oscurecer: 30, ...deSiempre };
 
     expect(r.estado).toBe(200);
     expect(JSON.parse(r.cuerpo)).toEqual({ fondo: ahora });
     expect(escucha.eventos).toContainEqual({ tipo: "fondo", fondo: ahora });
     expect(mismo.estado).toBe(200);
-    expect(recordados).toEqual([{ fondos: { escuadron: "liso", oscuro: "liso", espejo: "imagen" }, oscurecer: 30 }]);
+    expect(recordados).toEqual([{ fondos: { escuadron: "liso", oscuro: "liso", espejo: "imagen" }, oscurecer: 30, ...deSiempre }]);
     expect(await pagina()).toContain('data-tema="escuadron" data-fondo="liso"');
 
     // El de otro tema se elige sin cambiar de tema, y se ve al cambiar.
@@ -2151,10 +2168,11 @@ describe("el fondo de la ventana: el de cada tema y la imagen de la persona", ()
       fondos: { escuadron: "ilustracion", oscuro: "imagen", espejo: "imagen" },
       imagen: expect.stringMatching(/^[0-9a-f]{16}$/),
       oscurecer: 30,
+      ...deSiempre,
     });
     expect(escucha.eventos).toContainEqual({ tipo: "fondo", fondo });
     expect(readFileSync(imagen)).toEqual(foto);
-    expect(recordados).toEqual([{ fondos: { escuadron: "ilustracion", oscuro: "imagen", espejo: "imagen" }, oscurecer: 30 }]);
+    expect(recordados).toEqual([{ fondos: { escuadron: "ilustracion", oscuro: "imagen", espejo: "imagen" }, oscurecer: 30, ...deSiempre }]);
 
     const conLlave = await bajar({ "x-escuadron-token": TOKEN });
     expect(conLlave.estado).toBe(200);
@@ -2237,8 +2255,60 @@ describe("el fondo de la ventana: el de cada tema y la imagen de la persona", ()
     expect(r.estado).toBe(200);
     expect((JSON.parse(r.cuerpo) as { fondo: EstadoDelFondo }).fondo.oscurecer).toBe(60);
     expect(malos.map((m) => m.estado)).toEqual([400, 400, 400, 400, 400]);
-    expect(recordados).toEqual([{ fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "imagen" }, oscurecer: 60 }]);
+    expect(recordados).toEqual([{ fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "imagen" }, oscurecer: 60, ...deSiempre }]);
     expect((await saludoDe())?.oscurecer).toBe(60);
+  });
+
+  /**
+   * [usuario, 16-11-2026] «Cuando uno crea una sesion se ve mas claro, y cuando
+   * escribe la IA el fondo se pone mas oscuro: ponlo para que se pueda
+   * personalizar, sin que se oscurezca o en modo oscuro.» Lo que se oscurece de
+   * mas al conversar, con los pasos del otro deslizador: el 0 es que no cambia.
+   */
+  it("al conversar: los pasos del deslizador, el 0 incluido, y se avisa y se guarda como el fondo", async () => {
+    await conImagen();
+    const escucha = await escuchar();
+    const r = await api("/api/al-conversar", { alConversar: 0 });
+    await escucha.hasta((e) => e.tipo === "fondo");
+    escucha.cerrar();
+    const malos = await Promise.all([45, 90, -10, "0", null, undefined].map((valor) => api("/api/al-conversar", { alConversar: valor })));
+    const mismo = await api("/api/al-conversar", { alConversar: 0 });
+
+    expect(r.estado).toBe(200);
+    expect((JSON.parse(r.cuerpo) as { fondo: EstadoDelFondo }).fondo).toMatchObject({ oscurecer: 30, alConversar: 0 });
+    expect(escucha.eventos.filter((e) => e.tipo === "fondo")).toHaveLength(1);
+    expect(malos.map((m) => m.estado)).toEqual([400, 400, 400, 400, 400, 400]);
+    expect(malos[0]!.cuerpo).toContain("0, 10, 20, 30, 40, 50, 60, 70, 80");
+    expect(mismo.estado).toBe(200);
+    expect(recordados).toEqual([
+      { fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "imagen" }, oscurecer: 30, alConversar: 0, encuadre: "llenar" },
+    ]);
+    expect((await saludoDe())?.alConversar).toBe(0);
+  });
+
+  /**
+   * [usuario, 16-11-2026] «Para que la imagen se pueda ver bien… como que no
+   * completa.» Llenar la ventana recorta lo que no cabe; completa, no.
+   */
+  it("el encuadre: llenar o completa, y se avisa y se guarda como el fondo", async () => {
+    await conImagen();
+    const escucha = await escuchar();
+    const r = await api("/api/encuadre", { encuadre: "completa" });
+    await escucha.hasta((e) => e.tipo === "fondo");
+    escucha.cerrar();
+    const malos = await Promise.all(["Completa", "contain", "", null, 1].map((valor) => api("/api/encuadre", { encuadre: valor })));
+    const mismo = await api("/api/encuadre", { encuadre: "completa" });
+
+    expect(r.estado).toBe(200);
+    expect((JSON.parse(r.cuerpo) as { fondo: EstadoDelFondo }).fondo.encuadre).toBe("completa");
+    expect(escucha.eventos.filter((e) => e.tipo === "fondo")).toHaveLength(1);
+    expect(malos.map((m) => m.estado)).toEqual([400, 400, 400, 400, 400]);
+    expect(malos[0]!.cuerpo).toContain("llenar, completa");
+    expect(mismo.estado).toBe(200);
+    expect(recordados).toEqual([
+      { fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "imagen" }, oscurecer: 30, alConversar: 50, encuadre: "completa" },
+    ]);
+    expect((await saludoDe())?.encuadre).toBe("completa");
   });
 
   it("con un turno en marcha tambien se cambia: es solo el aspecto", async () => {
@@ -2252,12 +2322,14 @@ describe("el fondo de la ventana: el de cada tema y la imagen de la persona", ()
       await subir(webp()),
       await api("/api/fondo", { tema: "escuadron", fondo: "imagen" }),
       await api("/api/oscurecer", { oscurecer: 40 }),
+      await api("/api/al-conversar", { alConversar: 0 }),
+      await api("/api/encuadre", { encuadre: "completa" }),
     ];
     soltar();
     await escucha.hasta((e) => e.tipo === "listo");
     escucha.cerrar();
 
-    expect(cambios.map((c) => c.estado)).toEqual([200, 200, 200]);
+    expect(cambios.map((c) => c.estado)).toEqual([200, 200, 200, 200, 200]);
   });
 
   it("un `alCambiarFondo` que lanza no tumba el cambio", async () => {
@@ -2269,6 +2341,8 @@ describe("el fondo de la ventana: el de cada tema y la imagen de la persona", ()
     });
     expect((await subir(webp())).estado).toBe(200);
     expect((await api("/api/fondo", { tema: "escuadron", fondo: "liso" })).estado).toBe(200);
+    expect((await api("/api/al-conversar", { alConversar: 0 })).estado).toBe(200);
+    expect((await api("/api/encuadre", { encuadre: "completa" })).estado).toBe(200);
     expect(await pagina()).toContain('data-fondo="liso"');
   });
 
@@ -2283,9 +2357,9 @@ describe("el fondo de la ventana: el de cada tema y la imagen de la persona", ()
     expect((await bajar({ "x-escuadron-token": TOKEN })).estado).toBe(404);
     await escucha.hasta((e) => e.tipo === "fondo");
     escucha.cerrar();
-    const ahora = { fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "imagen" }, imagen: null, oscurecer: 30 };
+    const ahora = { fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "imagen" }, imagen: null, oscurecer: 30, ...deSiempre };
     expect(escucha.eventos).toContainEqual({ tipo: "fondo", fondo: ahora });
-    expect(recordados).toEqual([{ fondos: ahora.fondos, oscurecer: 30 }]);
+    expect(recordados).toEqual([{ fondos: ahora.fondos, oscurecer: 30, ...deSiempre }]);
     expect((await api("/api/fondo", { tema: "oscuro", fondo: "imagen" })).estado).toBe(400);
 
     // Espejo, que no tenia otro elegido, se queda con la ilustracion mientras
@@ -2323,7 +2397,7 @@ describe("el fondo de la ventana: el de cada tema y la imagen de la persona", ()
     const r = await api("/api/fondo", { tema: "espejo", fondo: "liso" });
 
     expect(r.estado).toBe(200);
-    expect(recordados).toEqual([{ fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "liso" }, oscurecer: 30 }]);
+    expect(recordados).toEqual([{ fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "liso" }, oscurecer: 30, ...deSiempre }]);
     expect((await api("/api/tema", { tema: "espejo" })).estado).toBe(200);
     expect(await pagina()).toContain('data-tema="espejo" data-fondo="liso"');
     // Elegido a mano, una imagen nueva no se lo cambia.

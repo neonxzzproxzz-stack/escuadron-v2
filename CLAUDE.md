@@ -463,7 +463,11 @@ lo estrecho, en el panel.
     WebP antes de mandarla (base64 en JSON, con su propio tope de cuerpo), el
     servidor la reconoce por su cabecera y vuelve por `GET /api/imagen` con la
     llave, pintada desde un `blob:` (por eso `img-src blob:`). Con imagen, velo
-    negro y no azul noche: el azul la teñía [visto, 16-11].
+    negro y no azul noche: el azul la teñía [visto, 16-11]. Y solo con ella, en los
+    tres temas (16-11): «Encuadre» (`ENCUADRES`: llenar recorta; completa, entera a la
+    derecha del lateral y ella misma desenfocada alrededor, hecha UNA vez en un lienzo,
+    porque un `filter` del CSS se rehace en cada fotograma), «Oscurecer la imagen» y
+    «Oscurecer al conversar» (`alConversar`: lo de más con mensajes; 0, nada). Sin tocarlos, como antes.
   - Se guarda al arrancar y en cada cambio (`alCambiar`), no al cerrar: la app
     puede morir sin cerrarse. Se valida con zod como un hilo (modelo de una
     línea, carpeta absoluta, tope de tamaño); uno roto no impide arrancar: se

@@ -34,9 +34,13 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 
 import type { Pedir } from "./bucle.js";
-import type { EstadoDelFondo, EventoDeSesion, EventoDeVentana, Fondo, Saludo, Tema } from "./eventos.js";
+import type { Encuadre, EstadoDelFondo, EventoDeSesion, EventoDeVentana, Fondo, Saludo, Tema } from "./eventos.js";
 import { cabenLosNombres, guardarImagen, leerImagen, TEMAS } from "./recuerdo.js";
 import {
+  AL_CONVERSAR_DE_SIEMPRE,
+  ENCUADRE_DE_SIEMPRE,
+  ENCUADRES,
+  esEncuadre,
   esOscurecer,
   FONDO_DE_SIEMPRE,
   FONDOS,
@@ -82,6 +86,10 @@ export interface OpcionesDeServidor {
   fondos?: Partial<Record<Tema, Fondo>>;
   /** Cuanto se oscurece la imagen de fondo al arrancar, uno de `OSCURECER`. Se cambia en `/api/oscurecer`. */
   oscurecer?: number;
+  /** Cuanto mas se oscurece al conversar, con los mismos pasos. Se cambia en `/api/al-conversar`. */
+  alConversar?: number;
+  /** Si la imagen llena la ventana o se ve completa, uno de `ENCUADRES`. Se cambia en `/api/encuadre`. */
+  encuadre?: Encuadre;
   /**
    * Donde se guarda la imagen de fondo de la persona (`rutaDeLaImagen`). Sin
    * esto no se puede subir una, y un fondo «imagen» guardado vuelve al de siempre.
@@ -144,10 +152,10 @@ export interface OpcionesDeServidor {
   /** El tema, cuando se elige otro: la app lo guarda (`recordarTema`). Si lanza, se traga. */
   alCambiarTema?: (tema: Tema) => void;
   /**
-   * El fondo de cada tema y lo oscurecido, cuando cambia algo: la app lo guarda
-   * (`recordarFondo`). La imagen ya esta en `archivoDeImagen`. Si lanza, se traga.
+   * El fondo de cada tema y como va la imagen, cuando cambia algo: la app lo
+   * guarda (`recordarFondo`). La imagen ya esta en `archivoDeImagen`. Si lanza, se traga.
    */
-  alCambiarFondo?: (fondo: { fondos: Record<Tema, Fondo>; oscurecer: number }) => void;
+  alCambiarFondo?: (fondo: Omit<EstadoDelFondo, "imagen">) => void;
   /**
    * El nombre que la persona le puso a cada carpeta, por su ruta, al arrancar:
    * el de la ultima vez (usuario, 16-11-2026, «Cambiar nombre» del lateral). Se
@@ -273,7 +281,9 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
     if (guardado && (guardado !== "imagen" || imagen)) fondos[deTema] = guardado;
   }
   let oscurecer = esOscurecer(opciones.oscurecer) ? opciones.oscurecer : OSCURECER_DE_SIEMPRE;
-  const estadoDelFondo = (): EstadoDelFondo => ({ fondos: { ...fondos }, imagen, oscurecer });
+  let alConversar = esOscurecer(opciones.alConversar) ? opciones.alConversar : AL_CONVERSAR_DE_SIEMPRE;
+  let encuadre = esEncuadre(opciones.encuadre) ? opciones.encuadre : ENCUADRE_DE_SIEMPRE;
+  const estadoDelFondo = (): EstadoDelFondo => ({ fondos: { ...fondos }, imagen, oscurecer, alConversar, encuadre });
   /** Las que la persona eligio en el selector del sistema: desde entonces valen. */
   const elegidas = new Set<string>();
   /** El nombre puesto a cada carpeta, por su ruta. Ver `nombreDe`. */
@@ -408,12 +418,13 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
     }
   };
 
-  /** Cambio el fondo de un tema, la imagen o lo oscurecido: lo pintan todas y se guarda. */
+  /** Cambio el fondo de un tema, la imagen o un ajuste suyo: lo pintan todas y se guarda. */
   const cambioElFondo = (): void => {
     const fondo = estadoDelFondo();
     for (const ventana of ventanas) enviar(ventana, { tipo: "fondo", fondo });
     try {
-      opciones.alCambiarFondo?.({ fondos: fondo.fondos, oscurecer: fondo.oscurecer });
+      const { imagen: _imagen, ...ajustes } = fondo;
+      opciones.alCambiarFondo?.(ajustes);
     } catch {
       // Como `alCambiarTema`: la app ya lo dice por stderr, y el cambio ya se hizo.
     }
@@ -715,6 +726,31 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
         }
         if (pedido !== oscurecer) {
           oscurecer = pedido;
+          cambioElFondo();
+        }
+        return json(res, 200, { fondo: estadoDelFondo() });
+      }
+      // Lo que se oscurece de mas al conversar (usuario, 16-11-2026: «sin que se
+      // oscurezca o en modo oscuro»), con los pasos del otro deslizador.
+      case "/api/al-conversar": {
+        const pedido = datos["alConversar"];
+        if (!esOscurecer(pedido)) {
+          return json(res, 400, { motivo: `falta \`alConversar\`, y tiene que ser uno de: ${OSCURECER.join(", ")}` });
+        }
+        if (pedido !== alConversar) {
+          alConversar = pedido;
+          cambioElFondo();
+        }
+        return json(res, 200, { fondo: estadoDelFondo() });
+      }
+      // Llenar la ventana o completa (usuario, 16-11-2026: «como que no completa»).
+      case "/api/encuadre": {
+        const pedido = datos["encuadre"];
+        if (!esEncuadre(pedido)) {
+          return json(res, 400, { motivo: `falta \`encuadre\`, y tiene que ser uno de: ${ENCUADRES.join(", ")}` });
+        }
+        if (pedido !== encuadre) {
+          encuadre = pedido;
           cambioElFondo();
         }
         return json(res, 200, { fondo: estadoDelFondo() });

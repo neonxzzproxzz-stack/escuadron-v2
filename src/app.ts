@@ -192,6 +192,8 @@ async function main(): Promise<number> {
     ...(leido.recuerdo?.tema ? { tema: leido.recuerdo.tema } : {}),
     ...(leido.recuerdo?.fondos ? { fondos: leido.recuerdo.fondos } : {}),
     ...(leido.recuerdo?.oscurecer !== undefined ? { oscurecer: leido.recuerdo.oscurecer } : {}),
+    ...(leido.recuerdo?.alConversar !== undefined ? { alConversar: leido.recuerdo.alConversar } : {}),
+    ...(leido.recuerdo?.encuadre ? { encuadre: leido.recuerdo.encuadre } : {}),
     // El que la persona le puso a cada carpeta en el lateral: solo se ve en la app.
     ...(leido.recuerdo?.nombres ? { nombres: leido.recuerdo.nombres } : {}),
     // Al lado de `recuerdo.json`: la imagen de fondo que elija la persona, ya en WebP.

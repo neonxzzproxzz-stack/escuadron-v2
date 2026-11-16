@@ -13,7 +13,7 @@
  */
 
 import type {
-  CambioDeArchivo, EstadoDelFondo, EventoDeVentana, Fondo, PasoDelPlan, ResumenDeCambios, Saludo, Tema, UsoDelTurno,
+  CambioDeArchivo, Encuadre, EstadoDelFondo, EventoDeVentana, Fondo, PasoDelPlan, ResumenDeCambios, Saludo, Tema, UsoDelTurno,
 } from "../eventos.js";
 import {
   TOPE_ADJUNTOS, TOPE_BYTES_ADJUNTO, TOPE_CARACTERES_ADJUNTOS, contarLineas, esImagen, miles, normalizarAdjunto,
@@ -21,8 +21,8 @@ import {
 } from "./adjuntos.js";
 import type { AdjuntoVisto } from "./adjuntos.js";
 import {
-  FONDO_DE_SIEMPRE, OSCURECER_DE_SIEMPRE, TOPE_IMAGEN, detalleDelFondo, esTema, fondoQueSeVe, medidaDelFondo,
-  pasaDelTope, revisarArchivoDeImagen,
+  AL_CONVERSAR_DE_SIEMPRE, ENCUADRE_DE_SIEMPRE, FONDO_DE_SIEMPRE, OSCURECER_DE_SIEMPRE, TOPE_IMAGEN, detalleDelFondo,
+  esEncuadre, esTema, fondoQueSeVe, medidaDelFondo, pasaDelTope, revisarArchivoDeImagen,
 } from "./aspecto.js";
 import { esperaTras, textoDeEspera } from "./espera.js";
 import { cuentas, filaAcabada, verbo } from "./filas.js";
@@ -107,6 +107,11 @@ const avisoFondo = $<HTMLParagraphElement>("aviso-fondo");
 const ajusteOscurecer = $<HTMLDivElement>("ajuste-oscurecer");
 const oscurecerEntrada = $<HTMLInputElement>("oscurecer");
 const oscurecerValor = $<HTMLOutputElement>("oscurecer-valor");
+const ajusteAlConversar = $<HTMLDivElement>("ajuste-al-conversar");
+const alConversarEntrada = $<HTMLInputElement>("al-conversar");
+const alConversarValor = $<HTMLOutputElement>("al-conversar-valor");
+const ajusteEncuadre = $<HTMLDivElement>("ajuste-encuadre");
+const opcionesDeEncuadre = [...ajusteEncuadre.querySelectorAll<HTMLButtonElement>(".segmento")];
 const ficha = $<HTMLDListElement>("ficha");
 const carpetaNombre = $<HTMLSpanElement>("carpeta-nombre");
 const seguir = $<HTMLButtonElement>("seguir");
@@ -1506,7 +1511,7 @@ function pintar(evento: EventoDeVentana): void {
       ponerTema(evento.tema);
       break;
     case "fondo":
-      // Tampoco: el fondo de un tema, la imagen o lo oscurecido, de esta ventana o de otra.
+      // Tampoco: el fondo de un tema, la imagen o como va, de esta ventana o de otra.
       fondoAhora = evento.fondo;
       if (saludo) saludo.fondo = evento.fondo;
       pintarAspecto();
@@ -2696,14 +2701,19 @@ document.addEventListener("click", (e) => {
  */
 const NOMBRE_DEL_TEMA: Record<Tema, string> = { escuadron: "Escuadron", oscuro: "Oscuro", espejo: "Espejo" };
 
-/** El fondo de cada tema, la imagen y lo oscurecido, segun el servidor (el saludo y el evento `fondo`). */
+/** El fondo de cada tema, la imagen y como va, segun el servidor (el saludo y el evento `fondo`). */
 let fondoAhora: EstadoDelFondo = {
   fondos: { ...FONDO_DE_SIEMPRE },
   imagen: null,
   oscurecer: OSCURECER_DE_SIEMPRE,
+  alConversar: AL_CONVERSAR_DE_SIEMPRE,
+  encuadre: ENCUADRE_DE_SIEMPRE,
 };
-/** La imagen de la persona ya cargada en esta ventana: su huella y el `blob:` con que se pinta. */
-let imagenCargada: { huella: string; url: string } | null = null;
+/**
+ * La imagen de la persona ya cargada en esta ventana: su huella, el `blob:` con
+ * que se pinta y el de su copia desenfocada (`difuminar`), o null si no se pudo.
+ */
+let imagenCargada: { huella: string; url: string; difusa: string | null } | null = null;
 /** Mientras se prepara y se guarda una: el boton dice en que va, y no se empieza otra. */
 let subiendoImagen = false;
 
@@ -2726,10 +2736,10 @@ function ponerTema(tema: Tema): void {
 
 /**
  * El tema y el fondo, en la pagina y en Configuracion, con lo de `fondoAhora`:
- * `data-fondo` y lo oscurecido (`--oscurecer`) los lee estilo.css. Cada muestra
- * de tema ensena el fondo de ESE tema, y las de fondo, el del tema de ahora.
- * Lo oscurecido va por el CSSOM, que la CSP no bloquea (un `style` escrito en
- * el HTML, si).
+ * `data-fondo`, `data-encuadre` y lo oscurecido (`--oscurecer`, y al conversar
+ * `--al-conversar`) los lee estilo.css. Cada muestra de tema ensena el fondo de
+ * ESE tema, y las de fondo, el del tema de ahora. Lo oscurecido va por el
+ * CSSOM, que la CSP no bloquea (un `style` escrito en el HTML, si).
  */
 function pintarAspecto(): void {
   const raiz = document.documentElement;
@@ -2737,7 +2747,9 @@ function pintarAspecto(): void {
   const elegido = fondoQueSeVe(fondoAhora, tema);
   const hayImagen = fondoAhora.imagen !== null;
   raiz.dataset["fondo"] = elegido;
+  raiz.dataset["encuadre"] = fondoAhora.encuadre;
   raiz.style.setProperty("--oscurecer", String(fondoAhora.oscurecer / 100));
+  raiz.style.setProperty("--al-conversar", String(fondoAhora.alConversar / 100));
 
   for (const opcion of opcionesDeTema) {
     const suyo = temaDe(opcion);
@@ -2762,16 +2774,23 @@ function pintarAspecto(): void {
   fondoExplicacion.textContent = `Lo que va detrás en el tema ${NOMBRE_DEL_TEMA[tema]}.`;
   // Un `fondo` de otra ventana a mitad de una subida no le quita al boton lo que esta haciendo.
   if (!subiendoImagen) elegirImagenTexto.textContent = hayImagen ? "Cambiar imagen…" : "Elegir imagen…";
-  ajusteOscurecer.hidden = elegido !== "imagen";
+  // Lo de la imagen, solo con ella: la ilustracion trae su velo hecho.
+  for (const ajuste of [ajusteEncuadre, ajusteOscurecer, ajusteAlConversar]) ajuste.hidden = elegido !== "imagen";
+  for (const opcion of opcionesDeEncuadre) {
+    const esta = opcion.dataset["encuadre"] === fondoAhora.encuadre;
+    opcion.setAttribute("aria-checked", String(esta));
+    opcion.tabIndex = esta ? 0 : -1;
+  }
   // Con el deslizador cogido, lo que llegue de otra ventana no se lo mueve debajo.
-  if (!oscurecerEntrada.matches(":active")) ponerOscurecer(fondoAhora.oscurecer);
+  if (!oscurecerEntrada.matches(":active")) ponerDeslizador(oscurecerEntrada, oscurecerValor, fondoAhora.oscurecer);
+  if (!alConversarEntrada.matches(":active")) ponerDeslizador(alConversarEntrada, alConversarValor, fondoAhora.alConversar);
 }
 
-/** El deslizador, su cifra y lo que dice el lector de pantalla. */
-function ponerOscurecer(valor: number): void {
-  oscurecerEntrada.value = String(valor);
-  oscurecerValor.textContent = `${valor} %`;
-  oscurecerEntrada.setAttribute("aria-valuetext", `${valor} %`);
+/** Un deslizador, su cifra y lo que dice el lector de pantalla. */
+function ponerDeslizador(entrada: HTMLInputElement, cifra: HTMLOutputElement, valor: number): void {
+  entrada.value = String(valor);
+  cifra.textContent = `${valor} %`;
+  entrada.setAttribute("aria-valuetext", `${valor} %`);
 }
 
 /**
@@ -2781,15 +2800,18 @@ function ponerOscurecer(valor: number): void {
  * (sin parpadeo) y se suelta la de antes.
  */
 async function cargarImagen(): Promise<void> {
+  const raiz = document.documentElement;
   const huella = fondoAhora.imagen;
   if (huella === (imagenCargada?.huella ?? null)) return;
   if (huella === null) {
-    document.documentElement.style.removeProperty("--imagen-propia");
-    if (imagenCargada) URL.revokeObjectURL(imagenCargada.url);
+    raiz.style.removeProperty("--imagen-propia");
+    raiz.style.removeProperty("--imagen-difusa");
+    if (imagenCargada) soltarImagen(imagenCargada);
     imagenCargada = null;
     return;
   }
   let url: string | null = null;
+  let difusa: string | null = null;
   try {
     const res = await fetch("/api/imagen", { headers: { "x-escuadron-token": token } });
     if (!res.ok) throw new Error(`el servidor contestó ${res.status}`);
@@ -2797,6 +2819,9 @@ async function cargarImagen(): Promise<void> {
     const prueba = new Image();
     prueba.src = url;
     await prueba.decode();
+    // Lo de alrededor de la completa, de una vez. Si no sale, alrededor queda
+    // el color del tema: no es motivo para quedarse sin la imagen.
+    difusa = await difuminar(prueba).catch(() => null);
   } catch (error) {
     if (url) URL.revokeObjectURL(url);
     if (fondoAhora.imagen === huella) avisarFondo(`No se pudo cargar tu imagen de fondo: ${(error as Error).message}.`);
@@ -2804,13 +2829,48 @@ async function cargarImagen(): Promise<void> {
   }
   // Mientras llegaba, pudo subirse otra: esa se pide aparte.
   if (fondoAhora.imagen !== huella || imagenCargada?.huella === huella) {
-    URL.revokeObjectURL(url);
+    soltarImagen({ url, difusa });
     return;
   }
   const anterior = imagenCargada;
-  imagenCargada = { huella, url };
-  document.documentElement.style.setProperty("--imagen-propia", `url("${url}")`);
-  if (anterior) URL.revokeObjectURL(anterior.url);
+  imagenCargada = { huella, url, difusa };
+  raiz.style.setProperty("--imagen-propia", `url("${url}")`);
+  if (difusa) raiz.style.setProperty("--imagen-difusa", `url("${difusa}")`);
+  else raiz.style.removeProperty("--imagen-difusa");
+  if (anterior) soltarImagen(anterior);
+}
+
+/** Suelta los `blob:` de una imagen que ya no se pinta. */
+function soltarImagen(imagen: { url: string; difusa: string | null }): void {
+  URL.revokeObjectURL(imagen.url);
+  if (imagen.difusa) URL.revokeObjectURL(imagen.difusa);
+}
+
+/**
+ * Tu imagen en pequeno y desenfocada, para lo que sobra alrededor de la
+ * completa (usuario, 16-11). Se hace una vez, al cargarla: con un `filter` en
+ * el CSS, el navegador la desenfocaria otra vez en cada fotograma en que algo
+ * se mueve encima, y eso es lo que mas le cuesta a un Celeron. Pequena, el
+ * desenfoque es barato, y al agrandarla el navegador la suaviza. null si no
+ * hay lienzo 2D.
+ */
+async function difuminar(imagen: HTMLImageElement): Promise<string | null> {
+  const LADO = 96;
+  const escala = LADO / Math.max(imagen.naturalWidth, imagen.naturalHeight, 1);
+  const ancho = Math.max(1, Math.round(imagen.naturalWidth * escala));
+  const alto = Math.max(1, Math.round(imagen.naturalHeight * escala));
+  const lienzo = document.createElement("canvas");
+  lienzo.width = ancho;
+  lienzo.height = alto;
+  const pincel = lienzo.getContext("2d");
+  if (!pincel) return null;
+  pincel.filter = "blur(4px)";
+  // Algo mas grande que el lienzo: en el borde, el desenfoque mezclaria lo de
+  // fuera, que es transparente, y la orilla saldria oscura.
+  const MAS = 1.3;
+  pincel.drawImage(imagen, (ancho * (1 - MAS)) / 2, (alto * (1 - MAS)) / 2, ancho * MAS, alto * MAS);
+  const blob = await new Promise<Blob | null>((listo) => lienzo.toBlob(listo, "image/png"));
+  return blob ? URL.createObjectURL(blob) : null;
 }
 
 /** Lo que salio mal con el fondo, en su sitio de Configuracion, o nada. */
@@ -3067,26 +3127,66 @@ archivoFondo.addEventListener("change", () => {
   if (archivo) void usarImagen(archivo);
 });
 
-// Mientras se arrastra, se ve detras al momento; al soltarlo (`change`), se guarda.
-oscurecerEntrada.addEventListener("input", () => {
-  const valor = Number(oscurecerEntrada.value);
-  document.documentElement.style.setProperty("--oscurecer", String(valor / 100));
-  oscurecerValor.textContent = `${valor} %`;
-  oscurecerEntrada.setAttribute("aria-valuetext", `${valor} %`);
-});
+/**
+ * Los dos deslizadores de la imagen: mientras se arrastra, se ve detras al
+ * momento (su variable del CSS); al soltarlo (`change`), se guarda.
+ */
+function deslizadorDelFondo(
+  entrada: HTMLInputElement,
+  cifra: HTMLOutputElement,
+  campo: "oscurecer" | "alConversar",
+  variable: string,
+  ruta: string,
+  siFalla: string,
+): void {
+  entrada.addEventListener("input", () => {
+    const valor = Number(entrada.value);
+    document.documentElement.style.setProperty(variable, String(valor / 100));
+    ponerDeslizador(entrada, cifra, valor);
+  });
+  entrada.addEventListener("change", () => {
+    const valor = Number(entrada.value);
+    if (valor === fondoAhora[campo]) return;
+    avisarFondo(null);
+    const antes = fondoAhora;
+    const pedido: EstadoDelFondo = { ...fondoAhora, [campo]: valor };
+    fondoAhora = pedido;
+    llamar(ruta, { [campo]: valor }).catch((error: Error) => {
+      if (fondoAhora === pedido) fondoAhora = antes;
+      pintarAspecto();
+      avisarFondo(`${siFalla}: ${error.message}`);
+    });
+  });
+}
 
-oscurecerEntrada.addEventListener("change", () => {
-  const valor = Number(oscurecerEntrada.value);
-  if (valor === fondoAhora.oscurecer) return;
+deslizadorDelFondo(oscurecerEntrada, oscurecerValor, "oscurecer", "--oscurecer", "/api/oscurecer", "No se guardó cuánto oscurecer");
+deslizadorDelFondo(
+  alConversarEntrada,
+  alConversarValor,
+  "alConversar",
+  "--al-conversar",
+  "/api/al-conversar",
+  "No se guardó cuánto oscurecer al conversar",
+);
+
+/** Llenar o completa (usuario, 16-11): se ve detras al momento, y se guarda. */
+function elegirEncuadre(encuadre: Encuadre): void {
+  if (fondoAhora.encuadre === encuadre) return;
   avisarFondo(null);
   const antes = fondoAhora;
-  const pedido: EstadoDelFondo = { ...fondoAhora, oscurecer: valor };
+  const pedido: EstadoDelFondo = { ...fondoAhora, encuadre };
   fondoAhora = pedido;
-  llamar("/api/oscurecer", { oscurecer: valor }).catch((error: Error) => {
+  pintarAspecto();
+  llamar("/api/encuadre", { encuadre }).catch((error: Error) => {
     if (fondoAhora === pedido) fondoAhora = antes;
     pintarAspecto();
-    avisarFondo(`No se guardó cuánto oscurecer: ${error.message}`);
+    avisarFondo(`No se cambió el encuadre: ${error.message}`);
   });
+}
+
+flechasDeRadios(opcionesDeEncuadre, (o) => {
+  const encuadre = o.dataset["encuadre"];
+  if (esEncuadre(encuadre)) elegirEncuadre(encuadre);
 });
 
 // ── El menu de la carpeta ──────────────────────────────────────
