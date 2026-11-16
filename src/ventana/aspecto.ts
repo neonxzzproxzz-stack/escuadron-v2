@@ -19,7 +19,7 @@
  * servidor y `recuerdo.ts`, para no fiarse ni de ella ni del disco.
  */
 
-import type { EstadoDelFondo, Fondo, Tema } from "../eventos.js";
+import type { Encuadre, EstadoDelFondo, Fondo, Tema } from "../eventos.js";
 
 /**
  * Los temas que hay (usuario, 03-11 y 16-11-2026). Lo que llega de la ventana o
@@ -65,6 +65,32 @@ const SIN_IMAGEN: Readonly<Record<Tema, Exclude<Fondo, "imagen">>> = {
  */
 export const OSCURECER = [0, 10, 20, 30, 40, 50, 60, 70, 80] as const;
 export const OSCURECER_DE_SIEMPRE = 30;
+
+/**
+ * Cuanto MAS se oscurece la imagen mientras hay conversacion, con los mismos
+ * pasos (usuario, 16-11-2026: «cuando uno crea una sesion se ve mas claro, y
+ * cuando escribe la IA el fondo se pone mas oscuro: ponlo para que se pueda
+ * personalizar, sin que se oscurezca o en modo oscuro»). Con 0, se queda como
+ * al empezar. Sin tocarlo, el velo negro al 50 % de antes. La ilustracion no
+ * lo lleva, como el otro: su velo se ajusto con ella.
+ */
+export const AL_CONVERSAR_DE_SIEMPRE = 50;
+
+/**
+ * Como se pone la imagen (usuario, 16-11-2026: «que la imagen se pueda ver
+ * bien… no digo de calidad, sino como se ve, como que no completa»). Llenar
+ * cubre la ventana y recorta lo que no cabe: una foto vertical en una pantalla
+ * ancha pierde casi todo. Completa la ensena entera a la derecha del lateral,
+ * con lo que sobra hecho de ella misma, desenfocado. Sin elegir, llenar, que
+ * es como se veia.
+ */
+export const ENCUADRES = ["llenar", "completa"] as const satisfies readonly Encuadre[];
+export const ENCUADRE_DE_SIEMPRE: Encuadre = "llenar";
+
+/** Si `valor` es uno de `ENCUADRES`: lo que llega de la ventana o del archivo se mira contra esto. */
+export function esEncuadre(valor: unknown): valor is Encuadre {
+  return (ENCUADRES as readonly unknown[]).includes(valor);
+}
 
 /**
  * Lo que puede pesar la imagen ya en WebP. Reducida a `medidaDelFondo`, una
@@ -167,7 +193,7 @@ export function detalleDelFondo(fondo: Fondo): string {
   }
 }
 
-/** Uno de los pasos de `OSCURECER`: lo demas no llega ni a la pagina ni al archivo. */
+/** Uno de los pasos de `OSCURECER` (tambien los de `alConversar`): lo demas no llega ni a la pagina ni al archivo. */
 export function esOscurecer(valor: unknown): valor is number {
   return (OSCURECER as readonly unknown[]).includes(valor);
 }

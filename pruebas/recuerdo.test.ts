@@ -63,6 +63,9 @@ const recuerdo = (extra: Partial<Recuerdo> = {}): Recuerdo => ({
   ...extra,
 });
 
+/** Lo de la imagen sin tocar (16-11): lo que se oscurece al conversar y el encuadre, como se veian. */
+const deSiempre = { alConversar: 50, encuadre: "llenar" } as const;
+
 describe("con que carpeta y que modelo arranca la app", () => {
   it("sin nada guardado: la de por defecto, y el modelo del .env o el de por defecto", () => {
     const sinEnv = decidirArranque({ proveedor: NVIDIA, recuerdo: null, porDefecto });
@@ -245,7 +248,10 @@ describe("el archivo", () => {
 describe("el fondo de cada tema", () => {
   it("se guarda aparte: guardar la carpeta, el modelo o el tema no lo borra, ni el a ellos", () => {
     recordar({ carpeta: guardada, modelo: "z-ai/glm-5.3", proveedor: NVIDIA }, archivo);
-    recordarFondo({ fondos: { escuadron: "ilustracion", oscuro: "imagen", espejo: "liso" }, oscurecer: 40 }, archivo);
+    recordarFondo(
+      { fondos: { escuadron: "ilustracion", oscuro: "imagen", espejo: "liso" }, oscurecer: 40, alConversar: 0, encuadre: "completa" },
+      archivo,
+    );
     recordarTema("oscuro", archivo);
     recordar({ carpeta: guardada, modelo: "deepseek-chat", proveedor: HARBOR }, archivo);
 
@@ -255,17 +261,20 @@ describe("el fondo de cada tema", () => {
         tema: "oscuro",
         fondos: { escuadron: "ilustracion", oscuro: "imagen", espejo: "liso" },
         oscurecer: 40,
+        alConversar: 0,
+        encuadre: "completa",
       }),
     );
   });
 
   it("la primera vez, sin nada mas guardado", () => {
-    recordarFondo({ fondos: { escuadron: "liso", oscuro: "liso", espejo: "imagen" }, oscurecer: 30 }, archivo);
+    recordarFondo({ fondos: { escuadron: "liso", oscuro: "liso", espejo: "imagen" }, oscurecer: 30, ...deSiempre }, archivo);
     expect(leerRecuerdo(archivo).recuerdo).toEqual({
       version: 1,
       modelos: {},
       fondos: { escuadron: "liso", oscuro: "liso", espejo: "imagen" },
       oscurecer: 30,
+      ...deSiempre,
     });
   });
 
@@ -273,10 +282,10 @@ describe("el fondo de cada tema", () => {
   it("Espejo y su fondo se guardan y se leen como los de los otros temas", () => {
     recordar({ carpeta: guardada, modelo: "z-ai/glm-5.3", proveedor: NVIDIA }, archivo);
     recordarTema("espejo", archivo);
-    recordarFondo({ fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "ilustracion" }, oscurecer: 50 }, archivo);
+    recordarFondo({ fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "ilustracion" }, oscurecer: 50, ...deSiempre }, archivo);
 
     expect(leerRecuerdo(archivo).recuerdo).toEqual(
-      recuerdo({ tema: "espejo", fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "ilustracion" }, oscurecer: 50 }),
+      recuerdo({ tema: "espejo", fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "ilustracion" }, oscurecer: 50, ...deSiempre }),
     );
   });
 
@@ -284,13 +293,26 @@ describe("el fondo de cada tema", () => {
     mkdirSync(path.dirname(archivo), { recursive: true });
     writeFileSync(
       archivo,
-      JSON.stringify({ ...recuerdo(), tema: "oscuro", fondos: { escuadron: "rosa", oscuro: "imagen", claro: "liso" }, oscurecer: 45 }),
+      JSON.stringify({
+        ...recuerdo(),
+        tema: "oscuro",
+        fondos: { escuadron: "rosa", oscuro: "imagen", claro: "liso" },
+        oscurecer: 45,
+        alConversar: 45,
+        encuadre: "rosa",
+      }),
     );
     // Estricto: un `escuadron: undefined` que se quedara se escribiria otra vez al guardar.
     expect(leerRecuerdo(archivo).recuerdo).toStrictEqual(recuerdo({ tema: "oscuro", fondos: { oscuro: "imagen" } }));
 
-    writeFileSync(archivo, JSON.stringify({ ...recuerdo(), fondos: "liso", oscurecer: "40" }));
+    writeFileSync(archivo, JSON.stringify({ ...recuerdo(), fondos: "liso", oscurecer: "40", alConversar: "0", encuadre: ["completa"] }));
     expect(leerRecuerdo(archivo).recuerdo).toStrictEqual(recuerdo());
+
+    // Cada ajuste de la imagen, por su lado: uno roto no se lleva el otro.
+    writeFileSync(archivo, JSON.stringify({ ...recuerdo(), oscurecer: 20, alConversar: 85, encuadre: "completa" }));
+    expect(leerRecuerdo(archivo).recuerdo).toStrictEqual(recuerdo({ oscurecer: 20, encuadre: "completa" }));
+    writeFileSync(archivo, JSON.stringify({ ...recuerdo(), alConversar: 0, encuadre: "Completa" }));
+    expect(leerRecuerdo(archivo).recuerdo).toStrictEqual(recuerdo({ alConversar: 0 }));
 
     // El de Espejo, por su lado: uno roto de otro tema no se lo lleva.
     writeFileSync(archivo, JSON.stringify({ ...recuerdo(), fondos: { oscuro: "rosa", espejo: "imagen" } }));
@@ -312,7 +334,7 @@ describe("el nombre de cada carpeta", () => {
     recordar({ carpeta: guardada, modelo: "z-ai/glm-5.3", proveedor: NVIDIA }, archivo);
     recordarNombres({ [guardada]: "Mi agente" }, archivo);
     recordarTema("oscuro", archivo);
-    recordarFondo({ fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "imagen" }, oscurecer: 40 }, archivo);
+    recordarFondo({ fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "imagen" }, oscurecer: 40, ...deSiempre }, archivo);
     recordar({ carpeta: guardada, modelo: "deepseek-chat", proveedor: HARBOR }, archivo);
 
     expect(leerRecuerdo(archivo).recuerdo).toEqual(
@@ -321,6 +343,7 @@ describe("el nombre de cada carpeta", () => {
         tema: "oscuro",
         fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "imagen" },
         oscurecer: 40,
+        ...deSiempre,
         nombres: { [guardada]: "Mi agente" },
       }),
     );
