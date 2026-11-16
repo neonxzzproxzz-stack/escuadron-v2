@@ -33,6 +33,7 @@ import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 
 import { recortarPorElMedio } from "./comando.js";
+import { resultado, type Pieza, type Resultado } from "./resultado.js";
 import { Salidas, enUnidades, rutaParaElModelo, type ArchivoDeSalida, type OpcionesDeSalidas } from "./salidas.js";
 import {
   ErrorDeShell, analizar, expandir, expandirEntera, programasDe,
@@ -140,25 +141,46 @@ const cuantasLineas = (entera: Pick<ArchivoDeSalida, "lineas">): string =>
  * va lo que imprima. Al pasar, el archivo ya tiene lo de antes, y puede haberse parado
  * en su tope o quedado a medias: entonces lo de despues ya no ira a el, y decir «todo
  * va a» haria creer que el final estara ahi [medido, 08-11]. Como `dondeEstaEntera`
- * para lo de delante, con `fallo` antes que `lleno`. Va sola en su linea: el bucle y
- * la ventana reconocen lo que paso al fondo por la siguiente (`pasoASegundoPlano`).
+ * para lo de delante, con `fallo` antes que `lleno`. Va sola en su linea, como nota
+ * (`notaConRuta`): que paso a segundo plano lo dicen los datos del resultado.
  */
 export function dondeVaLoQuePasoAlFondo(
   rutaDelArchivo: string,
   entera: Pick<ArchivoDeSalida, "lleno" | "fallo" | "lineas">,
   topeDelArchivo: number,
-): string {
+): Pieza[] {
   const ruta = rutaParaElModelo(rutaDelArchivo);
   if (entera.fallo) {
-    return `(Lo que imprimio se empezo a guardar en ${ruta}, pero se quedo a medias (${entera.fallo}): ` +
-      `${cuantasLineas(entera)}; lo de despues ya no va a el.)\n`;
+    return notaConRuta(
+      `(Lo que imprimio se empezo a guardar en ${ruta}, pero se quedo a medias (${entera.fallo}): ${cuantasLineas(entera)}`,
+      "; lo de despues ya no va a el.)\n",
+    );
   }
   if (entera.lleno) {
-    return `(Lo que imprimio paso de ${enUnidades(topeDelArchivo)}: en ${ruta} estan sus primeras ` +
-      `${cuantasLineas(entera)}, y el archivo se paro ahi; lo de despues ya no va a el. ${LEERLA}.)\n`;
+    return notaConRuta(
+      `(Lo que imprimio paso de ${enUnidades(topeDelArchivo)}: en ${ruta} estan sus primeras ${cuantasLineas(entera)}, ` +
+        "y el archivo se paro ahi",
+      `; lo de despues ya no va a el. ${LEERLA}.)\n`,
+    );
   }
-  return `(Todo lo que imprima, desde que empezo, va a ${ruta}: ${LEERLA}.)\n`;
+  return notaConRuta(`(Todo lo que imprima, desde que empezo, va a ${ruta}`, `: ${LEERLA}.)\n`);
 }
+
+/**
+ * Una nota de delante que nombra una salida guardada, partida donde acaba la frase que
+ * da la ruta: hasta ahi le sirve a la persona (la terminal lo ensena, con « …)»), y lo
+ * de detras --como leerla-- es para el modelo. La parte la escribe quien escribe la
+ * frase: antes la terminal la buscaba en el texto, por la forma de la ruta y el primer
+ * punto o punto y coma de detras.
+ */
+function notaConRuta(paraLaPersona: string, paraElModelo: string): Pieza[] {
+  return [{ es: "nota", texto: paraLaPersona }, { es: "notaDelModelo", texto: paraElModelo }];
+}
+
+/** Una nota de delante sin ruta, entera para la persona. */
+const nota = (texto: string): Pieza => ({ es: "nota", texto });
+/** Lo demas del texto de `correr`. */
+const texto = (de: string): Pieza => ({ es: "texto", texto: de });
 
 /** Lo que hace el propio shell, sin lanzar nada. Lo demas, de la lista blanca. */
 export const INTERNOS = new Set([
@@ -444,6 +466,10 @@ interface Contexto {
   ultimo: number;
   /** Lo que se ensena como codigo: el numero, o la senal que lo termino, y quien. */
   mostrado: string;
+  /** El codigo que dice `mostrado`, como dato: null si lo termino una senal. */
+  codigo: number | null;
+  /** Si `mostrado` es solo el numero, sin la senal ni quien lo dio en una tuberia. */
+  soloElCodigo: boolean;
   salida: Sumidero;
   errores: Sumidero;
   procesos: Set<Proceso>;
@@ -581,28 +607,45 @@ export class Ejecutor {
     return trabajos.filter((t) => !t.acabado).map((t) => `[${t.numero}] ${t.texto}`);
   }
 
-  async correr(texto: string, opciones: OpcionesDeLinea): Promise<string> {
+  /**
+   * Corre una linea y devuelve su texto para el modelo y, aparte, sus datos: con que
+   * codigo acabo, si paso a segundo plano, donde esta su salida entera y de que esta
+   * hecho el texto (`resultado.ts`). Los pone aqui quien escribe el texto: el bucle y
+   * las caras ya no los buscan en el.
+   */
+  async correr(linea: string, opciones: OpcionesDeLinea): Promise<Resultado> {
     const { raiz } = this.anfitrion;
-    let linea;
+    /** Un `ERROR` antes de correr nada: sin codigo, y sin notas. */
+    const sinCorrer = (dicho: string): Resultado =>
+      resultado(true, [texto(dicho)], { correr: { codigo: null, segundoPlano: false } });
+    let analizada;
     try {
-      linea = analizar(texto);
+      analizada = analizar(linea);
     } catch (error) {
-      if (error instanceof ErrorDeShell) return `ERROR: ${error.message}`;
+      if (error instanceof ErrorDeShell) return sinCorrer(`ERROR: ${error.message}`);
       throw error;
     }
-    if (!linea.length) return "ERROR: comando vacio";
+    if (!analizada.length) return sinCorrer("ERROR: comando vacio");
     const aprobados = opciones.aprobados ?? new Set<string>();
     // Toda la linea, antes de correr nada: `node a.js && rm -rf .` no corre a medias.
-    for (const programa of programasDe(linea)) {
+    for (const programa of programasDe(analizada)) {
       if (INTERNOS.has(programa)) continue;
       const porque = this.anfitrion.noPermitido(programa, aprobados);
-      if (porque) return `ERROR: ${porque}`;
+      if (porque) return sinCorrer(`ERROR: ${porque}`);
     }
+    return this.correrAnalizada(analizada, opciones, aprobados, raiz);
+  }
 
-    let aviso = "";
+  private async correrAnalizada(
+    linea: Linea,
+    opciones: OpcionesDeLinea,
+    aprobados: ReadonlySet<string>,
+    raiz: string,
+  ): Promise<Resultado> {
+    let aviso: Pieza[] = [];
     if (!opciones.desde && !esCarpeta(this.dir)) {
-      aviso = `(La carpeta donde te dejo el ultimo cd, ${relativa(raiz, this.dir)}/, ya no existe: vuelves a la ` +
-        "carpeta de trabajo.)\n";
+      aviso = [nota(`(La carpeta donde te dejo el ultimo cd, ${relativa(raiz, this.dir)}/, ya no existe: vuelves a la ` +
+        "carpeta de trabajo.)\n")];
       this.dir = raiz;
     }
 
@@ -626,6 +669,8 @@ export class Ejecutor {
       vars: new Map(),
       ultimo: 0,
       mostrado: "0",
+      codigo: 0,
+      soloElCodigo: true,
       salida: desvios[0],
       errores: desvios[1],
       procesos: new Set(),
@@ -711,7 +756,11 @@ export class Ejecutor {
     const salida = recortarPorElMedio(completa, TOPE_SALIDA_COMANDO, dondeVerLoRecortado(entera)).trim();
     // Lo de una linea que acabo ya no crece; lo que paso a segundo plano, si: lo cierra su trabajo.
     if (!alFondo) entera.cerrar();
-    const dondeEsta = this.dondeEstaEntera(entera, alFondo !== null, completa.length > TOPE_SALIDA_COMANDO);
+    const { piezas: dondeEsta, ruta: guardada } =
+      this.dondeEstaEntera(entera, alFondo !== null, completa.length > TOPE_SALIDA_COMANDO);
+    /** Los datos de una linea que no acabo con un codigo: un `ERROR`, o lo que paso a segundo plano. */
+    const sinCodigo = (segundoPlano: boolean) =>
+      ({ correr: { codigo: null, segundoPlano, ...(guardada !== undefined ? { salida: guardada } : {}) } });
     // Donde corrio va en la salida: un comando en la carpeta equivocada da un
     // error que no se entiende sin ver el sitio.
     const sitio = ctx.dir === raiz ? "" : `en ${relativa(raiz, ctx.dir)}/ -- `;
@@ -725,11 +774,10 @@ export class Ejecutor {
         `para pararlo, \`kill %${t.numero}\`.`)
       .join("");
     // En un `ERROR`, la ruta va en su primera linea, justo tras `ERROR: `, y la razon en
-    // la siguiente: el resultado tiene que seguir empezando por `ERROR` (el bucle y la
-    // ventana lo miran asi). Detras de la razon no: un rechazo largo la dejaba mas alla de
-    // los 400 caracteres que quedan al encoger [medido, 07-11, tras fusionar `carpetas-
-    // con-permiso`, cuyo «queda fuera…» es mas largo].
-    const error = `ERROR: ${dondeEsta}`;
+    // la siguiente: el modelo lee que fallo en la primera palabra. Detras de la razon no:
+    // un rechazo largo la dejaba mas alla de los 400 caracteres que quedan al encoger
+    // [medido, 07-11, tras fusionar `carpetas-con-permiso`, cuyo «queda fuera…» es mas largo].
+    const error: Pieza[] = [texto("ERROR: "), ...dondeEsta];
     const numeros = esperados.map((t) => `%${t.numero}`).join(" ");
     const queSeCorto = esperados.length
       ? `se corto en el \`wait\`, pero lo que esperaba sigue en marcha en segundo plano, que no tiene plazo: ` +
@@ -747,66 +795,112 @@ export class Ejecutor {
       // parar. Un bucle con un `console.log` no calla nunca, y `tsc` o `npm install`
       // pasan minutos sin imprimir (descartado a proposito, 02-11).
       // La ruta, lo primero: los resultados viejos se encogen a sus primeros 400 caracteres.
-      return `${dondeEsta}${aviso}${sitio}no acabo en ${opciones.plazo / 1000} s y sigue en segundo plano como [${numero}] ` +
-        `${alFondo.texto}: no se ha cortado nada. ${this.pistaDeSilencio(ultimaSalida.ultimo, opciones.plazo)} ` +
-        `${queHacerTrasElPlazo(numero)}${cd}\nLo que alcanzo a imprimir (lo de despues, con \`wait %${numero}\` ` +
-        `o \`jobs\`):\n${salida || "(nada)"}${fondo}`;
+      return resultado(false, [
+        ...dondeEsta,
+        ...aviso,
+        texto(`${sitio}no acabo en ${opciones.plazo / 1000} s y sigue en segundo plano como [${numero}] ` +
+          `${alFondo.texto}: no se ha cortado nada. ${this.pistaDeSilencio(ultimaSalida.ultimo, opciones.plazo)} ` +
+          `${queHacerTrasElPlazo(numero)}${cd}\nLo que alcanzo a imprimir (lo de despues, con \`wait %${numero}\` ` +
+          `o \`jobs\`):\n${salida || "(nada)"}${fondo}`),
+      ], sinCodigo(true));
     }
     if (interrumpido) {
       // Lo lee el modelo en el turno siguiente: tiene que saber que no fallo el
       // programa, que lo paro la persona, y que lo que arranco delante ya no esta vivo.
-      return `${error}${sitio}el usuario interrumpio el turno y el comando ${queSeCorto}` +
-        `${esperados.length ? ` ${queHacerConLoEsperado(numeros)}` : ""} Lo que alcanzo a imprimir:\n` +
-        `${salida || "(nada)"}${fondo}`;
+      return resultado(true, [
+        ...error,
+        texto(`${sitio}el usuario interrumpio el turno y el comando ${queSeCorto}` +
+          `${esperados.length ? ` ${queHacerConLoEsperado(numeros)}` : ""} Lo que alcanzo a imprimir:\n` +
+          `${salida || "(nada)"}${fondo}`),
+      ], sinCodigo(false));
     }
     if (estado.porSalida) {
       // Lo corto el escritor, no el plazo: imprimia sin parar (un bucle con un
       // `console.log`), y eso, entero, no lo va a leer nadie.
-      return `${error}${sitio}el comando imprimio mas de ${enUnidades(this.salidas.topeParaMatar)} y se corto, con ` +
-        "todo lo que habia arrancado: eso no es una salida que se pueda leer. Si hace falta correrlo, que imprima " +
-        `menos (su opcion de silencio, o un filtro como \`| tail -50\`). Lo que alcanzo a imprimir:\n` +
-        `${salida || "(nada)"}${fondo}`;
+      return resultado(true, [
+        ...error,
+        texto(`${sitio}el comando imprimio mas de ${enUnidades(this.salidas.topeParaMatar)} y se corto, con ` +
+          "todo lo que habia arrancado: eso no es una salida que se pueda leer. Si hace falta correrlo, que imprima " +
+          `menos (su opcion de silencio, o un filtro como \`| tail -50\`). Lo que alcanzo a imprimir:\n` +
+          `${salida || "(nada)"}${fondo}`),
+      ], sinCodigo(false));
     }
     if (cortado) {
       // Lo que alcanzo a imprimir va detras: "escuchando en el puerto 3000" es
       // justo lo que dice que el servidor SI arrancaba.
       const queHacer = esperados.length ? queHacerConLoEsperado(numeros, opciones.plazo) : porQueSeCorta;
-      return `${error}${sitio}el comando paso de ${opciones.plazo / 1000}s y ${queSeCorto} ${queHacer}` +
-        ` Lo que alcanzo a imprimir:\n${salida || "(nada)"}${fondo}`;
+      return resultado(true, [
+        ...error,
+        texto(`${sitio}el comando paso de ${opciones.plazo / 1000}s y ${queSeCorto} ${queHacer}` +
+          ` Lo que alcanzo a imprimir:\n${salida || "(nada)"}${fondo}`),
+      ], sinCodigo(false));
     }
     if (estado.rechazo !== null) {
-      // Sin la frase del codigo de salida: el bucle la busca para dar algo por comprobado.
-      return `${error}${estado.rechazo}` +
-        (salida ? `\n(Lo de antes en la linea ya habia corrido. Lo que imprimio:)\n${salida}` : "") + fondo;
+      // Sin la frase del codigo de salida: lo de antes en la linea ya corrio, pero la
+      // linea no acabo con un codigo, y el modelo no tiene que leer uno.
+      return resultado(true, [
+        ...error,
+        texto(`${estado.rechazo}` +
+          (salida ? `\n(Lo de antes en la linea ya habia corrido. Lo que imprimio:)\n${salida}` : "") + fondo),
+      ], sinCodigo(false));
     }
     const notas = [...new Set(ctx.notas.map(({ nota, codigo }) => nota(codigo, salida)).filter(Boolean))].join("");
-    return `${dondeEsta}${aviso}${sitio}codigo de salida: ${ctx.mostrado}\n${salida || "(sin salida)"}${notas}${fondo}`;
+    // La linea del codigo, sola, la ventana no la repite: ya lo pone junto al comando.
+    // Con el sitio delante o quien lo dio en una tuberia detras, dice algo mas, y se queda.
+    const lineaDelCodigo = `codigo de salida: ${ctx.mostrado}\n`;
+    const codigo: Pieza = sitio === "" && ctx.soloElCodigo
+      ? { es: "codigo", texto: lineaDelCodigo }
+      : texto(`${sitio}${lineaDelCodigo}`);
+    return resultado(ctx.codigo !== 0, [
+      ...dondeEsta,
+      ...aviso,
+      codigo,
+      texto(`${salida || "(sin salida)"}${notas}${fondo}`),
+    ], { correr: { codigo: ctx.codigo, segundoPlano: false, ...(guardada !== undefined ? { salida: guardada } : {}) } });
   }
 
   /**
-   * La linea que dice donde esta la salida entera, con su salto, o "" si no hace
-   * falta: va delante del resultado (paso A). Lo de segundo plano la tiene siempre.
+   * La linea que dice donde esta la salida entera, con su salto, o ninguna si no hace
+   * falta: va delante del resultado (paso A), como nota. Lo de segundo plano la tiene
+   * siempre. `ruta`, la que nombra, para los datos del resultado.
    */
-  private dondeEstaEntera(entera: ArchivoDeSalida, enSegundoPlano: boolean, recortada: boolean): string {
-    if (!enSegundoPlano && !recortada) return "";
+  private dondeEstaEntera(
+    entera: ArchivoDeSalida,
+    enSegundoPlano: boolean,
+    recortada: boolean,
+  ): { piezas: Pieza[]; ruta?: string } {
+    if (!enSegundoPlano && !recortada) return { piezas: [] };
     if (entera.ruta === null) {
-      if (!entera.fallo) return "";
+      if (!entera.fallo) return { piezas: [] };
       // «Recortada» solo si lo esta: lo corto que pasa a segundo plano cabe entero
       // [visto al revisar A y B, 07-11].
-      return `(La salida entera no se pudo guardar: ${entera.fallo}.${recortada ? " Aqui va recortada por el medio." : ""})\n`;
+      return {
+        piezas: [nota(`(La salida entera no se pudo guardar: ${entera.fallo}.${recortada ? " Aqui va recortada por el medio." : ""})\n`)],
+      };
     }
-    if (enSegundoPlano) return dondeVaLoQuePasoAlFondo(entera.ruta, entera, this.salidas.topeDelArchivo);
     const ruta = rutaParaElModelo(entera.ruta);
+    if (enSegundoPlano) return { piezas: dondeVaLoQuePasoAlFondo(entera.ruta, entera, this.salidas.topeDelArchivo), ruta };
     const lineas = cuantasLineas(entera);
     if (entera.fallo) {
-      return `(La salida se empezo a guardar en ${ruta}, pero se quedo a medias (${entera.fallo}): ${lineas}. ` +
-        `Aqui va recortada por el medio; el final, aqui abajo.)\n`;
+      return {
+        piezas: notaConRuta(
+          `(La salida se empezo a guardar en ${ruta}, pero se quedo a medias (${entera.fallo}): ${lineas}`,
+          ". Aqui va recortada por el medio; el final, aqui abajo.)\n",
+        ),
+        ruta,
+      };
     }
     if (entera.lleno) {
-      return `(La salida pasaba de ${enUnidades(this.salidas.topeDelArchivo)}: en ${ruta} estan sus primeras ` +
-        `${lineas}, y el archivo se paro ahi; el final, aqui abajo. ${LEERLA}.)\n`;
+      return {
+        piezas: notaConRuta(
+          `(La salida pasaba de ${enUnidades(this.salidas.topeDelArchivo)}: en ${ruta} estan sus primeras ${lineas}, ` +
+            "y el archivo se paro ahi",
+          `; el final, aqui abajo. ${LEERLA}.)\n`,
+        ),
+        ruta,
+      };
     }
-    return `(La salida entera, ${lineas}, esta en ${ruta}: aqui va recortada por el medio. ${LEERLA}.)\n`;
+    return { piezas: notaConRuta(`(La salida entera, ${lineas}, esta en ${ruta}`, `: aqui va recortada por el medio. ${LEERLA}.)\n`), ruta };
   }
 
   /** Donde va la salida entera de un trabajo (`dondeVaElTrabajo`). */
@@ -1174,9 +1268,10 @@ export class Ejecutor {
     const etapa = etapas[decide]!;
     ctx.ultimo = codigoDeEtapa(etapa);
     const final = etapa.final;
-    ctx.mostrado = final && final.codigo === null && final.senal
-      ? `ninguno (lo termino la senal ${final.senal})`
-      : String(ctx.ultimo);
+    const porSenal = final !== undefined && final.codigo === null && Boolean(final.senal);
+    ctx.mostrado = porSenal ? `ninguno (lo termino la senal ${final!.senal})` : String(ctx.ultimo);
+    ctx.codigo = porSenal ? null : ctx.ultimo;
+    ctx.soloElCodigo = !porSenal && decide === n - 1;
     if (decide !== n - 1) {
       ctx.mostrado += ` (lo dio \`${etapa.comando.texto}\`: en una tuberia cuenta el que falla, no el ultimo)`;
     }

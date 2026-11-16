@@ -242,7 +242,7 @@ describe("shell", () => {
     const caja = new Caja(dir, { salidas: { carpeta: salidas } });
     await caja.correr("LOTE_SEGUNDOS=2 node proceso_lote.js > lote.log 2>&1 &");
     await caja.correr("ls > durante.txt");
-    const codigo = /acabo con codigo (\d+)/.exec(await caja.correr("wait %1"))?.[1];
+    const codigo = /acabo con codigo (\d+)/.exec((await caja.correr("wait %1")).texto)?.[1];
     expect(codigo).toBe(String(codigoDeVerdad()));
     await caja.correr(`echo ${codigo} > codigo.txt`);
     await caja.correr("node mock_web.js > web.log 2>&1 &");
@@ -250,7 +250,7 @@ describe("shell", () => {
     const puerto = readFileSync(path.join(dir, "puerto.txt"), "utf8").trim();
     await caja.correr(`node -e 'fetch("http://127.0.0.1:${puerto}/").then((r) => r.text()).then(console.log)' > respuesta.txt`);
     await caja.correr("kill %1");
-    for (let i = 0; i < 100 && /corriendo/.test(await caja.correr("jobs")); i++) await esperar(100);
+    for (let i = 0; i < 100 && /corriendo/.test((await caja.correr("jobs")).texto); i++) await esperar(100);
     expect(t.juez(dir)).toEqual({ acerto: true, motivo: "" });
   }, 60_000);
 
@@ -361,13 +361,13 @@ describe("firma", () => {
     const dir = copia(t);
     const caja = new Caja(dir);
     try {
-      expect(await caja.verCodigo({ que: "errores" })).toContain("Sin errores");
+      expect((await caja.verCodigo({ que: "errores" })).texto).toContain("Sin errores");
       // Es lo que hace que la tarea mida el aviso: si el compilador no los viera,
       // daria lo mismo tenerlo.
       cambiar(dir, "src/facturacion.ts", (s) => s
         .replace("formatearPrecio(valor: number): string", "formatearPrecio(valor: number, moneda: Moneda): string")
         .replace("FORMATOS_DE_MONEDA.COP", "FORMATOS_DE_MONEDA[moneda]"));
-      const dicho = await caja.verCodigo({ que: "errores", ruta: "src/facturacion.ts" });
+      const dicho = (await caja.verCodigo({ que: "errores", ruta: "src/facturacion.ts" })).texto;
       const lineas = readFileSync(path.join(dir, "src", "facturacion.ts"), "utf8").split("\n");
       const conError = [...dicho.matchAll(/facturacion\.ts:(\d+)/g)].map((m) => lineas[Number(m[1]) - 1] ?? "");
       for (const uso of ["PRESENTAR.monto(", "pintar(", ".map(formatearPrecio)", "pinta: formatearPrecio"]) {
@@ -449,7 +449,7 @@ describe("lentas", () => {
     const salidas = mkdtempSync(path.join(tmpdir(), "escuadron-juez-salidas-"));
     copias.push(salidas);
     const caja = new Caja(dir, { salidas: { carpeta: salidas } });
-    const resultado = await caja.correr("node pruebas.js");
+    const resultado = (await caja.correr("node pruebas.js")).texto;
     expect(resultado).toContain("codigo de salida: 1");
     expect(resultado).toContain(`# ${casos.length} pruebas, ${casos.length - 1} bien, 1 mal`);
     expect(resultado).toContain("recortados del medio");

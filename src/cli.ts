@@ -155,8 +155,8 @@ export function pintarEnTerminal(evento: Evento): void {
       break;
     case "resultado": {
       // Cuanto se ensena y en que orden lo decide `pantalla.ts`; aqui solo se pinta.
-      const { texto, notas } = resultadoEnPantalla(evento.nombre, evento.texto);
-      console.log(evento.fallo ? rojo(sangrar(texto)) : gris(sangrar(texto)));
+      const { texto, notas } = resultadoEnPantalla(evento.nombre, evento.texto, evento.datos);
+      console.log(evento.datos.fallo ? rojo(sangrar(texto)) : gris(sangrar(texto)));
       // Donde esta la salida entera, en gris aunque el comando fallara: no es el fallo.
       for (const nota of notas) console.log(gris(sangrar(nota)));
       break;

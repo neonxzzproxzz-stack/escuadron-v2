@@ -17,22 +17,21 @@
  *     lo comia: cada parte tiene su mitad, y lo que a una le sobra es de la otra.
  *
  * Lo corto, y lo de las demas herramientas, sale como siempre.
+ *
+ * Que es nota, que parte de ella es para la persona y que es el marco lo dicen los
+ * datos del resultado (sus `tramos`, `resultado.ts`), puestos por quien escribio el
+ * texto. Hasta el 15-11-2026 se buscaba en el texto: las notas por su forma entre
+ * parentesis, y la ruta por la forma de una salida guardada.
  */
 
-import { finDeLaRutaGuardada, partesDeCorrer } from "./ventana/salida.js";
+import type { DatosDeResultado } from "./eventos.js";
+import { piezasDe } from "./resultado.js";
 
 /** Cuanto de un resultado se ensena en la terminal. El modelo ve mas. */
 export const TOPE_EN_PANTALLA = 400;
 
 /** La marca de que ahi se corto. */
 const CORTE = " …";
-
-/**
- * Hasta donde se sigue una nota detras de la ruta, buscando el final de su frase.
- * Las de `correr` lo tienen a menos de 100 caracteres («…, y el archivo se paro
- * ahi;»); mas alla, se corta en la ruta.
- */
-const COLA_DE_LA_NOTA = 120;
 
 export interface EnPantalla {
   /** El resultado, recortado: se pinta en rojo si fallo. */
@@ -63,29 +62,63 @@ function comoAcaboYLoImpreso(resto: string): string {
   return `${recortar(primera, paraLaPrimera)}\n${recortar(detras, paraLoDeDetras)}`;
 }
 
-/**
- * Una nota, como le sirve a la persona. La que nombra una salida guardada, hasta el
- * final de la frase que da la ruta: dos puntos pegados a ella («esta en <ruta>:
- * aqui va recortada…») o el primer punto o punto y coma («en <ruta> estan sus
- * primeras N lineas, y el archivo se paro ahi;»). Por la forma y no por el texto,
- * que es para el modelo y cambia. Las demas, enteras.
- */
-function paraLaPersona(nota: string): string {
-  const fin = finDeLaRutaGuardada(nota);
-  if (fin === -1) return recortar(nota, TOPE_EN_PANTALLA);
-  const cola = nota.slice(fin);
-  // Un punto entre cifras («1.234 lineas») no acaba la frase.
-  const cierre = cola.startsWith(":") ? 0 : cola.search(/[.;](?=[\s)]|$)/);
-  const hasta = fin + (cierre > 0 && cierre <= COLA_DE_LA_NOTA ? cierre : 0);
-  // Si lo que queda fuera es solo el cierre, ya era corta.
-  return /^[.:;]?\)?$/.test(nota.slice(hasta)) ? nota : `${nota.slice(0, hasta)}${CORTE})`;
+/** Una nota de delante, mientras se junta: la parte de la persona, y si detras iba algo para el modelo. */
+interface Nota {
+  paraLaPersona: string;
+  conMasParaElModelo: boolean;
 }
 
-/** Lo que se ensena en la terminal del resultado de la herramienta `nombre`. */
-export function resultadoEnPantalla(nombre: string, texto: string): EnPantalla {
+/**
+ * Una nota, como le sirve a la persona. La que nombra una salida guardada, hasta el
+ * final de la frase que da la ruta, que es donde la parte quien la escribe
+ * (`notaConRuta`, en `ejecutor.ts`): lo de detras, como leerla, es para el modelo y
+ * sale como « …)». Las demas, enteras. Sin su salto: cada una va en su linea.
+ */
+function paraLaPersona({ paraLaPersona: texto, conMasParaElModelo }: Nota): string {
+  const linea = texto.endsWith("\n") ? texto.slice(0, -1) : texto;
+  return conMasParaElModelo ? `${linea}${CORTE})` : recortar(linea, TOPE_EN_PANTALLA);
+}
+
+/**
+ * Un `correr` por partes, por sus tramos: el marco de delante, las notas (cada una
+ * con su parte para el modelo) y lo demas, en su orden. Lo que no tiene notas vuelve
+ * entero en `resto`.
+ */
+function partes(texto: string, datos: DatosDeResultado): { marco: string; notas: string[]; resto: string } {
+  let marco = "";
+  let resto = "";
+  const notas: string[] = [];
+  let enCabeza = true;
+  let abierta: Nota | null = null;
+  const cerrar = (): void => {
+    if (abierta) notas.push(paraLaPersona(abierta));
+    abierta = null;
+  };
+  for (const pieza of piezasDe(texto, datos.tramos)) {
+    if (pieza.es === "marco" && enCabeza) {
+      marco += pieza.texto;
+      continue;
+    }
+    enCabeza = false;
+    if (pieza.es === "nota") {
+      cerrar();
+      abierta = { paraLaPersona: pieza.texto, conMasParaElModelo: false };
+    } else if (pieza.es === "notaDelModelo" && abierta) {
+      abierta.conMasParaElModelo = true;
+    } else {
+      cerrar();
+      resto += pieza.texto;
+    }
+  }
+  cerrar();
+  return { marco, notas, resto };
+}
+
+/** Lo que se ensena en la terminal del resultado de la herramienta `nombre`, por sus datos. */
+export function resultadoEnPantalla(nombre: string, texto: string, datos: DatosDeResultado): EnPantalla {
   if (texto.length <= TOPE_EN_PANTALLA) return { texto, notas: [] };
   if (nombre !== "correr") return { texto: recortar(texto, TOPE_EN_PANTALLA), notas: [] };
-  const { marco, notas, resto } = partesDeCorrer(texto);
+  const { marco, notas, resto } = partes(texto, datos);
   // El marco de `enmarcarSiDaOrdenes` se sigue viendo entero: lo que protege es que se vea.
-  return { texto: marco + comoAcaboYLoImpreso(resto), notas: notas.map(paraLaPersona) };
+  return { texto: marco + comoAcaboYLoImpreso(resto), notas };
 }

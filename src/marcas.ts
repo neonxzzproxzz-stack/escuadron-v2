@@ -29,6 +29,8 @@
  */
 
 import type { Mensaje } from "./historial.js";
+import { datosDe, ponerDatos } from "./resultado.js";
+import type { ResultadoEnHistorial } from "./resultado.js";
 
 export type Autor = "persona" | "bucle";
 
@@ -68,8 +70,11 @@ export type MensajeMarcado = Readonly<DeUsuario> & { readonly [marcado]: true };
 /** Lo unico que escribe en el texto de un mensaje marcado: `anadir` y `quitarDelBucle`, que mueven su marca con el. */
 const editable = (mensaje: MensajeMarcado): DeUsuario => mensaje as DeUsuario;
 
-/** El historial de una conversacion: como `Mensaje`, salvo que cada `user` lleva su marca. */
-export type MensajeDelHistorial = Exclude<Mensaje, { role: "user" }> | MensajeMarcado;
+/**
+ * El historial de una conversacion: como `Mensaje`, salvo que cada `user` lleva su
+ * marca, y cada `tool`, los datos de su resultado (`resultado.ts`).
+ */
+export type MensajeDelHistorial = Exclude<Mensaje, { role: "user" } | { role: "tool" }> | MensajeMarcado | ResultadoEnHistorial;
 
 /** Por el objeto, no por la posicion: `podar` mueve las posiciones, y el mensaje se va con su marca. */
 const marcas = new WeakMap<object, readonly Trozo[]>();
@@ -217,15 +222,17 @@ export function marcasRotas(mensajes: readonly Mensaje[]): string {
 }
 
 /**
- * Una copia del historial con la marca de cada mensaje pegada a su copia: el
+ * Una copia del historial con lo pegado a cada mensaje pegado a su copia: la marca
+ * de cada uno del usuario y los datos de cada resultado (`resultado.ts`). Es el
  * estado que se guarda (`Conversacion.estado`) y el que se retoma. Lanza si a uno
- * del usuario le falta: copiarlo sin ella seria perderla.
+ * le falta: copiarlo sin ello seria perderlo.
  */
 export function copiaMarcada(mensajes: readonly Mensaje[]): MensajeDelHistorial[] {
   const copia = structuredClone(mensajes) as Mensaje[];
   return copia.map((mensaje, i) => {
-    if (mensaje.role !== "user") return mensaje;
-    return marcar(mensaje, trozosDe(mensajes[i] as DeUsuario));
+    if (mensaje.role === "user") return marcar(mensaje, trozosDe(mensajes[i] as DeUsuario));
+    if (mensaje.role === "tool") return ponerDatos(mensaje, datosDe(mensajes[i] as Extract<Mensaje, { role: "tool" }>));
+    return mensaje;
   });
 }
 

@@ -24,7 +24,8 @@ import { Caja, ESPERA_COMANDO, PERMITIDOS, PLAZO_MAXIMO, TOPE_SALIDA_COMANDO } f
 import { zonaApagada } from "./edicion.js";
 import { EN_FONDO_MAX, INTERNOS } from "./ejecutor.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEAS_LECTURA } from "./lectura.js";
-import { FIN_DEL_CONTENIDO, enmarcarSiDaOrdenes } from "./notas.js";
+import { FIN_DEL_CONTENIDO, avisoSiDaOrdenes } from "./notas.js";
+import { conDelante, conMas, fallido, type Resultado } from "./resultado.js";
 import type { Fallo } from "./vision/lenguaje.js";
 import { avisoApagado, QUE_VER, visionApagada, type QueVer } from "./vision/vision.js";
 
@@ -61,8 +62,11 @@ export interface Herramienta {
    * Las que maneja el bucle (`plan`, `terminar`) no traen esto. Puede devolver
    * una promesa: `correr` espera a un programa que puede tardar dos minutos, y
    * con el hilo bloqueado ni se pinta nada ni se puede cortar lo que arranco.
+   *
+   * Devuelve un `Resultado` (`resultado.ts`): el texto para el modelo y sus datos,
+   * puestos por quien los sabe. Un texto suelto no compila.
    */
-  ejecutar?: (caja: Caja, args: never, corte?: AbortSignal, aprobados?: ReadonlySet<string>) => string | Promise<string>;
+  ejecutar?: (caja: Caja, args: never, corte?: AbortSignal, aprobados?: ReadonlySet<string>) => Resultado | Promise<Resultado>;
 }
 
 /**
@@ -71,7 +75,7 @@ export interface Herramienta {
  * cortarla a medias es justo lo que la escritura atomica esta para impedir.
  */
 const cualquiera = (
-  f: (caja: Caja, args: never, corte?: AbortSignal, aprobados?: ReadonlySet<string>) => string | Promise<string>,
+  f: (caja: Caja, args: never, corte?: AbortSignal, aprobados?: ReadonlySet<string>) => Resultado | Promise<Resultado>,
 ) => f;
 
 /** Lo que el modelo sabe de esto lo lee en el esquema de las dos que editan. */
@@ -120,9 +124,15 @@ function nuevos(despues: Fallo[], antes: Fallo[]): Fallo[] {
  * archivo es de `ver_codigo` (`referencias` antes de cambiar una firma).
  *
  * Cortar ANTES de editar lanza y no se toca nada. Cortar DESPUES no lanza: el cambio
- * ya esta en el disco, y un "ERROR" lo mandaria a repetirlo.
+ * ya esta en el disco, y un "ERROR" lo mandaria a repetirlo. Si la edicion fallo lo
+ * dicen sus datos, no su texto.
  */
-async function conErroresNuevos(caja: Caja, ruta: string, corte: AbortSignal | undefined, editar: () => string): Promise<string> {
+async function conErroresNuevos(
+  caja: Caja,
+  ruta: string,
+  corte: AbortSignal | undefined,
+  editar: () => Resultado,
+): Promise<Resultado> {
   if (avisoApagado()) return editar();
   let antes: Fallo[] | null;
   try {
@@ -133,13 +143,14 @@ async function conErroresNuevos(caja: Caja, ruta: string, corte: AbortSignal | u
     antes = null;
   }
   const resultado = editar();
-  if (antes === null || resultado.startsWith("ERROR")) return resultado;
+  if (antes === null || resultado.datos.fallo) return resultado;
+  const detras = (texto: string): Resultado => conMas(resultado, [{ es: "texto", texto }]);
   let despues: Fallo[] | null;
   try {
     despues = await caja.erroresDe(ruta, corte);
   } catch (error) {
-    if (corte?.aborted) return `${resultado}\n(El cambio esta hecho; se corto antes de mirar sus errores.)`;
-    return `${resultado}\n(El cambio esta hecho; sus errores no se pudieron mirar: ${(error as Error).message})`;
+    if (corte?.aborted) return detras("\n(El cambio esta hecho; se corto antes de mirar sus errores.)");
+    return detras(`\n(El cambio esta hecho; sus errores no se pudieron mirar: ${(error as Error).message})`);
   }
   const lista = despues === null ? [] : nuevos(despues, antes);
   if (!lista.length) return resultado;
@@ -147,10 +158,10 @@ async function conErroresNuevos(caja: Caja, ruta: string, corte: AbortSignal | u
     .slice(0, TOPE_ERRORES_TRAS_EDITAR)
     .map((f) => `${ruta}:${f.linea}  ${f.codigo}: ${f.texto.slice(0, TOPE_MENSAJE_TRAS_EDITAR)}`);
   const resto = lista.length - lineas.length;
-  return (
-    `${resultado}\n\nTras este cambio, ${ruta} tiene ${lista.length} error(es) que antes no tenia, ` +
-    `vistos sin correr nada:\n${lineas.join("\n")}` +
-    (resto > 0 ? `\n...y ${resto} mas: \`ver_codigo\` con \`errores\` y esta \`ruta\`.` : "")
+  return detras(
+    `\n\nTras este cambio, ${ruta} tiene ${lista.length} error(es) que antes no tenia, ` +
+      `vistos sin correr nada:\n${lineas.join("\n")}` +
+      (resto > 0 ? `\n...y ${resto} mas: \`ver_codigo\` con \`errores\` y esta \`ruta\`.` : ""),
   );
 }
 
@@ -586,6 +597,9 @@ export function esquemaParaElModelo(maxTokens: number, conPermiso = false): Arra
  * Un error de validacion NO es una excepcion: es un resultado que el modelo
  * lee y con el que corrige. Contra un modelo a minutos por paso, "argumentos
  * invalidos" a secas quema un paso entero; hay que decirle QUE campo y COMO.
+ *
+ * Devuelve el texto para el modelo y sus datos (`resultado.ts`): los de la
+ * herramienta, con el marco y los avisos de segundo plano como sus tramos.
  */
 export async function ejecutarHerramienta(
   caja: Caja,
@@ -594,23 +608,23 @@ export async function ejecutarHerramienta(
   corte?: AbortSignal,
   /** Para `correr`: lo de fuera de la lista que la persona dejo correr en esta linea (ver el bucle). */
   aprobados?: ReadonlySet<string>,
-): Promise<string> {
+): Promise<Resultado> {
   const apagada = nombre === "ver_codigo" && visionApagada();
   const herramienta = apagada ? undefined : (HERRAMIENTAS[nombre as NombreDeHerramienta] as Herramienta | undefined);
   if (!herramienta) {
     // Inventarse un nombre plausible (`crear_carpeta`, `renombrar`) es de los
     // errores mas baratos de corregir si el error trae la lista, y de los mas
     // caros si solo dice que no existe.
-    return `ERROR: no existe la herramienta '${nombre}'. Las que tienes: ${nombresParaElModelo().join(", ")}.`;
+    return fallido(`ERROR: no existe la herramienta '${nombre}'. Las que tienes: ${nombresParaElModelo().join(", ")}.`);
   }
   if (!herramienta.ejecutar) {
-    return `ERROR: '${nombre}' la maneja el bucle, no deberia llegar aqui.`;
+    return fallido(`ERROR: '${nombre}' la maneja el bucle, no deberia llegar aqui.`);
   }
 
   // Una forma que ya no es la suya (la de un hilo de antes del cambio): ni se valida ni se ejecuta.
   if (herramienta.formaVieja && typeof argsCrudos === "object" && argsCrudos !== null && !Array.isArray(argsCrudos)) {
     const vieja = herramienta.formaVieja(argsCrudos as Record<string, unknown>);
-    if (vieja !== null) return vieja;
+    if (vieja !== null) return fallido(vieja);
   }
 
   const revisado = herramienta.args.safeParse(argsCrudos);
@@ -618,25 +632,27 @@ export async function ejecutarHerramienta(
     const fallos = revisado.error.issues
       .map((i) => `${i.path.join(".") || "(raiz)"}: ${i.message}`)
       .join("; ");
-    return `ERROR: los argumentos de '${nombre}' no valen -- ${fallos}. Vuelve a llamarla ` +
-      `con el formato que dice su descripcion.`;
+    return fallido(`ERROR: los argumentos de '${nombre}' no valen -- ${fallos}. Vuelve a llamarla ` +
+      `con el formato que dice su descripcion.`);
   }
 
-  let resultado: string;
+  let resultado: Resultado;
   try {
     // Todo lo que vuelve pasa por el marco: un README, la salida de un guion
     // que se descargo algo, un resultado de `buscar`. Es la misma puerta.
     const crudo = await herramienta.ejecutar(caja, revisado.data as never, corte, aprobados);
-    resultado = enmarcarSiDaOrdenes(crudo);
-    if (resultado !== crudo) resultado += `\n${FIN_DEL_CONTENIDO}`;
+    const aviso = avisoSiDaOrdenes(crudo.texto);
+    resultado = aviso
+      ? conDelante([{ es: "marco", texto: aviso }], conMas(crudo, [{ es: "marco", texto: `\n${FIN_DEL_CONTENIDO}` }]))
+      : crudo;
   } catch (error) {
     // Una herramienta que revienta no puede tumbar el turno: se le devuelve
     // como resultado y el agente decide.
-    resultado = `ERROR del sistema: ${(error as Error).message}`;
+    resultado = fallido(`ERROR del sistema: ${(error as Error).message}`);
   }
   // Lo que acabo en segundo plano, en el resultado de CUALQUIER herramienta (paso B,
   // 02-11): con un `npm test` de 400 s detras, el modelo sigue leyendo y editando, y
   // solo en `correr` no se enteraba hasta volver a correr algo. FUERA del marco: es
   // de escuadron, no del proyecto.
-  return resultado + caja.avisosDeSegundoPlano();
+  return conMas(resultado, [{ es: "texto", texto: caja.avisosDeSegundoPlano() }]);
 }

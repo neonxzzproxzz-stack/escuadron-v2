@@ -19,6 +19,7 @@ import { Banco, ModeloDeMentira, contesta, idaYVuelta } from "./banco.js";
 import { recorrer, referencia } from "./marcas-escenario.js";
 import { EMPUJE, TRAS_UN_CORTE, notaDeCambioDeModelo } from "../src/bucle.js";
 import type { Conversacion, EstadoDeConversacion } from "../src/bucle.js";
+import type { EventoDeSesion } from "../src/eventos.js";
 import { guardarHilo, leerHilo } from "../src/hilos.js";
 import type { Hilo } from "../src/hilos.js";
 import { delBucle, mensajeDe, partesDe, quitarDelBucle } from "../src/marcas.js";
@@ -34,6 +35,18 @@ afterEach(() => {
   banco.cerrar();
   rmSync(hilos, { recursive: true, force: true });
 });
+
+/**
+ * Los eventos de `repasar` como se guardaron en `marcas/repaso.json`, antes de que
+ * los resultados llevaran sus datos (15-11-2026): con su `fallo` arriba, y sin el
+ * resto de los datos, que esta prueba no mira (los mira `resultados.test.ts`).
+ */
+const comoEntonces = (eventos: EventoDeSesion[]): unknown[] =>
+  eventos.map((e) => {
+    if (e.tipo !== "resultado") return e;
+    const { datos, cambio, ...antes } = e;
+    return { ...antes, fallo: datos.fallo, ...(cambio ? { cambio } : {}) };
+  });
 
 /** Lo que `repasar` ensena como escrito por la persona. */
 const loDeLaPersona = (mensajes: EstadoDeConversacion["mensajes"]): string[] =>
@@ -64,7 +77,7 @@ describe("un hilo guardado antes de las marcas", () => {
   it("se pinta como se pintaba: lo de la persona, y nada del bucle como suyo", async () => {
     const hilo = leido("hilo-sin-marcas.json", "20261114-230000-ab12");
     const { mensajes, puntos, cambios } = hilo.estado;
-    const pintado = { titulo: tituloDe(mensajes), eventos: repasar(mensajes, puntos, cambios) };
+    const pintado = { titulo: tituloDe(mensajes), eventos: comoEntonces(repasar(mensajes, puntos, cambios)) };
     await expect(`${JSON.stringify(pintado, null, 1)}\n`).toMatchFileSnapshot("./marcas/repaso.json");
   });
 
@@ -97,7 +110,7 @@ describe("un hilo guardado ahora", () => {
     const antes = JSON.parse(readFileSync(path.join(import.meta.dirname, "marcas", "repaso.json"), "utf8")) as {
       eventos: unknown;
     };
-    expect(repasar(estado.mensajes, estado.puntos, estado.cambios)).toEqual(antes.eventos);
+    expect(comoEntonces(repasar(estado.mensajes, estado.puntos, estado.cambios))).toEqual(antes.eventos);
   });
 });
 

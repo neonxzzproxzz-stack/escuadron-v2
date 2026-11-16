@@ -26,6 +26,11 @@
  * guardar se escribe aparte y al leer se vuelve a pegar. Un hilo de antes del
  * 14-11-2026 no la trae: se le pone al leerlo, por el texto, como se decidia
  * entonces (`hilos-viejos.ts`), y es el UNICO sitio que lo mira.
+ *
+ * **Lo que dice cada resultado de si** (si fallo, su codigo, de que esta hecho su
+ * texto: `resultado.ts`) va igual, en `estado.resultados`. Un hilo de antes del
+ * 15-11-2026 no lo trae: se saca de su texto al leerlo, una vez, como se sacaba
+ * entonces (`resultados-viejos.ts`), el UNICO sitio que lo mira.
  */
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -39,6 +44,8 @@ import type { EstadoDeConversacion } from "./bucle.js";
 import { historialRoto } from "./historial.js";
 import { marcaPorElTexto } from "./hilos-viejos.js";
 import { marcar, marcasParaGuardar, ponerMarcasGuardadas, marcasRotas } from "./marcas.js";
+import { datosParaGuardar, ponerDatos, ponerDatosGuardados, resultadosRotos } from "./resultado.js";
+import { datosPorElTexto } from "./resultados-viejos.js";
 import { TOPE_RUTAS } from "./puntos.js";
 import { TOPE_LARGO_DE_LINEA, TOPE_LINEAS_ENSENADAS } from "./diferencia.js";
 
@@ -168,6 +175,31 @@ const MARCA = z.object({
 });
 /** El nombre de un modelo: una linea, corta y no vacia. */
 const NOMBRE_DE_MODELO = /^[^\r\n]{1,200}$/;
+/**
+ * Lo que dice un resultado de si (`DatosDeResultado`). No vuelve al modelo: lo leen
+ * el bucle al retomar y las caras, que lo pintan con `textContent`. Aqui la forma y
+ * los topes; que casen con su texto lo mira `ponerDatosGuardados`. La ruta de una
+ * salida guardada, en una linea: la ventana la ensena.
+ */
+const DATOS = z.object({
+  fallo: z.boolean(),
+  cierra: z.literal(true).optional(),
+  correr: z
+    .object({
+      codigo: z.number().int().nullable(),
+      segundoPlano: z.boolean(),
+      salida: z.string().regex(/^[^\r\n]{1,4096}$/).optional(),
+    })
+    .optional(),
+  tramos: z
+    .array(
+      z.object({
+        es: z.enum(["texto", "marco", "nota", "notaDelModelo", "codigo", "loDiceElDiff"]),
+        largo: z.number().int().positive(),
+      }),
+    )
+    .max(10_000),
+});
 
 const HILO = z.object({
   version: z.literal(1),
@@ -216,13 +248,15 @@ const HILO = z.object({
     // Quien escribio cada mensaje del usuario. Desde el 14-11-2026; un hilo sin
     // esto es de antes, y se le pone al leerlo. Una version de antes lo ignora.
     marcas: z.array(MARCA).optional(),
+    // Lo que dice cada resultado de si. Desde el 15-11-2026; como `marcas`.
+    resultados: z.array(z.object({ mensaje: z.number().int().nonnegative(), datos: DATOS })).optional(),
   }),
 });
 
 /** El problema de un estado para volver al modelo, o "" si vale. */
 function estadoRoto(estado: EstadoDeConversacion): string {
   if (estado.mensajes[0]?.role !== "user") return "no empieza por un mensaje del usuario";
-  return historialRoto(estado.mensajes) || marcasRotas(estado.mensajes);
+  return historialRoto(estado.mensajes) || marcasRotas(estado.mensajes) || resultadosRotos(estado.mensajes);
 }
 
 /**
@@ -238,8 +272,15 @@ export function guardarHilo(hilo: Hilo, carpeta = carpetaDeHilos()): void {
   mkdirSync(carpeta, { recursive: true });
   const destino = path.join(carpeta, `${hilo.id}.json`);
   const temporal = `${destino}.${process.pid}.tmp`;
-  // Las marcas, aparte: pegadas al mensaje, `JSON.stringify` no las ve.
-  const enDisco = { ...hilo, estado: { ...hilo.estado, marcas: marcasParaGuardar(hilo.estado.mensajes) } };
+  // Las marcas y los datos de los resultados, aparte: pegados al mensaje, `JSON.stringify` no los ve.
+  const enDisco = {
+    ...hilo,
+    estado: {
+      ...hilo.estado,
+      marcas: marcasParaGuardar(hilo.estado.mensajes),
+      resultados: datosParaGuardar(hilo.estado.mensajes),
+    },
+  };
   writeFileSync(temporal, JSON.stringify(enDisco), "utf8");
   renameSync(temporal, destino);
   olvidar(carpeta, hilo.id);
@@ -269,7 +310,7 @@ export function leerHilo(id: string, carpeta = carpetaDeHilos()): { hilo: Hilo }
   if (!leido.success || leido.data.id !== id) {
     return { motivo: `el archivo de '${id}' no es un hilo valido` };
   }
-  const { marcas, ...estado } = leido.data.estado;
+  const { marcas, resultados, ...estado } = leido.data.estado;
   const hilo = { ...leido.data, estado } as Hilo;
   // Las guardadas, si las trae, o las de su texto si es de antes de que las hubiera.
   // Unas que no casan no se cambian por las del texto: el hilo se escribio con
@@ -279,6 +320,18 @@ export function leerHilo(id: string, carpeta = carpetaDeHilos()): { hilo: Hilo }
     if (problema) return { motivo: `el hilo '${id}' no se puede retomar: ${problema}` };
   } else {
     for (const mensaje of hilo.estado.mensajes) if (mensaje.role === "user") marcar(mensaje, marcaPorElTexto(mensaje.content));
+  }
+  // Lo mismo con los datos de los resultados (`resultado.ts`).
+  if (resultados) {
+    const problema = ponerDatosGuardados(hilo.estado.mensajes, resultados);
+    if (problema) return { motivo: `el hilo '${id}' no se puede retomar: ${problema}` };
+  } else {
+    // El nombre de cada uno, de su llamada: la herramienta dice como se leia su texto.
+    const nombres = new Map<string, string>();
+    for (const mensaje of hilo.estado.mensajes) {
+      if (mensaje.role === "assistant") for (const llamada of mensaje.tool_calls ?? []) nombres.set(llamada.id, llamada.function.name);
+      if (mensaje.role === "tool") ponerDatos(mensaje, datosPorElTexto(nombres.get(mensaje.tool_call_id) ?? "", mensaje.content));
+    }
   }
   const roto = estadoRoto(hilo.estado);
   if (roto) return { motivo: `el hilo '${id}' no se puede retomar: ${roto}` };
