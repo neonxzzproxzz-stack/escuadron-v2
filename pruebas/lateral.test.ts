@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { aLaVista, coincide, conLaDeAhora, cuandoCorto, textoDeEliminarEspacio, VISIBLES } from "../src/ventana/lateral.js";
+import { aLaVista, coincide, conLaDeAhora, cuandoCorto, salePlegada, textoDeEliminarEspacio, VISIBLES } from "../src/ventana/lateral.js";
 import type { EspacioListado } from "../src/ventana/lateral.js";
 
 const MIN = 60_000;
@@ -159,5 +159,18 @@ describe("la carpeta de ahora, siempre en el lateral", () => {
   it("por la ruta exacta: la misma con otra forma de escribirla no la sustituye", () => {
     // El servidor manda la de ahora con la ruta del saludo; la ventana no sabe si las mayusculas cuentan.
     expect(conLaDeAhora([otra], "/P/OTRA", null).map((e) => e.carpeta)).toEqual(["/P/OTRA", "/p/otra"]);
+  });
+});
+
+// Como en Claude Code (usuario, 16-11): plegadas todas menos la de ahora.
+describe("que carpetas salen plegadas", () => {
+  it("sin elegir: la de ahora abierta y las demas plegadas", () => {
+    expect(salePlegada(undefined, true)).toBe(false);
+    expect(salePlegada(undefined, false)).toBe(true);
+  });
+
+  it("lo que eligio la persona con la flecha manda, en las dos", () => {
+    expect(salePlegada(false, false)).toBe(false);
+    expect(salePlegada(true, true)).toBe(true);
   });
 });

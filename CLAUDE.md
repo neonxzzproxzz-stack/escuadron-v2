@@ -25,7 +25,8 @@ inicio es la caja en el centro sin explicar lo de siempre: chips solo para lo qu
 en esa carpeta no es lo normal, y la lista entera en Configuración (usuario, 06-11). El
 lateral, el de sus referencias (16-11): todas las carpetas a la vez, como Claude Code, cada una
 encabezando sus conversaciones con la fila de DeepSeek (al pasar, la flecha en el sitio de la
-carpeta y «…»; sin su «+»), «Nueva conversación» lleva caja como su «Nueva sesión», y cada
+carpeta y «…»; sin su «+»), plegadas menos la de ahora y en gris hasta que se pasa por encima,
+como en Claude, «Nueva conversación» lleva caja como su «Nueva sesión», y cada
 conversación dice cuánto hace. No se cambia sin preguntarle, y un diseño suyo de UNA pieza es solo para esa pieza (usuario, 02-11).
 
 ## Comandos
