@@ -101,7 +101,7 @@ imprimirlo, no con la sesión del navegador (usuario, 31-10): `actions/runs`,
 cabe; el JSON, con `node`, porque `jq` no está en este equipo. El plugin de GitHub
 conecta con esa variable, pero no trae herramientas de Actions [medido, 01-11].
 
-**Las pruebas no cubren la ventana** (solo `marcado.ts`, `espera.ts`, `adjuntos.ts`, `filas.ts`, `seguir.ts`, `inicio.ts` y `menus.ts`, puros):
+**Las pruebas no cubren la ventana** (solo `marcado.ts`, `espera.ts`, `adjuntos.ts`, `filas.ts`, `seguir.ts`, `inicio.ts`, `menus.ts` y `aspecto.ts`, puros):
 se mira abriéndola (`--sin-ventana` y el panel del navegador; si el panel no se
 deja abrir, Edge sin ventana manejado por el protocolo de DevTools) contra un
 proveedor de mentira que conteste `/models` y `/chat/completions` en streaming,
@@ -440,12 +440,20 @@ lo estrecho, en el panel.
     arranque como cualquiera.
   - Carpeta: `--dir` → la guardada si sigue existiendo (si no, se dice y va
     `trabajo`, porque la caja la crearía vacía) → `trabajo`.
-  - Tema (usuario, 03-11; «Configuración», abajo del lateral): `escuadron` u
-    `oscuro`, de `TEMAS`. Aquí y no en `localStorage`: el origen lleva el puerto,
-    otro en cada arranque. El servidor lo pone en `<html data-tema>` al servir la
-    página (con el saludo, la oscura enseñaba la imagen hasta conectarse); uno
-    desconocido en el archivo se ignora sin tirar lo demás. Se cambia también con
-    un turno en marcha: es solo el aspecto.
+  - Tema y fondo (usuario, 03-11 y 15-11; «Configuración», abajo del lateral o
+    Ctrl+,, un diálogo con secciones): `escuadron` u `oscuro`, de `TEMAS`, y el
+    fondo de CADA tema (`FONDOS`, `ventana/aspecto.ts`: liso, la ilustración o la
+    imagen de la persona; sin elegir, el de antes, `FONDO_DE_SIEMPRE`). Aquí y no
+    en `localStorage`: el origen lleva el puerto, otro en cada arranque. El
+    servidor pone los dos en `<html data-tema data-fondo>` al servir la página
+    (con el saludo, la oscura enseñaba la imagen hasta conectarse); uno
+    desconocido en el archivo se ignora sin tirar lo demás. Se cambian también
+    con un turno en marcha: es solo el aspecto. **La imagen es una, `fondo.webp`
+    junto a `recuerdo.json`**: la ventana la reduce (`medidaDelFondo`) y la pasa a
+    WebP antes de mandarla (base64 en JSON, con su propio tope de cuerpo), el
+    servidor la reconoce por su cabecera y vuelve por `GET /api/imagen` con la
+    llave, pintada desde un `blob:` (por eso `img-src blob:`). Con imagen, velo
+    negro y no azul noche: el azul la teñía [visto, 16-11].
   - Se guarda al arrancar y en cada cambio (`alCambiar`), no al cerrar: la app
     puede morir sin cerrarse. Se valida con zod como un hilo (modelo de una
     línea, carpeta absoluta, tope de tamaño); uno roto no impide arrancar: se

@@ -79,7 +79,7 @@ body {
 }
 
 body {
-  background: var(--noche) url("/fondo.webp") center 30% / cover no-repeat;
+  background: var(--noche) center 30% / cover no-repeat;
   color: var(--tinta);
   font: var(--t-cuerpo)/1.6 var(--letra);
   -webkit-font-smoothing: antialiased;
@@ -165,6 +165,43 @@ svg {
 
 .app[data-vista="hilo"]::after {
   opacity: 1;
+}
+
+/*
+ * El fondo de cada tema (usuario, 15-11): la ilustracion, la imagen de la
+ * persona o nada. Lo pone el servidor en `<html data-fondo>` al servir la
+ * pagina, como el tema, y `pintarAspecto` al cambiarlo. Detras, siempre el
+ * color del tema: es lo que se ve mientras llega la imagen.
+ */
+:root[data-fondo="ilustracion"] body {
+  background-image: url("/fondo.webp");
+}
+
+/* La de la persona llega por la API como `blob:` (`cargarImagen`), ya reducida. */
+:root[data-fondo="imagen"] body {
+  background-image: var(--imagen-propia, none);
+  background-position: center;
+}
+
+/* Una imagen de la persona lleva un velo negro y no el azul noche, que la
+   teñia [visto, 16-11: una playa salia gris azulada]: el color del tema ya va
+   en los paneles. Suave arriba y abajo (la barra, la caja), y encima lo que
+   ella elige oscurecerla (0 a 80 %): una foto clara no es la ilustracion. */
+:root[data-fondo="imagen"] .app::before {
+  background:
+    linear-gradient(rgba(0, 0, 0, var(--oscurecer, 0.3)), rgba(0, 0, 0, var(--oscurecer, 0.3))),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.3) 0%, rgba(0, 0, 0, 0.06) 16%, rgba(0, 0, 0, 0.06) 62%, rgba(0, 0, 0, 0.42) 100%);
+}
+
+/* Conversando, la prosa va encima del dibujo: el velo sube, tambien en negro. */
+:root[data-fondo="imagen"] .app::after {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+/* Liso no tiene nada que velar. */
+:root[data-fondo="liso"] .app::before,
+:root[data-fondo="liso"] .app::after {
+  display: none;
 }
 
 /* ── Lateral ─────────────────────────────────────────────── */
@@ -447,6 +484,22 @@ svg {
   transform: rotate(45deg);
 }
 
+.boton-ajustes > span {
+  flex: 1;
+}
+
+/* Su atajo, como el de «Nueva conversación»: al pasar o con el foco; sin raton, siempre. */
+@media (hover: hover) {
+  .boton-ajustes .atajo {
+    opacity: 0;
+  }
+
+  .boton-ajustes:hover .atajo,
+  .boton-ajustes:focus-visible .atajo {
+    opacity: 1;
+  }
+}
+
 .principal {
   position: relative;
   display: flex;
@@ -700,32 +753,41 @@ svg {
   padding: 0 1.5rem;
 }
 
-/* Los permisos de la carpeta, en Configuracion (`pintarFicha`): el rotulo
-   encima de lo que dice, porque el menu es del ancho del lateral. Lo de la
-   maquina (la ruta, los programas, las reglas) en monoespaciada, como en el hilo. */
+/* Los permisos de la carpeta, en Configuracion (`pintarFicha`): una lista de
+   ajustes, cada fila con su rotulo a la izquierda y lo que dice a la derecha,
+   como las de Claude. Lo de la maquina (la ruta, los programas, las reglas) en
+   monoespaciada, como en el hilo. En estrecho, el rotulo encima. */
 .ficha {
   display: grid;
-  gap: 0.15rem;
   margin: 0;
-  padding: 0 0.35rem 0.2rem;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--borde);
+  border-radius: 12px;
 }
 
 .ficha-fila {
   display: grid;
-  gap: 0.15rem;
-  padding: 0.3rem 0;
+  grid-template-columns: 10.5rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.35rem 1rem;
+  padding: 0.75rem 1rem;
+}
+
+.ficha-fila + .ficha-fila {
+  border-top: 1px solid var(--borde);
 }
 
 .ficha dt {
-  color: var(--tinta-3);
-  font-size: var(--t-meta);
+  color: var(--tinta);
+  font-size: var(--t-menor);
+  font-weight: 600;
 }
 
 .ficha dd {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.3rem 0.35rem;
+  gap: 0.35rem 0.4rem;
   min-width: 0;
   margin: 0;
   color: var(--tinta-2);
@@ -2577,94 +2639,10 @@ svg {
   width: min(26rem, 90vw);
 }
 
-/* La configuracion: del ancho del lateral, y cada tema con su muestra, que es
-   la ventana en pequeno (su fondo y un panel de vidrio). Se ve antes de elegir. */
-.menu-ajustes {
-  left: 0;
-  width: 100%;
-  min-width: 15rem;
-}
-
-.temas {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.4rem;
-}
-
-.tema-opcion {
-  display: grid;
-  gap: 0.05rem;
-  padding: 0.4rem 0.4rem 0.55rem;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 11px;
-  text-align: left;
-  transition: background 120ms, border-color 120ms;
-}
-
-.tema-opcion:hover {
-  background: rgba(255, 255, 255, 0.06);
-}
-
-.tema-opcion[aria-checked="true"] {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(165, 180, 255, 0.6);
-}
-
-.tema-muestra {
-  position: relative;
-  display: block;
-  height: 3.6rem;
-  margin-bottom: 0.4rem;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 8px;
-}
-
-.tema-opcion[data-tema="escuadron"] .tema-muestra {
-  background: #0a0f2c url("/fondo.webp") center 30% / cover;
-}
-
-.tema-opcion[data-tema="oscuro"] .tema-muestra {
-  background: #151517;
-}
-
-.tema-muestra > span {
-  position: absolute;
-  inset: auto 0.5rem 0.45rem;
-  height: 1.1rem;
-  background: rgba(14, 22, 62, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  border-radius: 5px;
-  backdrop-filter: blur(6px);
-}
-
-.tema-opcion[data-tema="oscuro"] .tema-muestra > span {
-  background: rgba(255, 255, 255, 0.07);
-  border-color: rgba(255, 255, 255, 0.16);
-}
-
-.tema-nombre {
-  font-size: var(--t-cuerpo);
-}
-
-.tema-detalle {
-  color: var(--tinta-3);
-  font-size: var(--t-meta);
-  line-height: 1.35;
-}
-
 .menu-rotulo {
   margin: 0.2rem 0.35rem 0.1rem;
   color: var(--tinta-3);
   font-size: var(--t-meta);
-}
-
-/* Una seccion despues de otra en el mismo menu (Configuracion: tema y permisos). */
-.menu-rotulo-seccion {
-  margin-top: 0.4rem;
-  padding-top: 0.55rem;
-  border-top: 1px solid var(--borde);
 }
 
 .lista-carpetas {
@@ -2913,6 +2891,537 @@ svg {
   transition: filter 150ms, background 150ms;
 }
 
+/* ── Configuracion ───────────────────────────────────────── */
+
+/*
+ * Una ventana en el centro (usuario, 15-11: «mas estructurado y no asi tan
+ * tosco»; antes era un menu del ancho del lateral con el tema y los permisos
+ * uno encima de otro): las secciones a la izquierda, como en la de Claude, y
+ * cada ajuste con su nombre, lo que hace y su control, separados por un filete.
+ * El vidrio azul noche de aqui, y lo de detras poco oscurecido: lo que se
+ * elige se ve al momento, detras. Quieta mientras esta abierta: su desenfoque
+ * no se rehace con el scroll del hilo.
+ */
+/* Alto fijo, para que cambiar de seccion no la haga saltar. Con 42rem, en
+   1280 x 800 se ve Apariencia entera sin desplazar [visto, 16-11]. */
+.ajustes {
+  width: min(47rem, calc(100vw - 2rem));
+  height: min(42rem, calc(100dvh - 2rem));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  background: rgba(13, 19, 52, 0.9);
+  border: 1px solid var(--borde-fuerte);
+  border-radius: 18px;
+  color: var(--tinta);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 30px 80px -10px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(22px) saturate(1.1);
+}
+
+.ajustes[open] {
+  display: grid;
+  grid-template-columns: 13rem minmax(0, 1fr);
+  animation: entrar 200ms var(--suave);
+}
+
+/* Colores escritos, como en la de eliminar: el `::backdrop` no siempre hereda las variables. */
+.ajustes::backdrop {
+  background: rgba(4, 6, 22, 0.42);
+}
+
+.ajustes-lado {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+  padding: 1.15rem 0.7rem;
+  background: rgba(255, 255, 255, 0.035);
+  border-right: 1px solid var(--borde);
+}
+
+.ajustes-titulo {
+  margin: 0;
+  padding: 0 0.6rem;
+  font: 600 1rem/1.4 var(--letra);
+}
+
+.ajustes-secciones {
+  display: grid;
+  align-content: start;
+  gap: 0.15rem;
+}
+
+.ajustes-seccion {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  min-height: 2.3rem;
+  padding: 0.35rem 0.6rem;
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  color: var(--tinta-2);
+  text-align: left;
+  white-space: nowrap;
+  transition: background 120ms, color 120ms;
+}
+
+.ajustes-seccion svg {
+  width: 17px;
+  height: 17px;
+  color: var(--tinta-3);
+}
+
+.ajustes-seccion:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--tinta);
+}
+
+.ajustes-seccion[aria-selected="true"] {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--tinta);
+}
+
+.ajustes-seccion[aria-selected="true"] svg {
+  color: var(--tinta);
+}
+
+.ajustes-cuerpo {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.ajustes-panel {
+  display: grid;
+  align-content: start;
+  gap: 1.3rem;
+  padding: 1.2rem 1.6rem 1.6rem;
+}
+
+/* Que la X no tape el titulo. */
+.ajustes-cabecera {
+  padding-right: 2.25rem;
+}
+
+.ajustes-cabecera h3 {
+  margin: 0 0 0.3rem;
+  font: 600 1rem/1.4 var(--letra);
+}
+
+.ajustes-cabecera p {
+  max-width: 34rem;
+  margin: 0;
+  color: var(--tinta-3);
+  font-size: var(--t-menor);
+  line-height: 1.55;
+}
+
+.ajustes-carpeta {
+  color: var(--tinta);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ajustes-cerrar {
+  position: absolute;
+  top: 0.9rem;
+  right: 0.9rem;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  color: var(--tinta-2);
+  transition: background 120ms, color 120ms;
+}
+
+.ajustes-cerrar:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--tinta);
+}
+
+/* Cada ajuste: su nombre y lo que hace, y debajo su control. */
+.ajuste {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.ajuste + .ajuste {
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--borde);
+}
+
+/* El nombre del ajuste y, a su derecha, lo que se hace con el (elegir una imagen). */
+.ajuste-cabeza {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+}
+
+.ajuste-texto h4 {
+  margin: 0;
+  font: 600 var(--t-cuerpo)/1.4 var(--letra);
+}
+
+.ajuste-texto p {
+  margin: 0.15rem 0 0;
+  color: var(--tinta-3);
+  font-size: var(--t-menor);
+  line-height: 1.5;
+}
+
+/* Uno de una sola fila: el nombre a la izquierda y el control a la derecha. */
+.ajuste-fila {
+  grid-template-columns: minmax(0, 1fr) minmax(11rem, 16rem);
+  align-items: center;
+  gap: 1.25rem;
+}
+
+/* Las muestras de tema son la ventana en pequeno, con el fondo de SU tema. */
+.temas {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.fondos {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.tema-opcion,
+.fondo-opcion {
+  display: grid;
+  align-content: start;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 12px;
+  color: var(--tinta-2);
+  text-align: left;
+}
+
+/* El foco va en la muestra (abajo), no alrededor del boton entero. */
+.tema-opcion:focus-visible,
+.fondo-opcion:focus-visible {
+  outline: none;
+}
+
+.muestra,
+.fondo-muestra {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--muestra-base, var(--noche)) center 30% / cover no-repeat;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  transition: border-color 150ms, box-shadow 150ms;
+}
+
+.tema-opcion:hover .muestra,
+.fondo-opcion:hover .fondo-muestra {
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+/* La elegida, con el acento alrededor; con el foco del Tab, un halo mas. */
+.tema-opcion[aria-checked="true"] .muestra,
+.fondo-opcion[aria-checked="true"] .fondo-muestra {
+  border-color: var(--acento);
+  box-shadow: 0 0 0 1px var(--acento);
+}
+
+.tema-opcion:focus-visible .muestra,
+.fondo-opcion:focus-visible .fondo-muestra {
+  box-shadow:
+    0 0 0 1px var(--acento),
+    0 0 0 4px rgba(165, 180, 255, 0.32);
+}
+
+.tema-opcion[aria-checked="true"],
+.fondo-opcion[aria-checked="true"] {
+  color: var(--tinta);
+}
+
+/* Cada tema con sus colores, aunque el de ahora sea el otro. */
+.tema-opcion[data-tema="escuadron"] {
+  --muestra-base: #0a0f2c;
+  --muestra-vidrio: rgba(14, 22, 62, 0.62);
+  --muestra-filo: rgba(255, 255, 255, 0.24);
+  --muestra-caja: rgba(14, 22, 62, 0.66);
+  --muestra-velo: rgba(8, 12, 40, 0.38);
+}
+
+.tema-opcion[data-tema="oscuro"] {
+  --muestra-base: #151517;
+  --muestra-vidrio: rgba(22, 22, 24, 0.72);
+  --muestra-filo: rgba(255, 255, 255, 0.13);
+  --muestra-caja: #1f1f22;
+  --muestra-velo: rgba(12, 12, 14, 0.46);
+}
+
+.tema-opcion[data-fondo="ilustracion"] .muestra,
+.fondo-opcion[data-fondo="ilustracion"] .fondo-muestra {
+  background-image: url("/fondo.webp");
+}
+
+.tema-opcion[data-fondo="imagen"] .muestra,
+.fondo-opcion[data-fondo="imagen"] .fondo-muestra {
+  background-image: var(--imagen-propia, none);
+  background-position: center;
+}
+
+/* Con imagen, el velo de la ventana (y lo oscurecido), para que la muestra sea lo que sale. */
+.tema-opcion:not([data-fondo="liso"]) .muestra::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--muestra-velo);
+}
+
+.tema-opcion[data-fondo="imagen"] .muestra::before {
+  background: rgba(0, 0, 0, var(--oscurecer, 0.3));
+}
+
+/* El lateral, el titulo y la caja de escribir, en trazos. */
+.muestra-lateral,
+.muestra-titulo,
+.muestra-caja {
+  position: absolute;
+}
+
+.muestra-lateral {
+  inset: 0 auto 0 0;
+  width: 24%;
+  background: var(--muestra-vidrio);
+  border-right: 1px solid var(--muestra-filo);
+}
+
+.muestra-titulo {
+  top: 13%;
+  left: 33%;
+  width: 24%;
+  height: 5%;
+  background: rgba(255, 255, 255, 0.42);
+  border-radius: 99px;
+}
+
+.muestra-caja {
+  right: 8%;
+  bottom: 11%;
+  left: 33%;
+  height: 17%;
+  background: var(--muestra-caja);
+  border: 1px solid var(--muestra-filo);
+  border-radius: 5px;
+}
+
+.tema-textos {
+  display: grid;
+  gap: 0.05rem;
+  padding: 0 0.15rem;
+}
+
+.tema-nombre,
+.fondo-nombre {
+  padding: 0 0.15rem;
+  font-size: var(--t-menor);
+}
+
+.tema-textos .tema-nombre {
+  padding: 0;
+}
+
+.tema-opcion[aria-checked="true"] .tema-nombre,
+.fondo-opcion[aria-checked="true"] .fondo-nombre {
+  font-weight: 600;
+}
+
+.tema-detalle {
+  color: var(--tinta-3);
+  font-size: var(--t-meta);
+  line-height: 1.4;
+}
+
+/* «Tu imagen» sin imagen: un hueco con su «+», que la pide al elegirlo. */
+.fondo-mas {
+  display: none;
+  width: 22px;
+  height: 22px;
+  color: var(--tinta-2);
+}
+
+.fondo-opcion[data-vacia] .fondo-muestra {
+  background: rgba(255, 255, 255, 0.035);
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.fondo-opcion[data-vacia]:hover .fondo-muestra {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+.fondo-opcion[data-vacia] .fondo-mas {
+  display: block;
+}
+
+/* Mientras se prepara y se guarda, la muestra late. */
+.ajuste-fondo[data-subiendo] .fondo-opcion[data-fondo="imagen"] .fondo-muestra {
+  animation: latido 1.3s ease-in-out infinite;
+}
+
+.boton-imagen {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.15rem;
+  padding: 0.35rem 0.85rem;
+  border-radius: 9px;
+  font-size: var(--t-menor);
+  transition: background 150ms;
+}
+
+.boton-imagen svg {
+  width: 16px;
+  height: 16px;
+}
+
+.boton-imagen:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+
+.ajuste-pista {
+  margin: -0.25rem 0 0;
+  color: var(--tinta-3);
+  font-size: var(--t-meta);
+}
+
+/* Lo que no salio (una imagen que no vale, un error al guardar), en ambar y en su sitio. */
+.ajuste-aviso {
+  margin: 0;
+  padding: 0.55rem 0.75rem;
+  background: rgba(255, 196, 107, 0.08);
+  border: 1px solid rgba(255, 196, 107, 0.3);
+  border-radius: 9px;
+  color: var(--alerta);
+  font-size: var(--t-menor);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* Soltar una imagen con Apariencia abierta: se dice donde va. */
+.ajuste-fondo {
+  position: relative;
+}
+
+.ajuste-fondo[data-arrastrando]::after {
+  content: "Suelta la imagen para usarla de fondo";
+  position: absolute;
+  inset: 0.7rem -0.6rem -0.6rem;
+  display: grid;
+  place-items: center;
+  background: rgba(10, 15, 44, 0.88);
+  border: 1.5px dashed var(--acento);
+  border-radius: 14px;
+  color: var(--tinta);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.deslizador {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.deslizador input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--acento);
+}
+
+.deslizador output {
+  min-width: 2.75rem;
+  color: var(--tinta-2);
+  font-size: var(--t-meta);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* En estrecho, casi toda la pantalla, y las secciones arriba, en fila. */
+@media (max-width: 640px) {
+  .ajustes {
+    width: calc(100vw - 1rem);
+    height: calc(100dvh - 1rem);
+    border-radius: 16px;
+  }
+
+  .ajustes[open] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .ajustes-lado {
+    gap: 0.6rem;
+    padding: 0.85rem 0.75rem 0.6rem;
+    border-right: 0;
+    border-bottom: 1px solid var(--borde);
+  }
+
+  .ajustes-secciones {
+    grid-auto-flow: column;
+    justify-content: start;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .ajustes-cerrar {
+    top: 0.55rem;
+    right: 0.55rem;
+  }
+
+  .ajustes-panel {
+    padding: 1rem 1rem 1.4rem;
+  }
+
+  .ajuste-fila,
+  .ficha-fila {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ajuste-fila {
+    gap: 0.6rem;
+  }
+
+  .ficha-fila {
+    gap: 0.25rem;
+  }
+
+  .fondos {
+    gap: 0.5rem;
+  }
+}
+
 /* ── Movimiento ──────────────────────────────────────────── */
 
 @keyframes latido {
@@ -3081,20 +3590,35 @@ svg {
   --panel-alto: rgba(255, 255, 255, 0.08);
 }
 
-:root[data-tema="oscuro"] body {
-  background: var(--noche);
+/*
+ * Con la ilustracion detras (usuario, 15-11: «que al estilo oscuro tambien se
+ * le pueda poner una imagen»), su velo, en gris y no en azul noche. Una imagen
+ * de la persona lleva el negro de arriba, el mismo en los dos temas; liso,
+ * como antes, sin velo (`data-fondo="liso"`).
+ */
+:root[data-tema="oscuro"][data-fondo="ilustracion"] .app::before {
+  background: linear-gradient(180deg, rgba(12, 12, 14, 0.42) 0%, rgba(12, 12, 14, 0.52) 55%, rgba(12, 12, 14, 0.72) 100%);
 }
 
-/* Sin la ilustracion no hay nada que velar. */
-:root[data-tema="oscuro"] .app::before,
-:root[data-tema="oscuro"] .app::after {
-  display: none;
+:root[data-tema="oscuro"][data-fondo="ilustracion"] .app::after {
+  background: rgba(14, 14, 16, 0.66);
 }
 
 :root[data-tema="oscuro"] .lateral {
   background: rgba(255, 255, 255, 0.025);
   border-right-color: rgba(255, 255, 255, 0.07);
   backdrop-filter: none;
+}
+
+/* Encima de una imagen, el lateral vuelve a ser vidrio, gris, como en el de
+   escuadron: sin el, las conversaciones irian encima del dibujo. Solo en
+   ancho: en estrecho es un cajon que tapa (abajo). */
+@media (min-width: 821px) {
+  :root[data-tema="oscuro"]:not([data-fondo="liso"]) .lateral {
+    background: rgba(20, 20, 22, 0.6);
+    border-right-color: rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(2px);
+  }
 }
 
 :root[data-tema="oscuro"] .vacio,
@@ -3127,6 +3651,12 @@ svg {
 
 :root[data-tema="oscuro"] .chip svg {
   color: var(--tinta-2);
+}
+
+/* Sin caja tambien encima de una imagen (es su diseno, 06-11), pero con una
+   sombra que los despega del dibujo. */
+:root[data-tema="oscuro"]:not([data-fondo="liso"]) .chip {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
 }
 
 /* Sin «Local» (usuario, 06-11): no abre nada y siempre dice lo mismo, y en este
@@ -3243,6 +3773,28 @@ svg {
 
 :root[data-tema="oscuro"] .dialogo::backdrop {
   background: rgba(0, 0, 0, 0.6);
+}
+
+/* Configuracion, con el vidrio gris de los menus de este tema. */
+:root[data-tema="oscuro"] .ajustes {
+  background: rgba(30, 30, 32, 0.9);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 30px 80px -10px rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(28px) saturate(1.1);
+}
+
+:root[data-tema="oscuro"] .ajustes::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+:root[data-tema="oscuro"] .ajustes-lado {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+:root[data-tema="oscuro"] .ajuste-fondo[data-arrastrando]::after {
+  background: rgba(26, 26, 28, 0.92);
 }
 
 :root[data-tema="oscuro"] .pregunta:not(.pregunta-correr) {
