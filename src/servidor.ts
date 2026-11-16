@@ -46,18 +46,19 @@ import {
   revisarImagen,
   TOPE_IMAGEN,
 } from "./ventana/aspecto.js";
+import type { EspacioListado } from "./ventana/lateral.js";
 import {
   carpetaDeHilos,
   carpetasRecientes,
   eliminarHilo,
   hilosDe,
+  hilosPorCarpeta,
   leerHilo,
   mismaCarpeta,
   renombrarHilo,
   tituloPuesto,
   TOPE_TITULO,
 } from "./hilos.js";
-import type { Hilo } from "./hilos.js";
 import { repasar } from "./sesion.js";
 import type { Sesion } from "./sesion.js";
 import { revisarAdjuntos } from "./ventana/adjuntos.js";
@@ -505,6 +506,11 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
         })),
       );
     }
+    // El lateral: todas las carpetas con conversaciones guardadas, cada una con
+    // las suyas, como en Claude Code (usuario, 16-11). La de ahora va aunque no
+    // tenga ninguna, con su ruta tal como la tiene el saludo: la ventana la
+    // reconoce por ella, sin saber si en esta maquina las mayusculas cuentan.
+    if (req.method === "GET" && ruta === "/api/espacios") return json(res, 200, espacios());
     if (req.method === "GET" && ruta === "/api/carpetas") {
       const recientes = carpetasRecientes(hilos);
       // El nombre puesto de cada una, por la ruta tal como va en la lista: la
@@ -586,19 +592,27 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
         if (typeof id !== "string") return json(res, 400, { motivo: "falta `id`" });
         const leido = leerHilo(id, hilos);
         if ("motivo" in leido) return json(res, 400, { motivo: leido.motivo });
-        // Un hilo es de su carpeta: el modelo se acuerda de lo que leyo alli.
-        if (!mismaCarpeta(leido.hilo.carpeta, carpeta)) {
-          return json(res, 400, { motivo: `ese hilo es de ${leido.hilo.carpeta}, no de ${carpeta}` });
-        }
         const hilo = leido.hilo;
+        // Un hilo es de su carpeta: el modelo se acuerda de lo que leyo alli. El
+        // lateral las ensena todas (usuario, 16-11), y abrir una de otra es
+        // trabajar en la suya, como elegirla en el menu de la carpeta. La ruta
+        // sale del hilo guardado, que ya paso por `leerHilo`, como las recientes
+        // de `/api/carpeta`. Una que ya no existe se rechaza ANTES: la caja la crearia.
+        const otraCarpeta = !mismaCarpeta(hilo.carpeta, carpeta);
+        if (otraCarpeta && !esCarpeta(hilo.carpeta)) {
+          return json(res, 400, { motivo: `la carpeta de esa conversacion, ${hilo.carpeta}, ya no existe o no es una carpeta` });
+        }
+        if (otraCarpeta) carpeta = path.resolve(hilo.carpeta);
         empezar((nueva) => {
           nueva.retomar(hilo);
           return repasar(hilo.estado.mensajes, hilo.estado.puntos, hilo.estado.cambios);
         });
+        if (otraCarpeta) recordarAhora();
         return json(res, 200, { sesion: numero });
       }
-      // El menu de los tres puntos de cada conversacion (usuario, 28-09-2026).
-      // Solo las de esta carpeta, las que la ventana lista.
+      // El menu de los tres puntos de cada conversacion (usuario, 28-09-2026), de
+      // cualquier carpeta: el lateral las ensena todas (usuario, 16-11). El id,
+      // por la lista blanca de `leerHilo` y `eliminarHilo`.
       case "/api/renombrar": {
         const id = datos["id"];
         const pedido = datos["titulo"];
@@ -608,8 +622,6 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
         if (titulo === null) {
           return json(res, 400, { motivo: `el nombre no puede ir vacio, pasar de ${TOPE_TITULO} caracteres ni llevar caracteres de control` });
         }
-        const deAqui = hiloDeEstaCarpeta(id);
-        if ("motivo" in deAqui) return json(res, 400, deAqui);
         const hecho = renombrarHilo(id, titulo, hilos);
         if ("motivo" in hecho) return json(res, 400, hecho);
         // Si es la abierta, su sesion lo guarda entero al acabar cada turno.
@@ -619,8 +631,6 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
       case "/api/eliminar": {
         const id = datos["id"];
         if (typeof id !== "string") return json(res, 400, { motivo: "falta `id`" });
-        const deAqui = hiloDeEstaCarpeta(id);
-        if ("motivo" in deAqui) return json(res, 400, deAqui);
         // La abierta se cierra: su sesion la volveria a escribir al acabar el
         // turno siguiente. Y con uno en marcha, ni eso.
         const abierta = sesion.hiloAbierto?.id === id;
@@ -773,17 +783,21 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
         cambiarDeCarpeta(elegida);
         return json(res, 200, { carpeta });
       }
-      // El menu de la carpeta del lateral, como el de DeepSeek (usuario,
-      // 16-11-2026). Las tres van sobre la carpeta de AHORA: la ventana no manda
-      // ninguna ruta, y la que mande se ignora. Ninguna toca lo que hay en ella.
+      // El menu de cada carpeta del lateral, como el de DeepSeek (usuario,
+      // 16-11-2026). Van sobre la carpeta que mande la ventana (`ruta`), si es
+      // una de las que ensena el lateral (`carpetaPedida`); sin ella, la de
+      // ahora. Ninguna toca lo que hay en la carpeta.
       case "/api/mostrar-carpeta": {
         if (!opciones.mostrarCarpeta) return json(res, 400, { motivo: "esta ventana no puede abrir el explorador de archivos" });
+        const pedida = carpetaPedida(datos["ruta"]);
+        if ("motivo" in pedida) return json(res, 400, pedida);
+        const { ruta: mostrar } = pedida;
         // El explorador, con una que no existe, abriria otra sin decir nada.
-        if (!esCarpeta(carpeta)) return json(res, 400, { motivo: `${carpeta} ya no existe o no es una carpeta` });
+        if (!esCarpeta(mostrar)) return json(res, 400, { motivo: `${mostrar} ya no existe o no es una carpeta` });
         try {
-          await opciones.mostrarCarpeta(carpeta);
+          await opciones.mostrarCarpeta(mostrar);
         } catch (error) {
-          return json(res, 500, { motivo: `no se pudo abrir ${carpeta}: ${(error as Error).message}` });
+          return json(res, 500, { motivo: `no se pudo abrir ${mostrar}: ${(error as Error).message}` });
         }
         return json(res, 200, {});
       }
@@ -794,23 +808,26 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
         if (typeof pedido !== "string") {
           return json(res, 400, { motivo: "falta `nombre`, y tiene que ser texto (vacio quita el que tenga)" });
         }
+        const pedida = carpetaPedida(datos["ruta"]);
+        if ("motivo" in pedida) return json(res, 400, pedida);
+        const { ruta: renombrada } = pedida;
         const limpio = pedido.replace(/\s+/g, " ").trim();
         let nombre: string | null = null;
-        if (limpio && limpio !== path.basename(carpeta)) {
+        if (limpio && limpio !== path.basename(renombrada)) {
           nombre = tituloPuesto(limpio);
           if (nombre === null) {
             return json(res, 400, { motivo: `el nombre no puede pasar de ${TOPE_TITULO} caracteres ni llevar caracteres de control` });
           }
         }
-        if (nombre !== nombreDe(carpeta)) {
-          const nuevos = conNombre(carpeta, nombre);
+        if (nombre !== nombreDe(renombrada)) {
+          const nuevos = conNombre(renombrada, nombre);
           // Pasado su tope, `recuerdo.json` entero dejaria de leerse (ver `TOPE_NOMBRES`).
           // Solo si crece: con unos de antes que ya no caben, quitar uno tiene que poder.
           const bytes = (de: Map<string, string>): number => Buffer.byteLength(JSON.stringify(Object.fromEntries(de)));
           if (bytes(nuevos) > bytes(nombres) && !cabenLosNombres(Object.fromEntries(nuevos))) {
             return json(res, 400, { motivo: "ya hay demasiadas carpetas con nombre: quitale el suyo a alguna" });
           }
-          cambiarNombres(nuevos, carpeta);
+          cambiarNombres(nuevos, renombrada);
         }
         return json(res, 200, { nombre });
       }
@@ -819,10 +836,13 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
       case "/api/eliminar-espacio": {
         // La abierta la volveria a escribir su turno al acabar.
         if (sesion.ocupada) return json(res, 409, { motivo: ESPACIO_EN_MARCHA });
-        const ids = hilosDe(carpeta, hilos).map((h) => h.id);
+        const pedida = carpetaPedida(datos["ruta"]);
+        if ("motivo" in pedida) return json(res, 400, pedida);
+        const { ruta: eliminada } = pedida;
+        const ids = hilosDe(eliminada, hilos).map((h) => h.id);
         const fallos = ids.map((id) => eliminarHilo(id, hilos)).filter((fallo) => fallo !== null);
         // El nombre antes que la conversacion nueva: su saludo ya sale sin el.
-        if (nombreDe(carpeta) !== null) cambiarNombres(conNombre(carpeta, null), carpeta);
+        if (nombreDe(eliminada) !== null) cambiarNombres(conNombre(eliminada, null), eliminada);
         // Como al eliminar la abierta: su sesion la volveria a escribir al acabar el turno siguiente.
         const abierta = sesion.hiloAbierto;
         if (abierta && ids.includes(abierta.id)) empezar();
@@ -836,14 +856,41 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
     }
   }
 
-  /** El hilo, si se puede leer y es de la carpeta de ahora; si no, por que. */
-  function hiloDeEstaCarpeta(id: string): { hilo: Hilo } | { motivo: string } {
-    const leido = leerHilo(id, hilos);
-    if ("motivo" in leido) return leido;
-    if (!mismaCarpeta(leido.hilo.carpeta, carpeta)) {
-      return { motivo: `ese hilo es de ${leido.hilo.carpeta}, no de ${carpeta}` };
-    }
-    return leido;
+  /**
+   * Las carpetas del lateral (usuario, 16-11: todas, como Claude Code): las de
+   * los hilos guardados, la de su hilo mas reciente primero, y la de ahora con
+   * la ruta de `carpeta`; sin hilos, la primera. Con el nombre que se les puso.
+   */
+  function espacios(): { actual: string; espacios: EspacioListado[] } {
+    const grupos = hilosPorCarpeta(hilos);
+    const deAhora = grupos.find((g) => mismaCarpeta(g.carpeta, carpeta));
+    if (deAhora) deAhora.carpeta = carpeta;
+    else grupos.unshift({ carpeta, hilos: [] });
+    return {
+      actual: carpeta,
+      espacios: grupos.map((g) => ({
+        carpeta: g.carpeta,
+        nombre: nombreDe(g.carpeta),
+        hilos: g.hilos.map((h) => ({ id: h.id, titulo: h.titulo, actualizado: h.actualizado, mensajes: h.mensajes })),
+      })),
+    };
+  }
+
+  /**
+   * La carpeta de una opcion del menu de carpeta: la que mande la ventana, solo
+   * si es una de las que conoce (la de ahora, la de arrancar, las elegidas en el
+   * selector y las de los hilos guardados: lo que ensena el lateral). Lista
+   * blanca, como `/api/carpeta`: una ruta escrita a mano no llega al
+   * explorador. Sin `ruta`, la de ahora. La de ahora sale con su ruta de ahora.
+   */
+  function carpetaPedida(pedida: unknown): { ruta: string } | { motivo: string } {
+    if (pedida === undefined) return { ruta: carpeta };
+    if (typeof pedida !== "string") return { motivo: "`ruta` tiene que ser texto" };
+    if (mismaCarpeta(pedida, carpeta)) return { ruta: carpeta };
+    const conocidas = [opciones.carpeta, ...elegidas, ...hilosPorCarpeta(hilos).map((g) => g.carpeta)];
+    const conocida = conocidas.find((c) => mismaCarpeta(c, pedida));
+    if (!conocida) return { motivo: "esa carpeta no es una de las del lateral" };
+    return { ruta: path.resolve(conocida) };
   }
 
   /** Otra carpeta es otra conversacion: un hilo es de su carpeta (ver `hilos.ts`). */

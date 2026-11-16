@@ -28,8 +28,8 @@ import { esperaTras, textoDeEspera } from "./espera.js";
 import { cuentas, filaAcabada, verbo } from "./filas.js";
 import { excepcionesDe, filasDeLaFicha, haceCuanto } from "./inicio.js";
 import type { Excepcion, FilaDeFicha } from "./inicio.js";
-import { aLaVista, cuandoCorto, textoDeEliminarEspacio } from "./lateral.js";
-import type { HiloListado } from "./lateral.js";
+import { aLaVista, conLaDeAhora, cuandoCorto, textoDeEliminarEspacio, VISIBLES, VISIBLES_DE_OTRA } from "./lateral.js";
+import type { EspacioListado, HiloListado } from "./lateral.js";
 import { colocar } from "./menus.js";
 import { bloques } from "./marcado.js";
 import type { Bloque, Parte } from "./marcado.js";
@@ -465,8 +465,6 @@ const ICONOS_16 = {
     "M4.15 11 4.95 7.95Q5.15 7.25 5.85 7.25H13.8Q14.85 7.25 14.6 8.2L13.55 12.1Q13.3 13 12.4 13H3.25A1.5 1.5 0 0 1 1.75 11.5V4.5A1.5 1.5 0 0 1 3.25 3H5.9C7 3 7.2 4.5 8.4 4.5H11.25A1.5 1.5 0 0 1 12.75 6V7.25",
   /** Apunta a la derecha; con la carpeta abierta gira hacia abajo (estilo.css). */
   flecha: "M6.25 4 10.25 8l-4 4",
-  /** El «+» en un circulo de «Nueva conversación» (`index.html`), en la fila de la carpeta. */
-  nueva: "M8 1.75a6.25 6.25 0 1 0 0 12.5 6.25 6.25 0 1 0 0-12.5ZM8 5.4v5.2M5.4 8h5.2",
 };
 
 function icono16(trazo: string): SVGSVGElement {
@@ -1240,14 +1238,11 @@ function pintar(evento: EventoDeVentana): void {
 
   switch (evento.tipo) {
     case "hola": {
-      const otraCarpeta = saludo !== null && saludo.carpeta !== evento.carpeta;
+      // Otra carpeta no cierra la busqueda ni pliega «Mostrar más»: el lateral
+      // ensena todas, y abrir una de otra carpeta es lo mismo que abrir otra.
       saludo = evento;
       fondoAhora = evento.fondo;
       nuevaSinGuardar = null;
-      if (otraCarpeta) {
-        verTodas = false;
-        if (!buscarCampo.hidden) cerrarBusqueda(false);
-      }
       ponerTema(evento.tema);
       void cargarImagen();
       turno = turnoNuevo();
@@ -1518,13 +1513,14 @@ function pintar(evento: EventoDeVentana): void {
       void cargarImagen();
       break;
     case "nombre":
-      // Como el tema, sin nota en el hilo: es como se ve la carpeta. El de otra
-      // (la cambio otra ventana justo antes) aqui no se ve.
+      // Como el tema, sin nota en el hilo: es como se ve la carpeta. La de ahora
+      // en la caja, la barra y la pestana; cualquiera, en el lateral.
+      for (const espacio of ultimosEspacios) if (mismaRuta(evento.carpeta, espacio.carpeta)) espacio.nombre = evento.nombre;
       if (saludo && mismaRuta(evento.carpeta, saludo.carpeta)) {
         saludo.nombre = evento.nombre;
         pintarNombreDeCarpeta();
-        pintarHilos();
       }
+      pintarHilos();
       break;
     default: {
       // Un evento nuevo sin pintar no compila, como en la terminal.
@@ -1628,14 +1624,14 @@ function cargarHilos(): void {
   }
   cargando = (async () => {
     try {
-      // El servidor da las de SU carpeta de ahora: se apunta de cual se pidio.
-      const de = saludo?.carpeta ?? null;
-      const res = await fetch("/api/hilos", { headers: { "x-escuadron-token": token } });
+      const res = await fetch("/api/espacios", { headers: { "x-escuadron-token": token } });
       if (!res.ok) return;
-      const lista = (await res.json()) as HiloListado[];
-      if (de === null || de !== saludo?.carpeta) return; // cambio de carpeta mientras llegaba
-      listaDe = de;
-      pintarHilos(lista);
+      const lista = (await res.json()) as { actual: string; espacios: EspacioListado[] };
+      // El servidor dice de que carpeta de ahora la hizo: si ya es otra (se
+      // cambio mientras llegaba), la buena la pide el saludo de la nueva.
+      if (lista.actual !== saludo?.carpeta) return;
+      listaDe = lista.actual;
+      pintarHilos(lista.espacios);
     } catch {
       // sin lista no pasa nada: se vuelve a pedir al acabar el turno siguiente
     } finally {
@@ -1648,7 +1644,11 @@ function cargarHilos(): void {
   })();
 }
 
-/** Abre una conversacion guardada: desde el lateral y desde «Seguir con…». */
+/**
+ * Abre una conversacion guardada: desde el lateral y desde «Seguir con…». Una
+ * de otra carpeta la abre el servidor en la suya (usuario, 16-11: todas las
+ * carpetas en el lateral), y el saludo trae la carpeta nueva.
+ */
 function retomar(id: string): void {
   llamar("/api/retomar", { id }).then(
     () => {
@@ -1659,16 +1659,21 @@ function retomar(id: string): void {
   );
 }
 
-/** Con «Mostrar N más» pulsado: todas a la vista. */
-let verTodas = false;
-let ultimosHilos: HiloListado[] = [];
-/** De que carpeta es `ultimosHilos`: al cambiar de carpeta no vale hasta que llega la suya. */
+/** Las carpetas con «Mostrar N más» pulsado, por su ruta: todas las suyas a la vista. */
+const verTodas = new Set<string>();
+/** Las carpetas del lateral, cada una con sus conversaciones (`/api/espacios`). */
+let ultimosEspacios: EspacioListado[] = [];
+/**
+ * De que carpeta de ahora es `ultimosEspacios`. Tras cambiar de carpeta, las
+ * conversaciones de la nueva no se saben hasta que llega su lista: las demas
+ * carpetas siguen valiendo, cada una con las suyas.
+ */
 let listaDe: string | null = null;
 /** Lo escrito en Buscar; vacio, no se busca. */
 let consulta = "";
 /**
  * La conversacion nueva mientras no esta guardada: un hilo se guarda al acabar
- * su primer turno y hasta entonces no esta en `/api/hilos`. Sin esto, la que
+ * su primer turno y hasta entonces no esta en la lista. Sin esto, la que
  * trabajaba no salia en la lista hasta acabar (en las dos referencias del
  * usuario, 16-11, sale en cuanto se escribe).
  */
@@ -1680,9 +1685,26 @@ let nuevaSinGuardar: { titulo: string; desde: string } | null = null;
  */
 const plegadas = new Set<string>();
 
-/** La lista, si es de la carpeta de ahora; si no, ninguna (la buena la pide el saludo). */
+/** Las de la carpeta de ahora, si su lista ya llego; si no, ninguna (la buena la pide el saludo). */
 function hilosDeAhora(): HiloListado[] {
-  return saludo !== null && listaDe === saludo.carpeta ? ultimosHilos : [];
+  if (saludo === null || listaDe !== saludo.carpeta) return [];
+  const carpeta = saludo.carpeta;
+  return ultimosEspacios.find((e) => e.carpeta === carpeta)?.hilos ?? [];
+}
+
+/** Si es la carpeta de ahora: por la ruta exacta del saludo, que es la que el servidor le pone en la lista. */
+function esLaDeAhora(espacio: EspacioListado): boolean {
+  return espacio.carpeta === saludo?.carpeta;
+}
+
+/** Como se ve una carpeta del lateral: la de ahora, por el saludo, que llega antes que la lista. */
+function nombreDelEspacio(espacio: EspacioListado): string {
+  return esLaDeAhora(espacio) ? nombreDeAhora() : espacio.nombre || nombreDe(espacio.carpeta);
+}
+
+/** El grupo pintado de una carpeta, por su ruta (con barras y comillas: sin selector). */
+function grupoDe(carpeta: string): HTMLElement | undefined {
+  return [...listaHilos.querySelectorAll<HTMLElement>(".grupo")].find((g) => g.dataset["carpeta"] === carpeta);
 }
 
 /** Una fila del lateral: una conversacion guardada, o la nueva sin guardar (`hilo` null). */
@@ -1721,12 +1743,13 @@ function pintarNombreDeCarpeta(): void {
 }
 
 /**
- * El lateral, como en las referencias del usuario (16-11): la carpeta encabeza
- * sus conversaciones, y cada una dice cuanto hace (`lateral.ts`). Sin icono por
- * fila: el mismo `>_` en todas no decia nada.
+ * El lateral, como en las referencias del usuario (16-11): cada carpeta
+ * encabeza sus conversaciones, todas las carpetas con alguna guardada y la de
+ * ahora aunque no tenga, como en Claude Code; cada conversacion dice cuanto
+ * hace (`lateral.ts`). Sin icono por fila: el mismo `>_` en todas no decia nada.
  */
-function pintarHilos(hilos: HiloListado[] = ultimosHilos): void {
-  ultimosHilos = hilos;
+function pintarHilos(espacios: EspacioListado[] = ultimosEspacios): void {
+  ultimosEspacios = espacios;
   pintarSeguir();
   // Con el menu abierto o un nombre a medio escribir, repintar se los llevaria
   // (acaba un turno y se pide la lista): se repinta cuando acaben.
@@ -1737,20 +1760,74 @@ function pintarHilos(hilos: HiloListado[] = ultimosHilos): void {
   repintarAlAcabar = false;
   if (!saludo) return;
 
+  if (hiloActual !== null && hilosDeAhora().some((h) => h.id === hiloActual)) nuevaSinGuardar = null;
+  const grupos = conLaDeAhora(espacios, saludo.carpeta, saludo.nombre)
+    .map((espacio, i) => grupoDeCarpeta(espacio, i))
+    .filter((grupo): grupo is HTMLElement => grupo !== null);
+  // Buscando, solo salen las carpetas con alguna que case: si no casa ninguna, se dice una vez.
+  if (!grupos.length) grupos.push(el("p", "hilos-vacio", `Ninguna conversación lleva «${consulta.trim()}» en el nombre.`));
+
+  // Repintar se lleva el boton con el foco (al acabar un turno se pide la
+  // lista): con el teclado, el foco se quedaba en la nada. Vuelve a su fila,
+  // o a la fila de su carpeta.
+  const enfocado = document.activeElement;
+  const deSuGrupo = enfocado?.closest<HTMLElement>("#hilos .grupo")?.dataset["carpeta"];
+  const idEnfocado = enfocado?.closest("#hilos li")?.querySelector<HTMLButtonElement>(".hilo-abrir")?.dataset["hilo"];
+  const enLosPuntos = enfocado?.classList.contains("hilo-mas") ?? false;
+  const enLaCarpeta = enfocado?.classList.contains("grupo-boton") ?? false;
+  const enSusOpciones = enfocado?.classList.contains("grupo-mas") ?? false;
+  listaHilos.replaceChildren(...grupos);
+  if (deSuGrupo !== undefined && (enLaCarpeta || enSusOpciones)) {
+    grupoDe(deSuGrupo)?.querySelector<HTMLButtonElement>(enLaCarpeta ? ".grupo-boton" : ".grupo-mas")?.focus();
+  }
+  if (idEnfocado) {
+    const abrir = listaHilos.querySelector<HTMLButtonElement>(`.hilo-abrir[data-hilo="${idEnfocado}"]`);
+    (enLosPuntos ? (abrir?.nextElementSibling as HTMLButtonElement | null) : abrir)?.focus();
+  }
+}
+
+/**
+ * Una carpeta del lateral con sus conversaciones, o null si buscando no casa
+ * ninguna. La fila de la carpeta, como la de DeepSeek (usuario, 16-11, tarde):
+ * en reposo, su carpeta; al pasar, la flecha en su sitio y, a la derecha, «…»
+ * (estilo.css). Sin «+» para empezar otra en esa carpeta: la caja de arriba lo
+ * hace en la de ahora y, como en Claude Code, la carpeta se cambia en el chip
+ * de la caja (usuario, 16-11). El boton que pliega va DENTRO del titulo, como
+ * en un acordeon: se sigue oyendo como el titulo de la lista, y ademas como
+ * algo que se despliega. «…» va al lado, no dentro: un boton no lleva botones.
+ */
+function grupoDeCarpeta(espacio: EspacioListado, i: number): HTMLElement | null {
+  const deAhora = esLaDeAhora(espacio);
+  // La de ahora, con lo que diga su lista; mientras no llega tras cambiar de
+  // carpeta, ninguna, sin decir que no hay. Las demas, las suyas.
+  const sabida = !deAhora || listaDe === saludo?.carpeta;
+  const filas: FilaDeHilo[] = (deAhora ? hilosDeAhora() : espacio.hilos).map((h) => ({
+    hilo: h,
+    titulo: h.titulo,
+    actualizado: h.actualizado,
+  }));
+  if (deAhora && nuevaSinGuardar) filas.unshift({ hilo: null, titulo: nuevaSinGuardar.titulo, actualizado: nuevaSinGuardar.desde });
+  const buscando = consulta.trim() !== "";
+  const vista = aLaVista(filas, {
+    consulta,
+    verTodas: verTodas.has(espacio.carpeta),
+    visibles: deAhora ? VISIBLES : VISIBLES_DE_OTRA,
+  });
+  if (buscando && !vista.filas.length) return null;
+  // Buscar despliega las carpetas donde casa alguna: con su lista escondida,
+  // pareceria que no hay ninguna. Se quedan desplegadas al acabar, como tras
+  // abrirlas a mano.
+  if (buscando) plegadas.delete(espacio.carpeta);
+
+  const nombre = nombreDelEspacio(espacio);
   const grupo = el("section", "grupo");
-  const carpeta = saludo.carpeta;
-  const nombre = nombreDeAhora();
-  // La fila de la carpeta, como la de DeepSeek (usuario, 16-11, tarde): en
-  // reposo, su carpeta; al pasar, la flecha en su sitio y, a la derecha, «…» y
-  // «+» (estilo.css). El boton que pliega va DENTRO del titulo, como en un
-  // acordeon: se sigue oyendo como el titulo de la lista, y ademas como algo que
-  // se despliega. «…» y «+» van al lado, no dentro: un boton no lleva botones.
+  grupo.dataset["carpeta"] = espacio.carpeta;
   const fila = el("div", "grupo-carpeta");
   const cabecera = el("h2", "grupo-titulo");
   const plegar = el("button", "grupo-boton");
   plegar.type = "button";
-  plegar.title = carpeta;
-  plegar.setAttribute("aria-controls", "grupo-hilos");
+  plegar.title = espacio.carpeta;
+  plegar.setAttribute("aria-controls", `grupo-hilos-${i}`);
   const iconos = el("span", "fila-icono grupo-iconos");
   iconos.setAttribute("aria-hidden", "true");
   const flecha = icono16(ICONOS_16.flecha);
@@ -1766,50 +1843,34 @@ function pintarHilos(hilos: HiloListado[] = ultimosHilos): void {
   opciones.setAttribute("aria-haspopup", "menu");
   opciones.setAttribute("aria-expanded", "false");
   opciones.append(icono(...ICONOS.puntos));
-  opciones.addEventListener("click", () => (menuDe?.boton === opciones ? cerrarMenuHilo() : abrirMenuLateral(null, opciones)));
+  opciones.addEventListener("click", () =>
+    menuDe?.boton === opciones ? cerrarMenuHilo() : abrirMenuLateral({ espacio }, opciones),
+  );
 
-  // Otra conversacion, como el boton de arriba: con un turno en marcha, tampoco.
-  const otra = el("button", "grupo-nueva");
-  otra.type = "button";
-  otra.disabled = ocupada;
-  otra.title = ocupada ? "Detén el turno para empezar otra" : "Nueva conversación";
-  otra.setAttribute("aria-label", `Nueva conversación en «${nombre}»`);
-  otra.append(icono16(ICONOS_16.nueva));
-  otra.addEventListener("click", empezarNueva);
-
-  fila.append(cabecera, opciones, otra);
+  fila.append(cabecera, opciones);
   // El boton derecho abre el mismo menu, como en las conversaciones: donde esta
   // el puntero, o junto a los tres puntos con la tecla de menu (llega en 0,0).
   fila.addEventListener("contextmenu", (e) => {
     if (renombrandoCarpeta) return;
     e.preventDefault();
-    abrirMenuLateral(null, opciones, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : undefined);
+    abrirMenuLateral({ espacio }, opciones, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : undefined);
   });
   // Lo que se pliega: la lista, «Mostrar N más» y el aviso de que no hay ninguna.
   const contenido = el("div", "grupo-hilos");
-  contenido.id = "grupo-hilos";
-  ponerPlegada(plegar, contenido, plegadas.has(carpeta));
+  contenido.id = `grupo-hilos-${i}`;
+  ponerPlegada(plegar, contenido, plegadas.has(espacio.carpeta));
   plegar.addEventListener("click", () => {
-    const plegada = !plegadas.has(carpeta);
-    if (plegada) plegadas.add(carpeta);
-    else plegadas.delete(carpeta);
+    const plegada = !plegadas.has(espacio.carpeta);
+    if (plegada) plegadas.add(espacio.carpeta);
+    else plegadas.delete(espacio.carpeta);
     ponerPlegada(plegar, contenido, plegada);
   });
   grupo.append(fila, contenido);
 
-  const deAhora = hilosDeAhora();
-  const guardada = hiloActual !== null && deAhora.some((h) => h.id === hiloActual);
-  if (guardada) nuevaSinGuardar = null;
-  const filas: FilaDeHilo[] = deAhora.map((h) => ({ hilo: h, titulo: h.titulo, actualizado: h.actualizado }));
-  if (nuevaSinGuardar) filas.unshift({ hilo: null, titulo: nuevaSinGuardar.titulo, actualizado: nuevaSinGuardar.desde });
-  const vista = aLaVista(filas, { consulta, verTodas });
-
-  if (listaDe !== saludo.carpeta && !nuevaSinGuardar) {
+  if (!sabida && !filas.length) {
     // La de esta carpeta aun no ha llegado: solo la carpeta, sin decir que no hay ninguna.
   } else if (!filas.length) {
     contenido.append(el("p", "hilos-vacio", "Aún no hay ninguna. Se guardan solas al acabar cada respuesta."));
-  } else if (!vista.filas.length) {
-    contenido.append(el("p", "hilos-vacio", `Ninguna de esta carpeta lleva «${consulta.trim()}» en el nombre.`));
   } else {
     const lista = el("ul");
     lista.append(...vista.filas.map(filaDeHilo));
@@ -1817,36 +1878,20 @@ function pintarHilos(hilos: HiloListado[] = ultimosHilos): void {
   }
 
   if (vista.sobran > 0) {
+    const todas = verTodas.has(espacio.carpeta);
     const mas = el("button", "ver-mas");
     mas.type = "button";
-    mas.setAttribute("aria-expanded", String(verTodas));
-    mas.append(el("span", "fila-icono"), el("span", undefined, verTodas ? "Mostrar menos" : `Mostrar ${vista.sobran} más`));
+    mas.setAttribute("aria-expanded", String(todas));
+    mas.append(el("span", "fila-icono"), el("span", undefined, todas ? "Mostrar menos" : `Mostrar ${vista.sobran} más`));
     mas.addEventListener("click", () => {
-      verTodas = !verTodas;
+      if (todas) verTodas.delete(espacio.carpeta);
+      else verTodas.add(espacio.carpeta);
       pintarHilos();
-      listaHilos.querySelector<HTMLButtonElement>(".ver-mas")?.focus();
+      grupoDe(espacio.carpeta)?.querySelector<HTMLButtonElement>(".ver-mas")?.focus();
     });
     contenido.append(mas);
   }
-
-  // Repintar se lleva el boton con el foco (al acabar un turno se pide la
-  // lista): con el teclado, el foco se quedaba en la nada. Vuelve a su fila,
-  // o a la carpeta.
-  const enfocado = document.activeElement;
-  const idEnfocado = enfocado?.closest("#hilos li")?.querySelector<HTMLButtonElement>(".hilo-abrir")?.dataset["hilo"];
-  const enLosPuntos = enfocado?.classList.contains("hilo-mas") ?? false;
-  const enLaCarpeta = enfocado?.classList.contains("grupo-boton") ?? false;
-  const enSusOpciones = enfocado?.classList.contains("grupo-mas") ?? false;
-  const enLaNueva = enfocado?.classList.contains("grupo-nueva") ?? false;
-  listaHilos.replaceChildren(grupo);
-  if (enLaCarpeta) plegar.focus();
-  if (enSusOpciones) opciones.focus();
-  // Apagado con un turno en marcha, no se le puede dar el foco: a la carpeta.
-  if (enLaNueva) (otra.disabled ? plegar : otra).focus();
-  if (idEnfocado) {
-    const abrir = listaHilos.querySelector<HTMLButtonElement>(`.hilo-abrir[data-hilo="${idEnfocado}"]`);
-    (enLosPuntos ? (abrir?.nextElementSibling as HTMLButtonElement | null) : abrir)?.focus();
-  }
+  return grupo;
 }
 
 function filaDeHilo(fila: FilaDeHilo): HTMLLIElement {
@@ -1882,13 +1927,13 @@ function filaDeHilo(fila: FilaDeHilo): HTMLLIElement {
   mas.setAttribute("aria-haspopup", "menu");
   mas.setAttribute("aria-expanded", "false");
   mas.append(icono(...ICONOS.puntos));
-  mas.addEventListener("click", () => (menuDe?.boton === mas ? cerrarMenuHilo() : abrirMenuLateral(h, mas)));
+  mas.addEventListener("click", () => (menuDe?.boton === mas ? cerrarMenuHilo() : abrirMenuLateral({ hilo: h }, mas)));
   // El boton derecho abre el mismo menu, donde esta el puntero; la tecla de
   // menu (sin puntero: llega en 0,0), junto a los tres puntos.
   li.addEventListener("contextmenu", (e) => {
     if (renombrando) return;
     e.preventDefault();
-    abrirMenuLateral(h, mas, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : undefined);
+    abrirMenuLateral({ hilo: h }, mas, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : undefined);
   });
   li.append(mas);
   return li;
@@ -1932,9 +1977,7 @@ buscar.addEventListener("click", abrirBusqueda);
 buscarCampo.addEventListener("click", () => buscarHilos.focus());
 buscarHilos.addEventListener("input", () => {
   consulta = buscarHilos.value;
-  // Buscar despliega la carpeta: con su lista escondida, pareceria que no hay
-  // ninguna que case. Se queda desplegada al acabar, como tras abrirla a mano.
-  if (consulta.trim() && saludo) plegadas.delete(saludo.carpeta);
+  // Tambien despliega las carpetas donde casa alguna (`grupoDeCarpeta`).
   pintarHilos();
 });
 buscarHilos.addEventListener("keydown", (e) => {
@@ -1961,10 +2004,10 @@ buscarHilos.addEventListener("blur", () => {
 /**
  * Como el de Claude, con lo que aqui funciona y cuesta menos (usuario,
  * 28-09-2026): cambiar el nombre y eliminar. Uno solo para todo el lateral; se
- * abre con los tres puntos de la fila o con el boton derecho. Tambien el de la
- * carpeta (`hilo` null; usuario, 16-11: el de DeepSeek).
+ * abre con los tres puntos de la fila o con el boton derecho. Tambien el de cada
+ * carpeta (usuario, 16-11: el de DeepSeek).
  */
-let menuDe: { hilo: HiloListado | null; boton: HTMLButtonElement; punto?: { x: number; y: number } } | null = null;
+let menuDe: { boton: HTMLButtonElement; punto?: { x: number; y: number } } | null = null;
 /** El id de la que se esta renombrando: mientras, la lista no se repinta (se perderia lo escrito). */
 let renombrando: string | null = null;
 /** Lo mismo con el nombre de la carpeta. */
@@ -1972,13 +2015,17 @@ let renombrandoCarpeta = false;
 /** Llego una lista nueva mientras habia menu o nombre a medias: se pinta al acabar. */
 let repintarAlAcabar = false;
 
-function abrirMenuLateral(hilo: HiloListado | null, boton: HTMLButtonElement, punto?: { x: number; y: number }): void {
+function abrirMenuLateral(
+  de: { hilo: HiloListado } | { espacio: EspacioListado },
+  boton: HTMLButtonElement,
+  punto?: { x: number; y: number },
+): void {
   // Sin repintar: se llevaria el boton de esta fila, y el menu saldria colgado de la nada.
   cerrarMenuHilo(false, false);
-  menuDe = punto ? { hilo, boton, punto } : { hilo, boton };
+  menuDe = punto ? { boton, punto } : { boton };
   boton.setAttribute("aria-expanded", "true");
-  menuHilo.setAttribute("aria-label", hilo ? "Opciones de la conversación" : "Opciones de la carpeta");
-  menuHilo.replaceChildren(...(hilo ? opcionesDeHilo(hilo) : opcionesDeCarpeta()));
+  menuHilo.setAttribute("aria-label", "hilo" in de ? "Opciones de la conversación" : "Opciones de la carpeta");
+  menuHilo.replaceChildren(...("hilo" in de ? opcionesDeHilo(de.hilo) : opcionesDeCarpeta(de.espacio)));
   menuHilo.hidden = false;
   colocarMenuHilo();
   menuHilo.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
@@ -2002,38 +2049,40 @@ function opcionesDeHilo(hilo: HiloListado): HTMLElement[] {
 }
 
 /**
- * El de la carpeta, como el de DeepSeek (usuario, 16-11, con su captura):
+ * El de cada carpeta, como el de DeepSeek (usuario, 16-11, con su captura):
  * cambiarle el nombre (solo en la app), abrirla en el explorador y eliminar el
  * espacio de trabajo (sus conversaciones y su nombre; la carpeta y sus archivos
- * no). Lo que el servidor no puede hacer en esta maquina no sale (`puedeMostrar`).
+ * no). Van sobre ESA carpeta, por su ruta, que el servidor comprueba que sea
+ * una del lateral. Lo que no puede hacer en esta maquina no sale (`puedeMostrar`).
  */
-function opcionesDeCarpeta(): HTMLElement[] {
+function opcionesDeCarpeta(espacio: EspacioListado): HTMLElement[] {
   const opciones: HTMLElement[] = [
     opcionDeHilo(ICONOS.lapiz, "Cambiar nombre", () => {
       // Antes de cerrar: cerrar repinta la lista si esperaba, y la fila seria otra.
       renombrandoCarpeta = true;
       cerrarMenuHilo();
-      empezarARenombrarCarpeta();
+      empezarARenombrarCarpeta(espacio);
     }),
   ];
   if (saludo?.puedeMostrar) {
     opciones.push(
       opcionDeHilo(ICONOS.carpeta, "Mostrar en la carpeta", () => {
         cerrarMenuHilo(true);
-        mostrarEnLaCarpeta();
+        mostrarEnLaCarpeta(espacio.carpeta);
       }),
     );
   }
   const separador = el("div", "menu-separador");
   separador.setAttribute("role", "separator");
-  const eliminar = opcionDeHilo(ICONOS.papelera, "Eliminar espacio de trabajo", confirmarEliminarEspacio);
+  const eliminar = opcionDeHilo(ICONOS.papelera, "Eliminar espacio de trabajo", () => confirmarEliminarEspacio(espacio));
   eliminar.classList.add("peligro");
+  const { conversaciones, nombrePuesto, sabida } = loDelEspacio(espacio);
   // Con un turno en marcha, el servidor diria 409; sin nada que eliminar, no haria nada.
   if (ocupada) {
     eliminar.disabled = true;
     eliminar.title = "Detén el turno antes de eliminarlo";
-  } else if (listaDe === saludo?.carpeta && !hilosDeAhora().length && !saludo?.nombre) {
-    // Solo con la lista de esta carpeta ya llegada: antes, vacia no quiere decir sin conversaciones.
+  } else if (sabida && !conversaciones && !nombrePuesto) {
+    // Solo con su lista ya llegada: antes, vacia no quiere decir sin conversaciones.
     eliminar.disabled = true;
     eliminar.title = "No tiene conversaciones guardadas ni nombre puesto";
   }
@@ -2041,9 +2090,19 @@ function opcionesDeCarpeta(): HTMLElement[] {
   return opciones;
 }
 
+/**
+ * Lo que «Eliminar espacio de trabajo» se llevaria de una carpeta: cuantas
+ * conversaciones y que nombre. La de ahora, por su lista y su saludo; `sabida`
+ * es falso mientras su lista no ha llegado.
+ */
+function loDelEspacio(espacio: EspacioListado): { conversaciones: number; nombrePuesto: string | null; sabida: boolean } {
+  if (!esLaDeAhora(espacio)) return { conversaciones: espacio.hilos.length, nombrePuesto: espacio.nombre, sabida: true };
+  return { conversaciones: hilosDeAhora().length, nombrePuesto: saludo?.nombre ?? null, sabida: listaDe === saludo?.carpeta };
+}
+
 /** «Mostrar en la carpeta»: la abre el servidor, con el explorador de esta maquina. */
-function mostrarEnLaCarpeta(): void {
-  llamar("/api/mostrar-carpeta").catch((error: Error) => nota(`No se abrió la carpeta: ${error.message}`));
+function mostrarEnLaCarpeta(ruta: string): void {
+  llamar("/api/mostrar-carpeta", { ruta }).catch((error: Error) => nota(`No se abrió la carpeta: ${error.message}`));
 }
 
 function opcionDeHilo(trazos: string[], texto: string, accion: () => void): HTMLButtonElement {
@@ -2089,8 +2148,8 @@ function cerrarMenuHilo(devolverFoco = false, repintar = true): void {
   if (repintar && repintarAlAcabar && !renombrando && !renombrandoCarpeta) pintarHilos();
 }
 
-/** Lo que se pregunta si eliminar, mientras el cuadro esta abierto: una conversacion, o el espacio de trabajo. */
-let porEliminar: HiloListado | "espacio" | null = null;
+/** Lo que se pregunta si eliminar, mientras el cuadro esta abierto: una conversacion, o el espacio de trabajo de una carpeta. */
+let porEliminar: HiloListado | { espacio: EspacioListado } | null = null;
 
 /**
  * Eliminar pregunta en un cuadro en el centro, como Claude (usuario,
@@ -2114,12 +2173,12 @@ function confirmarEliminar(hilo: HiloListado): void {
  * El mismo cuadro, para «Eliminar espacio de trabajo» (usuario, 16-11): dice
  * cuantas conversaciones se van y que la carpeta se queda (`lateral.ts`).
  */
-function confirmarEliminarEspacio(): void {
-  if (!saludo) return;
+function confirmarEliminarEspacio(espacio: EspacioListado): void {
   cerrarMenuHilo();
-  porEliminar = "espacio";
+  porEliminar = { espacio };
+  const { conversaciones, nombrePuesto } = loDelEspacio(espacio);
   tituloEliminar.textContent = "¿Eliminar el espacio de trabajo?";
-  textoEliminar.textContent = textoDeEliminarEspacio(hilosDeAhora().length, saludo.nombre, nombreDe(saludo.carpeta));
+  textoEliminar.textContent = textoDeEliminarEspacio(conversaciones, nombrePuesto, nombreDe(espacio.carpeta));
   noEliminar.disabled = false;
   siEliminar.disabled = false;
   dialogoEliminar.showModal();
@@ -2133,12 +2192,14 @@ siEliminar.addEventListener("click", () => {
   if (!hilo) return;
   noEliminar.disabled = true;
   siEliminar.disabled = true;
-  if (hilo === "espacio") {
+  if ("espacio" in hilo) {
     // Si la abierta era de ellas, el servidor empieza otra y la ventana lo ve por el saludo.
-    llamar("/api/eliminar-espacio").then(
+    const { carpeta } = hilo.espacio;
+    llamar("/api/eliminar-espacio", { ruta: carpeta }).then(
       () => {
         dialogoEliminar.close();
-        pintarHilos([]);
+        // Fuera del lateral ya, sin esperar a pedirlo otra vez; la de ahora se queda, sin ninguna.
+        pintarHilos(ultimosEspacios.filter((e) => e.carpeta !== carpeta));
         cargarHilos();
       },
       (error: Error) => {
@@ -2156,7 +2217,7 @@ siEliminar.addEventListener("click", () => {
       porEliminar = null; // ya no hay fila a la que devolver el foco
       dialogoEliminar.close();
       // Fuera de la lista ya, sin esperar a pedirla otra vez.
-      pintarHilos(ultimosHilos.filter((h) => h.id !== hilo.id));
+      pintarHilos(ultimosEspacios.map((e) => ({ ...e, hilos: e.hilos.filter((h) => h.id !== hilo.id) })));
       cargarHilos();
     },
     (error: Error) => {
@@ -2167,12 +2228,17 @@ siEliminar.addEventListener("click", () => {
 });
 
 // Sin eliminar (Cancelar, Escape o clic fuera), el foco vuelve a los tres puntos de su fila;
-// tras el espacio de trabajo, a los de la carpeta, que sigue.
+// tras el espacio de trabajo, a los de su carpeta, si sigue (la de ahora sigue), o a la primera.
 dialogoEliminar.addEventListener("close", () => {
   const hilo = porEliminar;
   porEliminar = null;
-  if (hilo === "espacio") listaHilos.querySelector<HTMLButtonElement>(".grupo-mas")?.focus();
-  else if (hilo) listaHilos.querySelector<HTMLButtonElement>(`.hilo-abrir[data-hilo="${hilo.id}"] + .hilo-mas`)?.focus();
+  // Con `=== null` y no `hilo &&`: sin `strict`, como lee `errores`, `&&` no estrecha el `else`.
+  if (hilo === null) return;
+  if ("espacio" in hilo) {
+    (grupoDe(hilo.espacio.carpeta) ?? listaHilos).querySelector<HTMLButtonElement>(".grupo-mas")?.focus();
+  } else {
+    listaHilos.querySelector<HTMLButtonElement>(`.hilo-abrir[data-hilo="${hilo.id}"] + .hilo-mas`)?.focus();
+  }
 });
 
 // Un clic en lo oscuro de fuera cancela, como en Claude. Dentro del cuadro el
@@ -2260,14 +2326,14 @@ function empezarARenombrar(hilo: HiloListado): void {
  * Vacio vuelve al de la carpeta, que el campo ensena de fondo. Solo se ve en la
  * app: la carpeta del disco no cambia.
  */
-function empezarARenombrarCarpeta(): void {
-  const fila = listaHilos.querySelector<HTMLElement>(".grupo-carpeta");
+function empezarARenombrarCarpeta(espacio: EspacioListado): void {
+  const fila = grupoDe(espacio.carpeta)?.querySelector<HTMLElement>(".grupo-carpeta");
   if (!fila || !saludo) {
     renombrandoCarpeta = false;
     return;
   }
-  const delDisco = nombreDe(saludo.carpeta);
-  const antes = nombreDeAhora();
+  const delDisco = nombreDe(espacio.carpeta);
+  const antes = nombreDelEspacio(espacio);
   const campo = el("input", "hilo-nombre");
   campo.type = "text";
   campo.value = antes;
@@ -2289,13 +2355,16 @@ function empezarARenombrarCarpeta(): void {
       renombrandoCarpeta = false;
       pintarHilos();
       // Con el teclado, el foco vuelve a la carpeta; con un clic fuera, se queda donde se hizo.
-      if (conTeclado) listaHilos.querySelector<HTMLButtonElement>(".grupo-boton")?.focus();
+      if (conTeclado) grupoDe(espacio.carpeta)?.querySelector<HTMLButtonElement>(".grupo-boton")?.focus();
     };
     if (!guardar || nuevo === antes) return volver();
     campo.disabled = true;
-    llamar("/api/nombre-carpeta", { nombre: nuevo }).then(
+    llamar("/api/nombre-carpeta", { nombre: nuevo, ruta: espacio.carpeta }).then(
       (respuesta) => {
-        if (saludo) saludo.nombre = (respuesta as { nombre: string | null }).nombre;
+        // Sin esperar al evento `nombre`, que llega tambien: las dos cosas dicen lo mismo.
+        const { nombre: puesto } = respuesta as { nombre: string | null };
+        for (const otro of ultimosEspacios) if (otro.carpeta === espacio.carpeta) otro.nombre = puesto;
+        if (esLaDeAhora(espacio) && saludo) saludo.nombre = puesto;
         pintarNombreDeCarpeta();
         volver();
       },
@@ -3405,7 +3474,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-/** Otra conversacion: el boton de arriba, Ctrl+K y el «+» de la carpeta. */
+/** Otra conversacion, en la carpeta de ahora: el boton de arriba y Ctrl+K. */
 function empezarNueva(): void {
   llamar("/api/nueva").then(
     () => {

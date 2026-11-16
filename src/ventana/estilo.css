@@ -459,16 +459,23 @@ svg {
 }
 
 /*
- * La carpeta encabeza sus conversaciones, como en las dos referencias, y su
- * fila es la de DeepSeek (usuario, 16-11, tarde, con tres capturas): en reposo,
- * su carpeta (abierta o cerrada, como su lista); al pasar, la flecha en el
- * sitio de la carpeta, que pliega la lista, y a la derecha «…» (su menu) y «+»
- * (otra conversacion). El nombre sin negrita, como en la suya: la fila ya la
- * distingue su carpeta. El titulo solo envuelve al boton que pliega; la ruta
- * entera, en su `title`.
+ * Cada carpeta encabeza sus conversaciones, como en las dos referencias, todas
+ * a la vez como en Claude Code (usuario, 16-11), y su fila es la de DeepSeek
+ * (usuario, 16-11, tarde, con tres capturas): en reposo, su carpeta (abierta o
+ * cerrada, como su lista); al pasar, la flecha en el sitio de la carpeta, que
+ * pliega la lista, y a la derecha «…» (su menu). Sin el «+» de la suya: la caja
+ * de arriba empieza otra en la carpeta de ahora, y la carpeta se cambia en el
+ * chip de la caja, como en Claude Code. El nombre sin negrita, como en la suya:
+ * la fila ya la distingue su carpeta. El titulo solo envuelve al boton que
+ * pliega; la ruta entera, en su `title`.
  */
 .grupo-carpeta {
   position: relative;
+}
+
+/* Entre carpetas, aire y no una raya, como entre los grupos de arriba. */
+.grupo + .grupo {
+  margin-top: 0.85rem;
 }
 
 .grupo-titulo {
@@ -488,12 +495,12 @@ svg {
 }
 
 /* Por la fila y no por el boton, como en las conversaciones: con el puntero en
-   «…» o en «+» sigue marcada. Tambien con el foco del teclado dentro y con su
-   menu abierto. A la derecha, el sitio de los dos: el nombre se corta antes. */
+   «…» sigue marcada. Tambien con el foco del teclado dentro y con su menu
+   abierto. A la derecha, el sitio de «…»: el nombre se corta antes. */
 .grupo-carpeta:hover .grupo-boton,
 .grupo-carpeta:has(:focus-visible) .grupo-boton,
 .grupo-carpeta:has(.grupo-mas[aria-expanded="true"]) .grupo-boton {
-  padding-right: 3.6rem;
+  padding-right: 2rem;
   background: var(--fila-encima);
 }
 
@@ -537,11 +544,11 @@ svg {
   opacity: 1;
 }
 
-/* «…» y «+», a la derecha, como los tres puntos de cada conversacion: salen al
+/* «…», a la derecha, como los tres puntos de cada conversacion: sale al
    pasar, con el foco dentro y con el menu abierto. */
-.grupo-mas,
-.grupo-nueva {
+.grupo-mas {
   position: absolute;
+  right: 0.25rem;
   top: 50%;
   display: grid;
   place-items: center;
@@ -557,58 +564,37 @@ svg {
   transition: opacity 120ms, background 120ms, color 120ms;
 }
 
-.grupo-nueva {
-  right: 0.25rem;
-}
-
-.grupo-mas {
-  right: 1.85rem;
-}
-
 .grupo-mas svg {
   width: 16px;
   height: 16px;
   stroke-width: 3;
 }
 
-.grupo-nueva svg {
-  width: 16px;
-  height: 16px;
-  stroke-width: 1.5;
-}
-
-.grupo-carpeta:hover :is(.grupo-mas, .grupo-nueva),
-.grupo-carpeta:has(:focus-visible) :is(.grupo-mas, .grupo-nueva),
-.grupo-carpeta:has(.grupo-mas[aria-expanded="true"]) :is(.grupo-mas, .grupo-nueva) {
+.grupo-carpeta:hover .grupo-mas,
+.grupo-carpeta:has(:focus-visible) .grupo-mas,
+.grupo-carpeta:has(.grupo-mas[aria-expanded="true"]) .grupo-mas {
   opacity: 1;
 }
 
-:is(.grupo-mas, .grupo-nueva):hover:not(:disabled),
+.grupo-mas:hover,
 .grupo-mas[aria-expanded="true"] {
   background: rgba(255, 255, 255, 0.12);
   color: var(--tinta);
 }
 
-/* Con un turno en marcha no se empieza otra, como con el boton de arriba. */
-.grupo-nueva:disabled {
-  color: var(--tinta-3);
-  cursor: not-allowed;
-}
-
 /* Cambiar el nombre, en la misma fila (el campo es el de las conversaciones). */
-.grupo-carpeta.renombrando :is(.grupo-titulo, .grupo-mas, .grupo-nueva) {
+.grupo-carpeta.renombrando :is(.grupo-titulo, .grupo-mas) {
   display: none;
 }
 
-/* Sin raton no hay «pasar por encima»: «…» y «+» siempre, y la carpeta en su hueco. */
+/* Sin raton no hay «pasar por encima»: «…» siempre, y la carpeta en su hueco. */
 @media (hover: none) {
-  .grupo-mas,
-  .grupo-nueva {
+  .grupo-mas {
     opacity: 1;
   }
 
   .grupo-boton {
-    padding-right: 3.6rem;
+    padding-right: 2rem;
   }
 }
 

@@ -6,7 +6,8 @@
 
 import { describe, expect, it } from "vitest";
 
-import { aLaVista, coincide, cuandoCorto, textoDeEliminarEspacio, VISIBLES } from "../src/ventana/lateral.js";
+import { aLaVista, coincide, conLaDeAhora, cuandoCorto, textoDeEliminarEspacio, VISIBLES } from "../src/ventana/lateral.js";
+import type { EspacioListado } from "../src/ventana/lateral.js";
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -132,5 +133,31 @@ describe("lo que dice el cuadro de eliminar el espacio de trabajo", () => {
 
   it("sin nada que eliminar no hay texto: la opcion va apagada", () => {
     expect(textoDeEliminarEspacio(0, null, "escuadron-v2")).toBe("");
+  });
+});
+
+// Todas las carpetas en el lateral (usuario, 16-11: como Claude Code).
+describe("la carpeta de ahora, siempre en el lateral", () => {
+  const hilo = { id: "20261116-101010-abcd", titulo: "una", actualizado: "2026-11-16T10:10:10.000Z", mensajes: 2 };
+  const otra: EspacioListado = { carpeta: "/p/otra", nombre: "La otra", hilos: [hilo] };
+
+  it("si ya esta, la lista tal cual y en su sitio, sin tocar la de antes", () => {
+    const deAhora: EspacioListado = { carpeta: "/p/aqui", nombre: null, hilos: [] };
+    const lista = [otra, deAhora];
+
+    const vista = conLaDeAhora(lista, "/p/aqui", "Nombre del saludo");
+
+    expect(vista).toEqual([otra, deAhora]);
+    expect(vista).not.toBe(lista);
+  });
+
+  it("si no esta (la lista es de la carpeta de antes), delante, sin conversaciones y con el nombre del saludo", () => {
+    expect(conLaDeAhora([otra], "/p/nueva", "Mi agente")).toEqual([{ carpeta: "/p/nueva", nombre: "Mi agente", hilos: [] }, otra]);
+    expect(conLaDeAhora([], "/p/nueva", null)).toEqual([{ carpeta: "/p/nueva", nombre: null, hilos: [] }]);
+  });
+
+  it("por la ruta exacta: la misma con otra forma de escribirla no la sustituye", () => {
+    // El servidor manda la de ahora con la ruta del saludo; la ventana no sabe si las mayusculas cuentan.
+    expect(conLaDeAhora([otra], "/P/OTRA", null).map((e) => e.carpeta)).toEqual(["/P/OTRA", "/p/otra"]);
   });
 });
