@@ -1,5 +1,26 @@
 # Handoff — escuadron v2 (TypeScript)
 
+> **16-11, nube, rama `claude/trusting-fermat-ock3ra` (sale de `master` en `73404b1`; sin fusionar y sin subir: el push espera su sí): el lateral de conversaciones y el botón de plegarlo, rehechos con dos capturas de referencia del usuario** (DeepSeek Harness y Kimi Code: «la nuestra es genérica y muy mala… es lo que ve el usuario la mayoría del tiempo», y el icono de plegar «se ve genérico»). Con la skill `artifact-design` como guía, que pidió el usuario (en su catálogo no hay una de diseño de interfaces).
+>
+> - **Lo genérico de antes**: el mismo `>_` en cada fila (no decía nada y comía el ancho del título), filas de 39 px, cuatro rótulos de fecha para ocho conversaciones, «Nueva conversación» como tarjeta con borde y una raya debajo, «Ver más» sin cuenta, y el botón de plegar suelto en la barra del hilo con el panel de todas las apps.
+> - **Lo nuevo** (`index.html`, `estilo.css`, `ventana.ts` y el módulo puro `src/ventana/lateral.ts`, en `ARCHIVOS`):
+>   - Una gramática para todas las filas: hueco de icono a la izquierda y el texto en el mismo borde, 32 px y 13 px. Los grupos los separa el aire, no una raya.
+>   - La carpeta encabeza sus conversaciones, como en las dos referencias, y cada una dice cuánto hace a la derecha («ahora», «26 min», «5 h», «3 d», «2 sem», «13 oct»; `cuandoCorto`, rehecho cada minuto). Al pasar por encima, los tres puntos salen en el sitio de la hora; con el foco, solo si es del teclado (`:focus-visible`), o tras un clic la abierta perdía su hora.
+>   - «Nueva conversación» y «Buscar», planas; la primera con su «+» en un círculo. Buscar se vuelve un campo y filtra por el nombre sin tildes ni mayúsculas y con todas las palabras (`coincide`). Escape lo borra sin detener el turno, flecha abajo baja a la lista y Enter abre la primera.
+>   - «Mostrar N más» con la cuenta, 10 a la vista (`aLaVista`).
+>   - El único color es el lavanda de lo que pasa ahora: la que trabaja lleva en su hueco el punto que late del estado de arriba. La nueva sale en la lista desde el primer mensaje (`nuevaSinGuardar`), y no al acabar su primera respuesta, que es cuando se guarda.
+>   - **El botón de plegar**: fijo y fuera del lateral (primero en el DOM, para el Tab). Con el lateral a la vista, en su cabecera, que va a la altura de la barra. Al plegarse viaja con su borde hasta la barra (320 ms, la curva de la columna). Icono propio: marco, raya y una flecha que apunta adonde irá el lateral (‹ lo pliega, › lo trae, la de `>_`) y da media vuelta al cambiar. En estrecho, en la barra o en la cabecera del cajón.
+>   - El cajón estrecho del tema oscuro, opaco: con el 97 % se leía el texto blanco de detrás. Ya pasaba antes; el comentario decía «tiene que tapar».
+>   - Al cambiar de carpeta, la lista vieja no se pinta bajo el nombre nuevo, ni «Seguir con…» enseña una de la otra carpeta mientras llega la buena (`listaDe`, `hilosDeAhora`). Una lista pedida mientras llegaba otra se pide otra vez.
+> - **Verificado** [VERIFICADO: sus salidas]:
+>   - `pruebas/lateral.test.ts` (12) y 13 roturas a propósito, 12 en rojo. La verde es cambiar la cifra de `VISIBLES`, que es un valor de diseño; quitar su uso por defecto sí sale en rojo.
+>   - Quitar `/lateral.js` de `ARCHIVOS` pone en rojo la de `servidor.test.ts`.
+>   - `npm run todo` en el contenedor (Node 22.23): 49 archivos, 1.480 pasan y 7 saltadas, 80 s.
+>   - La app con `--sin-ventana`, un proveedor de mentira y Chromium por Playwright, en los dos temas a 1.280 × 800 y el cajón a 390 × 760. Un guion de 21 comprobaciones (buscar con el teclado, Escape sin cortar un turno, el punto, «Mostrar», renombrar con el botón derecho, eliminar): todas bien y sin errores en la consola.
+>   - El cambio de carpeta, apuntando cada repintado del lateral. Con la guarda rota, «Seguir con…» enseñaba una conversación de la otra carpeta, que al pulsarla daría un 400.
+> - **Sin ver**: en Edge en Windows, con Segoe UI; las capturas son con las letras de Linux.
+> - **Pregunta abierta al usuario**: listar también las conversaciones de las otras carpetas, agrupadas como en Kimi. Hoy `/api/hilos` da solo las de la carpeta abierta, y `/api/retomar`, `/api/renombrar` y `/api/eliminar` rechazan las de otra, a propósito y con pruebas en `servidor.test.ts`. Cambiarlo es decisión suya.
+
 > **15-11, nube, rama `claude/prompt-agrupar-ediciones` (sin fusionar, subida; CI en verde en la run 192): el experimento del prompt para que junte las `editar_archivo`, `firma` con N=10 por lado. No las junta: es el modelo, no el prompt.** Sale de la medida de `firma` del 14 y 15-11, más abajo (la forma nueva cuesta unas 2 respuestas de edición más por corrida porque Nemotron nunca junta dos).
 >
 > - **El cambio** (`dfbba98`): en el sistema de `src/bucle.ts`, solo la línea «Un cambio a la vez. Escribes, corres, compruebas, sigues.», que pasa a ser «Los cambios que no dependen unos de otros van en la MISMA respuesta: todas sus `editar_archivo` juntas, que cuestan un solo paso. Despues compruebas corriendo.».

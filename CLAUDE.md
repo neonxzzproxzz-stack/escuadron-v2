@@ -22,8 +22,9 @@ la ilustración de fondo, paneles de vidrio y el redactor como el de Claude
 (dónde trabaja en chips arriba, solo antes del primer mensaje [usuario, 28-09],
 ↵ dentro de la caja sin tecla rellena, el modelo abajo). En el tema oscuro, el
 inicio es la caja en el centro sin explicar lo de siempre: chips solo para lo que
-en esa carpeta no es lo normal, y la lista entera en Configuración (usuario, 06-11). No se
-cambia sin preguntarle, y un diseño suyo de UNA pieza es solo para esa pieza (usuario, 02-11).
+en esa carpeta no es lo normal, y la lista entera en Configuración (usuario, 06-11). El
+lateral, el de sus dos referencias (16-11): la carpeta encabeza sus conversaciones y
+cada una dice cuánto hace. No se cambia sin preguntarle, y un diseño suyo de UNA pieza es solo para esa pieza (usuario, 02-11).
 
 ## Comandos
 
@@ -101,7 +102,7 @@ imprimirlo, no con la sesión del navegador (usuario, 31-10): `actions/runs`,
 cabe; el JSON, con `node`, porque `jq` no está en este equipo. El plugin de GitHub
 conecta con esa variable, pero no trae herramientas de Actions [medido, 01-11].
 
-**Las pruebas no cubren la ventana** (solo `marcado.ts`, `espera.ts`, `adjuntos.ts`, `filas.ts`, `seguir.ts`, `inicio.ts` y `menus.ts`, puros):
+**Las pruebas no cubren la ventana** (solo `marcado.ts`, `espera.ts`, `adjuntos.ts`, `filas.ts`, `seguir.ts`, `inicio.ts`, `menus.ts` y `lateral.ts`, puros):
 se mira abriéndola (`--sin-ventana` y el panel del navegador; si el panel no se
 deja abrir, Edge sin ventana manejado por el protocolo de DevTools) contra un
 proveedor de mentira que conteste `/models` y `/chat/completions` en streaming,
