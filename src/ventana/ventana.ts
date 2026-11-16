@@ -28,6 +28,8 @@ import { esperaTras, textoDeEspera } from "./espera.js";
 import { cuentas, filaAcabada, verbo } from "./filas.js";
 import { excepcionesDe, filasDeLaFicha, haceCuanto } from "./inicio.js";
 import type { Excepcion, FilaDeFicha } from "./inicio.js";
+import { aLaVista, cuandoCorto } from "./lateral.js";
+import type { HiloListado } from "./lateral.js";
 import { colocar } from "./menus.js";
 import { bloques } from "./marcado.js";
 import type { Bloque, Parte } from "./marcado.js";
@@ -63,6 +65,9 @@ const adjuntarBoton = $<HTMLButtonElement>("adjuntar");
 const masCarpeta = $<HTMLButtonElement>("mas-carpeta");
 const selectorArchivos = $<HTMLInputElement>("archivo");
 const nueva = $<HTMLButtonElement>("nueva");
+const buscar = $<HTMLButtonElement>("buscar");
+const buscarCampo = $<HTMLDivElement>("buscar-campo");
+const buscarHilos = $<HTMLInputElement>("buscar-hilos");
 const listaHilos = $<HTMLElement>("hilos");
 const menuHilo = $<HTMLDivElement>("menu-hilo");
 const dialogoEliminar = $<HTMLDialogElement>("dialogo-eliminar");
@@ -307,6 +312,8 @@ function ponerOcupada(si: boolean): void {
   ocupada = si;
   if (si) ponerTrabajando();
   else ponerEstado("libre", "Listo");
+  // En el lateral, el punto que late va con la conversacion que trabaja.
+  pintarHilos();
   nueva.disabled = si;
   // El modelo y la carpeta se cambian entre turnos: con uno en marcha, ni se abren.
   modeloBoton.disabled = si;
@@ -419,7 +426,6 @@ function icono(...trazos: string[]): SVGSVGElement {
 const ICONOS = {
   terminal: ["m6 8 4 4-4 4", "M12.5 17H18"],
   carpeta: ["M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5Z"],
-  abajo: ["m6 9 6 6 6-6"],
   puntos: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
   lapiz: ["M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16Z", "m13.5 6.5 4 4"],
   papelera: ["M4 7h16", "M9.5 7V4.5h5V7", "M6 7l1 13h10l1-13", "M10 11v5.5M14 11v5.5"],
@@ -535,7 +541,7 @@ function filaDeFicha(fila: FilaDeFicha): HTMLDivElement {
  * misma lista que el lateral (la mas reciente primero), sin la abierta.
  */
 function pintarSeguir(): void {
-  const ultima = ultimosHilos.find((h) => h.id !== hiloActual);
+  const ultima = hilosDeAhora().find((h) => h.id !== hiloActual);
   seguir.hidden = !ultima;
   if (!ultima) return;
   seguir.dataset["hilo"] = ultima.id;
@@ -1200,9 +1206,15 @@ function pintar(evento: EventoDeVentana): void {
   if (evento.tipo !== "trozo" && evento.tipo !== "textoFin" && evento.tipo !== "pensando") cerrarProsa();
 
   switch (evento.tipo) {
-    case "hola":
+    case "hola": {
+      const otraCarpeta = saludo !== null && saludo.carpeta !== evento.carpeta;
       saludo = evento;
       fondoAhora = evento.fondo;
+      nuevaSinGuardar = null;
+      if (otraCarpeta) {
+        verTodas = false;
+        if (!buscarCampo.hidden) cerrarBusqueda(false);
+      }
       ponerTema(evento.tema);
       void cargarImagen();
       turno = turnoNuevo();
@@ -1226,6 +1238,7 @@ function pintar(evento: EventoDeVentana): void {
       ponerOcupada(evento.ocupada);
       cargarHilos();
       break;
+    }
     case "usuario": {
       const adjuntos = evento.adjuntos ?? [];
       const i = enviados.findIndex((e) => e.texto === evento.texto && e.archivos === adjuntos.length);
@@ -1235,6 +1248,10 @@ function pintar(evento: EventoDeVentana): void {
       }
       if (!hayMensajes && !saludo?.hilo) {
         titulo.textContent = evento.texto.split("\n")[0] || adjuntos.map((a) => a.nombre).join(", ");
+        if (hiloActual === null) {
+          nuevaSinGuardar = { titulo: titulo.textContent, desde: new Date().toISOString() };
+          pintarHilos();
+        }
       }
       cerrarTurno();
       // Las fichas encima de la burbuja; sin texto, el mensaje son ellas (y de
@@ -1559,26 +1576,34 @@ function reintentar(): void {
   espera = Math.min(espera * 2, 5_000);
 }
 
-interface HiloListado {
-  id: string;
-  titulo: string;
-  actualizado: string;
-  mensajes: number;
-}
-
 const FECHA = new Intl.DateTimeFormat("es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 let cargando: Promise<void> | null = null;
+/** Se pidio la lista mientras llegaba otra: al acabar, otra vez (la que llegaba pudo salir antes del cambio). */
+let pedirOtraVez = false;
 function cargarHilos(): void {
-  cargando ??= (async () => {
+  if (cargando) {
+    pedirOtraVez = true;
+    return;
+  }
+  cargando = (async () => {
     try {
+      // El servidor da las de SU carpeta de ahora: se apunta de cual se pidio.
+      const de = saludo?.carpeta ?? null;
       const res = await fetch("/api/hilos", { headers: { "x-escuadron-token": token } });
       if (!res.ok) return;
-      pintarHilos((await res.json()) as HiloListado[]);
+      const lista = (await res.json()) as HiloListado[];
+      if (de === null || de !== saludo?.carpeta) return; // cambio de carpeta mientras llegaba
+      listaDe = de;
+      pintarHilos(lista);
     } catch {
       // sin lista no pasa nada: se vuelve a pedir al acabar el turno siguiente
     } finally {
       cargando = null;
+      if (pedirOtraVez) {
+        pedirOtraVez = false;
+        cargarHilos();
+      }
     }
   })();
 }
@@ -1594,22 +1619,39 @@ function retomar(id: string): void {
   );
 }
 
-/** Cuantas conversaciones se ven antes de "Ver más". */
-const VISIBLES = 8;
-let verTodos = false;
+/** Con «Mostrar N más» pulsado: todas a la vista. */
+let verTodas = false;
 let ultimosHilos: HiloListado[] = [];
+/** De que carpeta es `ultimosHilos`: al cambiar de carpeta no vale hasta que llega la suya. */
+let listaDe: string | null = null;
+/** Lo escrito en Buscar; vacio, no se busca. */
+let consulta = "";
+/**
+ * La conversacion nueva mientras no esta guardada: un hilo se guarda al acabar
+ * su primer turno y hasta entonces no esta en `/api/hilos`. Sin esto, la que
+ * trabajaba no salia en la lista hasta acabar (en las dos referencias del
+ * usuario, 16-11, sale en cuanto se escribe).
+ */
+let nuevaSinGuardar: { titulo: string; desde: string } | null = null;
 
-/** "Hoy", "Ayer", "Últimos 7 días" o "Antes", contando días de calendario, no horas. */
-function diaDe(fecha: Date, ahora = new Date()): string {
-  const medianoche = (d: Date): number => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const dias = Math.round((medianoche(ahora) - medianoche(fecha)) / 86_400_000);
-  if (dias <= 0) return "Hoy";
-  if (dias === 1) return "Ayer";
-  if (dias < 7) return "Últimos 7 días";
-  return "Antes";
+/** La lista, si es de la carpeta de ahora; si no, ninguna (la buena la pide el saludo). */
+function hilosDeAhora(): HiloListado[] {
+  return saludo !== null && listaDe === saludo.carpeta ? ultimosHilos : [];
 }
 
-function pintarHilos(hilos: HiloListado[]): void {
+/** Una fila del lateral: una conversacion guardada, o la nueva sin guardar (`hilo` null). */
+interface FilaDeHilo {
+  hilo: HiloListado | null;
+  titulo: string;
+  actualizado: string;
+}
+
+/**
+ * El lateral, como en las referencias del usuario (16-11): la carpeta encabeza
+ * sus conversaciones, y cada una dice cuanto hace (`lateral.ts`). Sin icono por
+ * fila: el mismo `>_` en todas no decia nada.
+ */
+function pintarHilos(hilos: HiloListado[] = ultimosHilos): void {
   ultimosHilos = hilos;
   pintarSeguir();
   // Con el menu abierto o un nombre a medio escribir, repintar se los llevaria
@@ -1619,70 +1661,163 @@ function pintarHilos(hilos: HiloListado[]): void {
     return;
   }
   repintarAlAcabar = false;
-  if (!hilos.length) {
-    listaHilos.replaceChildren(el("p", "hilos-vacio", "Aún no hay ninguna. Se guardan solas al acabar cada respuesta."));
-    return;
+  if (!saludo) return;
+
+  const grupo = el("section", "grupo");
+  const cabecera = el("h2", "grupo-carpeta");
+  cabecera.title = saludo.carpeta;
+  const hueco = el("span", "fila-icono");
+  hueco.append(icono(...ICONOS.carpeta));
+  cabecera.append(hueco, el("span", "grupo-nombre", nombreDe(saludo.carpeta)));
+  grupo.append(cabecera);
+
+  const deAhora = hilosDeAhora();
+  const guardada = hiloActual !== null && deAhora.some((h) => h.id === hiloActual);
+  if (guardada) nuevaSinGuardar = null;
+  const filas: FilaDeHilo[] = deAhora.map((h) => ({ hilo: h, titulo: h.titulo, actualizado: h.actualizado }));
+  if (nuevaSinGuardar) filas.unshift({ hilo: null, titulo: nuevaSinGuardar.titulo, actualizado: nuevaSinGuardar.desde });
+  const vista = aLaVista(filas, { consulta, verTodas });
+
+  if (listaDe !== saludo.carpeta && !nuevaSinGuardar) {
+    // La de esta carpeta aun no ha llegado: solo la carpeta, sin decir que no hay ninguna.
+  } else if (!filas.length) {
+    grupo.append(el("p", "hilos-vacio", "Aún no hay ninguna. Se guardan solas al acabar cada respuesta."));
+  } else if (!vista.filas.length) {
+    grupo.append(el("p", "hilos-vacio", `Ninguna de esta carpeta lleva «${consulta.trim()}» en el nombre.`));
+  } else {
+    const lista = el("ul");
+    lista.append(...vista.filas.map(filaDeHilo));
+    grupo.append(lista);
   }
-  const nodos: HTMLElement[] = [];
-  let lista: HTMLUListElement | null = null;
-  let dia = "";
-  for (const h of verTodos ? hilos : hilos.slice(0, VISIBLES)) {
-    const fecha = new Date(h.actualizado);
-    if (diaDe(fecha) !== dia || !lista) {
-      dia = diaDe(fecha);
-      lista = el("ul");
-      nodos.push(el("p", "hilos-dia", dia), lista);
-    }
-    const li = el("li");
-    const boton = el("button", "hilo-abrir");
-    boton.type = "button";
-    boton.dataset["hilo"] = h.id;
-    boton.append(icono(...ICONOS.terminal), el("span", "hilo-titulo", h.titulo || "(sin título)"));
-    boton.title = `${h.titulo}\n${FECHA.format(fecha)}`;
-    if (h.id === hiloActual) boton.setAttribute("aria-current", "true");
-    boton.addEventListener("click", () => {
-      if (h.id !== hiloActual) retomar(h.id);
-    });
-    const mas = el("button", "hilo-mas");
-    mas.type = "button";
-    mas.title = "Más opciones";
-    mas.setAttribute("aria-label", `Más opciones de «${h.titulo || "(sin título)"}»`);
-    mas.setAttribute("aria-haspopup", "menu");
-    mas.setAttribute("aria-expanded", "false");
-    mas.append(icono(...ICONOS.puntos));
-    mas.addEventListener("click", () => (menuDe?.boton === mas ? cerrarMenuHilo() : abrirMenuHilo(h, mas)));
-    // El boton derecho abre el mismo menu, donde esta el puntero; la tecla de
-    // menu (sin puntero: llega en 0,0), junto a los tres puntos.
-    li.addEventListener("contextmenu", (e) => {
-      if (renombrando) return;
-      e.preventDefault();
-      abrirMenuHilo(h, mas, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : undefined);
-    });
-    li.append(boton, mas);
-    lista.append(li);
-  }
-  if (hilos.length > VISIBLES) {
+
+  if (vista.sobran > 0) {
     const mas = el("button", "ver-mas");
     mas.type = "button";
-    mas.setAttribute("aria-expanded", String(verTodos));
-    mas.append(icono(...ICONOS.abajo), el("span", undefined, verTodos ? "Ver menos" : "Ver más"));
+    mas.setAttribute("aria-expanded", String(verTodas));
+    mas.append(el("span", "fila-icono"), el("span", undefined, verTodas ? "Mostrar menos" : `Mostrar ${vista.sobran} más`));
     mas.addEventListener("click", () => {
-      verTodos = !verTodos;
-      pintarHilos(ultimosHilos);
+      verTodas = !verTodas;
+      pintarHilos();
+      listaHilos.querySelector<HTMLButtonElement>(".ver-mas")?.focus();
     });
-    nodos.push(mas);
+    grupo.append(mas);
   }
+
   // Repintar se lleva el boton con el foco (al acabar un turno se pide la
   // lista): con el teclado, el foco se quedaba en la nada. Vuelve a su fila.
   const enfocado = document.activeElement;
   const idEnfocado = enfocado?.closest("#hilos li")?.querySelector<HTMLButtonElement>(".hilo-abrir")?.dataset["hilo"];
   const enLosPuntos = enfocado?.classList.contains("hilo-mas") ?? false;
-  listaHilos.replaceChildren(...nodos);
+  listaHilos.replaceChildren(grupo);
   if (idEnfocado) {
     const abrir = listaHilos.querySelector<HTMLButtonElement>(`.hilo-abrir[data-hilo="${idEnfocado}"]`);
     (enLosPuntos ? (abrir?.nextElementSibling as HTMLButtonElement | null) : abrir)?.focus();
   }
 }
+
+function filaDeHilo(fila: FilaDeHilo): HTMLLIElement {
+  const h = fila.hilo;
+  const li = el("li");
+  const esLaAbierta = h === null || h.id === hiloActual;
+  const trabaja = ocupada && esLaAbierta;
+  if (trabaja) li.dataset["trabajando"] = "";
+  const boton = el("button", "hilo-abrir");
+  boton.type = "button";
+  if (esLaAbierta) boton.setAttribute("aria-current", "true");
+  const marca = el("span", "hilo-marca");
+  marca.setAttribute("aria-hidden", "true");
+  // Mientras trabaja, la hora no: es ahora, y lo dice el punto.
+  const cuando = el("span", "hilo-cuando", trabaja ? "" : cuandoCorto(new Date(fila.actualizado), new Date()));
+  cuando.dataset["fecha"] = fila.actualizado;
+  boton.append(marca, el("span", "hilo-titulo", fila.titulo || "(sin título)"), cuando);
+  if (trabaja) boton.append(el("span", "solo-lector", ", trabajando"));
+  li.append(boton);
+  if (!h) {
+    boton.title = `${fila.titulo}\nSe guarda al acabar su primera respuesta.`;
+    return li;
+  }
+  boton.dataset["hilo"] = h.id;
+  boton.title = `${h.titulo}\n${FECHA.format(new Date(h.actualizado))}`;
+  boton.addEventListener("click", () => {
+    if (h.id !== hiloActual) retomar(h.id);
+  });
+  const mas = el("button", "hilo-mas");
+  mas.type = "button";
+  mas.title = "Más opciones";
+  mas.setAttribute("aria-label", `Más opciones de «${h.titulo || "(sin título)"}»`);
+  mas.setAttribute("aria-haspopup", "menu");
+  mas.setAttribute("aria-expanded", "false");
+  mas.append(icono(...ICONOS.puntos));
+  mas.addEventListener("click", () => (menuDe?.boton === mas ? cerrarMenuHilo() : abrirMenuHilo(h, mas)));
+  // El boton derecho abre el mismo menu, donde esta el puntero; la tecla de
+  // menu (sin puntero: llega en 0,0), junto a los tres puntos.
+  li.addEventListener("contextmenu", (e) => {
+    if (renombrando) return;
+    e.preventDefault();
+    abrirMenuHilo(h, mas, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : undefined);
+  });
+  li.append(mas);
+  return li;
+}
+
+/** Cuanto hace se queda viejo con la ventana abierta: cada minuto se rehace, sin repintar la lista. */
+setInterval(() => {
+  const ahora = new Date();
+  for (const celda of listaHilos.querySelectorAll<HTMLElement>("li:not([data-trabajando]) .hilo-cuando")) {
+    celda.textContent = cuandoCorto(new Date(celda.dataset["fecha"] ?? ""), ahora);
+  }
+}, 60_000);
+
+// ── Buscar ─────────────────────────────────────────────────────
+
+/**
+ * Buscar se vuelve un campo en la misma fila y filtra la lista por el nombre
+ * mientras se escribe (`coincide`, en `lateral.ts`). Escape lo borra y lo
+ * cierra; salir de el vacio, tambien. Lo escrito se queda al abrir una
+ * conversacion: se ve arriba, y se borra con Escape.
+ */
+function abrirBusqueda(): void {
+  buscar.hidden = true;
+  buscarCampo.hidden = false;
+  buscarHilos.focus();
+}
+
+function cerrarBusqueda(devolverFoco: boolean): void {
+  buscarHilos.value = "";
+  buscarCampo.hidden = true;
+  buscar.hidden = false;
+  if (consulta) {
+    consulta = "";
+    pintarHilos();
+  }
+  if (devolverFoco) buscar.focus();
+}
+
+buscar.addEventListener("click", abrirBusqueda);
+// El marco entero es el campo: un clic en la lupa tambien escribe.
+buscarCampo.addEventListener("click", () => buscarHilos.focus());
+buscarHilos.addEventListener("input", () => {
+  consulta = buscarHilos.value;
+  pintarHilos();
+});
+buscarHilos.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    // Que no llegue al Escape de la ventana, que detiene el turno en marcha.
+    e.preventDefault();
+    e.stopPropagation();
+    cerrarBusqueda(true);
+  } else if (e.key === "ArrowDown") {
+    e.preventDefault();
+    listaHilos.querySelector<HTMLButtonElement>(".hilo-abrir")?.focus();
+  } else if (e.key === "Enter") {
+    // La primera que casa, como en un buscador.
+    e.preventDefault();
+    listaHilos.querySelector<HTMLButtonElement>(".hilo-abrir[data-hilo]")?.click();
+  }
+});
+buscarHilos.addEventListener("blur", () => {
+  if (!buscarHilos.value.trim()) cerrarBusqueda(false);
+});
 
 // ── El menu de cada conversacion (los tres puntos) ─────────────
 
@@ -1767,7 +1902,7 @@ function cerrarMenuHilo(devolverFoco = false, repintar = true): void {
   menuHilo.replaceChildren();
   boton.setAttribute("aria-expanded", "false");
   if (devolverFoco && boton.isConnected) boton.focus();
-  if (repintar && repintarAlAcabar && !renombrando) pintarHilos(ultimosHilos);
+  if (repintar && repintarAlAcabar && !renombrando) pintarHilos();
 }
 
 /** La que se pregunta si eliminar, mientras el cuadro esta abierto. */
@@ -1803,8 +1938,7 @@ siEliminar.addEventListener("click", () => {
       porEliminar = null; // ya no hay fila a la que devolver el foco
       dialogoEliminar.close();
       // Fuera de la lista ya, sin esperar a pedirla otra vez.
-      ultimosHilos = ultimosHilos.filter((h) => h.id !== hilo.id);
-      pintarHilos(ultimosHilos);
+      pintarHilos(ultimosHilos.filter((h) => h.id !== hilo.id));
       cargarHilos();
     },
     (error: Error) => {
@@ -1866,7 +2000,7 @@ function empezarARenombrar(hilo: HiloListado): void {
     const nuevo = campo.value.replace(/\s+/g, " ").trim();
     const volver = (): void => {
       renombrando = null;
-      pintarHilos(ultimosHilos);
+      pintarHilos();
       // Con el teclado, el foco vuelve a su fila; con un clic fuera, se queda donde se hizo.
       if (conTeclado) listaHilos.querySelector<HTMLButtonElement>(`.hilo-abrir[data-hilo="${hilo.id}"]`)?.focus();
     };

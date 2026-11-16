@@ -10,6 +10,18 @@
   </head>
   <body>
     <div class="app" id="app" data-vista="inicio">
+      <!-- El boton de plegar el lateral, fuera de el y fijo: con el lateral a la
+           vista se sienta en su cabecera y al plegarse viaja con su borde hasta la
+           barra (estilo.css). Primero en el DOM: el Tab lo encuentra arriba, donde
+           se ve. La flecha apunta adonde ira el lateral (usuario, 16-11). -->
+      <button class="boton-lateral" id="abrir-lateral" type="button" aria-label="Ocultar conversaciones" title="Ocultar conversaciones" aria-controls="lateral" aria-expanded="true">
+        <svg class="icono-lateral" viewBox="0 0 20 20" aria-hidden="true">
+          <rect x="2.75" y="3.75" width="14.5" height="12.5" rx="3.25" />
+          <path d="M7.25 3.75v12.5" />
+          <path class="icono-lateral-flecha" d="M13.5 7.25 10.75 10l2.75 2.75" />
+        </svg>
+      </button>
+
       <aside class="lateral" id="lateral" aria-label="Conversaciones">
         <div class="marca">
           <svg class="marca-icono" viewBox="0 0 24 24" aria-hidden="true">
@@ -19,24 +31,36 @@
           <span class="marca-nombre">escuadron</span>
         </div>
 
-        <button class="boton-nueva" id="nueva" type="button" aria-keyshortcuts="Control+K">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
-          <span>Nueva conversación</span>
-          <kbd class="atajo">Ctrl K</kbd>
-        </button>
-
-        <hr class="separador" />
+        <!-- Planas, como en las referencias del usuario (16-11): la principal se
+             distingue por su «+» en un circulo, no por una caja con borde. -->
+        <div class="acciones">
+          <button class="accion accion-nueva" id="nueva" type="button" aria-keyshortcuts="Control+K">
+            <span class="fila-icono" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></svg></span>
+            <span class="accion-texto">Nueva conversación</span>
+            <kbd class="atajo">Ctrl K</kbd>
+          </button>
+          <!-- Se vuelve un campo en la misma fila y filtra por el nombre (lateral.ts). -->
+          <button class="accion" id="buscar" type="button">
+            <span class="fila-icono" aria-hidden="true"><svg viewBox="0 0 16 16"><circle cx="7.25" cy="7.25" r="4.25" /><path d="m10.5 10.5 3 3" /></svg></span>
+            <span class="accion-texto">Buscar</span>
+          </button>
+          <div class="buscar-campo" id="buscar-campo" hidden>
+            <span class="fila-icono" aria-hidden="true"><svg viewBox="0 0 16 16"><circle cx="7.25" cy="7.25" r="4.25" /><path d="m10.5 10.5 3 3" /></svg></span>
+            <label class="solo-lector" for="buscar-hilos">Buscar conversaciones por el nombre</label>
+            <input id="buscar-hilos" type="search" placeholder="Buscar conversaciones" autocomplete="off" spellcheck="false" />
+          </div>
+        </div>
 
         <nav class="hilos" id="hilos" aria-label="Conversaciones de esta carpeta"></nav>
 
         <!-- Abajo, con su engranaje, como en Claude (usuario, 03-11). Abre Configuracion. -->
         <div class="lateral-pie">
           <button class="boton-ajustes" id="ajustes-boton" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="ajustes" aria-keyshortcuts="Control+Comma">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
+            <span class="fila-icono" aria-hidden="true"><svg viewBox="0 0 24 24">
               <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z" />
               <path d="M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6Z" />
-            </svg>
-            <span>Configuración</span>
+            </svg></span>
+            <span class="accion-texto">Configuración</span>
             <kbd class="atajo">Ctrl ,</kbd>
           </button>
         </div>
@@ -44,15 +68,8 @@
 
       <main class="principal">
         <header class="barra">
-          <!-- El de Claude (usuario, 28-09): pliega el lateral en ancho y abre el
-               cajon en estrecho. El panel del icono se llena si el lateral se ve. -->
-          <button class="boton-lateral" id="abrir-lateral" type="button" aria-label="Ocultar conversaciones" title="Ocultar conversaciones" aria-controls="lateral" aria-expanded="true">
-            <svg class="icono-lateral" viewBox="0 0 16 16" aria-hidden="true">
-              <rect class="icono-lateral-panel" x="3" y="4" width="2.1" height="8" rx="0.7" />
-              <rect x="1.75" y="2.5" width="12.5" height="11" rx="2.5" />
-              <path d="M6.25 2.5v11" />
-            </svg>
-          </button>
+          <!-- A la izquierda, con el lateral plegado, se pone el boton de plegar,
+               que es fijo y vive arriba del todo (ver su comentario). -->
           <h1 class="barra-titulo">
             <span id="barra-carpeta">escuadron</span>
             <span class="barra-raya" aria-hidden="true">—</span>

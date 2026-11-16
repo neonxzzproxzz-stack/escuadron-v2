@@ -174,6 +174,7 @@ const ARCHIVOS: Record<string, { archivo: string; tipo: string }> = {
   "/adjuntos.js": { archivo: "adjuntos.js", tipo: "text/javascript; charset=utf-8" },
   "/filas.js": { archivo: "filas.js", tipo: "text/javascript; charset=utf-8" },
   "/seguir.js": { archivo: "seguir.js", tipo: "text/javascript; charset=utf-8" },
+  "/lateral.js": { archivo: "lateral.js", tipo: "text/javascript; charset=utf-8" },
   "/inicio.js": { archivo: "inicio.js", tipo: "text/javascript; charset=utf-8" },
   "/menus.js": { archivo: "menus.js", tipo: "text/javascript; charset=utf-8" },
   "/aspecto.js": { archivo: "aspecto.js", tipo: "text/javascript; charset=utf-8" },
