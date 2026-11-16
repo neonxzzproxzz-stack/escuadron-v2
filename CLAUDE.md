@@ -23,8 +23,8 @@ la ilustración de fondo, paneles de vidrio y el redactor como el de Claude
 ↵ dentro de la caja sin tecla rellena, el modelo abajo). En el tema oscuro, el
 inicio es la caja en el centro sin explicar lo de siempre: chips solo para lo que
 en esa carpeta no es lo normal, y la lista entera en Configuración (usuario, 06-11). El
-lateral, el de sus dos referencias (16-11): la carpeta encabeza sus conversaciones y
-cada una dice cuánto hace. No se cambia sin preguntarle, y un diseño suyo de UNA pieza es solo para esa pieza (usuario, 02-11).
+lateral, el de sus dos referencias (16-11): la carpeta encabeza sus conversaciones, las
+pliega con la flecha tras su nombre, como en Claude, y cada una dice cuánto hace. No se cambia sin preguntarle, y un diseño suyo de UNA pieza es solo para esa pieza (usuario, 02-11).
 
 ## Comandos
 
