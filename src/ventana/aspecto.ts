@@ -21,11 +21,41 @@
 
 import type { EstadoDelFondo, Fondo, Tema } from "../eventos.js";
 
+/**
+ * Los temas que hay (usuario, 03-11 y 16-11-2026). Lo que llega de la ventana o
+ * del archivo se mira contra esto. Aqui y no en `recuerdo.ts`, que usa `node:fs`:
+ * la ventana tambien la necesita, para leer el de `data-tema`.
+ *
+ * Espejo es el oscuro que le gusto, con su imagen, y el vidrio desenfocado de
+ * los selectores tambien en el plan y en las filas del hilo («lo de crear, lo
+ * que corre python»). Es otro tema y no un cambio del oscuro: ese se queda como
+ * lo eligio. Lo que lo hace distinto es solo CSS (`estilo.css`).
+ */
+export const TEMAS = ["escuadron", "oscuro", "espejo"] as const satisfies readonly Tema[];
+
+/** Si `valor` es uno de `TEMAS`: lo de `data-tema` es texto, y uno que no se conoce no se pinta. */
+export function esTema(valor: unknown): valor is Tema {
+  return (TEMAS as readonly unknown[]).includes(valor);
+}
+
 /** Los que hay. Lo que llega de la ventana o del archivo se mira contra esto. */
 export const FONDOS = ["liso", "ilustracion", "imagen"] as const satisfies readonly Fondo[];
 
-/** El de cada tema mientras no se elija otro: el que tenia antes de poder elegir. */
-export const FONDO_DE_SIEMPRE: Readonly<Record<Tema, Fondo>> = { escuadron: "ilustracion", oscuro: "liso" };
+/**
+ * El de cada tema mientras no se elija otro. Los dos primeros, el que tenian
+ * antes de poder elegir. Espejo, la imagen de la persona: su vidrio desenfoca
+ * lo de detras, y encima del liso no se veria; mientras no hay ninguna, se ve
+ * la ilustracion (`SIN_IMAGEN`), y en cuanto la hay, la suya, la suba desde el
+ * tema que sea.
+ */
+export const FONDO_DE_SIEMPRE: Readonly<Record<Tema, Fondo>> = { escuadron: "ilustracion", oscuro: "liso", espejo: "imagen" };
+
+/** Lo que se ve en vez de una imagen que no hay. En los dos primeros, el de siempre. */
+const SIN_IMAGEN: Readonly<Record<Tema, Exclude<Fondo, "imagen">>> = {
+  escuadron: "ilustracion",
+  oscuro: "liso",
+  espejo: "ilustracion",
+};
 
 /**
  * Cuanto se oscurece la imagen de la persona, en %: los pasos del deslizador.
@@ -117,11 +147,12 @@ export function medidaDelFondo(ancho: number, alto: number): { ancho: number; al
 
 /**
  * El fondo que se ve en un tema: el suyo, salvo que sea una imagen que no hay
- * (se borro a mano, o no se pudo leer); entonces, el de siempre de ese tema.
+ * (no se ha elegido ninguna, se borro a mano o no se pudo leer); entonces, el
+ * de siempre de ese tema, o la ilustracion en Espejo (`SIN_IMAGEN`).
  */
 export function fondoQueSeVe(estado: Pick<EstadoDelFondo, "fondos" | "imagen">, tema: Tema): Fondo {
   const suyo = estado.fondos[tema];
-  return suyo === "imagen" && !estado.imagen ? FONDO_DE_SIEMPRE[tema] : suyo;
+  return suyo === "imagen" && !estado.imagen ? SIN_IMAGEN[tema] : suyo;
 }
 
 /** Lo que dice la muestra de un tema en Configuracion, debajo de su nombre. */

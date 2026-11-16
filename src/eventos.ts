@@ -309,10 +309,11 @@ export interface CambioDeModo {
 
 /**
  * El aspecto de la ventana (usuario, 03-11-2026): el de escuadron, con la
- * imagen, u oscuro. La lista de verdad es `TEMAS`, en `recuerdo.ts`: la ventana
- * solo importa tipos de aqui.
+ * imagen, u oscuro; y desde el 16-11, espejo: el oscuro con el vidrio de los
+ * selectores en las piezas del hilo. La lista de verdad es `TEMAS`, en
+ * `ventana/aspecto.ts`: la ventana solo importa tipos de aqui.
  */
-export type Tema = "escuadron" | "oscuro";
+export type Tema = "escuadron" | "oscuro" | "espejo";
 
 /** Se eligio otro tema en una ventana: todas lo pintan. Como `CambioDeModo`, no va al registro. */
 export interface CambioDeTema {

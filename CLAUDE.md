@@ -441,9 +441,13 @@ lo estrecho, en el panel.
   - Carpeta: `--dir` → la guardada si sigue existiendo (si no, se dice y va
     `trabajo`, porque la caja la crearía vacía) → `trabajo`.
   - Tema y fondo (usuario, 03-11 y 15-11; «Configuración», abajo del lateral o
-    Ctrl+,, un diálogo con secciones): `escuadron` u `oscuro`, de `TEMAS`, y el
-    fondo de CADA tema (`FONDOS`, `ventana/aspecto.ts`: liso, la ilustración o la
-    imagen de la persona; sin elegir, el de antes, `FONDO_DE_SIEMPRE`). Aquí y no
+    Ctrl+,, un diálogo con secciones): `escuadron`, `oscuro` o `espejo`, de `TEMAS`
+    (`ventana/aspecto.ts`), y el fondo de CADA tema (`FONDOS`: liso, la ilustración
+    o la imagen de la persona; sin elegir, el de antes, `FONDO_DE_SIEMPRE`). **Espejo
+    (16-11) es el oscuro con el vidrio de los selectores en las piezas del hilo**:
+    toda regla del oscuro nombra a los dos (`:is(...)`, lo vigila `aspecto.test.ts`),
+    su fondo de siempre es la imagen (la ilustración mientras no hay) y desenfoca lo
+    que se mueve al desplazar, lo que los otros evitan [SIN MEDIR en su equipo]. Aquí y no
     en `localStorage`: el origen lleva el puerto, otro en cada arranque. El
     servidor pone los dos en `<html data-tema data-fondo>` al servir la página
     (con el saludo, la oscura enseñaba la imagen hasta conectarse); uno

@@ -21,8 +21,8 @@ import {
 } from "./adjuntos.js";
 import type { AdjuntoVisto } from "./adjuntos.js";
 import {
-  FONDO_DE_SIEMPRE, OSCURECER_DE_SIEMPRE, TOPE_IMAGEN, detalleDelFondo, fondoQueSeVe, medidaDelFondo, pasaDelTope,
-  revisarArchivoDeImagen,
+  FONDO_DE_SIEMPRE, OSCURECER_DE_SIEMPRE, TOPE_IMAGEN, detalleDelFondo, esTema, fondoQueSeVe, medidaDelFondo,
+  pasaDelTope, revisarArchivoDeImagen,
 } from "./aspecto.js";
 import { esperaTras, textoDeEspera } from "./espera.js";
 import { cuentas, restoDelResultado, verbo } from "./filas.js";
@@ -2218,7 +2218,7 @@ document.addEventListener("click", (e) => {
  * salir el foco y se cierra con Escape. Lo que se elige se ve al momento,
  * detras, sin esperar al servidor.
  */
-const NOMBRE_DEL_TEMA: Record<Tema, string> = { escuadron: "Escuadron", oscuro: "Oscuro" };
+const NOMBRE_DEL_TEMA: Record<Tema, string> = { escuadron: "Escuadron", oscuro: "Oscuro", espejo: "Espejo" };
 
 /** El fondo de cada tema, la imagen y lo oscurecido, segun el servidor (el saludo y el evento `fondo`). */
 let fondoAhora: EstadoDelFondo = {
@@ -2233,7 +2233,14 @@ let subiendoImagen = false;
 
 /** El que se ve: el de la pagina (lo pone el servidor al servirla), no el del saludo, que llega despues. */
 function temaQueSeVe(): Tema {
-  return document.documentElement.dataset["tema"] === "oscuro" ? "oscuro" : "escuadron";
+  const tema = document.documentElement.dataset["tema"];
+  return esTema(tema) ? tema : "escuadron";
+}
+
+/** El tema de una muestra de Configuracion: su `data-tema`, que tiene que ser uno de los que hay. */
+function temaDe(opcion: HTMLElement): Tema | null {
+  const tema = opcion.dataset["tema"];
+  return esTema(tema) ? tema : null;
 }
 
 function ponerTema(tema: Tema): void {
@@ -2257,7 +2264,8 @@ function pintarAspecto(): void {
   raiz.style.setProperty("--oscurecer", String(fondoAhora.oscurecer / 100));
 
   for (const opcion of opcionesDeTema) {
-    const suyo = opcion.dataset["tema"] === "oscuro" ? "oscuro" : "escuadron";
+    const suyo = temaDe(opcion);
+    if (!suyo) continue;
     const fondo = fondoQueSeVe(fondoAhora, suyo);
     opcion.dataset["fondo"] = fondo;
     opcion.setAttribute("aria-checked", String(suyo === tema));
@@ -2566,7 +2574,10 @@ function flechasDeRadios(opciones: HTMLButtonElement[], elegir: (o: HTMLButtonEl
   }
 }
 
-flechasDeRadios(opcionesDeTema, (o) => elegirTema(o.dataset["tema"] === "oscuro" ? "oscuro" : "escuadron"));
+flechasDeRadios(opcionesDeTema, (o) => {
+  const tema = temaDe(o);
+  if (tema) elegirTema(tema);
+});
 flechasDeRadios(
   opcionesDeFondo,
   (o) => elegirFondo((o.dataset["fondo"] ?? "liso") as Fondo),
