@@ -29,34 +29,16 @@
 
         <nav class="hilos" id="hilos" aria-label="Conversaciones de esta carpeta"></nav>
 
-        <!-- Abajo, con su engranaje, como en Claude (usuario, 03-11). Hoy, el tema. -->
-        <div class="lateral-pie" id="selector-ajustes">
-          <button class="boton-ajustes" id="ajustes-boton" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="menu-ajustes">
+        <!-- Abajo, con su engranaje, como en Claude (usuario, 03-11). Abre Configuracion. -->
+        <div class="lateral-pie">
+          <button class="boton-ajustes" id="ajustes-boton" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="ajustes" aria-keyshortcuts="Control+Comma">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z" />
               <path d="M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6Z" />
             </svg>
             <span>Configuración</span>
+            <kbd class="atajo">Ctrl ,</kbd>
           </button>
-          <div class="menu menu-ajustes" id="menu-ajustes" role="dialog" aria-label="Configuración" hidden>
-            <p class="menu-rotulo" id="rotulo-tema">Tema</p>
-            <div class="temas" role="radiogroup" aria-labelledby="rotulo-tema">
-              <button class="tema-opcion" type="button" role="radio" aria-checked="true" data-tema="escuadron">
-                <span class="tema-muestra" aria-hidden="true"><span></span></span>
-                <span class="tema-nombre">Escuadron</span>
-                <span class="tema-detalle">Con la ilustración</span>
-              </button>
-              <button class="tema-opcion" type="button" role="radio" aria-checked="false" data-tema="oscuro">
-                <span class="tema-muestra" aria-hidden="true"><span></span></span>
-                <span class="tema-nombre">Oscuro</span>
-                <span class="tema-detalle">Negro y vidrio gris</span>
-              </button>
-            </div>
-            <!-- La lista entera de lo que puede hacer el agente aqui (usuario, 06-11):
-                 para quien la busque, no en el inicio. `pintarFicha`, al abrir. -->
-            <p class="menu-rotulo menu-rotulo-seccion" id="rotulo-permisos">Permisos en esta carpeta</p>
-            <dl class="ficha" id="ficha" aria-labelledby="rotulo-permisos"></dl>
-          </div>
         </div>
       </aside>
 
@@ -231,6 +213,123 @@
           <button class="boton-sobrio" id="dialogo-eliminar-no" type="button">Cancelar</button>
           <button class="boton-peligro" id="dialogo-eliminar-si" type="button">Eliminar</button>
         </div>
+      </dialog>
+
+      <!-- Configuracion (usuario, 15-11: «mas estructurado y no asi tan tosco»):
+           una ventana con sus secciones a la izquierda, como la de Claude, en vez
+           del menu del ancho del lateral. Lo que se cambia se ve al momento detras. -->
+      <dialog class="ajustes" id="ajustes" aria-labelledby="ajustes-titulo">
+        <nav class="ajustes-lado" aria-labelledby="ajustes-titulo">
+          <h2 class="ajustes-titulo" id="ajustes-titulo">Configuración</h2>
+          <div class="ajustes-secciones" role="tablist" aria-orientation="vertical" aria-label="Secciones de la configuración">
+            <button class="ajustes-seccion" id="seccion-aspecto" type="button" role="tab" aria-selected="true" aria-controls="panel-aspecto">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 3a9 9 0 0 0 0 18c1 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.6-.4-1.1 0-.9.7-1.6 1.6-1.6h1.9a5.3 5.3 0 0 0 5.3-5.3C21.6 6.7 17.3 3 12 3Z" />
+                <circle cx="7.5" cy="11.5" r="1.1" fill="currentColor" stroke="none" />
+                <circle cx="10" cy="7.5" r="1.1" fill="currentColor" stroke="none" />
+                <circle cx="14.5" cy="7.5" r="1.1" fill="currentColor" stroke="none" />
+                <circle cx="17" cy="11" r="1.1" fill="currentColor" stroke="none" />
+              </svg>
+              <span>Apariencia</span>
+            </button>
+            <button class="ajustes-seccion" id="seccion-carpeta" type="button" role="tab" aria-selected="false" aria-controls="panel-carpeta" tabindex="-1">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 5.8v5.4c0 4.3 2.9 8 7 9.3 4.1-1.3 7-5 7-9.3V5.8Z" /><path d="m9.2 12 2 2 3.8-3.8" /></svg>
+              <span>Esta carpeta</span>
+            </button>
+          </div>
+        </nav>
+
+        <div class="ajustes-cuerpo">
+          <section class="ajustes-panel" id="panel-aspecto" role="tabpanel" aria-labelledby="seccion-aspecto">
+            <header class="ajustes-cabecera">
+              <h3>Apariencia</h3>
+              <p>Cómo se ve la ventana. Se guarda solo, para la próxima vez.</p>
+            </header>
+
+            <div class="ajuste">
+              <div class="ajuste-texto">
+                <h4 id="rotulo-tema">Tema</h4>
+                <p>El color de los paneles y del texto. Cada tema recuerda su fondo.</p>
+              </div>
+              <div class="temas" role="radiogroup" aria-labelledby="rotulo-tema">
+                <button class="tema-opcion" type="button" role="radio" aria-checked="true" data-tema="escuadron" data-fondo="ilustracion">
+                  <span class="muestra" aria-hidden="true"><span class="muestra-lateral"></span><span class="muestra-titulo"></span><span class="muestra-caja"></span></span>
+                  <span class="tema-textos">
+                    <span class="tema-nombre">Escuadron</span>
+                    <span class="tema-detalle">Con la ilustración</span>
+                  </span>
+                </button>
+                <button class="tema-opcion" type="button" role="radio" aria-checked="false" data-tema="oscuro" data-fondo="liso" tabindex="-1">
+                  <span class="muestra" aria-hidden="true"><span class="muestra-lateral"></span><span class="muestra-titulo"></span><span class="muestra-caja"></span></span>
+                  <span class="tema-textos">
+                    <span class="tema-nombre">Oscuro</span>
+                    <span class="tema-detalle">Fondo liso</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <!-- El de cada tema (usuario, 15-11: «que al estilo oscuro tambien se le
+                 pueda poner una imagen»). Soltar una imagen aqui la usa. -->
+            <div class="ajuste ajuste-fondo" id="ajuste-fondo">
+              <div class="ajuste-cabeza">
+                <div class="ajuste-texto">
+                  <h4 id="rotulo-fondo">Fondo</h4>
+                  <p id="fondo-explicacion">Lo que va detrás en el tema Escuadron.</p>
+                </div>
+                <button class="boton-sobrio boton-imagen" id="elegir-imagen" type="button" aria-describedby="fondo-pista">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><circle cx="9" cy="10" r="1.6" /><path d="m20.5 15.5-4.2-4.2a1.5 1.5 0 0 0-2.1 0L5 19.5" /></svg>
+                  <span id="elegir-imagen-texto">Elegir imagen…</span>
+                </button>
+              </div>
+              <div class="fondos" role="radiogroup" aria-labelledby="rotulo-fondo" aria-describedby="fondo-explicacion">
+                <button class="fondo-opcion" type="button" role="radio" aria-checked="false" data-fondo="liso" tabindex="-1">
+                  <span class="fondo-muestra" aria-hidden="true"></span>
+                  <span class="fondo-nombre">Liso</span>
+                </button>
+                <button class="fondo-opcion" type="button" role="radio" aria-checked="true" data-fondo="ilustracion">
+                  <span class="fondo-muestra" aria-hidden="true"></span>
+                  <span class="fondo-nombre">Ilustración</span>
+                </button>
+                <button class="fondo-opcion" type="button" role="radio" aria-checked="false" data-fondo="imagen" data-vacia="" tabindex="-1">
+                  <span class="fondo-muestra" aria-hidden="true">
+                    <svg class="fondo-mas" viewBox="0 0 24 24"><path d="M12 7v10M7 12h10" /></svg>
+                  </span>
+                  <span class="fondo-nombre">Tu imagen</span>
+                </button>
+              </div>
+              <p class="ajuste-pista" id="fondo-pista">También puedes soltar aquí una imagen: PNG, JPG, WebP, GIF, BMP o AVIF.</p>
+              <p class="ajuste-aviso" id="aviso-fondo" role="alert" hidden></p>
+              <input class="solo-lector" id="archivo-fondo" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif" tabindex="-1" aria-hidden="true" />
+            </div>
+
+            <!-- Solo con una imagen tuya: la ilustracion trae su velo hecho con ella. -->
+            <div class="ajuste ajuste-fila" id="ajuste-oscurecer" hidden>
+              <div class="ajuste-texto">
+                <h4 id="rotulo-oscurecer">Oscurecer la imagen</h4>
+                <p id="oscurecer-pista">Para que el texto se lea encima.</p>
+              </div>
+              <div class="deslizador">
+                <input id="oscurecer" type="range" min="0" max="80" step="10" value="30" aria-labelledby="rotulo-oscurecer" aria-describedby="oscurecer-pista" />
+                <output id="oscurecer-valor" for="oscurecer" aria-hidden="true">30 %</output>
+              </div>
+            </div>
+          </section>
+
+          <!-- La lista entera de lo que puede hacer el agente aqui (usuario, 06-11):
+               para quien la busque, no en el inicio. `pintarFicha`, al abrir. -->
+          <section class="ajustes-panel" id="panel-carpeta" role="tabpanel" aria-labelledby="seccion-carpeta" tabindex="0" hidden>
+            <header class="ajustes-cabecera">
+              <h3>Esta carpeta</h3>
+              <p>Lo que el agente puede hacer en <span class="ajustes-carpeta" id="carpeta-nombre"></span>. Sale de lo que cumple la máquina, y se mira otra vez en cada conversación.</p>
+            </header>
+            <dl class="ficha" id="ficha" aria-label="Permisos en esta carpeta"></dl>
+          </section>
+        </div>
+
+        <button class="ajustes-cerrar" id="ajustes-cerrar" type="button" aria-label="Cerrar la configuración" title="Cerrar (Esc)">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" /></svg>
+        </button>
       </dialog>
     </div>
   </body>

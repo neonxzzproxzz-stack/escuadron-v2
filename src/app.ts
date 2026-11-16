@@ -33,7 +33,16 @@ import { resolverEjecutable } from "./comando.js";
 import { fuenteDeOficio } from "./oficio/oficio.js";
 import { listarModelos, puedeUsar } from "./modelos.js";
 import { Puntos } from "./puntos.js";
-import { claveDeProveedor, decidirArranque, leerRecuerdo, recordar, recordarTema, rutaDelRecuerdo } from "./recuerdo.js";
+import {
+  claveDeProveedor,
+  decidirArranque,
+  leerRecuerdo,
+  recordar,
+  recordarFondo,
+  recordarTema,
+  rutaDeLaImagen,
+  rutaDelRecuerdo,
+} from "./recuerdo.js";
 import { anadirAlRegistro, lineaDeRegistro, rutaDelRegistro } from "./registro.js";
 import { arrancarServidor } from "./servidor.js";
 import { elegirCarpetaEnWindows } from "./selector-carpeta.js";
@@ -128,6 +137,16 @@ async function main(): Promise<number> {
     porDefecto: { carpeta: "trabajo", modelo: "gpt-4o-mini" },
   });
   let recuerdoRoto = false;
+  /** Para la proxima vez. Si no se puede escribir, se dice una vez: repetirlo en cada cambio taparia lo demas. */
+  const guardarRecuerdo = (guardar: () => void): void => {
+    try {
+      guardar();
+    } catch (error) {
+      if (recuerdoRoto) return;
+      recuerdoRoto = true;
+      console.error(`  No se pudo guardar en ${archivoDelRecuerdo} (${(error as Error).message}): la proxima vez no lo recordare.`);
+    }
+  };
   // Un `pedir` por modelo, cada uno con su tope de salida (`topes.ts`), hecho la
   // primera vez que hace falta: la ventana deja elegir otro entre turnos (ver
   // `/api/modelo` en `servidor.ts`). Lo que no vale del tope, aqui, como lo de
@@ -169,6 +188,10 @@ async function main(): Promise<number> {
     modelo,
     soloPlan: Boolean(values.plan),
     ...(leido.recuerdo?.tema ? { tema: leido.recuerdo.tema } : {}),
+    ...(leido.recuerdo?.fondos ? { fondos: leido.recuerdo.fondos } : {}),
+    ...(leido.recuerdo?.oscurecer !== undefined ? { oscurecer: leido.recuerdo.oscurecer } : {}),
+    // Al lado de `recuerdo.json`: la imagen de fondo que elija la persona, ya en WebP.
+    archivoDeImagen: rutaDeLaImagen(),
     llamada,
     modelos,
     pedirPara,
@@ -202,24 +225,9 @@ async function main(): Promise<number> {
       }
     },
     // Para la proxima vez: el servidor avisa al arrancar y en cada cambio.
-    alCambiar: (ahora) => {
-      try {
-        recordar({ ...ahora, proveedor }, archivoDelRecuerdo);
-      } catch (error) {
-        if (recuerdoRoto) return;
-        recuerdoRoto = true;
-        console.error(`  No se pudo guardar en ${archivoDelRecuerdo} (${(error as Error).message}): la proxima vez no lo recordare.`);
-      }
-    },
-    alCambiarTema: (tema) => {
-      try {
-        recordarTema(tema, archivoDelRecuerdo);
-      } catch (error) {
-        if (recuerdoRoto) return;
-        recuerdoRoto = true;
-        console.error(`  No se pudo guardar en ${archivoDelRecuerdo} (${(error as Error).message}): la proxima vez no lo recordare.`);
-      }
-    },
+    alCambiar: (ahora) => guardarRecuerdo(() => recordar({ ...ahora, proveedor }, archivoDelRecuerdo)),
+    alCambiarTema: (tema) => guardarRecuerdo(() => recordarTema(tema, archivoDelRecuerdo)),
+    alCambiarFondo: (fondo) => guardarRecuerdo(() => recordarFondo(fondo, archivoDelRecuerdo)),
     alQuedarseSolo: () => {
       console.log("\n  Ventana cerrada. Hasta luego.\n");
       void cerrar();

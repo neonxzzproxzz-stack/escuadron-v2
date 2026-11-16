@@ -46,6 +46,11 @@ describe("esperaTras: cuando se espera al modelo", () => {
     expect(esperaTras("tema", 9_000, 1_000)).toBe(1_000);
     expect(esperaTras("tema", 9_000, null)).toBe(null);
   });
+
+  it("cambiar el fondo o la imagen a mitad de una espera, tampoco", () => {
+    expect(esperaTras("fondo", 9_000, 1_000)).toBe(1_000);
+    expect(esperaTras("fondo", 9_000, null)).toBe(null);
+  });
 });
 
 describe("textoDeEspera", () => {

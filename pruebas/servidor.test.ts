@@ -25,7 +25,7 @@ import { Conversacion } from "../src/bucle.js";
 import { Caja } from "../src/caja.js";
 import type { Pedir } from "../src/bucle.js";
 import { eventosRotos } from "../src/eventos.js";
-import type { Evento, EventoDeSesion } from "../src/eventos.js";
+import type { EstadoDelFondo, Evento, EventoDeSesion } from "../src/eventos.js";
 import { guardarHilo } from "../src/hilos.js";
 import { mensajeDe } from "../src/marcas.js";
 import { arrancarServidor } from "../src/servidor.js";
@@ -33,6 +33,7 @@ import type { OpcionesDeServidor, Servidor } from "../src/servidor.js";
 import { Puntos } from "../src/puntos.js";
 import type { RedDeSeguridad } from "../src/puntos.js";
 import { Sesion } from "../src/sesion.js";
+import { TOPE_IMAGEN } from "../src/ventana/aspecto.js";
 import { Banco, ModeloDeMentira, PathDePrueba, RedEnMemoria, contesta, llamada } from "./banco.js";
 
 const TOKEN = "token-de-prueba-0123456789";
@@ -159,10 +160,12 @@ interface Escucha {
         soloPlan: boolean;
         hilo?: { id: string; titulo: string } | null;
         ficha?: { raiz: string; programas: string[]; aprobados: string[]; deshacer: string | null; prohibe: string[] };
+        fondo?: EstadoDelFondo;
       }
     | { tipo: "modelo"; modelo: string }
     | { tipo: "modo"; soloPlan: boolean }
     | { tipo: "tema"; tema: string }
+    | { tipo: "fondo"; fondo: EstadoDelFondo }
   >;
   hasta: (basta: (e: Escucha["eventos"][number]) => boolean, plazo?: number) => Promise<void>;
   cerrar: () => void;
@@ -232,6 +235,10 @@ describe("lo que se sirve", () => {
     const csp = String(r.cabeceras["content-security-policy"]);
     expect(csp).toContain("default-src 'none'");
     expect(csp).toContain("script-src 'self'");
+    // La imagen de fondo de la persona llega por la API, con la llave, y se pinta
+    // desde un `blob:` que solo puede hacer esta pagina. Nada de otro sitio.
+    expect(csp).toContain("img-src 'self' data: blob:;");
+    expect(csp).not.toMatch(/https?:/);
     expect(r.cabeceras["x-content-type-options"]).toBe("nosniff");
   });
 
@@ -1458,6 +1465,273 @@ describe("el tema de la ventana (con la imagen u oscuro)", () => {
     });
     expect((await tema("oscuro")).estado).toBe(200);
     expect(await pagina()).toContain('data-tema="oscuro"');
+  });
+});
+
+describe("el fondo de la ventana: el de cada tema y la imagen de la persona", () => {
+  /**
+   * [usuario, 15-11-2026] «Que se pueda elegir la imagen de fondo que se quiera,
+   * y que al estilo oscuro tambien se le pueda poner una imagen.» Cada tema
+   * recuerda su fondo, y la pagina llega con el del tema de ahora, como con el
+   * tema: sin esperar al saludo. La imagen viaja en base64 dentro de un JSON
+   * (los POST, solo JSON) y sale por la API, con la llave: es de la persona.
+   */
+  let recordados: Array<{ fondos: Record<string, string>; oscurecer: number }>;
+  let imagen: string;
+
+  beforeEach(() => {
+    recordados = [];
+    imagen = path.join(base, "datos", "fondo.webp");
+    writeFileSync(path.join(ventana, "index.html"), '<!doctype html>\n<html lang="es">\n<title>escuadron</title>');
+  });
+
+  /** Lo que reconoce el servidor como WebP: `RIFF`, el tamano y `WEBP`. Lo de detras distingue una de otra. */
+  const webp = (contenido = "una foto"): Buffer =>
+    Buffer.concat([Buffer.from("RIFF\x00\x00\x00\x00WEBPVP8 ", "latin1"), Buffer.from(contenido)]);
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  const subir = (bytes: Buffer, deTema: unknown = "oscuro"): Promise<Contestado> =>
+    api("/api/imagen", { tema: deTema, imagen: bytes.toString("base64") });
+  const pagina = async (): Promise<string> => (await http("GET", "/")).cuerpo;
+  const conImagen = (extra: Partial<OpcionesDeServidor> = {}): Promise<Servidor> =>
+    arrancar({ archivoDeImagen: imagen, alCambiarFondo: (f) => recordados.push(f), ...extra });
+  const saludoDe = async (): Promise<EstadoDelFondo | undefined> => {
+    const escucha = await escuchar();
+    await escucha.hasta((e) => e.tipo === "hola");
+    escucha.cerrar();
+    const hola = escucha.eventos[0];
+    return hola?.tipo === "hola" ? hola.fondo : undefined;
+  };
+
+  /** La imagen tal cual: `http` lee el cuerpo como texto y estropearia los bytes. */
+  function bajar(cabeceras: Record<string, string>): Promise<{ estado: number; cabeceras: IncomingMessage["headers"]; bytes: Buffer }> {
+    return new Promise((listo, fallo) => {
+      const peticion = request(
+        { host: "127.0.0.1", port: servidor.puerto, method: "GET", path: "/api/imagen", headers: cabeceras },
+        (res) => {
+          const trozos: Buffer[] = [];
+          res.on("data", (trozo: Buffer) => trozos.push(trozo));
+          res.on("end", () => listo({ estado: res.statusCode ?? 0, cabeceras: res.headers, bytes: Buffer.concat(trozos) }));
+        },
+      );
+      peticion.on("error", fallo);
+      peticion.end();
+    });
+  }
+
+  it("sin nada guardado, cada tema con el suyo de siempre: la pagina y el saludo lo traen", async () => {
+    await arrancar();
+
+    expect(await pagina()).toMatch(/<html [^>]*data-fondo="ilustracion"[^>]*lang="es">/);
+    expect(await saludoDe()).toEqual({ fondos: { escuadron: "ilustracion", oscuro: "liso" }, imagen: null, oscurecer: 30 });
+  });
+
+  it("en el tema oscuro, la pagina llega con el suyo", async () => {
+    await arrancar({ tema: "oscuro" });
+    expect(await pagina()).toMatch(/<html data-tema="oscuro" data-fondo="liso" lang="es">/);
+  });
+
+  it("arranca con lo guardado; si el de un tema es una imagen que ya no esta, el de siempre de ese tema", async () => {
+    await arrancar({ tema: "oscuro", fondos: { escuadron: "imagen", oscuro: "ilustracion" }, oscurecer: 50, archivoDeImagen: imagen });
+
+    expect(await pagina()).toContain('data-tema="oscuro" data-fondo="ilustracion"');
+    expect(await saludoDe()).toEqual({ fondos: { escuadron: "ilustracion", oscuro: "ilustracion" }, imagen: null, oscurecer: 50 });
+  });
+
+  it("con la imagen guardada, el tema que la tiene la ensena desde que se abre la pagina", async () => {
+    mkdirSync(path.dirname(imagen), { recursive: true });
+    writeFileSync(imagen, webp());
+    await arrancar({ tema: "oscuro", fondos: { oscuro: "imagen" }, archivoDeImagen: imagen });
+
+    expect(await pagina()).toContain('data-fondo="imagen"');
+    expect((await saludoDe())?.imagen).toMatch(/^[0-9a-f]{16}$/);
+  });
+
+  it("una guardada que no vale (otro formato) no se ofrece ni se sirve", async () => {
+    mkdirSync(path.dirname(imagen), { recursive: true });
+    writeFileSync(imagen, PNG);
+    await arrancar({ fondos: { escuadron: "imagen" }, archivoDeImagen: imagen });
+
+    expect(await saludoDe()).toMatchObject({ fondos: { escuadron: "ilustracion" }, imagen: null });
+    expect((await bajar({ "x-escuadron-token": TOKEN })).estado).toBe(404);
+  });
+
+  it("elegido en una ventana: todas se enteran, se guarda, y la pagina trae el del tema de ahora", async () => {
+    await conImagen();
+    const escucha = await escuchar();
+    const r = await api("/api/fondo", { tema: "escuadron", fondo: "liso" });
+    await escucha.hasta((e) => e.tipo === "fondo");
+    const mismo = await api("/api/fondo", { tema: "escuadron", fondo: "liso" });
+    escucha.cerrar();
+    const ahora = { fondos: { escuadron: "liso", oscuro: "liso" }, imagen: null, oscurecer: 30 };
+
+    expect(r.estado).toBe(200);
+    expect(JSON.parse(r.cuerpo)).toEqual({ fondo: ahora });
+    expect(escucha.eventos).toContainEqual({ tipo: "fondo", fondo: ahora });
+    expect(mismo.estado).toBe(200);
+    expect(recordados).toEqual([{ fondos: { escuadron: "liso", oscuro: "liso" }, oscurecer: 30 }]);
+    expect(await pagina()).toContain('data-tema="escuadron" data-fondo="liso"');
+
+    // El de otro tema se elige sin cambiar de tema, y se ve al cambiar.
+    expect((await api("/api/fondo", { tema: "oscuro", fondo: "ilustracion" })).estado).toBe(200);
+    expect(await pagina()).toContain('data-tema="escuadron" data-fondo="liso"');
+    expect((await api("/api/tema", { tema: "oscuro" })).estado).toBe(200);
+    expect(await pagina()).toContain('data-tema="oscuro" data-fondo="ilustracion"');
+  });
+
+  it("subir una imagen: se guarda entera, el tema que la pidio la usa, y se sirve solo con la llave", async () => {
+    await conImagen();
+    const escucha = await escuchar();
+    const foto = webp("una foto de la playa");
+    const r = await subir(foto, "oscuro");
+    await escucha.hasta((e) => e.tipo === "fondo");
+    escucha.cerrar();
+    const { fondo } = JSON.parse(r.cuerpo) as { fondo: EstadoDelFondo };
+
+    expect(r.estado).toBe(200);
+    expect(fondo).toEqual({ fondos: { escuadron: "ilustracion", oscuro: "imagen" }, imagen: expect.stringMatching(/^[0-9a-f]{16}$/), oscurecer: 30 });
+    expect(escucha.eventos).toContainEqual({ tipo: "fondo", fondo });
+    expect(readFileSync(imagen)).toEqual(foto);
+    expect(recordados).toEqual([{ fondos: { escuadron: "ilustracion", oscuro: "imagen" }, oscurecer: 30 }]);
+
+    const conLlave = await bajar({ "x-escuadron-token": TOKEN });
+    expect(conLlave.estado).toBe(200);
+    expect(conLlave.cabeceras["content-type"]).toBe("image/webp");
+    expect(conLlave.cabeceras["x-content-type-options"]).toBe("nosniff");
+    expect(conLlave.bytes).toEqual(foto);
+    expect((await bajar({})).estado).toBe(403);
+    expect((await bajar({ "x-escuadron-token": `${TOKEN}x` })).estado).toBe(403);
+
+    // Otra la sustituye, con otra huella, y la usa el tema que la pide.
+    const otra = await subir(webp("otra foto"), "escuadron");
+    const despues = (JSON.parse(otra.cuerpo) as { fondo: EstadoDelFondo }).fondo;
+    expect(despues.imagen).not.toBe(fondo.imagen);
+    expect(despues.fondos).toEqual({ escuadron: "imagen", oscuro: "imagen" });
+    expect((await bajar({ "x-escuadron-token": TOKEN })).bytes).toEqual(webp("otra foto"));
+    expect(await pagina()).toContain('data-fondo="imagen"');
+  });
+
+  it("lo que no vale no se guarda ni se avisa: otro formato, enorme, sin base64, sin imagen o sin tema", async () => {
+    await conImagen();
+    const escucha = await escuchar();
+    await escucha.hasta((e) => e.tipo === "hola");
+    const respuestas = await Promise.all([
+      subir(PNG),
+      subir(Buffer.concat([webp(), Buffer.alloc(TOPE_IMAGEN)])),
+      // Un WebP bueno con un caracter de mas: `Buffer.from` se lo saltaria callado.
+      api("/api/imagen", { tema: "oscuro", imagen: webp().toString("base64").replace(/^(.{8})/, "$1!") }),
+      api("/api/imagen", { tema: "oscuro", imagen: "" }),
+      api("/api/imagen", { tema: "oscuro" }),
+      subir(webp(), "rosa"),
+      api("/api/imagen", { imagen: webp().toString("base64") }),
+    ]);
+    escucha.cerrar();
+
+    expect(respuestas.map((r) => r.estado)).toEqual([400, 400, 400, 400, 400, 400, 400]);
+    expect(respuestas[0]!.cuerpo).toMatch(/WebP/);
+    expect(respuestas[1]!.cuerpo).toMatch(/MB/);
+    expect(existsSync(imagen)).toBe(false);
+    expect(recordados).toEqual([]);
+    expect(escucha.eventos.filter((e) => e.tipo === "fondo")).toEqual([]);
+  });
+
+  it("el cuerpo de la imagen tiene su tope, y el de las demas rutas sigue siendo 1 MB", async () => {
+    await conImagen();
+    const enorme = await api("/api/imagen", { tema: "oscuro", imagen: "A".repeat(10 * 1024 * 1024) });
+    const otra = await api("/api/fondo", { tema: "oscuro", fondo: "ilustracion", relleno: "x".repeat(1.5 * 1024 * 1024) });
+
+    expect(enorme.estado).toBe(413);
+    expect(otra.estado).toBe(413);
+    expect(recordados).toEqual([]);
+  });
+
+  it("elegir «imagen» sin una guardada se rechaza; lo que no es de la lista tampoco, y no llega a la pagina", async () => {
+    await conImagen();
+    const respuestas = await Promise.all([
+      api("/api/fondo", { tema: "oscuro", fondo: "imagen" }),
+      api("/api/fondo", { tema: "oscuro", fondo: "rosa" }),
+      api("/api/fondo", { tema: "claro", fondo: "liso" }),
+      api("/api/fondo", { tema: "escuadron", fondo: '"><script>alert(1)</script>' }),
+      api("/api/fondo", {}),
+    ]);
+
+    expect(respuestas.map((r) => r.estado)).toEqual([400, 400, 400, 400, 400]);
+    expect(respuestas[0]!.cuerpo).toMatch(/imagen/);
+    expect(respuestas[1]!.cuerpo).toContain("ilustracion");
+    expect(recordados).toEqual([]);
+    const html = await pagina();
+    expect(html).toContain('data-fondo="ilustracion"');
+    expect(html).not.toContain("script");
+  });
+
+  it("oscurecer: solo los pasos del deslizador, y se avisa y se guarda como el fondo", async () => {
+    await conImagen();
+    const escucha = await escuchar();
+    const r = await api("/api/oscurecer", { oscurecer: 60 });
+    await escucha.hasta((e) => e.tipo === "fondo");
+    escucha.cerrar();
+    const malos = await Promise.all([45, 90, -10, "60", null].map((valor) => api("/api/oscurecer", { oscurecer: valor })));
+
+    expect(r.estado).toBe(200);
+    expect((JSON.parse(r.cuerpo) as { fondo: EstadoDelFondo }).fondo.oscurecer).toBe(60);
+    expect(malos.map((m) => m.estado)).toEqual([400, 400, 400, 400, 400]);
+    expect(recordados).toEqual([{ fondos: { escuadron: "ilustracion", oscuro: "liso" }, oscurecer: 60 }]);
+    expect((await saludoDe())?.oscurecer).toBe(60);
+  });
+
+  it("con un turno en marcha tambien se cambia: es solo el aspecto", async () => {
+    let soltar: () => void = () => {};
+    pedir = () => new Promise((listo) => (soltar = () => listo(contesta("ya"))));
+    await conImagen();
+    const escucha = await escuchar();
+    await api("/api/mensaje", { texto: "hola" });
+    await escucha.hasta((e) => e.tipo === "inicio");
+    const cambios = [
+      await subir(webp()),
+      await api("/api/fondo", { tema: "escuadron", fondo: "imagen" }),
+      await api("/api/oscurecer", { oscurecer: 40 }),
+    ];
+    soltar();
+    await escucha.hasta((e) => e.tipo === "listo");
+    escucha.cerrar();
+
+    expect(cambios.map((c) => c.estado)).toEqual([200, 200, 200]);
+  });
+
+  it("un `alCambiarFondo` que lanza no tumba el cambio", async () => {
+    await arrancar({
+      archivoDeImagen: imagen,
+      alCambiarFondo: () => {
+        throw new Error("disco lleno");
+      },
+    });
+    expect((await subir(webp())).estado).toBe(200);
+    expect((await api("/api/fondo", { tema: "escuadron", fondo: "liso" })).estado).toBe(200);
+    expect(await pagina()).toContain('data-fondo="liso"');
+  });
+
+  it("si la imagen desaparece del disco con la app abierta, se deja de ofrecer y su tema vuelve al de siempre", async () => {
+    await conImagen();
+    expect((await subir(webp(), "oscuro")).estado).toBe(200);
+    recordados.length = 0;
+    rmSync(imagen);
+    const escucha = await escuchar();
+    await escucha.hasta((e) => e.tipo === "hola");
+
+    expect((await bajar({ "x-escuadron-token": TOKEN })).estado).toBe(404);
+    await escucha.hasta((e) => e.tipo === "fondo");
+    escucha.cerrar();
+    const ahora = { fondos: { escuadron: "ilustracion", oscuro: "liso" }, imagen: null, oscurecer: 30 };
+    expect(escucha.eventos).toContainEqual({ tipo: "fondo", fondo: ahora });
+    expect(recordados).toEqual([{ fondos: ahora.fondos, oscurecer: 30 }]);
+    expect((await api("/api/fondo", { tema: "oscuro", fondo: "imagen" })).estado).toBe(400);
+  });
+
+  it("sin donde guardarla, subir una se rechaza y no hay ninguna que bajar", async () => {
+    await arrancar();
+    const r = await subir(webp());
+
+    expect(r.estado).toBe(400);
+    expect((await bajar({ "x-escuadron-token": TOKEN })).estado).toBe(404);
   });
 });
 

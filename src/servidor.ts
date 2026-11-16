@@ -34,8 +34,18 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 
 import type { Pedir } from "./bucle.js";
-import type { EventoDeSesion, EventoDeVentana, Saludo, Tema } from "./eventos.js";
-import { TEMAS } from "./recuerdo.js";
+import type { EstadoDelFondo, EventoDeSesion, EventoDeVentana, Fondo, Saludo, Tema } from "./eventos.js";
+import { guardarImagen, leerImagen, TEMAS } from "./recuerdo.js";
+import {
+  esOscurecer,
+  FONDO_DE_SIEMPRE,
+  FONDOS,
+  fondoQueSeVe,
+  OSCURECER,
+  OSCURECER_DE_SIEMPRE,
+  revisarImagen,
+  TOPE_IMAGEN,
+} from "./ventana/aspecto.js";
 import {
   carpetaDeHilos,
   carpetasRecientes,
@@ -64,6 +74,18 @@ export interface OpcionesDeServidor {
   soloPlan: boolean;
   /** El tema al arrancar, el de la ultima vez. Sin el, el de escuadron. Se cambia en `/api/tema`. */
   tema?: Tema;
+  /**
+   * El fondo de cada tema al arrancar, el de la ultima vez. Sin el de uno, el de
+   * siempre (`FONDO_DE_SIEMPRE`). Se cambia en `/api/fondo` y al subir una imagen.
+   */
+  fondos?: Partial<Record<Tema, Fondo>>;
+  /** Cuanto se oscurece la imagen de fondo al arrancar, uno de `OSCURECER`. Se cambia en `/api/oscurecer`. */
+  oscurecer?: number;
+  /**
+   * Donde se guarda la imagen de fondo de la persona (`rutaDeLaImagen`). Sin
+   * esto no se puede subir una, y un fondo «imagen» guardado vuelve al de siempre.
+   */
+  archivoDeImagen?: string;
   /** Como se llama a la CLI en esta maquina (ver `Saludo.llamada`). */
   llamada?: string;
   /**
@@ -120,6 +142,11 @@ export interface OpcionesDeServidor {
   alCambiar?: (ahora: { modelo: string; carpeta: string }) => void;
   /** El tema, cuando se elige otro: la app lo guarda (`recordarTema`). Si lanza, se traga. */
   alCambiarTema?: (tema: Tema) => void;
+  /**
+   * El fondo de cada tema y lo oscurecido, cuando cambia algo: la app lo guarda
+   * (`recordarFondo`). La imagen ya esta en `archivoDeImagen`. Si lanza, se traga.
+   */
+  alCambiarFondo?: (fondo: { fondos: Record<Tema, Fondo>; oscurecer: number }) => void;
 }
 
 /** Lo que va a `registrar`: lo que mata un turno y lo que avisa de que algo va mal. */
@@ -150,6 +177,7 @@ const ARCHIVOS: Record<string, { archivo: string; tipo: string }> = {
   "/inicio.js": { archivo: "inicio.js", tipo: "text/javascript; charset=utf-8" },
   "/menus.js": { archivo: "menus.js", tipo: "text/javascript; charset=utf-8" },
   "/salida.js": { archivo: "salida.js", tipo: "text/javascript; charset=utf-8" },
+  "/aspecto.js": { archivo: "aspecto.js", tipo: "text/javascript; charset=utf-8" },
   "/fondo.webp": { archivo: "fondo.webp", tipo: "image/webp" },
 };
 
@@ -163,7 +191,10 @@ const CSP = [
   "script-src 'self'",
   "style-src 'self'",
   "connect-src 'self'",
-  "img-src 'self' data:",
+  // `blob:`, por la imagen de fondo de la persona: llega por `/api/imagen` con
+  // la llave (un `url()` del CSS no la manda) y se pinta desde un `blob:`, que
+  // solo puede crear un script de esta pagina.
+  "img-src 'self' data: blob:",
   "base-uri 'none'",
   "form-action 'none'",
   "frame-ancestors 'none'",
@@ -174,6 +205,12 @@ const CSP = [
  * y corta a quien intente llenar la memoria de un equipo de 4 GB.
  */
 const TOPE_CUERPO = 1024 * 1024;
+
+/**
+ * El de `/api/imagen`: la imagen en base64 (4 caracteres por cada 3 bytes)
+ * hasta `TOPE_IMAGEN`, y lo que la rodea. Solo esa ruta: las demas siguen en 1 MB.
+ */
+const TOPE_CUERPO_IMAGEN = Math.ceil(TOPE_IMAGEN / 3) * 4 + 64 * 1024;
 
 const COMUNES = {
   "x-content-type-options": "nosniff",
@@ -204,6 +241,23 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
   let soloPlan = opciones.soloPlan;
   /** El aspecto de ahora. Va en la pagina al servirla, y en el saludo. */
   let tema: Tema = opciones.tema ?? "escuadron";
+  /**
+   * La huella de la imagen de fondo de la persona, o null si no hay o no vale.
+   * Se mira al arrancar y cambia al subir otra; `/api/imagen` la lee cada vez.
+   */
+  let imagen: string | null = null;
+  if (opciones.archivoDeImagen) {
+    const leida = leerImagen(opciones.archivoDeImagen);
+    if (leida && "huella" in leida) imagen = leida.huella;
+  }
+  /** El de cada tema. Uno guardado que no es de `FONDOS`, o una imagen que no hay, deja el de siempre. */
+  const fondos: Record<Tema, Fondo> = { ...FONDO_DE_SIEMPRE };
+  for (const deTema of TEMAS) {
+    const guardado = FONDOS.find((f) => f === opciones.fondos?.[deTema]);
+    if (guardado && (guardado !== "imagen" || imagen)) fondos[deTema] = guardado;
+  }
+  let oscurecer = esOscurecer(opciones.oscurecer) ? opciones.oscurecer : OSCURECER_DE_SIEMPRE;
+  const estadoDelFondo = (): EstadoDelFondo => ({ fondos: { ...fondos }, imagen, oscurecer });
   /** Las que la persona eligio en el selector del sistema: desde entonces valen. */
   const elegidas = new Set<string>();
   /** Los que la cuenta no puede usar: salen de la lista hasta cerrar la app. */
@@ -216,6 +270,7 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
     modelo,
     soloPlan,
     tema,
+    fondo: estadoDelFondo(),
     ocupada: sesion.ocupada,
     hilo: sesion.hiloAbierto,
     llamada: opciones.llamada ?? "escuadron",
@@ -304,6 +359,17 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
     }
   };
 
+  /** Cambio el fondo de un tema, la imagen o lo oscurecido: lo pintan todas y se guarda. */
+  const cambioElFondo = (): void => {
+    const fondo = estadoDelFondo();
+    for (const ventana of ventanas) enviar(ventana, { tipo: "fondo", fondo });
+    try {
+      opciones.alCambiarFondo?.({ fondos: fondo.fondos, oscurecer: fondo.oscurecer });
+    } catch {
+      // Como `alCambiarTema`: la app ya lo dice por stderr, y el cambio ya se hizo.
+    }
+  };
+
   empezar();
   recordarAhora();
 
@@ -364,9 +430,12 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
       }
       // El tema va en la pagina y no solo en el saludo: con el saludo, una
       // ventana oscura ensenaba la imagen hasta conectarse. Sale de `TEMAS`
-      // (`/api/tema` no deja poner otro), asi que no mete nada en el HTML.
+      // (`/api/tema` no deja poner otro), asi que no mete nada en el HTML. El
+      // fondo del tema, igual (de `FONDOS`): una imagen propia no ensena la
+      // ilustracion mientras llega.
       if (entrada.archivo === "index.html") {
-        contenido = Buffer.from(contenido.toString("utf8").replace(/<html(?=[\s>])/, `<html data-tema="${tema}"`));
+        const atributos = `data-tema="${tema}" data-fondo="${fondoQueSeVe({ fondos, imagen }, tema)}"`;
+        contenido = Buffer.from(contenido.toString("utf8").replace(/<html(?=[\s>])/, `<html ${atributos}`));
       }
       res.writeHead(200, { ...COMUNES, "content-type": entrada.tipo, "content-security-policy": CSP });
       res.end(contenido);
@@ -398,9 +467,26 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
     if (req.method === "GET" && ruta === "/api/modelos") {
       return json(res, 200, { actual: modelo, ...(await listaDeModelos()) });
     }
+    // La imagen de fondo de la persona, con la llave como lo demas: es suya. Se
+    // lee y se mira cada vez, porque entre medias pudo cambiar en el disco; si
+    // ya no esta o no vale, deja de ofrecerse y sus temas vuelven al de siempre.
+    if (req.method === "GET" && ruta === "/api/imagen") {
+      const leida = opciones.archivoDeImagen ? leerImagen(opciones.archivoDeImagen) : null;
+      if (!leida || "motivo" in leida) {
+        if (imagen !== null) {
+          imagen = null;
+          for (const deTema of TEMAS) fondos[deTema] = fondoQueSeVe({ fondos, imagen }, deTema);
+          cambioElFondo();
+        }
+        return json(res, 404, { motivo: "no hay imagen de fondo" });
+      }
+      res.writeHead(200, { ...COMUNES, "content-type": "image/webp", "content-length": leida.bytes.length });
+      res.end(leida.bytes);
+      return;
+    }
     if (req.method !== "POST") return json(res, 404, { motivo: "no existe" });
 
-    const cuerpo = await leerJson(req);
+    const cuerpo = await leerJson(req, ruta === "/api/imagen" ? TOPE_CUERPO_IMAGEN : TOPE_CUERPO);
     if ("estado" in cuerpo) return json(res, cuerpo.estado, { motivo: cuerpo.motivo });
     const datos = cuerpo.datos;
 
@@ -536,6 +622,58 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
           }
         }
         return json(res, 200, { tema });
+      }
+      // El fondo de un tema (usuario, 15-11-2026), aunque no sea el de ahora:
+      // cada tema recuerda el suyo. Tambien con un turno en marcha, como el tema.
+      case "/api/fondo": {
+        const deTema = TEMAS.find((t) => t === datos["tema"]);
+        if (!deTema) return json(res, 400, { motivo: `falta \`tema\`, y tiene que ser uno de: ${TEMAS.join(", ")}` });
+        const elegido = FONDOS.find((f) => f === datos["fondo"]);
+        if (!elegido) return json(res, 400, { motivo: `falta \`fondo\`, y tiene que ser uno de: ${FONDOS.join(", ")}` });
+        if (elegido === "imagen" && !imagen) {
+          return json(res, 400, { motivo: "no hay imagen de fondo guardada: elige una antes" });
+        }
+        if (fondos[deTema] !== elegido) {
+          fondos[deTema] = elegido;
+          cambioElFondo();
+        }
+        return json(res, 200, { fondo: estadoDelFondo() });
+      }
+      case "/api/oscurecer": {
+        const pedido = datos["oscurecer"];
+        if (!esOscurecer(pedido)) {
+          return json(res, 400, { motivo: `falta \`oscurecer\`, y tiene que ser uno de: ${OSCURECER.join(", ")}` });
+        }
+        if (pedido !== oscurecer) {
+          oscurecer = pedido;
+          cambioElFondo();
+        }
+        return json(res, 200, { fondo: estadoDelFondo() });
+      }
+      // La imagen que eligio la persona, ya reducida y en WebP (lo hace la
+      // ventana, `aspecto.ts`), en base64: los POST, solo JSON. Sustituye a la
+      // que hubiera, y el tema que la manda pasa a usarla.
+      case "/api/imagen": {
+        if (!opciones.archivoDeImagen) return json(res, 400, { motivo: "esta ventana no puede guardar una imagen de fondo" });
+        const deTema = TEMAS.find((t) => t === datos["tema"]);
+        if (!deTema) return json(res, 400, { motivo: `falta \`tema\`, y tiene que ser uno de: ${TEMAS.join(", ")}` });
+        const codificada = datos["imagen"];
+        // `Buffer.from(…, "base64")` se salta lo que no entiende sin decir nada:
+        // si al volver a codificar no sale lo mismo, no era base64.
+        const bytes = typeof codificada === "string" ? Buffer.from(codificada, "base64") : null;
+        if (!bytes || bytes.toString("base64") !== codificada) {
+          return json(res, 400, { motivo: "falta `imagen`, y tiene que ser la imagen en base64" });
+        }
+        const motivo = revisarImagen(bytes);
+        if (motivo) return json(res, 400, { motivo });
+        try {
+          imagen = guardarImagen(bytes, opciones.archivoDeImagen);
+        } catch (error) {
+          return json(res, 500, { motivo: `no se pudo guardar la imagen: ${(error as Error).message}` });
+        }
+        fondos[deTema] = "imagen";
+        cambioElFondo();
+        return json(res, 200, { fondo: estadoDelFondo() });
       }
       // Deshacer desde la ventana (usuario, 25-09-2026): el boton de cada mensaje
       // con punto, y el "Rehacer" con su rescate. Detras hay un `reset --hard`
@@ -673,12 +811,13 @@ function tokenValido(recibido: string | string[] | undefined, token: string): bo
 }
 
 /**
- * El cuerpo de un POST, si es JSON y cabe. Se lee entero aunque sobre: cortar
- * a mitad deja al otro lado escribiendo en un socket cerrado, y la respuesta
- * que explica el porque no le llega.
+ * El cuerpo de un POST, si es JSON y cabe en `tope`. Se lee entero aunque
+ * sobre: cortar a mitad deja al otro lado escribiendo en un socket cerrado, y
+ * la respuesta que explica el porque no le llega.
  */
 function leerJson(
   req: IncomingMessage,
+  tope: number,
 ): Promise<{ datos: Record<string, unknown> } | { estado: number; motivo: string }> {
   const tipo = String(req.headers["content-type"] ?? "");
   const esJson = /^application\/json\b/i.test(tipo);
@@ -687,11 +826,11 @@ function leerJson(
     let largo = 0;
     req.on("data", (trozo: Buffer) => {
       largo += trozo.length;
-      if (largo <= TOPE_CUERPO) trozos.push(trozo);
+      if (largo <= tope) trozos.push(trozo);
     });
     req.on("end", () => {
       if (!esJson) return listo({ estado: 415, motivo: "se espera application/json" });
-      if (largo > TOPE_CUERPO) return listo({ estado: 413, motivo: `el cuerpo pasa de ${TOPE_CUERPO} bytes` });
+      if (largo > tope) return listo({ estado: 413, motivo: `el cuerpo pasa de ${tope} bytes` });
       try {
         const datos: unknown = largo ? JSON.parse(Buffer.concat(trozos).toString("utf8")) : {};
         if (typeof datos !== "object" || datos === null || Array.isArray(datos)) {

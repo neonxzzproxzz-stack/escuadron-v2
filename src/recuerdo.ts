@@ -20,13 +20,15 @@
  * por alli. Solo la app: la CLI no lo lee ni lo escribe.
  */
 
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { z } from "zod";
 
-import type { Tema } from "./eventos.js";
+import type { Fondo, Tema } from "./eventos.js";
 import { carpetaDeHilos } from "./hilos.js";
+import { FONDOS, OSCURECER, pasaDelTope, revisarImagen } from "./ventana/aspecto.js";
 
 export interface Recuerdo {
   version: 1;
@@ -36,6 +38,10 @@ export interface Recuerdo {
   modelos: Record<string, string>;
   /** El aspecto de la ventana (usuario, 03-11-2026). Sin el, el de escuadron. */
   tema?: Tema;
+  /** El fondo de cada tema (usuario, 15-11-2026). Sin el de uno, el suyo de siempre (`FONDO_DE_SIEMPRE`). */
+  fondos?: Partial<Record<Tema, Fondo>>;
+  /** Cuanto se oscurece la imagen de fondo, uno de `OSCURECER`. */
+  oscurecer?: number;
 }
 
 /** Los temas que hay. Lo que llega de la ventana o del archivo se mira contra esto. */
@@ -64,6 +70,20 @@ const RECUERDO = z.object({
   // ignora: rechazarlo tiraria tambien la carpeta y los modelos.
   tema: z
     .enum(TEMAS)
+    .optional()
+    .catch(() => undefined),
+  // Igual, cada tema por su lado: uno roto no se lleva el del otro. Un tema que
+  // no hay se cae al leer (`z.object` no deja pasar claves que no conoce).
+  fondos: z
+    .object({
+      escuadron: z.enum(FONDOS).optional().catch(() => undefined),
+      oscuro: z.enum(FONDOS).optional().catch(() => undefined),
+    })
+    .optional()
+    .catch(() => undefined),
+  oscurecer: z
+    .number()
+    .refine((n) => (OSCURECER as readonly number[]).includes(n))
     .optional()
     .catch(() => undefined),
 });
@@ -102,8 +122,17 @@ export function leerRecuerdo(ruta = rutaDelRecuerdo()): { recuerdo: Recuerdo | n
   }
   const leido = RECUERDO.safeParse(crudo);
   if (!leido.success) return { recuerdo: null, motivo: `${ruta} no tiene la forma que se espera` };
-  const { tema, ...resto } = leido.data;
-  return { recuerdo: { ...(resto as Recuerdo), ...(tema ? { tema } : {}) } };
+  // Lo ignorado no se queda como clave vacia: guardar lo de ahora lo copiaria tal cual.
+  const { tema, fondos, oscurecer, ...resto } = leido.data;
+  const fondosQueValen = Object.fromEntries(Object.entries(fondos ?? {}).filter(([, fondo]) => fondo !== undefined));
+  return {
+    recuerdo: {
+      ...(resto as Recuerdo),
+      ...(tema ? { tema } : {}),
+      ...(Object.keys(fondosQueValen).length ? { fondos: fondosQueValen } : {}),
+      ...(oscurecer !== undefined ? { oscurecer } : {}),
+    },
+  };
 }
 
 /**
@@ -119,11 +148,14 @@ export function recordar(
   ruta = rutaDelRecuerdo(),
 ): void {
   const anterior = leerRecuerdo(ruta).recuerdo;
+  // Lo de la configuracion de la ventana (el tema y el fondo) cambia por otro
+  // lado (`recordarTema`, `recordarFondo`): aqui solo se copia.
+  const { carpeta: _carpeta, modelos: _modelos, version: _version, ...aspecto } = anterior ?? { version: 1, modelos: {} };
   escribir(ruta, {
     version: 1,
     carpeta: path.resolve(ahora.carpeta),
     modelos: { ...anterior?.modelos, [ahora.proveedor]: ahora.modelo },
-    ...(anterior?.tema ? { tema: anterior.tema } : {}),
+    ...aspecto,
   });
 }
 
@@ -134,6 +166,64 @@ export function recordar(
 export function recordarTema(tema: Tema, ruta = rutaDelRecuerdo()): void {
   const anterior = leerRecuerdo(ruta).recuerdo;
   escribir(ruta, { ...(anterior ?? { version: 1, modelos: {} }), tema });
+}
+
+/** Guarda el fondo de cada tema y lo oscurecida que va la imagen, sin tocar lo demas, como el tema. */
+export function recordarFondo(
+  fondo: { fondos: Record<Tema, Fondo>; oscurecer: number },
+  ruta = rutaDelRecuerdo(),
+): void {
+  const anterior = leerRecuerdo(ruta).recuerdo;
+  escribir(ruta, { ...(anterior ?? { version: 1, modelos: {} }), fondos: { ...fondo.fondos }, oscurecer: fondo.oscurecer });
+}
+
+/**
+ * `<datos>/escuadron/fondo.webp`: la imagen de fondo de la persona, una sola,
+ * al lado de `recuerdo.json`. Ya reducida y en WebP (la convierte la ventana,
+ * ver `ventana/aspecto.ts`); la que eligio en su disco no se toca ni se apunta.
+ */
+export function rutaDeLaImagen(): string {
+  return path.join(path.dirname(carpetaDeHilos()), "fondo.webp");
+}
+
+/** La huella de una imagen: cambia con ella, y la ventana sabe que tiene que pedirla otra vez. */
+function huellaDe(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+}
+
+/**
+ * La imagen guardada y su huella, o null si no hay (no es un fallo: no se ha
+ * elegido ninguna). Una que no vale (cambiada a mano por otro formato, o
+ * enorme) no se usa, y se dice por que en `motivo`; una enorme, sin leerla.
+ */
+export function leerImagen(ruta = rutaDeLaImagen()): { bytes: Buffer; huella: string } | { motivo: string } | null {
+  let bytes: Buffer;
+  try {
+    const tamano = statSync(ruta, { throwIfNoEntry: false })?.size;
+    if (tamano === undefined) return null;
+    const grande = pasaDelTope(tamano);
+    if (grande) return { motivo: `${ruta}: ${grande}` };
+    bytes = readFileSync(ruta);
+  } catch (error) {
+    return { motivo: `${ruta} no se puede leer: ${(error as Error).message}` };
+  }
+  const motivo = revisarImagen(bytes);
+  return motivo ? { motivo: `${ruta}: ${motivo}` } : { bytes, huella: huellaDe(bytes) };
+}
+
+/**
+ * Guarda la imagen de fondo en lugar de la que hubiera, y devuelve su huella.
+ * Lanza si no vale (`revisarImagen`) o no se puede escribir: la de antes sigue
+ * entera, porque va a un temporal y luego `rename`, como `recuerdo.json`.
+ */
+export function guardarImagen(bytes: Buffer, ruta = rutaDeLaImagen()): string {
+  const motivo = revisarImagen(bytes);
+  if (motivo) throw new Error(motivo);
+  mkdirSync(path.dirname(ruta), { recursive: true });
+  const temporal = `${ruta}.${process.pid}.tmp`;
+  writeFileSync(temporal, bytes);
+  renameSync(temporal, ruta);
+  return huellaDe(bytes);
 }
 
 function escribir(ruta: string, nuevo: Recuerdo): void {
