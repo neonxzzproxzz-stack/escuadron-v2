@@ -279,6 +279,7 @@ svg {
 
 /* Una fila del lateral: el hueco del icono, el texto y lo que vaya a la derecha. */
 .accion,
+.grupo-boton,
 .hilo-abrir,
 .ver-mas,
 .boton-ajustes,
@@ -423,21 +424,24 @@ svg {
   scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
-/* La carpeta encabeza sus conversaciones, como en las dos referencias. Es un
-   rotulo y no un boton: no cambia al pasar por encima. La ruta entera, en su
-   `title`. */
+/* La carpeta encabeza sus conversaciones, como en las dos referencias, y las
+   pliega con la flecha detras del nombre, como en Claude (usuario, 16-11). El
+   titulo solo lo envuelve: la fila es el boton. La ruta entera, en su `title`. */
 .grupo-carpeta {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  height: var(--fila-alto);
   margin: 0;
-  padding: 0 0.55rem 0 var(--sangria);
-  color: var(--tinta);
-  font: 600 var(--t-menor)/1 var(--letra);
+  font: inherit;
 }
 
-.grupo-carpeta .fila-icono {
+.grupo-boton {
+  color: var(--tinta);
+  font-weight: 600;
+}
+
+.grupo-boton:hover {
+  background: var(--fila-encima);
+}
+
+.grupo-boton .fila-icono {
   color: var(--tinta-2);
 }
 
@@ -446,6 +450,26 @@ svg {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* Pegada al nombre, en gris y del alto de sus mayusculas, como la de Claude;
+   abierta, mira hacia abajo. */
+.grupo-flecha {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.5;
+  /* El trazo empieza a 5,5 px del borde de su caja: asi queda a unos 6 del nombre. */
+  margin-left: -0.55rem;
+  color: var(--tinta-3);
+  transition: transform 200ms var(--suave), color 120ms;
+}
+
+.grupo-boton[aria-expanded="true"] .grupo-flecha {
+  transform: rotate(90deg);
+}
+
+.grupo-boton:hover .grupo-flecha {
+  color: var(--tinta-2);
 }
 
 .hilos ul {
@@ -2443,11 +2467,11 @@ svg {
 
 .mas-opcion {
   display: grid;
-  grid-template-columns: 2rem minmax(0, 1fr);
+  grid-template-columns: 18px minmax(0, 1fr);
   align-items: center;
-  gap: 0.7rem;
+  gap: 0.75rem;
   width: 100%;
-  padding: 0.45rem 0.55rem 0.45rem 0.45rem;
+  padding: 0.5rem 0.6rem 0.5rem 0.65rem;
   background: transparent;
   border: 0;
   border-radius: 9px;
@@ -2466,16 +2490,19 @@ svg {
   cursor: not-allowed;
 }
 
-/* El icono en su baldosa: se reconoce cada opcion sin leerla. */
+/* El icono suelto, sin la baldosa de antes (usuario, 16-11: «se ve generico»).
+   Se ilumina con su fila. */
 .mas-opcion svg {
-  box-sizing: content-box;
-  width: 16px;
-  height: 16px;
-  padding: 0.5rem;
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid var(--borde);
-  border-radius: 8px;
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.4;
   color: var(--tinta-2);
+  transition: color 120ms;
+}
+
+.mas-opcion:hover:not(:disabled) svg,
+.mas-opcion:focus-visible svg {
+  color: var(--tinta);
 }
 
 .mas-textos {

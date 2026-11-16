@@ -425,7 +425,6 @@ function icono(...trazos: string[]): SVGSVGElement {
 
 const ICONOS = {
   terminal: ["m6 8 4 4-4 4", "M12.5 17H18"],
-  carpeta: ["M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5Z"],
   puntos: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
   lapiz: ["M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16Z", "m13.5 6.5 4 4"],
   papelera: ["M4 7h16", "M9.5 7V4.5h5V7", "M6 7l1 13h10l1-13", "M10 11v5.5M14 11v5.5"],
@@ -441,6 +440,33 @@ const ICONOS = {
   aviso: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "M12 7.5v5", "M12 16.25h.01"],
   prohibido: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "m5.65 5.65 12.7 12.7"],
 };
+
+/**
+ * En la rejilla de 16 de la lupa y de los iconos de `index.html`, y con su grosor.
+ *
+ * La carpeta, cerrada y abierta (usuario, 16-11: «mejorar el icono de carpeta»).
+ * La de antes, de 24 y dibujada a 16 px, salia con un trazo de 1 px junto al de
+ * 1,6 de la lupa, y era lo mas flojo del lateral. La cerrada lleva el borde del
+ * frente subiendo hasta la pestana; la abierta, el frente inclinado. Cada una en
+ * UN trazo: el color lleva transparencia (`--tinta-2`), y dos trazos que se cruzan
+ * pintan el cruce mas claro [visto, 16-11]. Las mismas en `index.html`: la cerrada
+ * en el chip de la carpeta, la abierta en «Elegir otra carpeta…» y en «Cambiar de
+ * carpeta…» del «+», que abren otra.
+ */
+const ICONOS_16 = {
+  carpeta:
+    "M1.75 4.5A1.5 1.5 0 0 1 3.25 3H5.9C7 3 7.2 4.5 8.4 4.5H12.75A1.5 1.5 0 0 1 14.25 6V11.5A1.5 1.5 0 0 1 12.75 13H3.25A1.5 1.5 0 0 1 1.75 11.5ZM1.75 6.75H7.2C8.7 6.75 8.9 4.5 10.4 4.5",
+  carpetaAbierta:
+    "M4.15 11 4.95 7.95Q5.15 7.25 5.85 7.25H13.8Q14.85 7.25 14.6 8.2L13.55 12.1Q13.3 13 12.4 13H3.25A1.5 1.5 0 0 1 1.75 11.5V4.5A1.5 1.5 0 0 1 3.25 3H5.9C7 3 7.2 4.5 8.4 4.5H11.25A1.5 1.5 0 0 1 12.75 6V7.25",
+  /** Apunta a la derecha; con la carpeta abierta gira hacia abajo (estilo.css). */
+  flecha: "M6.25 4 10.25 8l-4 4",
+};
+
+function icono16(trazo: string): SVGSVGElement {
+  const svg = icono(trazo);
+  svg.setAttribute("viewBox", "0 0 16 16");
+  return svg;
+}
 
 /**
  * Un boton que copia `texto` y lo confirma con el chulito durante 1,5 s. Hace
@@ -1633,6 +1659,12 @@ let consulta = "";
  * usuario, 16-11, sale en cuanto se escribe).
  */
 let nuevaSinGuardar: { titulo: string; desde: string } | null = null;
+/**
+ * Las carpetas plegadas, por su ruta (usuario, 16-11, con una captura de Claude:
+ * la flecha junto al nombre esconde y ensena sus conversaciones). Solo en memoria:
+ * al recargar o cerrar la app vuelven desplegadas.
+ */
+const plegadas = new Set<string>();
 
 /** La lista, si es de la carpeta de ahora; si no, ninguna (la buena la pide el saludo). */
 function hilosDeAhora(): HiloListado[] {
@@ -1644,6 +1676,16 @@ interface FilaDeHilo {
   hilo: HiloListado | null;
   titulo: string;
   actualizado: string;
+}
+
+/**
+ * La carpeta plegada o desplegada, en el sitio y sin repintar la lista: el foco
+ * se queda en el boton y la flecha gira. Plegada, la carpeta se cierra.
+ */
+function ponerPlegada(boton: HTMLButtonElement, contenido: HTMLElement, plegada: boolean): void {
+  boton.setAttribute("aria-expanded", String(!plegada));
+  boton.querySelector(".fila-icono")?.replaceChildren(icono16(plegada ? ICONOS_16.carpeta : ICONOS_16.carpetaAbierta));
+  contenido.hidden = plegada;
 }
 
 /**
@@ -1664,12 +1706,29 @@ function pintarHilos(hilos: HiloListado[] = ultimosHilos): void {
   if (!saludo) return;
 
   const grupo = el("section", "grupo");
+  const carpeta = saludo.carpeta;
+  // El boton va DENTRO del titulo, como en un acordeon: se sigue oyendo como el
+  // titulo de la lista, y ademas como algo que se despliega.
   const cabecera = el("h2", "grupo-carpeta");
-  cabecera.title = saludo.carpeta;
-  const hueco = el("span", "fila-icono");
-  hueco.append(icono(...ICONOS.carpeta));
-  cabecera.append(hueco, el("span", "grupo-nombre", nombreDe(saludo.carpeta)));
-  grupo.append(cabecera);
+  const plegar = el("button", "grupo-boton");
+  plegar.type = "button";
+  plegar.title = carpeta;
+  plegar.setAttribute("aria-controls", "grupo-hilos");
+  const flecha = icono16(ICONOS_16.flecha);
+  flecha.classList.add("grupo-flecha");
+  plegar.append(el("span", "fila-icono"), el("span", "grupo-nombre", nombreDe(carpeta)), flecha);
+  cabecera.append(plegar);
+  // Lo que se pliega: la lista, «Mostrar N más» y el aviso de que no hay ninguna.
+  const contenido = el("div", "grupo-hilos");
+  contenido.id = "grupo-hilos";
+  ponerPlegada(plegar, contenido, plegadas.has(carpeta));
+  plegar.addEventListener("click", () => {
+    const plegada = !plegadas.has(carpeta);
+    if (plegada) plegadas.add(carpeta);
+    else plegadas.delete(carpeta);
+    ponerPlegada(plegar, contenido, plegada);
+  });
+  grupo.append(cabecera, contenido);
 
   const deAhora = hilosDeAhora();
   const guardada = hiloActual !== null && deAhora.some((h) => h.id === hiloActual);
@@ -1681,13 +1740,13 @@ function pintarHilos(hilos: HiloListado[] = ultimosHilos): void {
   if (listaDe !== saludo.carpeta && !nuevaSinGuardar) {
     // La de esta carpeta aun no ha llegado: solo la carpeta, sin decir que no hay ninguna.
   } else if (!filas.length) {
-    grupo.append(el("p", "hilos-vacio", "Aún no hay ninguna. Se guardan solas al acabar cada respuesta."));
+    contenido.append(el("p", "hilos-vacio", "Aún no hay ninguna. Se guardan solas al acabar cada respuesta."));
   } else if (!vista.filas.length) {
-    grupo.append(el("p", "hilos-vacio", `Ninguna de esta carpeta lleva «${consulta.trim()}» en el nombre.`));
+    contenido.append(el("p", "hilos-vacio", `Ninguna de esta carpeta lleva «${consulta.trim()}» en el nombre.`));
   } else {
     const lista = el("ul");
     lista.append(...vista.filas.map(filaDeHilo));
-    grupo.append(lista);
+    contenido.append(lista);
   }
 
   if (vista.sobran > 0) {
@@ -1700,15 +1759,18 @@ function pintarHilos(hilos: HiloListado[] = ultimosHilos): void {
       pintarHilos();
       listaHilos.querySelector<HTMLButtonElement>(".ver-mas")?.focus();
     });
-    grupo.append(mas);
+    contenido.append(mas);
   }
 
   // Repintar se lleva el boton con el foco (al acabar un turno se pide la
-  // lista): con el teclado, el foco se quedaba en la nada. Vuelve a su fila.
+  // lista): con el teclado, el foco se quedaba en la nada. Vuelve a su fila,
+  // o a la carpeta.
   const enfocado = document.activeElement;
   const idEnfocado = enfocado?.closest("#hilos li")?.querySelector<HTMLButtonElement>(".hilo-abrir")?.dataset["hilo"];
   const enLosPuntos = enfocado?.classList.contains("hilo-mas") ?? false;
+  const enLaCarpeta = enfocado?.classList.contains("grupo-boton") ?? false;
   listaHilos.replaceChildren(grupo);
+  if (enLaCarpeta) plegar.focus();
   if (idEnfocado) {
     const abrir = listaHilos.querySelector<HTMLButtonElement>(`.hilo-abrir[data-hilo="${idEnfocado}"]`);
     (enLosPuntos ? (abrir?.nextElementSibling as HTMLButtonElement | null) : abrir)?.focus();
@@ -1798,6 +1860,9 @@ buscar.addEventListener("click", abrirBusqueda);
 buscarCampo.addEventListener("click", () => buscarHilos.focus());
 buscarHilos.addEventListener("input", () => {
   consulta = buscarHilos.value;
+  // Buscar despliega la carpeta: con su lista escondida, pareceria que no hay
+  // ninguna que case. Se queda desplegada al acabar, como tras abrirla a mano.
+  if (consulta.trim() && saludo) plegadas.delete(saludo.carpeta);
   pintarHilos();
 });
 buscarHilos.addEventListener("keydown", (e) => {
@@ -2778,7 +2843,7 @@ async function abrirMenuCarpetas(): Promise<void> {
       if (mismaRuta(ruta, datos.actual)) boton.setAttribute("aria-current", "true");
       const textos = el("span", "carpeta-textos");
       textos.append(el("span", "carpeta-nombre", nombreDe(ruta)), el("span", "carpeta-ruta", `‎${ruta}‎`));
-      boton.append(icono(...ICONOS.carpeta), textos);
+      boton.append(icono16(ICONOS_16.carpeta), textos);
       boton.addEventListener("click", () => cambiarCarpeta(ruta, datos.actual));
       li.append(boton);
       return li;

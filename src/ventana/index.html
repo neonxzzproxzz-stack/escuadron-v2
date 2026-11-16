@@ -103,7 +103,8 @@
             </span>
             <div class="selector selector-carpeta" id="selector-carpeta">
               <button class="chip chip-boton donde" id="donde" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="menu-carpetas">
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5V12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3H3a1 1 0 0 0-1 1.5Z" /></svg>
+                <!-- La carpeta del lateral (`ICONOS_16.carpeta`, ventana.ts). -->
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 4.5A1.5 1.5 0 0 1 3.25 3H5.9C7 3 7.2 4.5 8.4 4.5H12.75A1.5 1.5 0 0 1 14.25 6V11.5A1.5 1.5 0 0 1 12.75 13H3.25A1.5 1.5 0 0 1 1.75 11.5ZM1.75 6.75H7.2C8.7 6.75 8.9 4.5 10.4 4.5" /></svg>
                 <span class="donde-carpeta" id="donde-carpeta"></span>
                 <span class="solo-lector" id="donde-ruta"></span>
                 <svg class="chip-flecha" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" /></svg>
@@ -111,8 +112,9 @@
               <div class="menu menu-carpetas" id="menu-carpetas" role="dialog" aria-label="Elegir carpeta de trabajo" hidden>
                 <p class="menu-rotulo">Carpetas recientes</p>
                 <ul class="lista-carpetas" id="lista-carpetas" aria-label="Carpetas recientes"></ul>
+                <!-- Abrir otra: la carpeta abierta (`ICONOS_16.carpetaAbierta`, ventana.ts). -->
                 <button class="menu-accion" id="elegir-carpeta" type="button" hidden>
-                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5V12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3H3a1 1 0 0 0-1 1.5Z" /><path d="M8 7.5v3.5M6.25 9.25h3.5" /></svg>
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.15 11 4.95 7.95Q5.15 7.25 5.85 7.25H13.8Q14.85 7.25 14.6 8.2L13.55 12.1Q13.3 13 12.4 13H3.25A1.5 1.5 0 0 1 1.75 11.5V4.5A1.5 1.5 0 0 1 3.25 3H5.9C7 3 7.2 4.5 8.4 4.5H11.25A1.5 1.5 0 0 1 12.75 6V7.25" /></svg>
                   Elegir otra carpeta…
                 </button>
                 <p class="menu-nota">Otra carpeta empieza una conversación nueva allí.</p>
@@ -144,16 +146,19 @@
             <button class="boton-mas" id="mas" type="button" aria-label="Agregar archivos o cambiar de carpeta" title="Agregar archivos o cambiar de carpeta" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-mas">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.25v9.5M3.25 8h9.5" /></svg>
             </button>
+            <!-- Los iconos, sueltos y sin baldosa (usuario, 16-11: «se ve generico»):
+                 un clip de dos vueltas, que a 18 px no se emborrona como el de tres
+                 [visto, 16-11, a 1x], y la carpeta abierta del lateral para abrir otra. -->
             <div class="menu menu-mas" id="menu-mas" role="menu" aria-label="Agregar" hidden>
               <button class="mas-opcion" id="adjuntar" type="button" role="menuitem">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20.5 11.5-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9" /></svg>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M14.54 6.41 8.71 12.24A3.5 3.5 0 0 1 3.76 7.29L8.35 2.7A1.875 1.875 0 0 1 11.01 5.35L6.94 9.41" /></svg>
                 <span class="mas-textos">
                   <span class="mas-titulo">Agregar archivos</span>
                   <span class="mas-detalle">Texto o código · arrástralos o pégalos</span>
                 </span>
               </button>
               <button class="mas-opcion" id="mas-carpeta" type="button" role="menuitem" hidden>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5Z" /><path d="M12 10.5v6M9 13.5h6" /></svg>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.15 11 4.95 7.95Q5.15 7.25 5.85 7.25H13.8Q14.85 7.25 14.6 8.2L13.55 12.1Q13.3 13 12.4 13H3.25A1.5 1.5 0 0 1 1.75 11.5V4.5A1.5 1.5 0 0 1 3.25 3H5.9C7 3 7.2 4.5 8.4 4.5H11.25A1.5 1.5 0 0 1 12.75 6V7.25" /></svg>
                 <span class="mas-textos">
                   <span class="mas-titulo">Cambiar de carpeta…</span>
                   <span class="mas-detalle">Empieza una conversación nueva allí</span>
