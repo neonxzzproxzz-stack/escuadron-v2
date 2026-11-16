@@ -336,6 +336,14 @@ export interface Saludo {
   llamada: string;
   /** Lo que el agente puede hacer en esta carpeta: el inicio de la ventana lo ensena (`Sesion.ficha`). */
   ficha: FichaDeCarpeta;
+  /**
+   * El nombre que la persona le puso a esta carpeta en la app, o null: se ve el
+   * de la carpeta (usuario, 16-11-2026, «Cambiar nombre» del lateral). Cambia
+   * con `CambioDeNombre`.
+   */
+  nombre: string | null;
+  /** Si el servidor puede abrir la carpeta en el explorador de archivos: si no, «Mostrar en la carpeta» no se ofrece. */
+  puedeMostrar: boolean;
 }
 
 /**
@@ -414,8 +422,26 @@ export interface CambioDeFondo {
   fondo: EstadoDelFondo;
 }
 
+/**
+ * Se le puso nombre a una carpeta, o se le quito (`nombre` null): todas las
+ * ventanas lo pintan. Como `CambioDeTema`, no va al registro: el saludo trae el
+ * de ahora.
+ */
+export interface CambioDeNombre {
+  tipo: "nombre";
+  carpeta: string;
+  nombre: string | null;
+}
+
 /** Lo que viaja del servidor a la ventana, una linea JSON por evento. */
-export type EventoDeVentana = Saludo | CambioDeModelo | CambioDeModo | CambioDeTema | CambioDeFondo | EventoDeSesion;
+export type EventoDeVentana =
+  | Saludo
+  | CambioDeModelo
+  | CambioDeModo
+  | CambioDeTema
+  | CambioDeFondo
+  | CambioDeNombre
+  | EventoDeSesion;
 
 /** Receptor por defecto: si nadie escucha, los eventos se tiran. */
 export const alVacio: AlEvento = () => {};

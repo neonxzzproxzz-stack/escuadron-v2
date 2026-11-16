@@ -23,8 +23,9 @@ la ilustración de fondo, paneles de vidrio y el redactor como el de Claude
 ↵ dentro de la caja sin tecla rellena, el modelo abajo). En el tema oscuro, el
 inicio es la caja en el centro sin explicar lo de siempre: chips solo para lo que
 en esa carpeta no es lo normal, y la lista entera en Configuración (usuario, 06-11). El
-lateral, el de sus dos referencias (16-11): la carpeta encabeza sus conversaciones, las
-pliega con la flecha tras su nombre, como en Claude, y cada una dice cuánto hace. No se cambia sin preguntarle, y un diseño suyo de UNA pieza es solo para esa pieza (usuario, 02-11).
+lateral, el de sus referencias (16-11): la carpeta encabeza sus conversaciones y su fila es
+la de DeepSeek (al pasar, la flecha en el sitio de la carpeta, «…» y «+»), «Nueva conversación»
+lleva caja como su «Nueva sesión», y cada conversación dice cuánto hace. No se cambia sin preguntarle, y un diseño suyo de UNA pieza es solo para esa pieza (usuario, 02-11).
 
 ## Comandos
 
@@ -244,9 +245,11 @@ lo estrecho, en el panel.
 - **La ventana solo habla HTTP con 127.0.0.1**: nada de APIs de Edge ni de
   Electron en `src/ventana/`, para cambiar de envoltorio sin tocarla. Lo del
   envoltorio va en `app.ts` (hoy Edge con `--app` y un perfil propio en
-  `LOCALAPPDATA\escuadron\ventana`) y en `src/selector-carpeta.ts` (PowerShell
+  `LOCALAPPDATA\escuadron\ventana`), en `src/selector-carpeta.ts` (PowerShell
   5.1 con `IFileOpenDialog` por `Add-Type`; en Electron,
-  `dialog.showOpenDialog`). A ese PowerShell no se le pega nada en el guion: el
+  `dialog.showOpenDialog`) y en `src/mostrar-carpeta.ts` (`explorer.exe` sin
+  shell y con la ruta entre comillas: la coma separa sus opciones; en Electron,
+  `shell.openPath`). A ese PowerShell no se le pega nada en el guion: el
   C# y la carpeta de partida van en variables de entorno, sin claves.
 
 ### El motor
@@ -474,7 +477,12 @@ lo estrecho, en el panel.
   - Modelo (`/api/modelo`): de la lista del proveedor o de `ESCUADRON_MODELOS`.
     Carpeta (`/api/carpeta`, `/api/elegir-carpeta`): la de arrancar, una de los
     hilos o una del selector del sistema; una ruta escrita a mano no llega a la
-    caja, y una que no existe se rechaza ANTES (la caja la crearía).
+    caja, y una que no existe se rechaza ANTES (la caja la crearía). El menú de
+    la carpeta del lateral (16-11: mostrar, nombre, eliminar el espacio) va sobre
+    la de AHORA y no recibe ruta. El nombre solo se ve en la app (`nombres` de
+    `recuerdo.json`, con `TOPE_NOMBRES`: a los 64 KB el archivo entero deja de
+    leerse) y, como mostrar, vale con un turno en marcha; eliminar el espacio
+    (sus conversaciones y su nombre, nunca la carpeta), no.
   - El servidor es la única fuente del modelo y la carpeta de ahora
     (`crearSesion(alEvento, modelo, carpeta)`). Cambiar de carpeta es otra
     conversación (un hilo es de su carpeta); de modelo no:

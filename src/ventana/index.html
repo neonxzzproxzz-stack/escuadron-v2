@@ -31,12 +31,13 @@
           <span class="marca-nombre">escuadron</span>
         </div>
 
-        <!-- Planas, como en las referencias del usuario (16-11): la principal se
-             distingue por su «+» en un circulo, no por una caja con borde. -->
+        <!-- La principal, con caja y centrada, como «Nueva sesión» de DeepSeek
+             (usuario, 16-11, tarde): plana, con su «+» en un circulo, era una
+             fila mas entre Buscar y la lista. Buscar sigue plana: es una fila. -->
         <div class="acciones">
-          <button class="accion accion-nueva" id="nueva" type="button" aria-keyshortcuts="Control+K">
-            <span class="fila-icono" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></svg></span>
-            <span class="accion-texto">Nueva conversación</span>
+          <button class="nueva" id="nueva" type="button" aria-keyshortcuts="Control+K">
+            <svg class="nueva-icono" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" /><path d="M8 5.4v5.2M5.4 8h5.2" /></svg>
+            <span>Nueva conversación</span>
             <kbd class="atajo">Ctrl K</kbd>
           </button>
           <!-- Se vuelve un campo en la misma fila y filtra por el nombre (lateral.ts). -->
@@ -223,7 +224,8 @@
         </div>
       </main>
 
-      <!-- El menu de los tres puntos de cada conversacion. Fuera del lateral: su
+      <!-- El menu de los tres puntos de cada conversacion, y el de la carpeta
+           (ventana.ts pone sus opciones y su nombre). Fuera del lateral: su
            desenfoque hace de marco a lo `fixed`, y el menu saldria cortado. -->
       <div class="menu menu-hilo" id="menu-hilo" role="menu" aria-label="Opciones de la conversación" hidden></div>
 

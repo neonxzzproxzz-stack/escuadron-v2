@@ -39,12 +39,14 @@ import {
   leerRecuerdo,
   recordar,
   recordarFondo,
+  recordarNombres,
   recordarTema,
   rutaDeLaImagen,
   rutaDelRecuerdo,
 } from "./recuerdo.js";
 import { anadirAlRegistro, lineaDeRegistro, rutaDelRegistro } from "./registro.js";
 import { arrancarServidor } from "./servidor.js";
+import { mostrarCarpeta, puedeMostrarCarpetas } from "./mostrar-carpeta.js";
 import { elegirCarpetaEnWindows } from "./selector-carpeta.js";
 import { Sesion } from "./sesion.js";
 import { crearPedirPorModelo } from "./topes.js";
@@ -190,6 +192,8 @@ async function main(): Promise<number> {
     ...(leido.recuerdo?.tema ? { tema: leido.recuerdo.tema } : {}),
     ...(leido.recuerdo?.fondos ? { fondos: leido.recuerdo.fondos } : {}),
     ...(leido.recuerdo?.oscurecer !== undefined ? { oscurecer: leido.recuerdo.oscurecer } : {}),
+    // El que la persona le puso a cada carpeta en el lateral: solo se ve en la app.
+    ...(leido.recuerdo?.nombres ? { nombres: leido.recuerdo.nombres } : {}),
     // Al lado de `recuerdo.json`: la imagen de fondo que elija la persona, ya en WebP.
     archivoDeImagen: rutaDeLaImagen(),
     llamada,
@@ -198,6 +202,8 @@ async function main(): Promise<number> {
     comprobarModelo: (elegido) => puedeUsar({ apiKey, baseURL, modelo: elegido }),
     // El selector del sistema depende del envoltorio: hoy, el de Windows.
     ...(process.platform === "win32" ? { elegirCarpeta: elegirCarpetaEnWindows } : {}),
+    // «Mostrar en la carpeta», tambien: el Explorador (y fuera de Windows, el del sistema si hay).
+    ...(puedeMostrarCarpetas() ? { mostrarCarpeta } : {}),
     // Una conversacion nueva cada vez, sobre la caja de su carpeta: la caja es
     // la carpeta, y la conversacion es lo que se recuerda.
     crearSesion: (alEvento, elegido, donde) =>
@@ -228,6 +234,7 @@ async function main(): Promise<number> {
     alCambiar: (ahora) => guardarRecuerdo(() => recordar({ ...ahora, proveedor }, archivoDelRecuerdo)),
     alCambiarTema: (tema) => guardarRecuerdo(() => recordarTema(tema, archivoDelRecuerdo)),
     alCambiarFondo: (fondo) => guardarRecuerdo(() => recordarFondo(fondo, archivoDelRecuerdo)),
+    alCambiarNombres: (nombres) => guardarRecuerdo(() => recordarNombres(nombres, archivoDelRecuerdo)),
     alQuedarseSolo: () => {
       console.log("\n  Ventana cerrada. Hasta luego.\n");
       void cerrar();

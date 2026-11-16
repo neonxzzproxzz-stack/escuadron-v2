@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { aLaVista, coincide, cuandoCorto, VISIBLES } from "../src/ventana/lateral.js";
+import { aLaVista, coincide, cuandoCorto, textoDeEliminarEspacio, VISIBLES } from "../src/ventana/lateral.js";
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -100,5 +100,37 @@ describe("cuantas se ven", () => {
     const vista = aLaVista(lista(16), { consulta: "   ", verTodas: false, visibles: 10 });
     expect(vista.filas).toHaveLength(10);
     expect(vista.sobran).toBe(6);
+  });
+});
+
+/**
+ * [usuario, 16-11-2026] «Eliminar espacio de trabajo», del menu de la carpeta
+ * como el de DeepSeek: se van sus conversaciones y su nombre puesto, y la
+ * carpeta del disco no. El cuadro lo dice antes, con cuantas.
+ */
+describe("lo que dice el cuadro de eliminar el espacio de trabajo", () => {
+  it("cuantas conversaciones se van, en singular o en plural, y que la carpeta se queda", () => {
+    expect(textoDeEliminarEspacio(7, null, "escuadron-v2")).toBe(
+      "Se eliminarán para siempre sus 7 conversaciones. La carpeta «escuadron-v2» y sus archivos no se tocan.",
+    );
+    expect(textoDeEliminarEspacio(1, null, "escuadron-v2")).toBe(
+      "Se eliminará para siempre su conversación. La carpeta «escuadron-v2» y sus archivos no se tocan.",
+    );
+  });
+
+  it("con nombre puesto, tambien el nombre; sin conversaciones, solo el nombre", () => {
+    expect(textoDeEliminarEspacio(2, "Mi agente", "escuadron-v2")).toBe(
+      "Se eliminarán para siempre sus 2 conversaciones y el nombre «Mi agente». La carpeta «escuadron-v2» y sus archivos no se tocan.",
+    );
+    expect(textoDeEliminarEspacio(1, "Mi agente", "escuadron-v2")).toBe(
+      "Se eliminarán para siempre su conversación y el nombre «Mi agente». La carpeta «escuadron-v2» y sus archivos no se tocan.",
+    );
+    expect(textoDeEliminarEspacio(0, "Mi agente", "escuadron-v2")).toBe(
+      "Se eliminará el nombre «Mi agente». La carpeta «escuadron-v2» y sus archivos no se tocan.",
+    );
+  });
+
+  it("sin nada que eliminar no hay texto: la opcion va apagada", () => {
+    expect(textoDeEliminarEspacio(0, null, "escuadron-v2")).toBe("");
   });
 });
