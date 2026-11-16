@@ -28,7 +28,7 @@ import { esperaTras, textoDeEspera } from "./espera.js";
 import { cuentas, filaAcabada, verbo } from "./filas.js";
 import { excepcionesDe, filasDeLaFicha, haceCuanto } from "./inicio.js";
 import type { Excepcion, FilaDeFicha } from "./inicio.js";
-import { aLaVista, conLaDeAhora, cuandoCorto, textoDeEliminarEspacio, VISIBLES, VISIBLES_DE_OTRA } from "./lateral.js";
+import { aLaVista, conLaDeAhora, cuandoCorto, salePlegada, textoDeEliminarEspacio, VISIBLES, VISIBLES_DE_OTRA } from "./lateral.js";
 import type { EspacioListado, HiloListado } from "./lateral.js";
 import { colocar } from "./menus.js";
 import { bloques } from "./marcado.js";
@@ -1679,11 +1679,12 @@ let consulta = "";
  */
 let nuevaSinGuardar: { titulo: string; desde: string } | null = null;
 /**
- * Las carpetas plegadas, por su ruta (usuario, 16-11, con una captura de Claude:
- * la flecha junto al nombre esconde y ensena sus conversaciones). Solo en memoria:
- * al recargar o cerrar la app vuelven desplegadas.
+ * Lo que eligio la persona con la flecha de cada carpeta, por su ruta: `true`,
+ * plegada (usuario, 16-11, con una captura de Claude: la flecha junto al nombre
+ * esconde y ensena sus conversaciones). Sin elegir, `salePlegada`: todas menos la
+ * de ahora. Solo en memoria: al recargar o cerrar la app vuelve a esa regla.
  */
-const plegadas = new Set<string>();
+const plegadaElegida = new Map<string, boolean>();
 
 /** Las de la carpeta de ahora, si su lista ya llego; si no, ninguna (la buena la pide el saludo). */
 function hilosDeAhora(): HiloListado[] {
@@ -1817,7 +1818,7 @@ function grupoDeCarpeta(espacio: EspacioListado, i: number): HTMLElement | null 
   // Buscar despliega las carpetas donde casa alguna: con su lista escondida,
   // pareceria que no hay ninguna. Se quedan desplegadas al acabar, como tras
   // abrirlas a mano.
-  if (buscando) plegadas.delete(espacio.carpeta);
+  if (buscando) plegadaElegida.set(espacio.carpeta, false);
 
   const nombre = nombreDelEspacio(espacio);
   const grupo = el("section", "grupo");
@@ -1858,11 +1859,11 @@ function grupoDeCarpeta(espacio: EspacioListado, i: number): HTMLElement | null 
   // Lo que se pliega: la lista, «Mostrar N más» y el aviso de que no hay ninguna.
   const contenido = el("div", "grupo-hilos");
   contenido.id = `grupo-hilos-${i}`;
-  ponerPlegada(plegar, contenido, plegadas.has(espacio.carpeta));
+  ponerPlegada(plegar, contenido, salePlegada(plegadaElegida.get(espacio.carpeta), deAhora));
   plegar.addEventListener("click", () => {
-    const plegada = !plegadas.has(espacio.carpeta);
-    if (plegada) plegadas.add(espacio.carpeta);
-    else plegadas.delete(espacio.carpeta);
+    // Lo de ahora, del boton: entre el repintado y el clic pudo cambiar la carpeta de ahora.
+    const plegada = plegar.getAttribute("aria-expanded") === "true";
+    plegadaElegida.set(espacio.carpeta, plegada);
     ponerPlegada(plegar, contenido, plegada);
   });
   grupo.append(fila, contenido);

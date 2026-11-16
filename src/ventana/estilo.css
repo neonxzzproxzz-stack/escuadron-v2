@@ -35,6 +35,8 @@
   /* Las filas del lateral: al pasar por encima y la abierta. */
   --fila-encima: rgba(255, 255, 255, 0.08);
   --fila-abierta: rgba(255, 255, 255, 0.14);
+  /* La fila de una carpeta al iluminarse (`.grupo-boton`): aqui, la de las filas. */
+  --carpeta-encima: rgba(255, 255, 255, 0.08);
   /* «Nueva conversación», el unico boton con caja del lateral: se ve como
      caja sin pasar a la conversacion abierta (`--fila-abierta`) [visto a 1x,
      16-11, con 8,5, 11 y 13,5 %]. */
@@ -483,8 +485,12 @@ svg {
   font: inherit;
 }
 
+/* En reposo, en gris, y al pasar se ilumina (abajo): como las carpetas de Claude
+   Code (usuario, 16-11, con dos capturas suyas: el nombre, blanco al 57 % en
+   reposo y al 93 % al pasar, sobre un fondo un 7,6 % mas claro [medido]). La
+   carpeta y la flecha, del mismo color que el nombre. */
 .grupo-boton {
-  color: var(--tinta);
+  color: var(--tinta-3);
 }
 
 .grupo-nombre {
@@ -495,19 +501,21 @@ svg {
 }
 
 /* Por la fila y no por el boton, como en las conversaciones: con el puntero en
-   «…» sigue marcada. Tambien con el foco del teclado dentro y con su menu
-   abierto. A la derecha, el sitio de «…»: el nombre se corta antes. */
+   «…» sigue iluminada. Tambien con el foco del teclado dentro, con su menu
+   abierto y al pulsarla (sin raton, es lo unico que hay). A la derecha, el sitio
+   de «…»: el nombre se corta antes. */
 .grupo-carpeta:hover .grupo-boton,
 .grupo-carpeta:has(:focus-visible) .grupo-boton,
-.grupo-carpeta:has(.grupo-mas[aria-expanded="true"]) .grupo-boton {
+.grupo-carpeta:has(.grupo-mas[aria-expanded="true"]) .grupo-boton,
+.grupo-boton:active {
   padding-right: 2rem;
-  background: var(--fila-encima);
+  background: var(--carpeta-encima);
+  color: var(--tinta);
 }
 
 /* La carpeta y la flecha, una encima de otra en el mismo hueco. */
 .grupo-iconos {
   display: grid;
-  color: var(--tinta-2);
 }
 
 .grupo-iconos > * {
@@ -3942,6 +3950,9 @@ svg {
   --panel-alto: rgba(255, 255, 255, 0.08);
   --fila-encima: rgba(255, 255, 255, 0.055);
   --fila-abierta: rgba(255, 255, 255, 0.09);
+  /* El de las carpetas de Claude Code al pasar: 17 de luz sobre su 31 [medido en
+     su captura, 16-11]. Mas que el de una conversacion: la fila tiene que encenderse. */
+  --carpeta-encima: rgba(255, 255, 255, 0.076);
   /* El gris de «Nueva sesión» de DeepSeek, que el usuario trajo (16-11): su
      relleno sube ~37 de luz sobre el fondo y el filo ~59 [medido en su captura]. */
   --nueva-fondo: rgba(255, 255, 255, 0.155);

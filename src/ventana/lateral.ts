@@ -45,6 +45,16 @@ export const VISIBLES = 10;
 export const VISIBLES_DE_OTRA = 5;
 
 /**
+ * Si una carpeta del lateral sale plegada: la que eligio la persona con su
+ * flecha y, si no eligio, plegadas todas menos la de ahora, como en Claude Code
+ * (usuario, 16-11, con su captura: `.claude >`, `copytrade-ts >`). Asi la de
+ * ahora se ve abierta aunque no vaya arriba, y las demas ocupan una fila.
+ */
+export function salePlegada(elegida: boolean | undefined, esLaDeAhora: boolean): boolean {
+  return elegida ?? !esLaDeAhora;
+}
+
+/**
  * Las carpetas del lateral, con la de ahora siempre dentro. El servidor ya la
  * pone, pero tras cambiar de carpeta la lista que hay es la de antes hasta que
  * llega la nueva, y en ella puede no estar (sin conversaciones no sale): va
