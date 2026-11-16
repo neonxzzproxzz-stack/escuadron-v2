@@ -31,6 +31,7 @@ import { mensajeDe } from "../src/marcas.js";
 import { arrancarServidor } from "../src/servidor.js";
 import type { OpcionesDeServidor, Servidor } from "../src/servidor.js";
 import { Puntos } from "../src/puntos.js";
+import { cabenLosNombres } from "../src/recuerdo.js";
 import type { RedDeSeguridad } from "../src/puntos.js";
 import { Sesion } from "../src/sesion.js";
 import { TOPE_IMAGEN } from "../src/ventana/aspecto.js";
@@ -161,11 +162,14 @@ interface Escucha {
         hilo?: { id: string; titulo: string } | null;
         ficha?: { raiz: string; programas: string[]; aprobados: string[]; deshacer: string | null; prohibe: string[] };
         fondo?: EstadoDelFondo;
+        nombre?: string | null;
+        puedeMostrar?: boolean;
       }
     | { tipo: "modelo"; modelo: string }
     | { tipo: "modo"; soloPlan: boolean }
     | { tipo: "tema"; tema: string }
     | { tipo: "fondo"; fondo: EstadoDelFondo }
+    | { tipo: "nombre"; carpeta: string; nombre: string | null }
   >;
   hasta: (basta: (e: Escucha["eventos"][number]) => boolean, plazo?: number) => Promise<void>;
   cerrar: () => void;
@@ -1117,6 +1121,354 @@ describe("elegir la carpeta desde la ventana", () => {
       for (let i = 0; i < 50 && sigueVivo(pid); i++) await esperar(100);
     }
   }, 30_000);
+});
+
+/**
+ * [usuario, 16-11-2026] El menu de la carpeta del lateral, como el de DeepSeek
+ * («Cambiar nombre», «Mostrar en la carpeta», «Eliminar espacio de trabajo»).
+ * Las tres van sobre la carpeta de AHORA, la del servidor: la ventana no manda
+ * ninguna ruta, y lo que mande se ignora. Ninguna toca el disco de la persona,
+ * salvo abrirla en el explorador.
+ */
+describe("el espacio de trabajo desde el lateral", () => {
+  let otra: string;
+
+  /** Como las de `elegir la carpeta`: el selector lleva a `otra`, y cada sesion nace en la suya. */
+  const conSelector = (extra: Partial<OpcionesDeServidor> = {}): Partial<OpcionesDeServidor> => ({
+    elegirCarpeta: async () => otra,
+    crearSesion: (alEvento, m, carpeta) =>
+      new Sesion(new Conversacion(banco.caja, pedir, m), {
+        carpeta,
+        base: { maxPasos: 8 },
+        preguntar: true,
+        alEvento,
+        guardar: (hilo) => guardarHilo(hilo, hilos),
+      }),
+    ...extra,
+  });
+
+  const hiloDe = (carpeta: string, id: string, titulo = `en ${path.basename(carpeta)}`): void =>
+    guardarHilo(
+      {
+        version: 1,
+        id,
+        carpeta,
+        creado: new Date().toISOString(),
+        actualizado: new Date().toISOString(),
+        titulo,
+        estado: { mensajes: [mensajeDe({ de: "persona", texto: "hola" }), { role: "assistant", content: "hola" }], corte: null },
+      },
+      hilos,
+    );
+
+  const saludoDeAhora = async (): Promise<Escucha["eventos"][number]> => {
+    const escucha = await escuchar();
+    await escucha.hasta((e) => e.tipo === "hola");
+    escucha.cerrar();
+    return escucha.eventos[0]!;
+  };
+
+  const listar = async (): Promise<Array<{ id: string; titulo: string }>> =>
+    JSON.parse((await http("GET", "/api/hilos", { cabeceras: conToken() })).cuerpo) as Array<{ id: string; titulo: string }>;
+
+  beforeEach(() => {
+    otra = path.join(base, "otra");
+    mkdirSync(otra);
+  });
+
+  describe("Mostrar en la carpeta", () => {
+    it("abre la de ahora, aunque la ventana mande otra ruta; tras cambiar de carpeta, la nueva", async () => {
+      const abiertas: string[] = [];
+      await arrancar(conSelector({ mostrarCarpeta: async (carpeta) => void abiertas.push(carpeta) }));
+
+      const r = await api("/api/mostrar-carpeta", { ruta: base, carpeta: base });
+      expect((await api("/api/elegir-carpeta")).estado).toBe(200);
+      const despues = await api("/api/mostrar-carpeta");
+
+      expect(r.estado).toBe(200);
+      expect(despues.estado).toBe(200);
+      expect(abiertas).toEqual([banco.carpeta, otra]);
+    });
+
+    it("el saludo dice si se puede; sin quien la abra no se ofrece, y la ruta lo rechaza", async () => {
+      await arrancar();
+      const sin = await saludoDeAhora();
+      const r = await api("/api/mostrar-carpeta");
+      await servidor.cerrar();
+      await arrancar({ mostrarCarpeta: async () => {} });
+      const con = await saludoDeAhora();
+
+      expect(sin).toMatchObject({ tipo: "hola", puedeMostrar: false });
+      expect(r.estado).toBe(400);
+      expect(con).toMatchObject({ tipo: "hola", puedeMostrar: true });
+    });
+
+    it("si la carpeta ya no existe no se abre, y se dice cual", async () => {
+      const abiertas: string[] = [];
+      await arrancar(conSelector({ mostrarCarpeta: async (carpeta) => void abiertas.push(carpeta) }));
+      await api("/api/elegir-carpeta");
+      rmSync(otra, { recursive: true });
+
+      const r = await api("/api/mostrar-carpeta");
+
+      expect(r.estado).toBe(400);
+      expect(r.cuerpo).toContain("otra");
+      expect(abiertas).toEqual([]);
+    });
+
+    it("un fallo al abrirla se dice, y el servidor sigue; con un turno en marcha tambien se abre", async () => {
+      let fallar = true;
+      let soltar: () => void = () => {};
+      pedir = () => new Promise((listo) => (soltar = () => listo(contesta("ya"))));
+      await arrancar({
+        mostrarCarpeta: async () => {
+          if (fallar) throw new Error("explorer.exe no esta");
+        },
+      });
+
+      const fallida = await api("/api/mostrar-carpeta");
+      fallar = false;
+      const escucha = await escuchar();
+      await api("/api/mensaje", { texto: "hola" });
+      await escucha.hasta((e) => e.tipo === "inicio");
+      const enMarcha = await api("/api/mostrar-carpeta");
+      soltar();
+      await escucha.hasta((e) => e.tipo === "listo");
+      escucha.cerrar();
+
+      expect(fallida.estado).toBe(500);
+      expect(fallida.cuerpo).toContain("explorer.exe no esta");
+      expect(enMarcha.estado).toBe(200);
+    });
+
+    it("sin la llave, nada", async () => {
+      let abierta = false;
+      await arrancar({ mostrarCarpeta: async () => void (abierta = true) });
+      const r = await http("POST", "/api/mostrar-carpeta", { cabeceras: { "content-type": "application/json" }, cuerpo: "{}" });
+
+      expect(r.estado).toBe(403);
+      expect(abierta).toBe(false);
+    });
+  });
+
+  describe("Cambiar nombre", () => {
+    let guardados: Array<Record<string, string>>;
+
+    beforeEach(() => {
+      guardados = [];
+    });
+
+    const nombrar = (nombre: unknown): Promise<Contestado> => api("/api/nombre-carpeta", { nombre });
+
+    it("todas las ventanas se enteran, el saludo lo trae y se guarda; la carpeta del disco no cambia", async () => {
+      await arrancar({ alCambiarNombres: (nombres) => guardados.push(nombres) });
+      const escucha = await escuchar();
+
+      const r = await nombrar("  Mi \n agente ");
+      await escucha.hasta((e) => e.tipo === "nombre");
+      escucha.cerrar();
+
+      expect(r.estado).toBe(200);
+      expect(JSON.parse(r.cuerpo)).toEqual({ nombre: "Mi agente" });
+      expect(escucha.eventos).toContainEqual({ tipo: "nombre", carpeta: banco.carpeta, nombre: "Mi agente" });
+      expect(guardados).toEqual([{ [banco.carpeta]: "Mi agente" }]);
+      expect(await saludoDeAhora()).toMatchObject({ tipo: "hola", carpeta: banco.carpeta, nombre: "Mi agente" });
+      expect(existsSync(banco.carpeta)).toBe(true);
+    });
+
+    it("vacio, o el mismo de la carpeta, lo quita; el mismo otra vez no es un cambio", async () => {
+      await arrancar({ alCambiarNombres: (nombres) => guardados.push(nombres) });
+      const escucha = await escuchar();
+
+      await nombrar("Mi agente");
+      await nombrar("Mi agente");
+      const vacio = await nombrar("   ");
+      await nombrar("Otro");
+      const elDeLaCarpeta = await nombrar(path.basename(banco.carpeta));
+      await escucha.hasta(() => escucha.eventos.filter((e) => e.tipo === "nombre").length === 4);
+      escucha.cerrar();
+
+      expect(JSON.parse(vacio.cuerpo)).toEqual({ nombre: null });
+      expect(JSON.parse(elDeLaCarpeta.cuerpo)).toEqual({ nombre: null });
+      expect(guardados).toEqual([{ [banco.carpeta]: "Mi agente" }, {}, { [banco.carpeta]: "Otro" }, {}]);
+      expect(escucha.eventos.filter((e) => e.tipo === "nombre")).toEqual([
+        { tipo: "nombre", carpeta: banco.carpeta, nombre: "Mi agente" },
+        { tipo: "nombre", carpeta: banco.carpeta, nombre: null },
+        { tipo: "nombre", carpeta: banco.carpeta, nombre: "Otro" },
+        { tipo: "nombre", carpeta: banco.carpeta, nombre: null },
+      ]);
+      expect(await saludoDeAhora()).toMatchObject({ tipo: "hola", nombre: null });
+    });
+
+    it("lo que no vale no se pone ni se guarda: largo, con caracteres de control o de direccion, o sin texto", async () => {
+      await arrancar({ alCambiarNombres: (nombres) => guardados.push(nombres) });
+      for (const nombre of ["x".repeat(101), "mi\u0000agente", "al ‮ reves", 7, null, undefined]) {
+        const r = await nombrar(nombre);
+        expect(r.estado, JSON.stringify(nombre)).toBe(400);
+      }
+
+      expect(guardados).toEqual([]);
+      expect(await saludoDeAhora()).toMatchObject({ tipo: "hola", nombre: null });
+    });
+
+    it("es de su carpeta: arranca con los guardados, otra carpeta lleva el suyo, y la lista de recientes los dice", async () => {
+      hiloDe(otra, "20260923-101010-abcd");
+      await arrancar(conSelector({ nombres: { [otra]: "La otra" }, alCambiarNombres: (nombres) => guardados.push(nombres) }));
+      const antes = await saludoDeAhora();
+      const carpetas = JSON.parse((await http("GET", "/api/carpetas", { cabeceras: conToken() })).cuerpo) as {
+        nombres: Record<string, string>;
+      };
+      await nombrar("Esta");
+      expect((await api("/api/carpeta", { ruta: otra })).estado).toBe(200);
+      const alli = await saludoDeAhora();
+      await nombrar("La otra, ya no");
+
+      expect(antes).toMatchObject({ tipo: "hola", carpeta: banco.carpeta, nombre: null });
+      expect(carpetas.nombres).toEqual({ [otra]: "La otra" });
+      expect(alli).toMatchObject({ tipo: "hola", carpeta: otra, nombre: "La otra" });
+      expect(guardados.at(-1)).toEqual({ [otra]: "La otra, ya no", [banco.carpeta]: "Esta" });
+    });
+
+    it("no caben infinitos: pasado el tope se dice, y los de antes siguen", async () => {
+      const llenos = Object.fromEntries(
+        Array.from({ length: 400 }, (_, i) => [path.join(base, `carpeta-${i}`), "n".repeat(100)]).filter((_, i, todos) =>
+          cabenLosNombres(Object.fromEntries(todos.slice(0, i + 1))),
+        ),
+      );
+      await arrancar({ nombres: llenos, alCambiarNombres: (nombres) => guardados.push(nombres) });
+
+      const r = await nombrar("n".repeat(100));
+
+      expect(r.estado).toBe(400);
+      expect(guardados).toEqual([]);
+      // Quitar el de una carpeta que no lo tiene no es un cambio, y renombrar una que ya lo tiene cabe si no crece.
+      expect((await nombrar("")).estado).toBe(200);
+      expect(guardados).toEqual([]);
+    });
+
+    it("pasado el tope (un archivo de antes, o tocado a mano), quitar uno se puede: no crece", async () => {
+      const llenos = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [path.join(base, `carpeta-${i}`), "n".repeat(100)]));
+      expect(cabenLosNombres(llenos)).toBe(false);
+      await arrancar({ nombres: { ...llenos, [banco.carpeta]: "Mi agente" }, alCambiarNombres: (nombres) => guardados.push(nombres) });
+
+      const quitar = await nombrar("");
+      const crecer = await nombrar("Mi agente, y mas largo");
+
+      expect(quitar.estado).toBe(200);
+      expect(guardados).toHaveLength(1);
+      expect(guardados[0]).not.toHaveProperty(banco.carpeta);
+      expect(crecer.estado).toBe(400);
+    });
+
+    it("con un turno en marcha tambien: es solo como se ve; y un `alCambiarNombres` que lanza no tumba el cambio", async () => {
+      let soltar: () => void = () => {};
+      pedir = () => new Promise((listo) => (soltar = () => listo(contesta("ya"))));
+      await arrancar({
+        alCambiarNombres: () => {
+          throw new Error("disco lleno");
+        },
+      });
+      const escucha = await escuchar();
+      await api("/api/mensaje", { texto: "hola" });
+      await escucha.hasta((e) => e.tipo === "inicio");
+      const r = await nombrar("Mi agente");
+      soltar();
+      await escucha.hasta((e) => e.tipo === "listo");
+      escucha.cerrar();
+
+      expect(r.estado).toBe(200);
+      expect(await saludoDeAhora()).toMatchObject({ tipo: "hola", nombre: "Mi agente" });
+    });
+  });
+
+  describe("Eliminar espacio de trabajo", () => {
+    it("elimina todas las conversaciones de la carpeta de ahora y ninguna de otra; la carpeta y sus archivos se quedan", async () => {
+      hiloDe(banco.carpeta, "20260923-101010-aaaa", "una");
+      hiloDe(banco.carpeta, "20260923-101011-bbbb", "dos");
+      hiloDe(otra, "20260923-101012-cccc", "de otra");
+      writeFileSync(path.join(banco.carpeta, "mio.txt"), "de la persona");
+      await arrancar();
+
+      const r = await api("/api/eliminar-espacio", { carpeta: otra });
+
+      expect(r.estado).toBe(200);
+      expect(JSON.parse(r.cuerpo)).toEqual({ eliminadas: 2 });
+      expect(await listar()).toEqual([]);
+      expect(existsSync(path.join(hilos, "20260923-101010-aaaa.json"))).toBe(false);
+      expect(existsSync(path.join(hilos, "20260923-101012-cccc.json"))).toBe(true);
+      expect(readFileSync(path.join(banco.carpeta, "mio.txt"), "utf8")).toBe("de la persona");
+    });
+
+    it("si la abierta era una de ellas, empieza otra, y su turno siguiente no la resucita", async () => {
+      modelo = new ModeloDeMentira(contesta("uno"), contesta("otra cosa"));
+      await arrancar();
+      const escucha = await escuchar();
+      await escucha.hasta((e) => e.tipo === "hola");
+      const numero = (escucha.eventos[0] as { sesion: number }).sesion;
+      await api("/api/mensaje", { texto: "la de ahora" });
+      await escucha.hasta((e) => e.tipo === "listo");
+
+      expect((await api("/api/eliminar-espacio")).estado).toBe(200);
+      await escucha.hasta((e) => e.tipo === "hola" && e.sesion === numero + 1);
+      const despues = escucha.eventos.filter((e) => e.tipo === "hola").at(-1);
+      const listos = escucha.eventos.filter((e) => e.tipo === "listo").length;
+      await api("/api/mensaje", { texto: "otra cosa" });
+      await escucha.hasta(() => escucha.eventos.filter((e) => e.tipo === "listo").length > listos);
+      escucha.cerrar();
+
+      expect(despues).toMatchObject({ tipo: "hola", hilo: null });
+      expect((await listar()).map((h) => h.titulo)).toEqual(["otra cosa"]);
+    });
+
+    it("si la abierta es nueva y no se ha guardado, sigue la misma", async () => {
+      hiloDe(banco.carpeta, "20260923-101010-aaaa");
+      await arrancar();
+      const antes = servidor.sesion();
+
+      expect((await api("/api/eliminar-espacio")).estado).toBe(200);
+      expect(servidor.sesion()).toBe(antes);
+    });
+
+    it("quita tambien su nombre: las ventanas se enteran y se guarda; el de otra carpeta se queda", async () => {
+      const guardados: Array<Record<string, string>> = [];
+      await arrancar({
+        nombres: { [banco.carpeta]: "Mi agente", [otra]: "La otra" },
+        alCambiarNombres: (nombres) => guardados.push(nombres),
+      });
+      const escucha = await escuchar();
+
+      const r = await api("/api/eliminar-espacio");
+      await escucha.hasta((e) => e.tipo === "nombre");
+      escucha.cerrar();
+
+      expect(JSON.parse(r.cuerpo)).toEqual({ eliminadas: 0 });
+      expect(escucha.eventos).toContainEqual({ tipo: "nombre", carpeta: banco.carpeta, nombre: null });
+      expect(guardados).toEqual([{ [otra]: "La otra" }]);
+      expect(await saludoDeAhora()).toMatchObject({ tipo: "hola", nombre: null });
+    });
+
+    it("con un turno en marcha no (409), y no se toca nada", async () => {
+      let soltar: () => void = () => {};
+      pedir = () => new Promise((listo) => (soltar = () => listo(contesta("ya"))));
+      hiloDe(banco.carpeta, "20260923-101010-aaaa");
+      const guardados: Array<Record<string, string>> = [];
+      await arrancar({ nombres: { [banco.carpeta]: "Mi agente" }, alCambiarNombres: (nombres) => guardados.push(nombres) });
+      const escucha = await escuchar();
+      await api("/api/mensaje", { texto: "hola" });
+      await escucha.hasta((e) => e.tipo === "inicio");
+
+      const r = await api("/api/eliminar-espacio");
+      soltar();
+      await escucha.hasta((e) => e.tipo === "listo");
+      escucha.cerrar();
+
+      expect(r.estado).toBe(409);
+      expect(r.cuerpo).toContain("detenlo");
+      expect(existsSync(path.join(hilos, "20260923-101010-aaaa.json"))).toBe(true);
+      expect(guardados).toEqual([]);
+      expect(escucha.eventos.some((e) => e.tipo === "nombre")).toBe(false);
+    });
+  });
 });
 
 describe("lo que va al registro de la app", () => {

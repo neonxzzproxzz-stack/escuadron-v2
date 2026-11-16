@@ -35,7 +35,7 @@ import path from "node:path";
 
 import type { Pedir } from "./bucle.js";
 import type { EstadoDelFondo, EventoDeSesion, EventoDeVentana, Fondo, Saludo, Tema } from "./eventos.js";
-import { guardarImagen, leerImagen, TEMAS } from "./recuerdo.js";
+import { cabenLosNombres, guardarImagen, leerImagen, TEMAS } from "./recuerdo.js";
 import {
   esOscurecer,
   FONDO_DE_SIEMPRE,
@@ -147,6 +147,21 @@ export interface OpcionesDeServidor {
    * (`recordarFondo`). La imagen ya esta en `archivoDeImagen`. Si lanza, se traga.
    */
   alCambiarFondo?: (fondo: { fondos: Record<Tema, Fondo>; oscurecer: number }) => void;
+  /**
+   * El nombre que la persona le puso a cada carpeta, por su ruta, al arrancar:
+   * el de la ultima vez (usuario, 16-11-2026, «Cambiar nombre» del lateral). Se
+   * cambia en `/api/nombre-carpeta`; solo se ve en la app.
+   */
+  nombres?: Record<string, string>;
+  /** Todos los nombres, cuando cambia uno: la app los guarda (`recordarNombres`). Si lanza, se traga. */
+  alCambiarNombres?: (nombres: Record<string, string>) => void;
+  /**
+   * Abre la carpeta de trabajo en el explorador de archivos del sistema
+   * («Mostrar en la carpeta»). Depende del envoltorio, como `elegirCarpeta`
+   * (hoy `explorer.exe`; en Electron, `shell.openPath`): sin esto no se ofrece.
+   * Solo se llama con la carpeta de AHORA, nunca con una que mande la ventana.
+   */
+  mostrarCarpeta?: (carpeta: string) => Promise<void>;
 }
 
 /** Lo que va a `registrar`: lo que mata un turno y lo que avisa de que algo va mal. */
@@ -260,6 +275,8 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
   const estadoDelFondo = (): EstadoDelFondo => ({ fondos: { ...fondos }, imagen, oscurecer });
   /** Las que la persona eligio en el selector del sistema: desde entonces valen. */
   const elegidas = new Set<string>();
+  /** El nombre puesto a cada carpeta, por su ruta. Ver `nombreDe`. */
+  let nombres = new Map<string, string>(Object.entries(opciones.nombres ?? {}));
   /** Los que la cuenta no puede usar: salen de la lista hasta cerrar la app. */
   const vetados = new Set<string>();
 
@@ -275,7 +292,38 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
     hilo: sesion.hiloAbierto,
     llamada: opciones.llamada ?? "escuadron",
     ficha: sesion.ficha(),
+    nombre: nombreDe(carpeta),
+    puedeMostrar: Boolean(opciones.mostrarCarpeta),
   });
+
+  /** El nombre puesto a una carpeta, o null. Por `mismaCarpeta`: en Windows, sin mirar mayusculas. */
+  function nombreDe(ruta: string): string | null {
+    for (const [clave, nombre] of nombres) if (mismaCarpeta(clave, ruta)) return nombre;
+    return null;
+  }
+
+  /** Los nombres con el de `ruta` cambiado (null lo quita), sin tocar los de ahora. */
+  function conNombre(ruta: string, nombre: string | null): Map<string, string> {
+    const nuevos = new Map([...nombres].filter(([clave]) => !mismaCarpeta(clave, ruta)));
+    if (nombre !== null) nuevos.set(path.resolve(ruta), nombre);
+    return nuevos;
+  }
+
+  /**
+   * Pone los nombres nuevos, lo dice a todas las ventanas y los guarda. Como el
+   * tema: si guardarlos lanza, se traga (la app ya lo dice por stderr, y el
+   * cambio ya se hizo).
+   */
+  function cambiarNombres(nuevos: Map<string, string>, ruta: string): void {
+    nombres = nuevos;
+    const nombre = nombreDe(ruta);
+    for (const ventana of ventanas) enviar(ventana, { tipo: "nombre", carpeta: ruta, nombre });
+    try {
+      opciones.alCambiarNombres?.(Object.fromEntries(nombres));
+    } catch {
+      // ver arriba
+    }
+  }
 
   const enviar = (res: ServerResponse, evento: EventoDeVentana): void => {
     res.write(`${JSON.stringify(evento)}\n`);
@@ -458,10 +506,18 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
       );
     }
     if (req.method === "GET" && ruta === "/api/carpetas") {
+      const recientes = carpetasRecientes(hilos);
+      // El nombre puesto de cada una, por la ruta tal como va en la lista: la
+      // ventana no sabe si en esta maquina las mayusculas cuentan.
+      const conNombres = [carpeta, ...recientes].flatMap((r) => {
+        const nombre = nombreDe(r);
+        return nombre === null ? [] : [[r, nombre] as const];
+      });
       return json(res, 200, {
         actual: carpeta,
-        recientes: carpetasRecientes(hilos),
+        recientes,
         puedeElegir: Boolean(opciones.elegirCarpeta),
+        nombres: Object.fromEntries(conNombres),
       });
     }
     if (req.method === "GET" && ruta === "/api/modelos") {
@@ -717,6 +773,64 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
         cambiarDeCarpeta(elegida);
         return json(res, 200, { carpeta });
       }
+      // El menu de la carpeta del lateral, como el de DeepSeek (usuario,
+      // 16-11-2026). Las tres van sobre la carpeta de AHORA: la ventana no manda
+      // ninguna ruta, y la que mande se ignora. Ninguna toca lo que hay en ella.
+      case "/api/mostrar-carpeta": {
+        if (!opciones.mostrarCarpeta) return json(res, 400, { motivo: "esta ventana no puede abrir el explorador de archivos" });
+        // El explorador, con una que no existe, abriria otra sin decir nada.
+        if (!esCarpeta(carpeta)) return json(res, 400, { motivo: `${carpeta} ya no existe o no es una carpeta` });
+        try {
+          await opciones.mostrarCarpeta(carpeta);
+        } catch (error) {
+          return json(res, 500, { motivo: `no se pudo abrir ${carpeta}: ${(error as Error).message}` });
+        }
+        return json(res, 200, {});
+      }
+      // Solo como se ve en la app (tambien con un turno en marcha, como el tema):
+      // la carpeta del disco no cambia. Vacio, o el mismo de la carpeta, lo quita.
+      case "/api/nombre-carpeta": {
+        const pedido = datos["nombre"];
+        if (typeof pedido !== "string") {
+          return json(res, 400, { motivo: "falta `nombre`, y tiene que ser texto (vacio quita el que tenga)" });
+        }
+        const limpio = pedido.replace(/\s+/g, " ").trim();
+        let nombre: string | null = null;
+        if (limpio && limpio !== path.basename(carpeta)) {
+          nombre = tituloPuesto(limpio);
+          if (nombre === null) {
+            return json(res, 400, { motivo: `el nombre no puede pasar de ${TOPE_TITULO} caracteres ni llevar caracteres de control` });
+          }
+        }
+        if (nombre !== nombreDe(carpeta)) {
+          const nuevos = conNombre(carpeta, nombre);
+          // Pasado su tope, `recuerdo.json` entero dejaria de leerse (ver `TOPE_NOMBRES`).
+          // Solo si crece: con unos de antes que ya no caben, quitar uno tiene que poder.
+          const bytes = (de: Map<string, string>): number => Buffer.byteLength(JSON.stringify(Object.fromEntries(de)));
+          if (bytes(nuevos) > bytes(nombres) && !cabenLosNombres(Object.fromEntries(nuevos))) {
+            return json(res, 400, { motivo: "ya hay demasiadas carpetas con nombre: quitale el suyo a alguna" });
+          }
+          cambiarNombres(nuevos, carpeta);
+        }
+        return json(res, 200, { nombre });
+      }
+      // «Eliminar espacio de trabajo»: lo que escuadron guarda de la carpeta, sus
+      // conversaciones y su nombre. La carpeta y sus archivos no se tocan.
+      case "/api/eliminar-espacio": {
+        // La abierta la volveria a escribir su turno al acabar.
+        if (sesion.ocupada) return json(res, 409, { motivo: ESPACIO_EN_MARCHA });
+        const ids = hilosDe(carpeta, hilos).map((h) => h.id);
+        const fallos = ids.map((id) => eliminarHilo(id, hilos)).filter((fallo) => fallo !== null);
+        // El nombre antes que la conversacion nueva: su saludo ya sale sin el.
+        if (nombreDe(carpeta) !== null) cambiarNombres(conNombre(carpeta, null), carpeta);
+        // Como al eliminar la abierta: su sesion la volveria a escribir al acabar el turno siguiente.
+        const abierta = sesion.hiloAbierto;
+        if (abierta && ids.includes(abierta.id)) empezar();
+        if (fallos.length) {
+          return json(res, 500, { motivo: `se eliminaron ${ids.length - fallos.length} de ${ids.length}: ${fallos[0]}` });
+        }
+        return json(res, 200, { eliminadas: ids.length });
+      }
       default:
         return json(res, 404, { motivo: "no existe" });
     }
@@ -791,6 +905,7 @@ const MODO_EN_MARCHA = "Hay un turno en marcha: el modo se cambia entre turnos."
 const CARPETA_EN_MARCHA = "Hay un turno en marcha: detenlo antes de cambiar de carpeta.";
 const DESHACER_EN_MARCHA = "Hay un turno en marcha: se deshace entre turnos.";
 const ELIMINAR_EN_MARCHA = "Hay un turno en marcha en esta conversacion: detenlo antes de eliminarla.";
+const ESPACIO_EN_MARCHA = "Hay un turno en marcha: detenlo antes de eliminar el espacio de trabajo.";
 const noPuedeUsar = (modelo: string): string =>
   `tu cuenta no puede usar ${modelo}: el proveedor contesta 404 (no lo tiene para esta cuenta).`;
 const avisoDeVetado = (modelo: string): string =>

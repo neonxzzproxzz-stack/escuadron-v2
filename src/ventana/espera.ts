@@ -47,10 +47,11 @@ export function esperaTras(tipo: EventoDeVentana["tipo"], ahora: number, desde: 
     case "textoFin":
     case "aviso":
       return desde === null ? null : ahora;
-    // Otro aspecto (tema, fondo o imagen), que se puede elegir a mitad de turno:
-    // no dice nada del modelo.
+    // Otro aspecto (tema, fondo o imagen) o el nombre de una carpeta, que se
+    // pueden cambiar a mitad de turno: no dicen nada del modelo.
     case "tema":
     case "fondo":
+    case "nombre":
       return desde;
     // Se ejecuta algo, se pregunta a la persona, o no hay turno.
     case "plan":

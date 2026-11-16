@@ -27,7 +27,7 @@ import path from "node:path";
 import { z } from "zod";
 
 import type { Fondo, Tema } from "./eventos.js";
-import { carpetaDeHilos } from "./hilos.js";
+import { carpetaDeHilos, tituloPuesto } from "./hilos.js";
 import { FONDOS, OSCURECER, TEMAS, pasaDelTope, revisarImagen } from "./ventana/aspecto.js";
 
 export interface Recuerdo {
@@ -42,6 +42,13 @@ export interface Recuerdo {
   fondos?: Partial<Record<Tema, Fondo>>;
   /** Cuanto se oscurece la imagen de fondo, uno de `OSCURECER`. */
   oscurecer?: number;
+  /**
+   * El nombre que la persona le puso a cada carpeta, por su ruta resuelta
+   * (usuario, 16-11-2026: «Cambiar nombre» en el menu de la carpeta del
+   * lateral, como en DeepSeek). Solo se ve en la app: la carpeta del disco no
+   * cambia. Sin el de una, se ve el de la carpeta.
+   */
+  nombres?: Record<string, string>;
 }
 
 /** Los temas que hay. La lista vive en `ventana/aspecto.ts`, porque la ventana tambien la lee. */
@@ -52,6 +59,27 @@ const FONDO_GUARDADO = z.enum(FONDOS).optional().catch(() => undefined);
 
 /** Son una carpeta y unos nombres: pasado esto, alguien lo inflo a mano. */
 const TOPE_ARCHIVO = 64 * 1024;
+
+/**
+ * Lo que pueden ocupar los nombres de las carpetas, en bytes de su JSON. El
+ * archivo entero tiene tope (`TOPE_ARCHIVO`), y pasado ese tope se tiraria
+ * TODO lo guardado, la carpeta y los modelos tambien: los nombres no pueden
+ * llegar a el. Con rutas de 60 caracteres y nombres de 100 caben unos cien.
+ */
+export const TOPE_NOMBRES = 16 * 1024;
+
+/** Si unos nombres caben en lo suyo (`TOPE_NOMBRES`): el servidor no deja poner uno que no quepa. */
+export function cabenLosNombres(nombres: Record<string, string>): boolean {
+  return Buffer.byteLength(JSON.stringify(nombres)) <= TOPE_NOMBRES;
+}
+
+/**
+ * Una ruta que se puede guardar: absoluta y en una linea. Una relativa se
+ * resolveria contra la carpeta desde la que se lanza, y seria otra cada vez.
+ */
+function rutaGuardable(ruta: string): boolean {
+  return /^[^\r\n]{1,1000}$/.test(ruta) && path.isAbsolute(ruta);
+}
 
 /**
  * El modelo acaba en el sistema del turno (`sistemaDelTurno`): una sola linea y
@@ -87,7 +115,26 @@ const RECUERDO = z.object({
     .refine((n) => (OSCURECER as readonly number[]).includes(n))
     .optional()
     .catch(() => undefined),
+  // Cada uno se mira al leerlo (`nombresQueValen`): uno roto no se lleva los otros.
+  nombres: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .catch(() => undefined),
 });
+
+/**
+ * Los nombres de carpeta que valen: ruta absoluta y un nombre como los que se
+ * guardan (`tituloPuesto`: una linea, sin espacios de sobra, sin caracteres de
+ * control ni de direccion, hasta 100). Lo leido de disco se mira igual que al
+ * ponerlo: uno distinto lo cambio alguien a mano, y no se usa.
+ */
+function nombresQueValen(crudo: Record<string, unknown> | undefined): Record<string, string> {
+  const validos: Record<string, string> = {};
+  for (const [ruta, nombre] of Object.entries(crudo ?? {})) {
+    if (rutaGuardable(ruta) && typeof nombre === "string" && tituloPuesto(nombre) === nombre) validos[ruta] = nombre;
+  }
+  return validos;
+}
 
 /** A donde va el cliente de OpenAI sin `baseURL`: guardar sin clave lo mezclaria con los demas. */
 const OPENAI = "https://api.openai.com/v1";
@@ -124,14 +171,16 @@ export function leerRecuerdo(ruta = rutaDelRecuerdo()): { recuerdo: Recuerdo | n
   const leido = RECUERDO.safeParse(crudo);
   if (!leido.success) return { recuerdo: null, motivo: `${ruta} no tiene la forma que se espera` };
   // Lo ignorado no se queda como clave vacia: guardar lo de ahora lo copiaria tal cual.
-  const { tema, fondos, oscurecer, ...resto } = leido.data;
+  const { tema, fondos, oscurecer, nombres, ...resto } = leido.data;
   const fondosQueValen = Object.fromEntries(Object.entries(fondos ?? {}).filter(([, fondo]) => fondo !== undefined));
+  const nombresValidos = nombresQueValen(nombres);
   return {
     recuerdo: {
       ...(resto as Recuerdo),
       ...(tema ? { tema } : {}),
       ...(Object.keys(fondosQueValen).length ? { fondos: fondosQueValen } : {}),
       ...(oscurecer !== undefined ? { oscurecer } : {}),
+      ...(Object.keys(nombresValidos).length ? { nombres: nombresValidos } : {}),
     },
   };
 }
@@ -176,6 +225,16 @@ export function recordarFondo(
 ): void {
   const anterior = leerRecuerdo(ruta).recuerdo;
   escribir(ruta, { ...(anterior ?? { version: 1, modelos: {} }), fondos: { ...fondo.fondos }, oscurecer: fondo.oscurecer });
+}
+
+/**
+ * Guarda los nombres de las carpetas, todos (los quitados ya no estan), sin
+ * tocar lo demas, como el tema. Sin ninguno, sin la clave.
+ */
+export function recordarNombres(nombres: Record<string, string>, ruta = rutaDelRecuerdo()): void {
+  const anterior = leerRecuerdo(ruta).recuerdo;
+  const { nombres: _antes, ...resto } = anterior ?? { version: 1 as const, modelos: {} };
+  escribir(ruta, { ...resto, ...(Object.keys(nombres).length ? { nombres: { ...nombres } } : {}) });
 }
 
 /**

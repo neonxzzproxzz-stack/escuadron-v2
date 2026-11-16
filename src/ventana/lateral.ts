@@ -89,3 +89,21 @@ export function aLaVista<T extends { titulo: string }>(
   const sobran = Math.max(0, hilos.length - tope);
   return { filas: opciones.verTodas ? [...hilos] : hilos.slice(0, tope), sobran };
 }
+
+/**
+ * Lo que dice el cuadro de «Eliminar espacio de trabajo» (usuario, 16-11, el
+ * menu de la carpeta como el de DeepSeek): lo que se va (sus conversaciones,
+ * con cuantas, y el nombre que se le puso) y lo que NO (la carpeta y sus
+ * archivos), dicho antes del si. Sin nada que eliminar, "": la opcion va apagada.
+ */
+export function textoDeEliminarEspacio(conversaciones: number, nombrePuesto: string | null, carpeta: string): string {
+  const cosas: string[] = [];
+  if (conversaciones === 1) cosas.push("su conversación");
+  else if (conversaciones > 1) cosas.push(`sus ${conversaciones} conversaciones`);
+  if (nombrePuesto) cosas.push(`el nombre «${nombrePuesto}»`);
+  if (!cosas.length) return "";
+  const varias = conversaciones > 1 || cosas.length > 1;
+  // «Para siempre» va con las conversaciones: un nombre se vuelve a poner.
+  const como = conversaciones > 0 ? " para siempre" : "";
+  return `Se eliminará${varias ? "n" : ""}${como} ${cosas.join(" y ")}. La carpeta «${carpeta}» y sus archivos no se tocan.`;
+}

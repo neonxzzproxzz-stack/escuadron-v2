@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { carpetaDeHilos } from "../src/hilos.js";
 import {
+  cabenLosNombres,
   claveDeProveedor,
   decidirArranque,
   guardarImagen,
@@ -27,9 +28,11 @@ import {
   leerRecuerdo,
   recordar,
   recordarFondo,
+  recordarNombres,
   recordarTema,
   rutaDeLaImagen,
   rutaDelRecuerdo,
+  TOPE_NOMBRES,
 } from "../src/recuerdo.js";
 import type { Recuerdo } from "../src/recuerdo.js";
 import { TOPE_IMAGEN } from "../src/ventana/aspecto.js";
@@ -296,6 +299,83 @@ describe("el fondo de cada tema", () => {
     // Sin ninguno que valga, tampoco queda un `fondos: {}`.
     writeFileSync(archivo, JSON.stringify({ ...recuerdo(), fondos: { escuadron: "rosa", claro: "liso" } }));
     expect(leerRecuerdo(archivo).recuerdo).toStrictEqual(recuerdo());
+  });
+});
+
+/**
+ * [usuario, 16-11-2026] El menu de la carpeta del lateral, como el de DeepSeek:
+ * «Cambiar nombre» le pone un nombre que solo se ve en la app (la carpeta del
+ * disco no cambia). Uno por carpeta, recordado como el tema.
+ */
+describe("el nombre de cada carpeta", () => {
+  it("se guarda aparte: guardar la carpeta, el modelo, el tema o el fondo no lo borra, ni el a ellos", () => {
+    recordar({ carpeta: guardada, modelo: "z-ai/glm-5.3", proveedor: NVIDIA }, archivo);
+    recordarNombres({ [guardada]: "Mi agente" }, archivo);
+    recordarTema("oscuro", archivo);
+    recordarFondo({ fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "imagen" }, oscurecer: 40 }, archivo);
+    recordar({ carpeta: guardada, modelo: "deepseek-chat", proveedor: HARBOR }, archivo);
+
+    expect(leerRecuerdo(archivo).recuerdo).toEqual(
+      recuerdo({
+        modelos: { [NVIDIA]: "z-ai/glm-5.3", [HARBOR]: "deepseek-chat" },
+        tema: "oscuro",
+        fondos: { escuadron: "ilustracion", oscuro: "liso", espejo: "imagen" },
+        oscurecer: 40,
+        nombres: { [guardada]: "Mi agente" },
+      }),
+    );
+  });
+
+  it("la primera vez, sin nada mas guardado; y sin ninguno no queda un `nombres: {}`", () => {
+    recordarNombres({ [guardada]: "Mi agente" }, archivo);
+    expect(leerRecuerdo(archivo).recuerdo).toEqual({ version: 1, modelos: {}, nombres: { [guardada]: "Mi agente" } });
+
+    recordarNombres({}, archivo);
+    expect(JSON.parse(readFileSync(archivo, "utf8"))).not.toHaveProperty("nombres");
+  });
+
+  it("uno que no vale se ignora sin tirar los otros ni lo demas", () => {
+    const otra = path.join(base, "otra");
+    mkdirSync(path.dirname(archivo), { recursive: true });
+    writeFileSync(
+      archivo,
+      JSON.stringify({
+        ...recuerdo(),
+        nombres: {
+          [guardada]: "Bueno",
+          "relativa/x": "de una ruta relativa",
+          [`${otra}1`]: "dos\nlineas",
+          [`${otra}2`]: 7,
+          [`${otra}3`]: "x".repeat(101),
+          [`${otra}4`]: "  con espacios de sobra ",
+          [`${otra}5`]: "al ‮ reves",
+          [`${otra}6`]: "",
+        },
+      }),
+    );
+    // Estricto: lo que no vale no se queda como clave, o guardar lo copiaria.
+    expect(leerRecuerdo(archivo).recuerdo).toStrictEqual(recuerdo({ nombres: { [guardada]: "Bueno" } }));
+
+    writeFileSync(archivo, JSON.stringify({ ...recuerdo(), nombres: "Mi agente" }));
+    expect(leerRecuerdo(archivo).recuerdo).toStrictEqual(recuerdo());
+
+    writeFileSync(archivo, JSON.stringify({ ...recuerdo(), nombres: { "relativa/x": "x" } }));
+    expect(leerRecuerdo(archivo).recuerdo).toStrictEqual(recuerdo());
+  });
+
+  it("caben unos cuantos, no infinitos: el archivo tiene tope, y lo demas tiene que seguir cabiendo", () => {
+    const con = (n: number, largo: number): Record<string, string> =>
+      Object.fromEntries(Array.from({ length: n }, (_, i) => [path.join(base, `carpeta-${i}`), "n".repeat(largo)]));
+
+    expect(cabenLosNombres({})).toBe(true);
+    expect(cabenLosNombres(con(20, 100))).toBe(true);
+    const justo = (n: number): boolean => cabenLosNombres(con(n, 100));
+    let n = 1;
+    while (justo(n)) n++;
+    // Pasado el tope, ni uno mas; y el tope deja sitio de sobra a la carpeta y los modelos.
+    expect(Buffer.byteLength(JSON.stringify(con(n - 1, 100)))).toBeLessThanOrEqual(TOPE_NOMBRES);
+    expect(Buffer.byteLength(JSON.stringify(con(n, 100)))).toBeGreaterThan(TOPE_NOMBRES);
+    expect(TOPE_NOMBRES).toBeLessThanOrEqual(32 * 1024);
   });
 });
 

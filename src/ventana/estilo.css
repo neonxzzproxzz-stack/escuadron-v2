@@ -35,6 +35,13 @@
   /* Las filas del lateral: al pasar por encima y la abierta. */
   --fila-encima: rgba(255, 255, 255, 0.08);
   --fila-abierta: rgba(255, 255, 255, 0.14);
+  /* «Nueva conversación», el unico boton con caja del lateral: se ve como
+     caja sin pasar a la conversacion abierta (`--fila-abierta`) [visto a 1x,
+     16-11, con 8,5, 11 y 13,5 %]. */
+  --nueva-fondo: rgba(255, 255, 255, 0.11);
+  --nueva-fondo-encima: rgba(255, 255, 255, 0.15);
+  --nueva-filo: rgba(255, 255, 255, 0.2);
+  --nueva-filo-encima: rgba(255, 255, 255, 0.26);
   --acento: #a5b4ff;
   --bien: #72e0a6;
   --falla: #ff8f85;
@@ -326,36 +333,63 @@ svg {
   color: var(--tinta);
 }
 
-/* La accion principal: su «+» en un circulo, que la distingue sin una caja
-   alrededor. Al pulsar, el circulo se encoge un poco, no la fila. */
-.accion-nueva {
+/*
+ * La accion principal, con caja y centrada, como «Nueva sesión» de DeepSeek
+ * (usuario, 16-11, tarde): plana era una fila mas. Centrada y no en el borde
+ * de las filas: alineada a la izquierda y con fondo se confundia con la
+ * conversacion abierta, que tambien lo lleva [visto, 16-11]. Sus 38 px de alto,
+ * los de la suya [medido en su captura]. El vidrio de las piezas: blanco
+ * translucido, el filo y la luz de arriba por dentro. Al pulsar se hunde un
+ * punto; el atajo, a la derecha, sale al pasar (abajo).
+ */
+.nueva {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  width: 100%;
+  height: 2.375rem;
+  margin-bottom: 0.4rem;
+  /* Lo mismo a los dos lados: el atajo va encima del de la derecha, y el texto sigue centrado. */
+  padding: 0 3rem;
+  background: var(--nueva-fondo);
+  border: 0;
+  border-radius: 10px;
+  box-shadow:
+    inset 0 0 0 1px var(--nueva-filo),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
   color: var(--tinta);
+  font: 600 var(--t-menor)/1 var(--letra);
+  white-space: nowrap;
+  transition: background 150ms, box-shadow 150ms, transform 120ms var(--suave);
 }
 
-.accion-nueva .fila-icono {
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.13);
-  transition: background 120ms, transform 160ms var(--suave);
+.nueva:hover:not(:disabled) {
+  background: var(--nueva-fondo-encima);
+  box-shadow:
+    inset 0 0 0 1px var(--nueva-filo-encima),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
 }
 
-.accion-nueva .fila-icono svg {
-  width: 12px;
-  height: 12px;
-  stroke-width: 2;
+.nueva:active:not(:disabled) {
+  transform: scale(0.985);
 }
 
-.accion-nueva:hover:not(:disabled) .fila-icono {
-  background: rgba(255, 255, 255, 0.22);
-}
-
-.accion-nueva:active:not(:disabled) .fila-icono {
-  transform: scale(0.9);
-}
-
-.accion-nueva:disabled {
+.nueva:disabled {
   opacity: 0.45;
   cursor: not-allowed;
-  background: transparent;
+}
+
+.nueva-icono {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.5;
+}
+
+.nueva .atajo {
+  position: absolute;
+  right: 0.8rem;
 }
 
 .atajo {
@@ -368,12 +402,12 @@ svg {
    en Claude (usuario, 03-11). Con opacidad y no con `display`: su sitio esta
    siempre y el texto no se mueve al aparecer. Sin raton (tactil), siempre. */
 @media (hover: hover) {
-  .accion-nueva .atajo {
+  .nueva .atajo {
     opacity: 0;
   }
 
-  .accion-nueva:hover:not(:disabled) .atajo,
-  .accion-nueva:focus-visible .atajo {
+  .nueva:hover:not(:disabled) .atajo,
+  .nueva:focus-visible .atajo {
     opacity: 1;
   }
 }
@@ -424,25 +458,26 @@ svg {
   scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
-/* La carpeta encabeza sus conversaciones, como en las dos referencias, y las
-   pliega con la flecha detras del nombre, como en Claude (usuario, 16-11). El
-   titulo solo lo envuelve: la fila es el boton. La ruta entera, en su `title`. */
+/*
+ * La carpeta encabeza sus conversaciones, como en las dos referencias, y su
+ * fila es la de DeepSeek (usuario, 16-11, tarde, con tres capturas): en reposo,
+ * su carpeta (abierta o cerrada, como su lista); al pasar, la flecha en el
+ * sitio de la carpeta, que pliega la lista, y a la derecha «…» (su menu) y «+»
+ * (otra conversacion). El nombre sin negrita, como en la suya: la fila ya la
+ * distingue su carpeta. El titulo solo envuelve al boton que pliega; la ruta
+ * entera, en su `title`.
+ */
 .grupo-carpeta {
+  position: relative;
+}
+
+.grupo-titulo {
   margin: 0;
   font: inherit;
 }
 
 .grupo-boton {
   color: var(--tinta);
-  font-weight: 600;
-}
-
-.grupo-boton:hover {
-  background: var(--fila-encima);
-}
-
-.grupo-boton .fila-icono {
-  color: var(--tinta-2);
 }
 
 .grupo-nombre {
@@ -452,24 +487,129 @@ svg {
   text-overflow: ellipsis;
 }
 
-/* Pegada al nombre, en gris y del alto de sus mayusculas, como la de Claude;
-   abierta, mira hacia abajo. */
+/* Por la fila y no por el boton, como en las conversaciones: con el puntero en
+   «…» o en «+» sigue marcada. Tambien con el foco del teclado dentro y con su
+   menu abierto. A la derecha, el sitio de los dos: el nombre se corta antes. */
+.grupo-carpeta:hover .grupo-boton,
+.grupo-carpeta:has(:focus-visible) .grupo-boton,
+.grupo-carpeta:has(.grupo-mas[aria-expanded="true"]) .grupo-boton {
+  padding-right: 3.6rem;
+  background: var(--fila-encima);
+}
+
+/* La carpeta y la flecha, una encima de otra en el mismo hueco. */
+.grupo-iconos {
+  display: grid;
+  color: var(--tinta-2);
+}
+
+.grupo-iconos > * {
+  grid-area: 1 / 1;
+  place-self: center;
+  transition: opacity 120ms, transform 200ms var(--suave);
+}
+
+.grupo-carpeta-icono {
+  display: grid;
+}
+
+/* Apunta a la derecha; con la lista a la vista, hacia abajo. */
 .grupo-flecha {
   width: 16px;
   height: 16px;
   stroke-width: 1.5;
-  /* El trazo empieza a 5,5 px del borde de su caja: asi queda a unos 6 del nombre. */
-  margin-left: -0.55rem;
-  color: var(--tinta-3);
-  transition: transform 200ms var(--suave), color 120ms;
+  opacity: 0;
 }
 
 .grupo-boton[aria-expanded="true"] .grupo-flecha {
   transform: rotate(90deg);
 }
 
-.grupo-boton:hover .grupo-flecha {
+.grupo-carpeta:hover .grupo-carpeta-icono,
+.grupo-carpeta:has(:focus-visible) .grupo-carpeta-icono,
+.grupo-carpeta:has(.grupo-mas[aria-expanded="true"]) .grupo-carpeta-icono {
+  opacity: 0;
+}
+
+.grupo-carpeta:hover .grupo-flecha,
+.grupo-carpeta:has(:focus-visible) .grupo-flecha,
+.grupo-carpeta:has(.grupo-mas[aria-expanded="true"]) .grupo-flecha {
+  opacity: 1;
+}
+
+/* «…» y «+», a la derecha, como los tres puntos de cada conversacion: salen al
+   pasar, con el foco dentro y con el menu abierto. */
+.grupo-mas,
+.grupo-nueva {
+  position: absolute;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
   color: var(--tinta-2);
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity 120ms, background 120ms, color 120ms;
+}
+
+.grupo-nueva {
+  right: 0.25rem;
+}
+
+.grupo-mas {
+  right: 1.85rem;
+}
+
+.grupo-mas svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 3;
+}
+
+.grupo-nueva svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.5;
+}
+
+.grupo-carpeta:hover :is(.grupo-mas, .grupo-nueva),
+.grupo-carpeta:has(:focus-visible) :is(.grupo-mas, .grupo-nueva),
+.grupo-carpeta:has(.grupo-mas[aria-expanded="true"]) :is(.grupo-mas, .grupo-nueva) {
+  opacity: 1;
+}
+
+:is(.grupo-mas, .grupo-nueva):hover:not(:disabled),
+.grupo-mas[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--tinta);
+}
+
+/* Con un turno en marcha no se empieza otra, como con el boton de arriba. */
+.grupo-nueva:disabled {
+  color: var(--tinta-3);
+  cursor: not-allowed;
+}
+
+/* Cambiar el nombre, en la misma fila (el campo es el de las conversaciones). */
+.grupo-carpeta.renombrando :is(.grupo-titulo, .grupo-mas, .grupo-nueva) {
+  display: none;
+}
+
+/* Sin raton no hay «pasar por encima»: «…» y «+» siempre, y la carpeta en su hueco. */
+@media (hover: none) {
+  .grupo-mas,
+  .grupo-nueva {
+    opacity: 1;
+  }
+
+  .grupo-boton {
+    padding-right: 3.6rem;
+  }
 }
 
 .hilos ul {
@@ -2967,7 +3107,11 @@ svg {
   bottom: auto;
   z-index: 30;
   gap: 0.15rem;
-  width: 13.5rem;
+  /* Del ancho de su opcion mas larga, en una linea: «Eliminar espacio de
+     trabajo», el de la carpeta, se partia en dos con 13,5rem [visto, 16-11]. */
+  width: max-content;
+  min-width: 13.5rem;
+  max-width: calc(100vw - 1rem);
   backdrop-filter: blur(14px);
 }
 
@@ -2977,7 +3121,8 @@ svg {
   align-items: center;
   gap: 0.65rem;
   width: 100%;
-  padding: 0.45rem 0.6rem;
+  padding: 0.45rem 0.85rem 0.45rem 0.6rem;
+  white-space: nowrap;
   background: transparent;
   border: 0;
   border-radius: 8px;
@@ -3006,6 +3151,13 @@ svg {
 .menu-hilo-opcion:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* Antes de eliminar, como en el de DeepSeek: lo que no se deshace, aparte. */
+.menu-separador {
+  height: 1px;
+  margin: 0.25rem 0.5rem;
+  background: var(--borde);
 }
 
 /* La pregunta de eliminar, en el centro y con lo de detras oscurecido, como la
@@ -3804,6 +3956,12 @@ svg {
   --panel-alto: rgba(255, 255, 255, 0.08);
   --fila-encima: rgba(255, 255, 255, 0.055);
   --fila-abierta: rgba(255, 255, 255, 0.09);
+  /* El gris de «Nueva sesión» de DeepSeek, que el usuario trajo (16-11): su
+     relleno sube ~37 de luz sobre el fondo y el filo ~59 [medido en su captura]. */
+  --nueva-fondo: rgba(255, 255, 255, 0.155);
+  --nueva-fondo-encima: rgba(255, 255, 255, 0.19);
+  --nueva-filo: rgba(255, 255, 255, 0.25);
+  --nueva-filo-encima: rgba(255, 255, 255, 0.3);
 }
 
 /*
