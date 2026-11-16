@@ -1,5 +1,11 @@
 # Handoff — escuadron v2 (TypeScript)
 
+> **16-11, nube, rama `claude/friendly-wozniak-gf6jvt` (sobre `4ab44c6`, ya en el `master` de GitHub como `b035053`; commiteada, SIN subir: falta el sí del usuario): la «p» y la «j» del lateral, enteras.** El usuario, con captura de Windows: «la p está cortada a la mitad, Claude Code no pasaría eso». El nombre de la carpeta (`.grupo-nombre`) y el título de cada conversación (`.hilo-titulo`) llevan `overflow: hidden` para su «…» dentro de una fila con `line-height: 1`: su caja medía lo que la letra y el recorte se comía lo que baja de la línea. Ahora llevan `line-height: 1.4` (18,2 px dentro de la fila de 32, que no cambia).
+>
+> - **Medido**: con las métricas de Segoe UI (`hhea` 2210/514 de 2048) la «p» baja 1,7 px por debajo de la caja a 13 px; con Inter, 1,1 px en cuentas, pero Chromium no llega a cortarla. Una sonda con el CSS de verdad pinta cada nombre con y sin el recorte y compara píxeles (nombres cortos, para que el «…» no cuente): con el CSS de antes, IPAPGothic (la de aquí que más baja) cortaba la carpeta y la conversación; con el de ahora, ninguna de las cinco letras corta. Con Inter, la fila sale igual píxel a píxel antes y después.
+> - **Visto y apuntado**: una sonda a 400 px de ancho compara el lateral escondido (en estrecho es un cajón): ahí todo «sale igual» sin probar nada.
+> - `npm run todo` (Node 22.23): 53 archivos, 1.583 pasan y 7 saltadas, 76 s. **Sin ver** en Edge en Windows con Segoe UI de verdad.
+
 > **16-11, nube, rama `claude/friendly-wozniak-gf6jvt` (sobre `63e9821`, que el usuario ya fusionó en su `master` sin subir; commiteada, SIN subir: falta el sí del usuario): las carpetas del lateral, plegadas menos la de ahora y en gris hasta pasar por encima, como en Claude Code.** El usuario, con dos capturas del lateral de Claude (`.claude >`, `copytrade-ts >` en reposo, y `copytrade-ts >` al pasar): «la 2 igual que Claude Code, sí» y que «cuando toco… se pone luminoso, igual de Claude Code».
 >
 > - **Plegadas** (`salePlegada`, puro, en `lateral.ts`): sin elegir, todas menos la de ahora; lo que elija la persona con la flecha manda (`plegadaElegida`, por ruta, solo en memoria). Al abrir una conversación de otra carpeta, esa se despliega y la de antes, si no se tocó, se pliega. Buscar despliega donde casa.
