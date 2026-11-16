@@ -15,7 +15,7 @@
  * lo monta.
  */
 
-/** Lo que el servidor manda de cada conversacion de esta carpeta (`/api/hilos`). */
+/** Lo que el servidor manda de cada conversacion (`/api/hilos`, `/api/espacios`). */
 export interface HiloListado {
   id: string;
   titulo: string;
@@ -23,8 +23,38 @@ export interface HiloListado {
   mensajes: number;
 }
 
+/**
+ * Una carpeta del lateral con sus conversaciones, la mas reciente primero
+ * (`/api/espacios`; usuario, 16-11: todas las carpetas, como Claude Code).
+ * `nombre`, el que le puso la persona en la app, o null.
+ */
+export interface EspacioListado {
+  carpeta: string;
+  nombre: string | null;
+  hilos: HiloListado[];
+}
+
 /** Cuantas se ven antes de «Mostrar N más». Con filas de 32 px caben de sobra en 720 px de alto. */
 export const VISIBLES = 10;
+
+/**
+ * Las de cada carpeta que no es la de ahora, antes de su «Mostrar N más»: con
+ * todas las carpetas a la vista (usuario, 16-11), diez de cada una alargarian
+ * el lateral hasta perder la de ahora de vista.
+ */
+export const VISIBLES_DE_OTRA = 5;
+
+/**
+ * Las carpetas del lateral, con la de ahora siempre dentro. El servidor ya la
+ * pone, pero tras cambiar de carpeta la lista que hay es la de antes hasta que
+ * llega la nueva, y en ella puede no estar (sin conversaciones no sale): va
+ * delante, como la pondria el servidor, con el nombre del saludo. Se reconoce
+ * por la ruta exacta del saludo, que es la que manda el servidor para ella.
+ */
+export function conLaDeAhora(espacios: readonly EspacioListado[], carpeta: string, nombre: string | null): EspacioListado[] {
+  if (espacios.some((e) => e.carpeta === carpeta)) return [...espacios];
+  return [{ carpeta, nombre, hilos: [] }, ...espacios];
+}
 
 const DIA_Y_MES = new Intl.DateTimeFormat("es", { day: "numeric", month: "short" });
 const MES_Y_ANO = new Intl.DateTimeFormat("es", { month: "short", year: "numeric" });

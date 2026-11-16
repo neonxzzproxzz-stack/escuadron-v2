@@ -23,9 +23,10 @@ la ilustración de fondo, paneles de vidrio y el redactor como el de Claude
 ↵ dentro de la caja sin tecla rellena, el modelo abajo). En el tema oscuro, el
 inicio es la caja en el centro sin explicar lo de siempre: chips solo para lo que
 en esa carpeta no es lo normal, y la lista entera en Configuración (usuario, 06-11). El
-lateral, el de sus referencias (16-11): la carpeta encabeza sus conversaciones y su fila es
-la de DeepSeek (al pasar, la flecha en el sitio de la carpeta, «…» y «+»), «Nueva conversación»
-lleva caja como su «Nueva sesión», y cada conversación dice cuánto hace. No se cambia sin preguntarle, y un diseño suyo de UNA pieza es solo para esa pieza (usuario, 02-11).
+lateral, el de sus referencias (16-11): todas las carpetas a la vez, como Claude Code, cada una
+encabezando sus conversaciones con la fila de DeepSeek (al pasar, la flecha en el sitio de la
+carpeta y «…»; sin su «+»), «Nueva conversación» lleva caja como su «Nueva sesión», y cada
+conversación dice cuánto hace. No se cambia sin preguntarle, y un diseño suyo de UNA pieza es solo para esa pieza (usuario, 02-11).
 
 ## Comandos
 
@@ -192,7 +193,7 @@ lo estrecho, en el panel.
   solo exporta (`estado`) y retoma (`retomar`). **Lo leído de disco se valida
   entero antes de volver al modelo**: el id, la forma con zod y sin rol `system`
   (instrucciones por la puerta de atrás), e `historialRoto`. Un hilo es de su
-  carpeta: en otra se rechaza. **La sesión lo escribe ENTERO desde su memoria**:
+  carpeta: en otra se rechaza (la ventana, al abrirlo, cambia a la suya). **La sesión lo escribe ENTERO desde su memoria**:
   lo que se le cambie desde fuera (el nombre, desde el menú de la ventana) tiene
   que llegar también a ella (`Sesion.renombrar`), o su guardado siguiente lo
   pisa; y eliminar el abierto obliga a cerrarlo (`/api/eliminar`) [medido,
@@ -477,9 +478,12 @@ lo estrecho, en el panel.
   - Modelo (`/api/modelo`): de la lista del proveedor o de `ESCUADRON_MODELOS`.
     Carpeta (`/api/carpeta`, `/api/elegir-carpeta`): la de arrancar, una de los
     hilos o una del selector del sistema; una ruta escrita a mano no llega a la
-    caja, y una que no existe se rechaza ANTES (la caja la crearía). El menú de
-    la carpeta del lateral (16-11: mostrar, nombre, eliminar el espacio) va sobre
-    la de AHORA y no recibe ruta. El nombre solo se ve en la app (`nombres` de
+    caja, y una que no existe se rechaza ANTES (la caja la crearía). El lateral
+    (`/api/espacios`) enseña todas las carpetas con hilos: abrir uno de otra
+    carpeta (`/api/retomar`) cambia a la suya, con la misma comprobación. El menú
+    de cada carpeta (16-11: mostrar, nombre, eliminar el espacio) va sobre la que
+    mande en `ruta`, solo si es una del lateral (`carpetaPedida`); sin ella, la
+    de ahora. El nombre solo se ve en la app (`nombres` de
     `recuerdo.json`, con `TOPE_NOMBRES`: a los 64 KB el archivo entero deja de
     leerse) y, como mostrar, vale con un turno en marcha; eliminar el espacio
     (sus conversaciones y su nombre, nunca la carpeta), no.

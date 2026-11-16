@@ -402,6 +402,23 @@ export function carpetasRecientes(carpeta = carpetaDeHilos(), tope = 8): string[
   return vistas;
 }
 
+/**
+ * Los hilos guardados, por su carpeta de trabajo: cada carpeta una vez (por
+ * `mismaCarpeta`), la de su hilo mas reciente primero, y dentro de cada una el
+ * mas reciente primero. El lateral de la ventana, que ensena todas (usuario,
+ * 16-11: «varias carpetas, como Claude Code»). Una pasada por la lista, no una
+ * por carpeta.
+ */
+export function hilosPorCarpeta(carpeta = carpetaDeHilos()): Array<{ carpeta: string; hilos: ResumenDeHilo[] }> {
+  const grupos: Array<{ carpeta: string; hilos: ResumenDeHilo[] }> = [];
+  for (const hilo of todos(carpeta)) {
+    const grupo = grupos.find((g) => mismaCarpeta(g.carpeta, hilo.carpeta));
+    if (grupo) grupo.hilos.push(hilo);
+    else grupos.push({ carpeta: hilo.carpeta, hilos: [hilo] });
+  }
+  return grupos;
+}
+
 /** Lo que dio `leerHilo` con un archivo, resumido, y la firma que tenia antes de leerlo. */
 type Leido = { firma: string } & ({ resumen: ResumenDeHilo } | { motivo: string });
 
