@@ -30,10 +30,14 @@ export type Evento =
    * `soloPlan` va aqui y no se deduce en la cara: si el usuario no ve que esta
    * en modo plan, leera "no hizo nada" como que el agente falló.
    */
-  | { tipo: "inicio"; modelo: string; carpeta: string; pasos: number; permitidos: string[];
+  | { tipo: "inicio"; modelo: string; carpeta: string; pasos?: number; permitidos: string[];
       soloPlan: boolean }
-  /** Arranca una vuelta del bucle. `n` es el paso COBRADO, no la vuelta. */
-  | { tipo: "paso"; n: number; de: number }
+  /**
+   * Arranca una vuelta del bucle. `n` es el paso COBRADO, no la vuelta. `de` (y
+   * `pasos` en `inicio`), el tope: un motor que no lo tiene (Claude Code, plan del
+   * 16-11) no lo pone, y las caras no se inventan uno.
+   */
+  | { tipo: "paso"; n: number; de?: number }
   | { tipo: "plan"; paso: number; pasos: PasoDelPlan[] }
   /** Un trozo de texto segun se genera. Sale antes de que la respuesta acabe. */
   | { tipo: "trozo"; paso: number; texto: string }
@@ -365,6 +369,12 @@ export interface FichaDeCarpeta {
   deshacer: string | null;
   /** El `deny` de su `escuadron.json`: lo unico que obedece de ese archivo. */
   prohibe: string[];
+  /**
+   * Quien manda en esta conversacion, si no es la caja de escuadron: con
+   * `"claude"`, la lleva Claude Code con sus propios permisos (plan del 16-11), y
+   * la ventana no dice nada de la caja (`inicio.ts`).
+   */
+  motor?: "claude";
 }
 
 /**

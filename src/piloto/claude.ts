@@ -338,6 +338,27 @@ const EventoDeUso = z.object({
   }),
 });
 
+/**
+ * El uso del plan que dice un `rate_limit_event`, o null si el mensaje no es uno.
+ * Fuera de `LectorDeFlujo` porque lo leen dos: el piloto, para frenar, y el
+ * traductor de la ventana (`claude/traducir.ts`), para avisar. Lo que falta no es
+ * un cero: una ventana que no viene no esta en el resultado.
+ */
+export function usoDelPlan(mensaje: unknown): UsoDelPlan | null {
+  const uso = EventoDeUso.safeParse(mensaje);
+  if (!uso.success) return null;
+  const info = uso.data.rate_limit_info;
+  const ventana = (v: z.infer<typeof Ventana> | undefined): { uso: number; reinicio?: number } | undefined =>
+    v ? { uso: v.utilization, ...(v.resetsAt !== undefined ? { reinicio: v.resetsAt } : {}) } : undefined;
+  const semana = ventana(info.unifiedWindows?.seven_day);
+  const cincoHoras = ventana(info.unifiedWindows?.five_hour);
+  return {
+    ...(semana ? { semana } : {}),
+    ...(cincoHoras ? { cincoHoras } : {}),
+    ...(info.status ? { estado: info.status } : {}),
+  };
+}
+
 /** El informe final llega como una llamada a esta herramienta: no es algo que hiciera. */
 const HERRAMIENTA_DEL_INFORME = "StructuredOutput";
 
@@ -408,18 +429,8 @@ export class LectorDeFlujo {
       if (init.data.permissionMode) this.dicho.modoDePermisos = init.data.permissionMode;
       return `sesion ${init.data.session_id ?? "?"} con ${init.data.model ?? "modelo sin decir"}`;
     }
-    const uso = EventoDeUso.safeParse(mensaje);
-    if (uso.success) {
-      const info = uso.data.rate_limit_info;
-      const ventana = (v: z.infer<typeof Ventana> | undefined): { uso: number; reinicio?: number } | undefined =>
-        v ? { uso: v.utilization, ...(v.resetsAt !== undefined ? { reinicio: v.resetsAt } : {}) } : undefined;
-      const semana = ventana(info.unifiedWindows?.seven_day);
-      const cincoHoras = ventana(info.unifiedWindows?.five_hour);
-      const ahora: UsoDelPlan = {
-        ...(semana ? { semana } : {}),
-        ...(cincoHoras ? { cincoHoras } : {}),
-        ...(info.status ? { estado: info.status } : {}),
-      };
+    const ahora = usoDelPlan(mensaje);
+    if (ahora) {
       const antes = this.dicho.uso?.ultimo;
       this.dicho.uso = { primero: this.dicho.uso?.primero ?? ahora, ultimo: ahora };
       // Solo se ensena si cambio un punto entero: llega con cada respuesta.

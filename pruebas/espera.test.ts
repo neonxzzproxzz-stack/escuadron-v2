@@ -12,7 +12,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { EventoDeVentana } from "../src/eventos.js";
-import { UMBRAL_ESPERA, esperaTras, textoDeEspera } from "../src/ventana/espera.js";
+import { UMBRAL_ESPERA, esperaTras, textoDeEspera, textoDelPaso } from "../src/ventana/espera.js";
 
 describe("esperaTras: cuando se espera al modelo", () => {
   it("al pedirle un paso empieza a contar, y cada cosa que manda lo pone a cero", () => {
@@ -74,5 +74,12 @@ describe("textoDeEspera", () => {
     expect(textoDeEspera(desde, 7_431 + 116_900)).toBe("Esperando al modelo · 1:56");
     // Llega la herramienta: ya no se espera al modelo, se ejecuta.
     expect(esperaTras("herramienta", 124_354, desde)).toBe(null);
+  });
+});
+
+describe("textoDelPaso: el paso en la linea de estado", () => {
+  it("«paso 3 de 24» con tope, y «paso 3» sin el (Claude Code no lo dice)", () => {
+    expect(textoDelPaso(3, 24)).toBe("paso 3 de 24");
+    expect(textoDelPaso(3)).toBe("paso 3");
   });
 });

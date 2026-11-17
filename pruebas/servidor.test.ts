@@ -572,6 +572,57 @@ describe("la conversacion por la ventana", () => {
     expect(ocupada.cuerpo).toContain("detenlo");
     expect(libre.estado).toBe(200);
   });
+
+  /**
+   * El motor de cada conversacion (`Motor`, `src/motor.ts`) responde de lo que
+   * dejo vivo: el bucle de escuadron, sus trabajos en segundo plano; el de Claude
+   * Code (plan del 16-11), su proceso `claude`. Por eso el servidor cierra el
+   * motor al dejar la conversacion, y no solo la caja.
+   */
+  describe("el motor de la conversacion se cierra al dejarla", () => {
+    let cerrados: number[];
+    const contandoCierres = async (): Promise<void> => {
+      cerrados = [];
+      let creadas = 0;
+      await arrancar({
+        crearSesion: (alEvento) => {
+          const esta = ++creadas;
+          const conversacion = new Conversacion(banco.caja, pedir, "(de mentira)");
+          const cerrar = conversacion.cerrar?.bind(conversacion);
+          conversacion.cerrar = () => {
+            cerrados.push(esta);
+            cerrar?.();
+          };
+          return new Sesion(conversacion, {
+            carpeta: banco.carpeta,
+            base: { maxPasos: 8 },
+            preguntar: true,
+            alEvento,
+            guardar: (hilo) => guardarHilo(hilo, hilos),
+            permisosGuardados: path.join(hilos, "permisos.json"),
+          });
+        },
+      });
+    };
+
+    it("empezar otra conversacion cierra el motor de la anterior, y solo ese", async () => {
+      await contandoCierres();
+      const escucha = await escuchar();
+      const nueva = await api("/api/nueva");
+      await escucha.hasta((e) => e.tipo === "hola" && e.sesion === 2);
+      escucha.cerrar();
+
+      expect(nueva.estado).toBe(200);
+      expect(cerrados).toEqual([1]);
+    });
+
+    it("cerrar el servidor cierra el motor de la de ahora", async () => {
+      await contandoCierres();
+      await servidor.cerrar();
+
+      expect(cerrados).toEqual([1]);
+    });
+  });
 });
 
 describe("los hilos desde la ventana", () => {

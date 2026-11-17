@@ -122,3 +122,18 @@ export function resultadoEnPantalla(nombre: string, texto: string, datos: DatosD
   // El marco de `enmarcarSiDaOrdenes` se sigue viendo entero: lo que protege es que se vea.
   return { texto: marco + comoAcaboYLoImpreso(resto), notas };
 }
+
+// ── la linea de cada paso y la cabecera del turno ──────────────────────────
+
+/**
+ * La linea que separa cada paso en la terminal. Sin tope (`de`: un motor que no lo
+ * tiene, como Claude Code) solo el numero: un tope inventado se leeria como dato.
+ */
+export function lineaDelPaso(n: number, de?: number): string {
+  return de === undefined ? `── paso ${n} ──` : `── paso ${n}/${de} ──`;
+}
+
+/** Lo que va en gris detras del modelo, en la cabecera del turno. Los pasos, solo si hay tope. */
+export function datosDelTurno(carpeta: string, pasos?: number): string {
+  return pasos === undefined ? `  ·  ${carpeta}` : `  ·  ${carpeta}  ·  ${pasos} pasos`;
+}

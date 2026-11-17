@@ -16,14 +16,13 @@ import type {
   Conversacion, EstadoDeConversacion, OpcionesDeTurno, Permiso, PeticionDePermiso, RespuestaDePermiso, Vuelta,
 } from "./bucle.js";
 import { aprobadosEn, aprobarParaSiempre, estanAprobados, leerAprobados, rutaDeAprobados } from "./aprobados.js";
-import { PERMITIDOS, banderasDeCaja } from "./caja.js";
 import { carpetaDeComandos, expandir, leerComando, noExiste, nombreInvocado } from "./comandos.js";
 import type { DatosDeResultado, EventoDeSesion, FichaDeCarpeta, ResumenDeCambios } from "./eventos.js";
 import { guardarHilo, idNuevo } from "./hilos.js";
 import type { Hilo } from "./hilos.js";
 import type { Mensaje } from "./historial.js";
 import { loEscribioElBucle, loQueEscribio, partesDe } from "./marcas.js";
-import { leerReglas } from "./permisos.js";
+import type { Motor } from "./motor.js";
 import { datosDe } from "./resultado.js";
 import { conAdjuntos, separarAdjuntos } from "./ventana/adjuntos.js";
 import type { Adjunto } from "./ventana/adjuntos.js";
@@ -61,7 +60,12 @@ export interface OpcionesDeSesion {
   permisosGuardados?: string;
 }
 
-export class Sesion {
+/**
+ * El motor es quien lleva los turnos (`Motor`, `motor.ts`): la sesion no sabe cual
+ * es. Por defecto el de escuadron, `Conversacion`: la terminal y las pruebas que
+ * miran su historial lo siguen teniendo con su tipo, sin conversiones.
+ */
+export class Sesion<M extends Motor = Conversacion> {
   /** Lo escrito que todavia no se ha atendido. Sale en el orden en que llego. */
   private readonly cola: string[] = [];
   private cerrada = false;
@@ -86,7 +90,7 @@ export class Sesion {
   private modoPlan: boolean;
 
   constructor(
-    readonly conversacion: Conversacion,
+    readonly conversacion: M,
     private readonly opciones: OpcionesDeSesion,
   ) {
     this.modoPlan = Boolean(opciones.base?.soloPlan);
@@ -384,22 +388,14 @@ export class Sesion {
 
   /**
    * Lo que el agente puede hacer en esta carpeta, para el inicio de la ventana.
-   * Se lee cada vez (el `escuadron.json` y lo aprobado pueden cambiar entre
-   * conversaciones) y de la caja de verdad, no de la carpeta que se pidio: es la
-   * raiz la que manda en `resolver`. Un `permisos.json` roto cuenta como nada
-   * aprobado, como en la pregunta, que es quien avisa de el.
+   * La dice el motor, que es quien lo cumple (`Conversacion.ficha`, con su caja;
+   * el de Claude Code no tiene caja). Aqui solo lo aprobado para siempre en ESTA
+   * carpeta, que es de la sesion: se lee cada vez, y un `permisos.json` roto
+   * cuenta como nada aprobado, como en la pregunta, que es quien avisa de el.
    */
   ficha(): FichaDeCarpeta {
-    const { raiz } = this.conversacion.caja;
     const { aprobados } = leerAprobados(this.opciones.permisosGuardados ?? rutaDeAprobados());
-    return {
-      raiz,
-      programas: [...PERMITIDOS],
-      aprobados: aprobadosEn(aprobados, this.opciones.carpeta),
-      nodeEncerrado: banderasDeCaja(raiz).length > 0,
-      deshacer: this.conversacion.sinPuntos,
-      prohibe: leerReglas(raiz).deny,
-    };
+    return this.conversacion.ficha(aprobadosEn(aprobados, this.opciones.carpeta));
   }
 
   /**

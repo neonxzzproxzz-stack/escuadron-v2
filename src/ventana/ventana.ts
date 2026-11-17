@@ -24,7 +24,7 @@ import {
   AL_CONVERSAR_DE_SIEMPRE, ENCUADRE_DE_SIEMPRE, FONDO_DE_SIEMPRE, OSCURECER_DE_SIEMPRE, TOPE_IMAGEN, detalleDelFondo,
   esEncuadre, esTema, fondoQueSeVe, medidaDelFondo, pasaDelTope, revisarArchivoDeImagen,
 } from "./aspecto.js";
-import { esperaTras, textoDeEspera } from "./espera.js";
+import { esperaTras, textoDeEspera, textoDelPaso } from "./espera.js";
 import { cuentas, filaAcabada, verbo } from "./filas.js";
 import { excepcionesDe, filasDeLaFicha, haceCuanto } from "./inicio.js";
 import type { Excepcion, FilaDeFicha } from "./inicio.js";
@@ -160,7 +160,7 @@ interface Turno {
   plan: HTMLDivElement | null;
   herramienta: HTMLDetailsElement | null;
   pregunta: HTMLDivElement | null;
-  paso: { n: number; de: number } | null;
+  paso: { n: number; de?: number } | null;
   enCurso: string | null;
 }
 
@@ -311,7 +311,7 @@ function ponerEstado(
  * llamadas al modelo, y el plan cuenta sus propios pasos en su tarjeta.
  */
 function ponerTrabajando(): void {
-  ponerEstado("ocupada", turno.enCurso ?? "Trabajando", turno.paso ? `paso ${turno.paso.n} de ${turno.paso.de}` : undefined);
+  ponerEstado("ocupada", turno.enCurso ?? "Trabajando", turno.paso ? textoDelPaso(turno.paso.n, turno.paso.de) : undefined);
 }
 
 function ponerOcupada(si: boolean): void {

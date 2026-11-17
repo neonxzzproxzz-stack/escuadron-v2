@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Caja } from "../src/caja.js";
 import { enmarcarSiDaOrdenes } from "../src/notas.js";
 import { ejecutarHerramienta } from "../src/herramientas.js";
-import { TOPE_EN_PANTALLA, resultadoEnPantalla } from "../src/pantalla.js";
+import { TOPE_EN_PANTALLA, datosDelTurno, lineaDelPaso, resultadoEnPantalla } from "../src/pantalla.js";
 import { datosPorElTexto } from "../src/resultados-viejos.js";
 import { rutaParaElModelo } from "../src/salidas.js";
 import { CajaDePrueba } from "./banco.js";
@@ -321,4 +321,20 @@ describe("contra lo que escribe `correr` de verdad", () => {
     );
     conSuRuta(visto.notas, resultado, prueba.salidas);
   }, 30_000);
+});
+
+/**
+ * La linea de cada paso y la cabecera del turno. Un motor sin tope de pasos (el de
+ * Claude Code, plan del 16-11) no lo dice, y no se inventa: sin el, «undefined».
+ */
+describe("la linea de cada paso y la cabecera del turno", () => {
+  it("con tope, «paso 3/24»; sin tope, solo el numero", () => {
+    expect(lineaDelPaso(3, 24)).toBe("── paso 3/24 ──");
+    expect(lineaDelPaso(3)).toBe("── paso 3 ──");
+  });
+
+  it("la cabecera dice los pasos solo si hay tope", () => {
+    expect(datosDelTurno("C:\\x", 24)).toBe("  ·  C:\\x  ·  24 pasos");
+    expect(datosDelTurno("C:\\x")).toBe("  ·  C:\\x");
+  });
 });
