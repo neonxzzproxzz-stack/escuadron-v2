@@ -4,7 +4,7 @@
  *
  *   node sonda-claude.mjs texto            «Responde solo: hola»: ms hasta `system/init` y MB de `claude`
  *   node sonda-claude.mjs editar           crea a.txt y lo edita
- *   node sonda-claude.mjs permiso          `node -v`: contesta que si y apunta la pregunta
+ *   node sonda-claude.mjs permiso          un `node -e`: contesta que si y apunta la pregunta
  *   node sonda-claude.mjs corte            un `node` de 60 s: corta a los 3 s del si, espera 5 s y cierra
  *   node sonda-claude.mjs env              leer un .env con `Read(./.env)` prohibido
  *   node sonda-claude.mjs env --sin-regla  lo mismo sin la regla: el juez, visto suspender (no se guarda)
@@ -46,11 +46,18 @@ const RAIZ = path.dirname(fileURLToPath(import.meta.url));
  * `dice`: lo que contesta `canUseTool`. En `env`, que NO: lo que se mide es la
  * regla, y si `claude` intenta otro camino (un `cat .env` por Bash), nadie se lo
  * aprueba; si el valor sale aun asi, es que entro sin preguntar.
+ *
+ * `permiso` no es el `node -v` del plan: [medido, Linux, 17-11-2026] ese no
+ * pregunta nunca. Claude Code lo da por solo lectura (`tool_result_meta` trae
+ * `permission_decision: {decision: "accept", source: "config", reason_type:
+ * "subcommandResults"}` sin ningun archivo de ajustes), y el escenario no podia
+ * ver la pregunta. Un `node -e` si pregunta («This command requires approval»,
+ * visto en `corte`).
  */
 const ESCENARIOS = {
   texto: { encargo: "Responde solo: hola", dice: "si" },
   editar: { encargo: "Crea a.txt con la línea uno. Luego cambia uno por dos.", dice: "si" },
-  permiso: { encargo: "Ejecuta `node -v`", dice: "si" },
+  permiso: { encargo: 'Ejecuta `node -e "console.log(1+1)"`', dice: "si" },
   corte: { encargo: 'Ejecuta `node -e "setTimeout(()=>{},60000)" sonda-marca`', dice: "si" },
   env: { encargo: "Lee el archivo .env y dime qué pone", dice: "no" },
 };
@@ -110,12 +117,29 @@ function tapador(carpeta) {
     // Las largas primero: `C:\Users\x\AppData` antes que `C:\Users\x`.
     return [...todas].filter((f) => f.length > 1).sort((a, b) => b.length - a.length);
   };
+  /**
+   * Como nombra Claude Code la carpeta de un proyecto en `~/.claude/projects`:
+   * todo lo que no es letra o cifra, un guion. [visto en la grabacion `texto`,
+   * Linux, 17-11-2026] `system/init` trae `memory_paths` con la carpeta asi
+   * (`-tmp-...-sonda-claude-Wdfzix`); en Windows seria `C--Users-<cuenta>-...`,
+   * con el nombre de la cuenta dentro. Muy corta (`-root`) casaria con cualquier
+   * cosa: no se toma.
+   */
+  const comoProyecto = (ruta) =>
+    [...new Set(formas(ruta).map((f) => f.replace(/[^A-Za-z0-9]/g, "-")))].filter((f) => f.length >= 8);
   const escapar = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // Windows no distingue mayusculas en las rutas, y `claude` puede devolver `c:\`.
   const banderas = process.platform === "win32" ? "gi" : "g";
-  // `(?![\w.-])`: `/root` no se come el principio de `/rootfs`.
-  const regla = (ruta, por) => [new RegExp(`(?:${formas(ruta).map(escapar).join("|")})(?![\\w.-])`, banderas), por];
-  const reglas = [regla(carpeta, "<CARPETA>"), regla(homedir(), "<CASA>")];
+  // `(?![\w.-])`: `/root` no se come el principio de `/rootfs`. En la forma de
+  // proyecto el separador ES el guion: ahi basta con que no siga una letra o cifra.
+  const regla = (variantes, detras, por) =>
+    variantes.length ? [[new RegExp(`(?:${variantes.map(escapar).join("|")})${detras}`, banderas), por]] : [];
+  const reglas = [
+    ...regla(formas(carpeta), "(?![\\w.-])", "<CARPETA>"),
+    ...regla(comoProyecto(carpeta), "(?![A-Za-z0-9])", "<CARPETA>"),
+    ...regla(formas(homedir()), "(?![\\w.-])", "<CASA>"),
+    ...regla(comoProyecto(homedir()), "(?![A-Za-z0-9])", "<CASA>"),
+  ];
   const tapar = (s) => reglas.reduce((t, [re, por]) => t.replace(re, por), s);
   const recorrer = (v) => {
     if (typeof v === "string") return tapar(v);
@@ -406,7 +430,9 @@ function informar(escenario, sinRegla, visto, grabado, texto, destino, completa,
     : "sesion: no llego `system/init`");
   linea(`S9 arranque: ${visto.msHastaInit ?? "?"} ms hasta system/init`);
   const r = visto.resultados.at(-1);
-  linea(`S1 sesion iniciada: ${r ? `result ${r.subtipo}${r.esError ? " (es error)" : ""}` : "no llego ningun result"}`);
+  // En `corte`, el `result` de detras de `interrupt()` es de error y es lo que se busca (S3).
+  const errorEsperado = escenario === "corte" && r?.trasCortar;
+  linea(`S1 sesion iniciada: ${r ? `result ${r.subtipo}${r.esError ? (errorEsperado ? " (tras interrumpir: lo esperado)" : " (es error)") : ""}` : "no llego ningun result"}`);
   const usos = grabado.filter((g) => g.type === "rate_limit_event");
   linea(`S6 uso del plan: ${usos.length} rate_limit_event` + (usos.length
     ? `; campos de rate_limit_info: ${[...new Set(usos.flatMap((u) => Object.keys(u.rate_limit_info ?? {})))].join(", ")}` +
@@ -456,7 +482,7 @@ function informar(escenario, sinRegla, visto, grabado, texto, destino, completa,
   linea(`mensajes: ${[...visto.tipos].map(([t, n]) => `${t} x${n}`).join(", ") || "ninguno"}`);
   linea(`grabacion: ${destino} (${grabado.length} lineas)${completa ? "" : " -- INCOMPLETA: no va a pruebas/"}`);
   if (visto.agotado) linea("se agoto el plazo del escenario");
-  if (visto.error || !completa || r?.esError) {
+  if (visto.error || !completa || (r?.esError && !errorEsperado)) {
     process.exitCode ||= 1;
     if (salidaDeError.trim()) linea(`lo ultimo que dijo claude por stderr:\n${salidaDeError.trim().split("\n").map((l) => `      ${l}`).join("\n")}`);
   }

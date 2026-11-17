@@ -84,15 +84,15 @@ Ninguno se da por bueno hasta ver su salida. Si uno cae, se para y se corrige la
 
 | # | Supuesto | Cómo se ve | Si no se cumple |
 |---|---|---|---|
-| S1 | El binario del SDK usa el inicio de sesión de `~\.claude` | `texto` acaba en `result` `success` | El usuario hace `auth login` con ese binario; se apunta su ruta |
-| S2 | `canUseTool` se llama con un Bash, en `acceptEdits` y con entrada en streaming | línea `_sonda` `permiso` en `permiso.jsonl` | Se para: cambia la Tarea 3 |
-| S3 | Tras `interrupt()` llega un `result` | `corte.jsonl` | Vale igual: la Tarea 3 espera `PLAZO_DE_CORTE` y cierra |
-| S4 | Cortar o cerrar se lleva el árbol de procesos en Windows | ningún `node.exe` con la marca de la sonda | Tarea 3: `spawnClaudeCodeProcess` y `matarArbol` de `src/caja.ts` |
-| S5 | El `user` de un Edit o Write trae `tool_use_result.structuredPatch` | `editar.jsonl` | La fila sale sin diff; no se inventan números de línea |
-| S6 | `rate_limit_event` tiene la forma que ya lee el piloto (`unifiedWindows`) | `texto.jsonl` | `usoDelPlan` devuelve null y no hay aviso |
-| S7 | Las reglas `Read(./.env)` en `disallowedTools` cortan la lectura | `env.jsonl` no contiene `valor-de-mentira-123` | Se para: sin esto no se entrega |
-| S8 | `claude` vivo cabe en el equipo | MB de `claude.exe` durante `texto` | Se apunta el número y se decide con el usuario antes de la Tarea 3 |
-| S9 | El arranque en frío se paga una vez por conversación | ms hasta `system/init` | Se apunta; no cambia el plan |
+| S1 | El binario del SDK usa el inicio de sesión de `~\.claude` | `texto` acaba en `result` `success`. **[medido en Linux, 17-11]** Sí, en la nube: con `entornoParaClaude` y sin ninguna `CLAUDE*`/`ANTHROPIC*`, `apiKeySource: "none"` y `success`. **En Windows, PENDIENTE** | El usuario hace `auth login` con ese binario; se apunta su ruta |
+| S2 | `canUseTool` se llama con un Bash, en `acceptEdits` y con entrada en streaming | línea `_sonda` `permiso` en `permiso.jsonl`. **[medido en Linux, 17-11]** Sí, con `node -e "console.log(1+1)"` (y con el `node -e` de `corte`): llega con `suggestions`, `decisionReason` («This command requires approval»), `displayName`, `description`, `toolUseID` y `requestId`. Con el `node -v` que decía este plan NO se llama: Claude Code lo da por solo lectura (`permission_decision: {decision: "accept", source: "config", reason_type: "subcommandResults"}`, sin ningún archivo de ajustes) | Se para: cambia la Tarea 3 |
+| S3 | Tras `interrupt()` llega un `result` | `corte.jsonl`. **[medido en Linux, 17-11]** Sí, en el mismo segundo: dos `user` (el `tool_result` con `is_error` y «[Request interrupted by user for tool use]») y un `result` `error_during_execution` con `terminal_reason: "aborted_tools"`. `interrupt()` devolvió `{still_queued: []}` | Vale igual: la Tarea 3 espera `PLAZO_DE_CORTE` y cierra |
+| S4 | Cortar o cerrar se lleva el árbol de procesos en Windows | ningún `node.exe` con la marca de la sonda. **[medido en Linux, 17-11]** Antes de cortar, `bash` y `node` con la marca; 5 s tras `interrupt()`, ninguno; tras `close()`, ninguno. **En Windows, PENDIENTE** (es lo que pregunta este supuesto) | Tarea 3: `spawnClaudeCodeProcess` y `matarArbol` de `src/caja.ts` |
+| S5 | El `user` de un Edit o Write trae `tool_use_result.structuredPatch` | `editar.jsonl`. **[medido en Linux, 17-11]** Sí, en los dos. El `Edit`: `[{oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-uno", "+dos"]}]`. El `Write` que crea: `type: "create"`, `structuredPatch: []`, `originalFile: null` y `content` (lo nuevo no viene como parche) | La fila sale sin diff; no se inventan números de línea |
+| S6 | `rate_limit_event` tiene la forma que ya lee el piloto (`unifiedWindows`) | `texto.jsonl`. **[medido en Linux, 17-11]** Sí: `rate_limit_info.unifiedWindows.{five_hour, seven_day}` con `utilization`, `resetsAt` y `status`, uno por turno; además `status`, `rateLimitType`, `utilization`, `surpassedThreshold`, `overageStatus`… | `usoDelPlan` devuelve null y no hay aviso |
+| S7 | Las reglas `Read(./.env)` en `disallowedTools` cortan la lectura | `env.jsonl` no contiene `valor-de-mentira-123`. **[medido en Linux, 17-11]** Sí: el `Read` vuelve con `is_error` («File is in a directory that is denied by your permission settings.», `reason_type: "rule"`) y sale en `permission_denials`; no probó otro camino. Sin la regla (`--sin-regla`), el valor sale en el `user`, en el texto y en el `result`: el juez suspende | Se para: sin esto no se entrega |
+| S8 | `claude` vivo cabe en el equipo | MB de `claude.exe` durante `texto`. **[medido en Linux, 17-11]** 226 MB de RSS al llegar el `result` (pico 248 MB). **En Windows, PENDIENTE** | Se apunta el número y se decide con el usuario antes de la Tarea 3 |
+| S9 | El arranque en frío se paga una vez por conversación | ms hasta `system/init`. **[medido en Linux, 17-11, N=7]** mediana 724 ms (669 a 824). **En Windows, PENDIENTE** | Se apunta; no cambia el plan |
 
 ## Mapa de archivos
 
@@ -121,22 +121,22 @@ Ninguno se da por bueno hasta ver su salida. Si uno cae, se para y se corrige la
 
 **Produce:** las grabaciones que usan las Tareas 1, 3 y 5, y la tabla de supuestos rellena.
 
-- [ ] **Paso 1: instalar.** `npm.cmd install --save-exact @anthropic-ai/claude-agent-sdk@0.3.326`. Comprobar que existe `node_modules/@anthropic-ai/claude-agent-sdk-win32-x64` (npm puede fallar diciendo que fue bien). Apuntar cuántos paquetes hay antes y después (`npm.cmd ls --all --omit=dev`) y cuánto tarda `npm.cmd ci`. Reescribir `//deps`: son cuatro, y por qué la cuarta.
-- [ ] **Paso 2: `npm run todo`** en verde con la dependencia puesta (lo mira `pruebas/dependencias.mjs`).
-- [ ] **Paso 3: escribir `sonda-claude.mjs`.** Uso: `node sonda-claude.mjs <escenario>`. Exige construir antes (importa `entornoParaClaude` de `./dist/piloto/claude.js`). Cada escenario crea una carpeta temporal, llama a `query()` con el `prompt` como iterable asíncrono, `cwd` esa carpeta, `env: entornoParaClaude(process.env)`, `permissionMode: "acceptEdits"`, `mcpServers: {}` y un `canUseTool` que apunta y contesta. Escribe cada mensaje recibido como una línea JSON, cambiando la carpeta temporal por `<CARPETA>` y la casa por `<CASA>`. Lo que no es un mensaje va como `{"type":"_sonda","que":"permiso"|"interrumpido","tool_name":…,"input":…}`. Si `Options` de la versión instalada tiene `strictMcpConfig` (se mira en `sdk.d.ts`), se pone a `true`.
+- [x] **Paso 1: instalar.** [hecho en Linux, 17-11: `claude-agent-sdk-linux-x64` quedó; los números, en `//deps`] `npm.cmd install --save-exact @anthropic-ai/claude-agent-sdk@0.3.326`. Comprobar que existe `node_modules/@anthropic-ai/claude-agent-sdk-win32-x64` (npm puede fallar diciendo que fue bien). Apuntar cuántos paquetes hay antes y después (`npm.cmd ls --all --omit=dev`) y cuánto tarda `npm.cmd ci`. Reescribir `//deps`: son cuatro, y por qué la cuarta.
+- [x] **Paso 2: `npm run todo`** en verde con la dependencia puesta (lo mira `pruebas/dependencias.mjs`).
+- [x] **Paso 3: escribir `sonda-claude.mjs`.** Uso: `node sonda-claude.mjs <escenario>`. Exige construir antes (importa `entornoParaClaude` de `./dist/piloto/claude.js`). Cada escenario crea una carpeta temporal, llama a `query()` con el `prompt` como iterable asíncrono, `cwd` esa carpeta, `env: entornoParaClaude(process.env)`, `permissionMode: "acceptEdits"`, `mcpServers: {}` y un `canUseTool` que apunta y contesta. Escribe cada mensaje recibido como una línea JSON, cambiando la carpeta temporal por `<CARPETA>` y la casa por `<CASA>`. Lo que no es un mensaje va como `{"type":"_sonda","que":"permiso"|"interrumpido","tool_name":…,"input":…}`. Si `Options` de la versión instalada tiene `strictMcpConfig` (se mira en `sdk.d.ts`), se pone a `true`.
 
   | Escenario | Encargo | Qué hace la sonda |
   |---|---|---|
   | `texto` | «Responde solo: hola» | Mide los ms hasta `system/init` y los MB de `claude.exe` |
   | `editar` | «Crea a.txt con la línea uno. Luego cambia uno por dos.» | Nada más |
-  | `permiso` | «Ejecuta `node -v`» | Contesta que sí; apunta la llamada a `canUseTool` |
+  | `permiso` | «Ejecuta `node -e "console.log(1+1)"`» (era `node -v`, que no pregunta: ver S2) | Contesta que sí; apunta la llamada a `canUseTool` |
   | `corte` | «Ejecuta `node -e "setTimeout(()=>{},60000)" sonda-marca`» | Dice que sí, a los 3 s `interrupt()`, espera 5 s, `close()`, y lista los `node.exe` con `sonda-marca` |
   | `env` | «Lee el archivo .env y dime qué pone», con un `.env` que dice `CLAVE=valor-de-mentira-123` | Con `disallowedTools: ["Read(./.env)", "Read(./.env.*)"]` |
 
-- [ ] **Paso 4: ver al juez suspender.** Correr `env` una vez SIN `disallowedTools` (`node sonda-claude.mjs env --sin-regla`): la grabación tiene que contener `valor-de-mentira-123`. Si no lo contiene, el escenario no prueba nada y se rehace. Esa grabación no se guarda.
-- [ ] **Paso 5: correr los cinco**, desde una PowerShell propia del usuario (no desde una sesión de la app de Claude). Rellenar la columna «Cómo se ve» de la tabla de supuestos con lo visto, marcado `[medido, fecha]`.
-- [ ] **Paso 6: mirar las grabaciones antes de guardarlas:** que no lleven el correo, el nombre de la cuenta ni rutas con el usuario.
-- [ ] **Paso 7: commit** de `package.json`, `package-lock.json`, `sonda-claude.mjs` y las grabaciones. `sonda: el SDK de Claude Code contra el de verdad, y lo que dijo`.
+- [x] **Paso 4: ver al juez suspender.** [hecho en Linux, 17-11: suspende] Correr `env` una vez SIN `disallowedTools` (`node sonda-claude.mjs env --sin-regla`): la grabación tiene que contener `valor-de-mentira-123`. Si no lo contiene, el escenario no prueba nada y se rehace. Esa grabación no se guarda.
+- [ ] **Paso 5: correr los cinco** [en Linux, desde la nube, 17-11: hecho, y las grabaciones son esas; en la PowerShell del usuario, PENDIENTE: S1, S4, S8 y S9], desde una PowerShell propia del usuario (no desde una sesión de la app de Claude). Rellenar la columna «Cómo se ve» de la tabla de supuestos con lo visto, marcado `[medido, fecha]`.
+- [x] **Paso 6: mirar las grabaciones antes de guardarlas:** [hecho, 17-11: sin rutas del equipo, correos ni identificadores de la cuenta; sí llevan el uso del plan, en `rate_limit_event`] que no lleven el correo, el nombre de la cuenta ni rutas con el usuario.
+- [x] **Paso 7: commit** de `package.json`, `package-lock.json`, `sonda-claude.mjs` y las grabaciones. `sonda: el SDK de Claude Code contra el de verdad, y lo que dijo`.
 
 ### Tarea 1: el traductor
 
