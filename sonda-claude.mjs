@@ -11,7 +11,9 @@
  *
  * GASTA del plan de Claude de la persona: un mensaje corto por escenario. No se
  * corre sin su si. EXIGE construir antes: el entorno de `claude` es
- * `entornoParaClaude` de `dist/` (`npm run construir`). Desde una PowerShell
+ * `entornoParaClaude` de `dist/` (`npm run construir`). Y Claude Code instalado
+ * aparte, en `claude-code/` (`npm.cmd ci --prefix claude-code`): no es una
+ * dependencia de escuadron (usuario, 17-11). Desde una PowerShell
  * propia, no desde una sesion de la app de Claude: esa trae su `LOCALAPPDATA`
  * virtualizado y sus variables (ver «El piloto» en `CLAUDE.md`).
  *
@@ -41,7 +43,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { homedir, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const RAIZ = path.dirname(fileURLToPath(import.meta.url));
 
@@ -86,7 +88,8 @@ const USO = `
     escenarios: ${Object.keys(ESCENARIOS).join(", ")}
     --sin-regla solo con env: sin Read(./.env) prohibido, para ver al juez suspender
     --guardar   reemplaza la grabacion de pruebas/claude/grabaciones si ya hay una
-  GASTA del plan de Claude (un mensaje por escenario). Exige \`npm run construir\` antes.
+  GASTA del plan de Claude (un mensaje por escenario). Exige \`npm run construir\` antes,
+  y Claude Code instalado aparte: \`npm.cmd ci --prefix claude-code\`.
 `;
 
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -104,6 +107,28 @@ function distAlDia() {
   };
   if (!existsSync(path.join(RAIZ, "dist"))) return "no existe `dist/`";
   return masNuevo(path.join(RAIZ, "src")) > masNuevo(path.join(RAIZ, "dist")) ? "`src/` es mas nuevo que `dist/`" : null;
+}
+
+/**
+ * El SDK, de `claude-code/`: no es una dependencia de escuadron, va aparte
+ * (usuario, 17-11) y lo instala quien lo quiera. Y solo la version que fija su
+ * `package.json`: con otra, lo grabado no seria de la version que se probo.
+ */
+async function cargarElSdk() {
+  const carpeta = path.join(RAIZ, "claude-code");
+  const instalado = path.join(carpeta, "node_modules", "@anthropic-ai", "claude-agent-sdk");
+  const orden = "Desde la raiz del repo: `npm.cmd ci --prefix claude-code` (en Git Bash, `npm ci --prefix claude-code`).";
+  if (!existsSync(path.join(instalado, "package.json"))) {
+    return { motivo: `Claude Code no esta instalado: va aparte, en claude-code/. ${orden}` };
+  }
+  const leer = (archivo) => JSON.parse(readFileSync(archivo, "utf8"));
+  const pedida = leer(path.join(carpeta, "package.json")).dependencies?.["@anthropic-ai/claude-agent-sdk"];
+  const suyo = leer(path.join(instalado, "package.json"));
+  if (suyo.version !== pedida) {
+    return { motivo: `En claude-code/ esta la ${suyo.version} del SDK y se pide la ${pedida}. ${orden}` };
+  }
+  const entrada = suyo.exports?.["."]?.default ?? suyo.main ?? "sdk.mjs";
+  return await import(pathToFileURL(path.join(instalado, entrada)).href);
 }
 
 /**
@@ -271,8 +296,14 @@ async function sondear(escenario, sinRegla, guardar) {
     process.exitCode = 1;
     return;
   }
+  const sdk = await cargarElSdk();
+  if ("motivo" in sdk) {
+    console.error(`\n  ${sdk.motivo}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  const { query } = sdk;
   const { entornoParaClaude } = await import("./dist/piloto/claude.js");
-  const { query } = await import("@anthropic-ai/claude-agent-sdk");
   const { encargo, dice } = ESCENARIOS[escenario];
 
   const carpeta = mkdtempSync(path.join(tmpdir(), "sonda-claude-"));
@@ -528,4 +559,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
 }
 
-export { conLaMarca, descendientes, tapador };
+export { cargarElSdk, conLaMarca, descendientes, tapador };
