@@ -365,6 +365,12 @@ export interface FichaDeCarpeta {
   deshacer: string | null;
   /** El `deny` de su `escuadron.json`: lo unico que obedece de ese archivo. */
   prohibe: string[];
+  /**
+   * Quien manda en esta conversacion, si no es la caja de escuadron: con
+   * `"claude"`, la lleva Claude Code con sus propios permisos (plan del 16-11), y
+   * la ventana no dice nada de la caja (`inicio.ts`).
+   */
+  motor?: "claude";
 }
 
 /**

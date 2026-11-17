@@ -110,6 +110,45 @@ describe("lo que se sale de lo normal en esta carpeta (los chips junto a la carp
   });
 });
 
+/**
+ * Una conversacion que lleva Claude Code (plan del 16-11): ahi no manda la caja de
+ * escuadron, y la ficha no puede decir lo que dice de ella. Los textos son los del
+ * plan, y aun son del usuario (su decision 4): lo que se sujeta es lo que NO puede
+ * decir, no cada palabra.
+ */
+describe("una conversacion que lleva Claude Code", () => {
+  // La que dara su motor: sin lista, sin node encerrado, sin puntos de retorno.
+  const DE_CLAUDE: FichaDeCarpeta = {
+    raiz: FICHA.raiz,
+    programas: [],
+    aprobados: [],
+    nodeEncerrado: false,
+    deshacer: "una sesión de Claude Code no guarda puntos de retorno",
+    prohibe: [],
+    motor: "claude",
+  };
+
+  it("dice que no hay caja ni deshacer, y nada de node", () => {
+    const lista = excepcionesDe(DE_CLAUDE, false);
+    const filas = filasDeLaFicha(DE_CLAUDE, false);
+
+    expect(lista.map((x) => x.chip)).toEqual(["Sin la caja de escuadron"]);
+    expect(lista[0]).toMatchObject({ alerta: true, titulo: "Aquí manda Claude Code" });
+    expect(lista[0]?.texto).toMatch(/no se puede deshacer/);
+    expect(rotulos(filas)).toEqual(["Archivos", "Corre", "Deshacer"]);
+    expect(fila(filas, "Deshacer")?.texto).toBe("no hay puntos de retorno");
+    // Ni la caja de node ni la lista blanca: no son de esta conversacion.
+    expect(JSON.stringify([lista, filas])).not.toMatch(/node|python/);
+  });
+
+  it("en modo plan solo lee y no corre nada; el chip sigue, porque manda Claude Code igual", () => {
+    const filas = filasDeLaFicha(DE_CLAUDE, true);
+
+    expect(filas.map((f) => [f.rotulo, f.texto])).toEqual([["Archivos", "solo lee"], ["Corre", "nada en modo plan"]]);
+    expect(excepcionesDe(DE_CLAUDE, true).map((x) => x.chip)).toEqual(["Sin la caja de escuadron"]);
+  });
+});
+
 describe("hace cuanto, para «Seguir con…»", () => {
   const ahora = new Date("2026-11-06T18:00:00Z");
   const antes = (segundos: number): Date => new Date(ahora.getTime() - segundos * 1000);

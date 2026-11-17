@@ -302,7 +302,7 @@ motor?: "claude";
   - `excepcionesDe` devuelve una sola: chip «Sin la caja de escuadron», en alerta, título «Aquí manda Claude Code», texto «Esta conversación la lleva Claude Code con sus propios permisos: la caja de escuadron, su lista de programas y sus puntos de retorno no se aplican. Lo que edite no se puede deshacer desde aquí.»
   - `filasDeLaFicha` devuelve tres: «Archivos» · «edita dentro de la carpeta sin preguntar; fuera, pregunta»; «Corre» · «pregunta por los comandos que cambian algo; los de solo mirar y los que tu Claude Code ya permite, no»; «Deshacer» · «no hay puntos de retorno». En modo plan: «Archivos» · «solo lee» y «Corre» · «nada en modo plan».
 
-- [ ] **Paso 1: las pruebas, en rojo.**
+- [x] **Paso 1: las pruebas, en rojo.**
 
 ```ts
 // pruebas/sesion.test.ts
@@ -323,10 +323,10 @@ test("empezar otra conversacion cierra el motor de la anterior", async () => exp
 test("cerrar el servidor cierra el motor de la de ahora", async () => expect(cerrados).toBe(1));
 ```
 
-- [ ] **Paso 2:** `npm test -- sesion inicio servidor`. Esperado: las cinco en rojo.
-- [ ] **Paso 3: el código.** `Servidor.cerrar()` llama también a `sesion.conversacion.cerrar()`.
-- [ ] **Paso 4:** las cinco en verde y `npm run todo`: las pruebas de antes no cambian (si alguna hay que tocarla, es que `Conversacion` dejó de comportarse igual: se arregla el código, no la prueba).
-- [ ] **Paso 5:** commit. `sesion: acepta un motor, y la ficha la dice quien la cumple`.
+- [x] **Paso 2:** `npm test -- sesion inicio servidor`. Esperado: las cinco en rojo. [17-11: seis pruebas; cinco en rojo, y la del motor sin hilo, que ya pasaba, vista en rojo rompiendo el código]
+- [x] **Paso 3: el código.** `Servidor.cerrar()` llama también a `sesion.conversacion.cerrar()`. [17-11: `Sesion<M extends Motor = Conversacion>`, así la terminal y las pruebas que miran el historial no cambian; el servidor sigue con `Sesion` de `Conversacion` hasta la Tarea 4, que es la que cambia `/api/modelo`. Los textos de Claude, en `TEXTOS_DE_CLAUDE` (`src/ventana/inicio.ts`)]
+- [x] **Paso 4:** las cinco en verde y `npm run todo`: las pruebas de antes no cambian (si alguna hay que tocarla, es que `Conversacion` dejó de comportarse igual: se arregla el código, no la prueba).
+- [x] **Paso 5:** commit. `sesion: acepta un motor, y la ficha la dice quien la cumple`.
 
 ### Tarea 3: el motor de Claude
 

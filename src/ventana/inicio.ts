@@ -40,7 +40,46 @@ export interface FilaDeFicha {
  */
 const DESTACADOS = ["node", "python", "git", "npm", "rg"];
 
+/**
+ * Lo que dice la ventana de una conversacion que lleva Claude Code
+ * (`ficha.motor === "claude"`): ahi no manda la caja de escuadron, y nada de lo
+ * que se dice de ella seria verdad. Los textos son los del plan del 16-11
+ * (`docs/superpowers/plans/2026-11-16-sesion-de-claude-code.md`, Tarea 2) y AUN
+ * SON DEL USUARIO (su decision 4): se cambian aqui, todos juntos. Lo que sujeta
+ * `pruebas/inicio.test.ts` es lo que no pueden decir (la caja, node, deshacer),
+ * no cada palabra.
+ */
+export const TEXTOS_DE_CLAUDE = {
+  chip: "Sin la caja de escuadron",
+  titulo: "Aquí manda Claude Code",
+  texto:
+    "Esta conversación la lleva Claude Code con sus propios permisos: la caja de escuadron, su lista de programas " +
+    "y sus puntos de retorno no se aplican. Lo que edite no se puede deshacer desde aquí.",
+  archivos: "edita dentro de la carpeta sin preguntar; fuera, pregunta",
+  corre: "pregunta por los comandos que cambian algo; los de solo mirar y los que tu Claude Code ya permite, no",
+  deshacer: "no hay puntos de retorno",
+  archivosEnPlan: "solo lee",
+  correEnPlan: "nada en modo plan",
+} as const;
+
+function filasDeClaude(soloPlan: boolean): FilaDeFicha[] {
+  if (soloPlan) {
+    return [
+      { rotulo: "Archivos", texto: TEXTOS_DE_CLAUDE.archivosEnPlan },
+      { rotulo: "Corre", texto: TEXTOS_DE_CLAUDE.correEnPlan },
+    ];
+  }
+  return [
+    { rotulo: "Archivos", texto: TEXTOS_DE_CLAUDE.archivos },
+    { rotulo: "Corre", texto: TEXTOS_DE_CLAUDE.corre },
+    { rotulo: "Deshacer", texto: TEXTOS_DE_CLAUDE.deshacer },
+  ];
+}
+
 export function filasDeLaFicha(ficha: FichaDeCarpeta, soloPlan: boolean): FilaDeFicha[] {
+  // Ni la lista blanca, ni node encerrado, ni las reglas de escuadron.json: nada
+  // de eso lo cumple Claude Code.
+  if (ficha.motor === "claude") return filasDeClaude(soloPlan);
   const prohibe: FilaDeFicha[] = ficha.prohibe.length
     ? [{ rotulo: "El proyecto prohíbe", codigos: ficha.prohibe, nota: "escuadron.json" }]
     : [];
@@ -104,6 +143,17 @@ const conMayuscula = (texto: string): string => texto.charAt(0).toUpperCase() + 
  * tambien pueden cerrar lecturas (`leer_archivo(secretos/*)`).
  */
 export function excepcionesDe(ficha: FichaDeCarpeta, soloPlan: boolean): Excepcion[] {
+  // Una sola, tambien en modo plan: quien manda es Claude Code igual, con sus
+  // permisos, y lo demas de aqui (deshacer, node, lo aprobado) es de la caja.
+  if (ficha.motor === "claude") {
+    return [{
+      tipo: "caja",
+      chip: TEXTOS_DE_CLAUDE.chip,
+      alerta: true,
+      titulo: TEXTOS_DE_CLAUDE.titulo,
+      texto: TEXTOS_DE_CLAUDE.texto,
+    }];
+  }
   const lista: Excepcion[] = [];
   if (!soloPlan && ficha.deshacer !== null) {
     lista.push({

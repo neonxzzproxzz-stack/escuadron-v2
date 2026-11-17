@@ -17,7 +17,9 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import type { AlEvento, CambioDeArchivo, DatosDeResultado, EventoDeSesion, PasoDelPlan, ResumenDeCambios } from "./eventos.js";
+import type {
+  AlEvento, CambioDeArchivo, DatosDeResultado, EventoDeSesion, FichaDeCarpeta, PasoDelPlan, ResumenDeCambios,
+} from "./eventos.js";
 import { alVacio } from "./eventos.js";
 import { diferencia } from "./diferencia.js";
 import type { LlamadaDeHerramienta, Mensaje } from "./historial.js";
@@ -25,7 +27,8 @@ import { LIMITE_HISTORIAL, encogerResultadosViejos, historialRoto, podar } from 
 import { anadir, copiaMarcada, delBucle, mensajeDe, quitarDelBucle, marcasRotas } from "./marcas.js";
 import type { MensajeDelHistorial, MensajeMarcado, Parte } from "./marcas.js";
 import type { Caja, RutaDeFuera } from "./caja.js";
-import { PERMITIDOS } from "./caja.js";
+import { PERMITIDOS, banderasDeCaja } from "./caja.js";
+import type { Motor } from "./motor.js";
 import { ejecutarHerramienta, nombresParaElModelo, soloLee } from "./herramientas.js";
 import { nombreDelPrograma } from "./comando.js";
 import { ErrorDeShell, analizar, literal } from "./shell.js";
@@ -973,7 +976,7 @@ export interface EstadoDeConversacion {
   cambios?: Array<{ mensaje: number; cambio: CambioDeArchivo }>;
 }
 
-export class Conversacion {
+export class Conversacion implements Motor {
   /**
    * El historial. Cada `user` es `MensajeMarcado`: dice quien escribio cada trozo
    * (`marcas.ts`), y solo entra por `mensajeDe`, `delBucle` o `anadir`.
@@ -1108,6 +1111,36 @@ export class Conversacion {
     if (this.red.motivo) return this.red.motivo;
     if (this.red.disponible === false) return "no hay git en este equipo, y los puntos de retorno lo necesitan";
     return null;
+  }
+
+  /**
+   * Lo que el agente puede hacer en esta carpeta, para el inicio de la ventana.
+   * Se lee cada vez (el `escuadron.json` puede cambiar entre conversaciones) y de
+   * la caja de verdad, no de la carpeta que se pidio: es la raiz la que manda en
+   * `resolver`. Lo aprobado para siempre llega de la sesion, que es quien lo
+   * guarda y lo lee (`aprobados.ts`). Vivia en `Sesion.ficha`: ahora la dice el
+   * motor, porque otro (el de Claude Code) no cumple nada de esto.
+   */
+  ficha(aprobados: string[]): FichaDeCarpeta {
+    const { raiz } = this.caja;
+    return {
+      raiz,
+      programas: [...PERMITIDOS],
+      aprobados,
+      nodeEncerrado: banderasDeCaja(raiz).length > 0,
+      deshacer: this.sinPuntos,
+      prohibe: leerReglas(raiz).deny,
+    };
+  }
+
+  /**
+   * Al dejar esta conversacion (otra nueva, cambiar de carpeta, cerrar la app):
+   * lo que dejo en segundo plano muere con ella, y el `cd` vuelve a la raiz. La
+   * caja es de la carpeta y la usara la siguiente: sin esto, un servidor que
+   * lanzo seguia con su puerto cogido hasta cerrar la app.
+   */
+  cerrar(): void {
+    this.caja.reiniciarShell();
   }
 
   /** Por que no se puede volver a ese punto ahora, o "" si se puede. */

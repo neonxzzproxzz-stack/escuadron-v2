@@ -24,6 +24,7 @@ import { PERMITIDOS, banderasDeCaja } from "../src/caja.js";
 import type { EventoDeSesion } from "../src/eventos.js";
 import type { Hilo } from "../src/hilos.js";
 import type { Mensaje } from "../src/historial.js";
+import type { Motor } from "../src/motor.js";
 import { Puntos } from "../src/puntos.js";
 import type { RedDeSeguridad } from "../src/puntos.js";
 import { Sesion, repasar } from "../src/sesion.js";
@@ -1197,5 +1198,64 @@ describe("la ficha de la carpeta (el inicio de la ventana en el tema oscuro)", (
     expect(sesion(new ModeloDeMentira().pedir, { permisosGuardados: archivo }).ficha().deshacer).toMatch(/punto/);
     expect(conRed("git-que-no-existe-en-ningun-equipo").ficha().deshacer).toMatch(/git/);
     expect(conRed("git").ficha().deshacer).toBeNull();
+  });
+});
+
+/**
+ * Otro motor detras de la misma sesion (plan de la sesion de Claude Code, 16-11):
+ * la sesion no sabe cual lleva la conversacion. Uno de mentira, con lo justo de
+ * `Motor`, como sera el de Claude Code: no guarda hilo y su ficha la dice el.
+ */
+describe("una sesion con otro motor (Motor, src/motor.ts)", () => {
+  const motor = (texto: string): Motor => ({
+    turno: async (_encargo, opciones) => {
+      opciones?.alEvento?.({ tipo: "textoFin", paso: 1, texto });
+      return texto;
+    },
+    estado: () => null,
+    retomar: () => {
+      throw new Error("este motor no guarda hilo");
+    },
+    cambiosAlVolver: () => ({ motivo: "sin puntos de retorno" }),
+    volverA: () => ({ motivo: "sin puntos de retorno" }),
+    ficha: (aprobados) => ({
+      raiz: banco.carpeta, programas: [], aprobados, nodeEncerrado: false, deshacer: "sin puntos de retorno", prohibe: [], motor: "claude",
+    }),
+    cerrar: () => {},
+  });
+  const conMotor = (m: Motor, opciones: Partial<OpcionesDeSesion> = {}): Sesion<Motor> =>
+    new Sesion(m, {
+      carpeta: banco.carpeta,
+      preguntar: true,
+      alEvento: (e) => eventos.push(e),
+      guardar: (hilo) => guardados.push(idaYVuelta(hilo)),
+      carpetaDeComandos: comandos,
+      ...opciones,
+    });
+
+  it("con un motor que no guarda estado, el turno acaba en listo sin hilo, no escribe nada y no avisa de que no pudo", async () => {
+    const s = conMotor(motor("hecho"));
+
+    expect(await s.turno("hola")).toBe("hecho");
+    expect(guardados).toEqual([]);
+    expect(eventos.at(-1)).toEqual({ tipo: "listo", hilo: null });
+    // Que no guarde es lo esperado de este motor, no un fallo que contarle a la persona.
+    expect(textos("aviso")).toEqual([]);
+    expect(s.hiloAbierto).toBeNull();
+  });
+
+  it("la ficha es la del motor, con lo aprobado en ESTA carpeta", () => {
+    const datos = mkdtempSync(path.join(tmpdir(), "escuadron-ficha-motor-"));
+    try {
+      const archivo = path.join(datos, "permisos.json");
+      aprobarParaSiempre(banco.carpeta, ["docker"], archivo);
+      aprobarParaSiempre(datos, ["cargo"], archivo);
+      const ficha = conMotor(motor("x"), { permisosGuardados: archivo }).ficha();
+
+      expect(ficha.motor).toBe("claude");
+      expect(ficha.aprobados).toEqual(["docker"]);
+    } finally {
+      rmSync(datos, { recursive: true, force: true });
+    }
   });
 });
