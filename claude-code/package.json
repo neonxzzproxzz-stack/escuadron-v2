@@ -1,0 +1,9 @@
+{
+  "name": "escuadron-claude-code",
+  "private": true,
+  "description": "Claude Code para escuadron, aparte de sus dependencias: solo lo instala quien quiera que la ventana pueda llevar una conversacion con el. Se instala con `npm.cmd ci --prefix claude-code` desde la raiz del repo.",
+  "//version": "EXACTA, sin `^`: la forma de los mensajes del SDK cambia sin avisar entre versiones, y solo se cree lo que dicen las grabaciones de `sonda-claude.mjs` con ESTA version (`pruebas/claude/grabaciones/`). Cambiarla es volver a correr la sonda. Trae su propio `claude` (~378 MB en Windows), fijado con el: el de la app de Claude cambia de carpeta con cada actualizacion.",
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.326"
+  }
+}

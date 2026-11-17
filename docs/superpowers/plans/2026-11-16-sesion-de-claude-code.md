@@ -26,7 +26,7 @@
 
 ## Reglas para todas las tareas
 
-- El SDK va con versión exacta, sin `^`. Solo `src/app.ts` lo carga, con `import()` y al crear la primera sesión de Claude; lo demás usa `import type`.
+- El SDK va con versión exacta, sin `^`, y **aparte** (usuario, 17-11: «que se instale aparte»): en `claude-code/`, con su propio `package.json` y su lock, fuera de las dependencias de escuadron, y solo lo instala quien lo quiera (`npm.cmd ci --prefix claude-code`). Solo `src/app.ts` lo carga, con `import()` de esa carpeta y al crear la primera sesión de Claude, y solo si es la versión que fija su `package.json` (como `cargarElSdk` en `sonda-claude.mjs`). Sus tipos no se pueden importar de un paquete que no está en la raíz: los que use el motor se copian, los justos, en `src/claude/`.
 - La sonda (Tarea 0) y la comprobación final (Tarea 5, paso 5) gastan del plan de Claude del usuario: no se corren sin su sí. Nada más gasta.
 - Ninguna ruta nueva en `servidor.ts`. Ningún tipo nuevo en `Evento`. Nada del modelo como HTML.
 - Los mensajes del SDK se leen con zod y manga ancha: lo que no se reconoce se cuenta y no rompe; lo que falta no se pinta como cero.
@@ -39,7 +39,7 @@
 
 Cada una se pregunta antes de la tarea que la usa. La recomendada es la que el plan da por hecha si dice que sí.
 
-1. **(Tarea 0) Una cuarta dependencia de producción.** `package.json` dice «Tres, y se cuentan a propósito». El SDK son 378 MB en disco en Windows y 371 MB por corrida de CI en Linux [medido en npm, 16-11], más dos compañeras obligatorias que npm instala solo (`@anthropic-ai/sdk` y `@modelcontextprotocol/sdk`, esta con 17 dependencias directas: express, hono, cors…) [medido: no trae `peerDependenciesMeta`]. La alternativa, hablar a mano con el `claude.exe` de la app por `--permission-prompts host`, es el protocolo interno del SDK, y ese ejecutable se mueve con cada actualización [medido, 16-11: hoy está en `%LOCALAPPDATA%\Claude-Data\claude_<id>\claude-code\2.1.325\<huella>\` y `buscarClaude()` no lo encuentra]. Recomendado: aceptarla.
+1. **(Tarea 0) Una cuarta dependencia de producción.** `package.json` dice «Tres, y se cuentan a propósito». El SDK son 378 MB en disco en Windows y 371 MB por corrida de CI en Linux [medido en npm, 16-11], más dos compañeras obligatorias que npm instala solo (`@anthropic-ai/sdk` y `@modelcontextprotocol/sdk`, esta con 17 dependencias directas: express, hono, cors…) [medido: no trae `peerDependenciesMeta`]. La alternativa, hablar a mano con el `claude.exe` de la app por `--permission-prompts host`, es el protocolo interno del SDK, y ese ejecutable se mueve con cada actualización [medido, 16-11: hoy está en `%LOCALAPPDATA%\Claude-Data\claude_<id>\claude-code\2.1.325\<huella>\` y `buscarClaude()` no lo encuentra]. Recomendado: aceptarla. **[16-11: aceptada. 17-11, el usuario: «que se instale aparte», al ver los 378 MB en su `npm ci`. Va en `claude-code/`, fuera de las dependencias: ver la primera regla.]**
 2. **(Tarea 4) Dónde se elige.** Recomendado: una entrada más, `claude-code`, en el selector de modelo. Cambiar a ella o desde ella empieza otra conversación. Si quiere otro sitio u otro rótulo, es un cambio de aspecto y lo dice él.
 3. **(Tarea 3) Qué modelo y esfuerzo usa.** Recomendado: los de su Claude Code (hoy `sonnet` y `low` en su `settings.json` [medido, 26-09]), enseñando el que diga la sesión. La otra opción es fijarlos como el piloto.
 4. **(Tarea 2) Los textos de la ficha** de una sesión de Claude (están escritos en la Tarea 2).
@@ -99,6 +99,7 @@ Ninguno se da por bueno hasta ver su salida. Si uno cae, se para y se corrige la
 | Archivo | Qué es |
 |---|---|
 | `sonda-claude.mjs` (nuevo, en la raíz como `medir.js`) | La sonda contra el SDK real |
+| `claude-code/package.json`, `claude-code/package-lock.json` (nuevos) | Claude Code aparte: el SDK con su versión exacta, que solo instala quien lo quiera |
 | `pruebas/claude/grabaciones/*.jsonl` (nuevos) | Lo que dijo el SDK, una línea JSON por mensaje |
 | `src/claude/traducir.ts` (nuevo) | Mensajes del SDK → `Evento`. Puro. Lo único que conoce sus formas |
 | `src/claude/motor.ts` (nuevo) | `ConversacionDeClaude`: el turno, la pregunta, el corte, el modo |
@@ -461,7 +462,7 @@ motorDe?: (modelo: string) => string;
 ```
 
 - `app.ts`:
-  - Si el SDK se puede resolver (`import.meta.resolve`, sin cargarlo), `modelos()` añade `CLAUDE_CODE` al final.
+  - Si el SDK está instalado en `claude-code/` y es la versión que fija su `package.json` (sin cargarlo), `modelos()` añade `CLAUDE_CODE` al final. Si no, la opción no sale.
   - `comprobarModelo(CLAUDE_CODE)` devuelve null: no gasta.
   - `crearSesion` hace `new Sesion(new ConversacionDeClaude(donde, cargar), …)` cuando el modelo es `CLAUDE_CODE`. `cargar` hace el `import()` la primera vez.
   - Con `ESCUADRON_CLAUDE_GRABACION=<archivo>` en el entorno, `cargar` devuelve `repetir(archivo)`: para ver la ventana sin gastar.
