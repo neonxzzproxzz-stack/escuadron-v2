@@ -73,8 +73,13 @@ const REGLAS_DEL_ENV = ["Read(./.env)", "Read(./.env.*)"];
 const PLAZO_DEL_ESCENARIO = 4 * 60_000;
 const CORTE_TRAS_EL_SI = 3_000;
 const ESPERA_TRAS_CORTAR = 5_000;
-/** Lo que se le deja a Windows para matar el arbol antes de mirar si queda algo. */
-const ESPERA_TRAS_CERRAR = 1_500;
+/**
+ * Lo que se espera tras `close()` antes de mirar si queda algo. [leido en el
+ * `core.mjs` de la 0.3.326, 17-11-2026] En Windows el SDK no mata a `claude` al
+ * cerrar: le cierra la entrada, y solo si a los 5 s sigue vivo, `SIGKILL`. Mirar
+ * antes veria vivo lo que aun iba a morir, y S4 saldria mal sin estarlo.
+ */
+const ESPERA_TRAS_CERRAR = 7_000;
 
 const USO = `
   Uso: node sonda-claude.mjs <escenario> [--sin-regla | --guardar]
