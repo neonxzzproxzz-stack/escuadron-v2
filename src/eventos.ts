@@ -30,10 +30,14 @@ export type Evento =
    * `soloPlan` va aqui y no se deduce en la cara: si el usuario no ve que esta
    * en modo plan, leera "no hizo nada" como que el agente falló.
    */
-  | { tipo: "inicio"; modelo: string; carpeta: string; pasos: number; permitidos: string[];
+  | { tipo: "inicio"; modelo: string; carpeta: string; pasos?: number; permitidos: string[];
       soloPlan: boolean }
-  /** Arranca una vuelta del bucle. `n` es el paso COBRADO, no la vuelta. */
-  | { tipo: "paso"; n: number; de: number }
+  /**
+   * Arranca una vuelta del bucle. `n` es el paso COBRADO, no la vuelta. `de` (y
+   * `pasos` en `inicio`), el tope: un motor que no lo tiene (Claude Code, plan del
+   * 16-11) no lo pone, y las caras no se inventan uno.
+   */
+  | { tipo: "paso"; n: number; de?: number }
   | { tipo: "plan"; paso: number; pasos: PasoDelPlan[] }
   /** Un trozo de texto segun se genera. Sale antes de que la respuesta acabe. */
   | { tipo: "trozo"; paso: number; texto: string }

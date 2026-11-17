@@ -93,3 +93,11 @@ export function textoDeEspera(desde: number | null, ahora: number): string | nul
   const segundos = Math.floor(ms / 1000);
   return `Esperando al modelo · ${Math.floor(segundos / 60)}:${String(segundos % 60).padStart(2, "0")}`;
 }
+
+/**
+ * El paso en la linea de estado de la ventana («Trabajando · paso 3 de 24»). Sin
+ * tope (Claude Code no lo tiene), «paso 3»: no se inventa uno.
+ */
+export function textoDelPaso(n: number, de?: number): string {
+  return de === undefined ? `paso ${n}` : `paso ${n} de ${de}`;
+}

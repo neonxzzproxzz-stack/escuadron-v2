@@ -28,7 +28,7 @@ import { Conversacion, MAX_PASOS } from "./bucle.js";
 import type { PeticionDePermiso } from "./bucle.js";
 import { crearPedir } from "./modelo.js";
 import { fuenteDeOficio } from "./oficio/oficio.js";
-import { resultadoEnPantalla } from "./pantalla.js";
+import { datosDelTurno, lineaDelPaso, resultadoEnPantalla } from "./pantalla.js";
 import { Puntos } from "./puntos.js";
 import type { Evento, EventoDeSesion } from "./eventos.js";
 import { carpetaDeHilos, hilosDe, leerHilo, mismaCarpeta } from "./hilos.js";
@@ -118,7 +118,7 @@ export function pintarEnTerminal(evento: Evento): void {
       carpetaDelTurno = evento.carpeta;
       if (modoChat && cabeceraPintada) break;
       cabeceraPintada = true;
-      console.log(negrita(`\n  ${evento.modelo}`) + gris(`  ·  ${evento.carpeta}  ·  ${evento.pasos} pasos`));
+      console.log(negrita(`\n  ${evento.modelo}`) + gris(datosDelTurno(evento.carpeta, evento.pasos)));
       // En modo plan NO se ensena la lista de programas: no puede correr
       // ninguno, y ensenarla invitaria a creer que si.
       console.log(
@@ -130,7 +130,7 @@ export function pintarEnTerminal(evento: Evento): void {
       );
       break;
     case "paso":
-      console.log(gris(`\n  ── paso ${evento.n}/${evento.de} ──`));
+      console.log(gris(`\n  ${lineaDelPaso(evento.n, evento.de)}`));
       break;
     case "plan":
       for (const p of evento.pasos) console.log(`   ${MARCAS[p.estado]} ${p.texto}`);

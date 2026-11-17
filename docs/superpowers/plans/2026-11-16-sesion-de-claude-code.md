@@ -198,7 +198,7 @@ Lo que decide el traductor, y que las firmas no dicen:
 - `uso` sale de `usage` del `result`; sin `usage`, no hay `uso`. `entrada` es `input_tokens` más los dos de caché; `cacheados`, `cache_read_input_tokens`; `total`, entrada más salida. Su `texto` usa las palabras de `describir` (`src/uso.ts`) y, detrás, el coste: «≈ 0,04 $ según Claude Code; con suscripción no es tu factura».
 - `pasosUsados` es `num_turns` del `result`; si no viene, los `assistant` de primer nivel vistos en el turno.
 
-- [ ] **Paso 1: las pruebas, en rojo.** Las entradas se copian de las grabaciones (recortadas), no de la documentación.
+- [x] **Paso 1: las pruebas, en rojo.** Las entradas se copian de las grabaciones (recortadas), no de la documentación. [17-11: 26 pruebas; además de las de abajo, las dos herramientas llegadas en dos mensajes, el razonamiento vacío, un resultado sin parche, `cortado`, una herramienta sin nombre de escuadron, y el modelo y la sesión de `system/init`]
 
 ```ts
 // pruebas/claude-traducir.test.ts
@@ -256,12 +256,20 @@ test.each(grabaciones)("la grabacion %s se traduce sin romper la pantalla", (arc
 });
 ```
 
-- [ ] **Paso 2:** `npm test -- claude-traducir`. Esperado: en rojo, «Cannot find module».
-- [ ] **Paso 3: `paso.de` e `inicio.pasos` opcionales.** Sin `de`, la terminal dice `── paso 3 ──` y la ventana «paso 3». La prueba va en la suite que ya mira esa línea de la terminal (se busca con `grep -l "── paso" pruebas/`), vista en rojo.
-- [ ] **Paso 4: sacar `usoDelPlan`** de `LectorDeFlujo.leer` sin cambiar lo que hace. `npm test -- piloto-claude` sigue en verde.
-- [ ] **Paso 5: escribir `Traductor`.** Lee cada mensaje con esquemas de zod en modo permisivo, como `Init`, `Asistente` y `Final` de `src/piloto/claude.ts:308-377`.
-- [ ] **Paso 6:** `npm test -- claude-traducir` en verde. Después, tres roturas a propósito, una por vez (soltar la `herramienta` de toda `tool_use` al llegar; no recortar; pintar lo de un subagente): cada una deja su prueba en rojo.
-- [ ] **Paso 7:** `npm run todo` y commit. `claude: los mensajes del SDK, dichos como eventos de escuadron`.
+- [x] **Paso 2:** `npm test -- claude-traducir`. Esperado: en rojo, «Cannot find module».
+- [x] **Paso 3: `paso.de` e `inicio.pasos` opcionales.** [17-11: `cli.ts` no se puede importar sin arrancar la CLI, y `cli.test.ts` la lanza con el motor de escuadron, que siempre dice `de`: las frases salen a funciones puras (`lineaDelPaso` y `datosDelTurno` en `pantalla.ts`, `textoDelPaso` en `ventana/espera.ts`), con su prueba en `pantalla.test.ts` y `espera.test.ts`, vista en rojo con las plantillas de antes («paso 3/undefined»)] Sin `de`, la terminal dice `── paso 3 ──` y la ventana «paso 3». La prueba va en la suite que ya mira esa línea de la terminal (se busca con `grep -l "── paso" pruebas/`), vista en rojo.
+- [x] **Paso 4: sacar `usoDelPlan`** de `LectorDeFlujo.leer` sin cambiar lo que hace. `npm test -- piloto-claude` sigue en verde.
+- [x] **Paso 5: escribir `Traductor`.** Lee cada mensaje con esquemas de zod en modo permisivo, como `Init`, `Asistente` y `Final` de `src/piloto/claude.ts:308-377`.
+- [x] **Paso 6:** `npm test -- claude-traducir` en verde. Después, tres roturas a propósito [17-11: esas tres y seis más (la pista sin distinguir mayúsculas, nunca trabajar, todo creado, avisar siempre, no esperar a la fila abierta, la entrada sin caché): las nueve en rojo], una por vez (soltar la `herramienta` de toda `tool_use` al llegar; no recortar; pintar lo de un subagente): cada una deja su prueba en rojo.
+- [x] **Paso 7:** `npm run todo` y commit. `claude: los mensajes del SDK, dichos como eventos de escuadron`.
+
+Lo que el traductor decide y la tabla de arriba no decía [hecho el 17-11, con las grabaciones]:
+
+- **Cada bloque llega en su propio `assistant`** (con el mismo `message.id`: visto en `env.jsonl`). Dos herramientas a la vez pueden llegar así, en dos mensajes: la primera fila sale en cuanto llega, y la segunda, si su resultado llega antes que el de la primera, espera a que la primera se cierre (`enEspera`). Así nunca hay dos filas abiertas y cada resultado sale detrás de la suya. Si se corta con una fila abierta, lo que esperaba no se pinta.
+- **Un razonamiento vacío no se pinta**: Opus 5.5 lo manda solo con su firma (`thinking: ""`, visto en `env.jsonl`).
+- **El `Write` que crea** no trae parche (S5): su cambio sale de lo escrito, con `diferencia(null, content)`, como uno de escuadron.
+- **Los avisos del plan** (sus textos no estaban en el plan; están en `avisosDelPlan`): «Llevas el 81 % de tu límite de 5 horas de Claude Code; se reinicia a las 14:30.», y con `rejected`, «Claude Code no deja seguir: se acabó tu límite de 5 horas del plan; vuelve a las 14:30.», con la ventana más gastada. Una vez por conversación cada uno.
+- **Un `result` `success` con `is_error`** se dice como error con su texto [SUPUESTO: no grabado; es lo que se espera de un fallo de sesión, y lo sujetará la Tarea 3].
 
 ### Tarea 2: `Sesion` acepta un motor
 
