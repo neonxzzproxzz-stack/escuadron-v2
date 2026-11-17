@@ -22,10 +22,13 @@
  *
  * Deja cada mensaje del SDK en `pruebas/claude/grabaciones/<escenario>.jsonl`,
  * con la carpeta temporal cambiada por `<CARPETA>` y la casa por `<CASA>` (en
- * todas sus formas: `\`, `/`, `/c/...` de Git Bash y la ruta real). Lo que no es
- * un mensaje va como `{"type":"_sonda","que":"permiso"|"interrumpido",...}`: con
- * eso, `repetir` (Tarea 3) llama a `canUseTool` donde lo llamo el de verdad. Una
- * corrida que no llega a su `result` se deja en la carpeta temporal, no ahi.
+ * todas sus formas: `\`, `/`, `/c/...` de Git Bash, la ruta real y la de proyecto
+ * de Claude Code). Lo que no es un mensaje va como
+ * `{"type":"_sonda","que":"permiso"|"interrumpido",...}`: con eso, `repetir`
+ * (Tarea 3) llama a `canUseTool` donde lo llamo el de verdad. Una corrida que no
+ * llega a su `result`, o una de un escenario que ya tiene grabacion (son la
+ * entrada de `pruebas/claude-traducir.test.ts`), se deja en la carpeta temporal;
+ * para reemplazar la de las pruebas, `--guardar`.
  *
  * Al acabar dice lo visto de cada supuesto. Antes de commitear una grabacion,
  * mirala (paso 6 del plan): la sonda avisa si ve el nombre de la cuenta o algo
@@ -74,9 +77,10 @@ const ESPERA_TRAS_CORTAR = 5_000;
 const ESPERA_TRAS_CERRAR = 1_500;
 
 const USO = `
-  Uso: node sonda-claude.mjs <escenario> [--sin-regla]
+  Uso: node sonda-claude.mjs <escenario> [--sin-regla | --guardar]
     escenarios: ${Object.keys(ESCENARIOS).join(", ")}
     --sin-regla solo con env: sin Read(./.env) prohibido, para ver al juez suspender
+    --guardar   reemplaza la grabacion de pruebas/claude/grabaciones si ya hay una
   GASTA del plan de Claude (un mensaje por escenario). Exige \`npm run construir\` antes.
 `;
 
@@ -255,7 +259,7 @@ function conLaMarca() {
 
 // ── la corrida ──────────────────────────────────────────────────────────────
 
-async function sondear(escenario, sinRegla) {
+async function sondear(escenario, sinRegla, guardar) {
   const viejo = distAlDia();
   if (viejo) {
     console.error(`\n  No sondeo con el codigo viejo: ${viejo}.\n  Corre \`npm run construir\` primero.\n`);
@@ -391,9 +395,13 @@ async function sondear(escenario, sinRegla) {
   if (corte) await corte;
 
   const completa = visto.resultados.length > 0 || (escenario === "corte" && grabado.some((g) => g.que === "interrumpido"));
-  const destino = sinRegla || !completa
-    ? path.join(tmpdir(), `sonda-claude-${escenario}${sinRegla ? "-sin-regla" : "-incompleta"}.jsonl`)
-    : path.join(RAIZ, "pruebas", "claude", "grabaciones", `${escenario}.jsonl`);
+  // Las de `pruebas/` son las de las pruebas del traductor: otra corrida (otro
+  // equipo, otro modelo) no las pisa sin pedirlo, o las pruebas cambiarian de
+  // entrada sin que nadie lo decida.
+  const enPruebas = path.join(RAIZ, "pruebas", "claude", "grabaciones", `${escenario}.jsonl`);
+  const aparte = sinRegla ? "-sin-regla" : !completa ? "-incompleta" : existsSync(enPruebas) && !guardar ? "" : null;
+  if (aparte === "") visto.yaHabia = true;
+  const destino = aparte === null ? enPruebas : path.join(tmpdir(), `sonda-claude-${escenario}${aparte}.jsonl`);
   mkdirSync(path.dirname(destino), { recursive: true });
   const texto = grabado.map((g) => JSON.stringify(g)).join("\n") + "\n";
   writeFileSync(destino, texto);
@@ -481,6 +489,7 @@ function informar(escenario, sinRegla, visto, grabado, texto, destino, completa,
 
   linea(`mensajes: ${[...visto.tipos].map(([t, n]) => `${t} x${n}`).join(", ") || "ninguno"}`);
   linea(`grabacion: ${destino} (${grabado.length} lineas)${completa ? "" : " -- INCOMPLETA: no va a pruebas/"}`);
+  if (visto.yaHabia) linea("   (ya habia una en pruebas/claude/grabaciones: no se pisa; con --guardar, si)");
   if (visto.agotado) linea("se agoto el plazo del escenario");
   if (visto.error || !completa || (r?.esError && !errorEsperado)) {
     process.exitCode ||= 1;
@@ -504,12 +513,13 @@ function informar(escenario, sinRegla, visto, grabado, texto, destino, completa,
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [escenario, ...resto] = process.argv.slice(2);
   const sinRegla = resto.includes("--sin-regla");
-  const sobrantes = resto.filter((a) => a !== "--sin-regla");
-  if (!escenario || !Object.hasOwn(ESCENARIOS, escenario) || sobrantes.length || (sinRegla && escenario !== "env")) {
+  const guardar = resto.includes("--guardar");
+  const sobrantes = resto.filter((a) => a !== "--sin-regla" && a !== "--guardar");
+  if (!escenario || !Object.hasOwn(ESCENARIOS, escenario) || sobrantes.length || (sinRegla && escenario !== "env") || (sinRegla && guardar)) {
     console.error(USO);
     process.exitCode = 2;
   } else {
-    await sondear(escenario, sinRegla);
+    await sondear(escenario, sinRegla, guardar);
   }
 }
 
