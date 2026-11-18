@@ -335,8 +335,9 @@ lo estrecho, en el panel.
   escalón del retroceso, aunque el proveedor diga 0.
 - **Un silencio de minutos no es un cuelgue**: NVIDIA guarda los argumentos de
   una herramienta y los manda enteros al final [medido, proxy, `4a46e84`]. Por
-  eso no hay contador de lo escrito, la ventana cuenta "Esperando al modelo ·
-  1:05" (`espera.ts`) solo mientras espera AL MODELO, y `SILENCIO_MAX` (5 min)
+  eso no hay contador de lo escrito, la ventana dice qué hace el turno y cuánto
+  lleva («Pensando · 1 min 56 s», «Ejecutando un comando»; `espera.ts`, desde el
+  18-11, como Claude Code: «Pensando» no niega que escriba), y `SILENCIO_MAX` (5 min)
   no baja de lo que tarda en generarse `max_tokens` entero (con 180 s cortaba a
   Nemotron).
 - **`finish_reason: "length"` llega `cortada` y se le DICE (`CORTADA`), no se le

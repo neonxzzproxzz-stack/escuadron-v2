@@ -488,6 +488,15 @@ export const HERRAMIENTAS = {
     sinPermiso: CORRER_ANTES + CORRER_SIN_NADIE + CORRER_DESPUES,
     args: z.object({
       comando: z.string().describe("ej: npm test 2>&1 | tail -20"),
+      // Para la persona, no para la caja: el titulo de la fila de la ventana, y el
+      // comando al abrirla, como el Bash de Claude Code (usuario, 18-11). Con `catch`,
+      // uno que no sea texto (un `null`) se ignora: un campo para ensenar no puede
+      // costar un paso. El esquema sigue diciendo `string`.
+      descripcion: z
+        .string()
+        .optional()
+        .catch(undefined)
+        .describe("que hace, en 3 a 8 palabras y en el idioma de la persona; se le ensena mientras corre (ej: Corre las pruebas de la caja)"),
       carpeta: z
         .string()
         .optional()

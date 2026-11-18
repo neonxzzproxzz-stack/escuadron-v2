@@ -24,7 +24,8 @@ import {
   AL_CONVERSAR_DE_SIEMPRE, ENCUADRE_DE_SIEMPRE, FONDO_DE_SIEMPRE, OSCURECER_DE_SIEMPRE, TOPE_IMAGEN, detalleDelFondo,
   esEncuadre, esTema, fondoQueSeVe, medidaDelFondo, pasaDelTope, revisarArchivoDeImagen,
 } from "./aspecto.js";
-import { esperaTras, textoDeEspera, textoDelPaso } from "./espera.js";
+import { actividadTras, textoDelTiempo, textoDelPaso } from "./espera.js";
+import type { Actividad } from "./espera.js";
 import { cuentas, filaAcabada, verbo } from "./filas.js";
 import { excepcionesDe, filasDeLaFicha, haceCuanto } from "./inicio.js";
 import type { Excepcion, FilaDeFicha } from "./inicio.js";
@@ -747,32 +748,40 @@ function nota(frase: string, signo: Signo = "aviso"): HTMLSpanElement {
   return cuerpo;
 }
 
-// ── El reloj de espera ─────────────────────────────────────────
+// ── La linea de actividad ──────────────────────────────────────
 
 /**
- * "Esperando al modelo · 1:05", la ultima linea del hilo mientras el modelo no
- * manda nada (cuando cuenta y por que existe, en `espera.ts`). Fuera de lo que
- * lee el lector de pantalla: cambia cada segundo y el hilo es `aria-live`; que
- * hay un turno en marcha ya lo dice la pildora de arriba.
+ * Que hace el turno y desde cuando («Ejecutando un comando · 1 min 17 s»), la
+ * ultima linea del hilo mientras hay turno (que dice y por que, en `espera.ts`).
+ * Fuera de lo que lee el lector de pantalla: cambia cada segundo y el hilo es
+ * `aria-live`; que hay un turno en marcha ya lo dice la pildora de arriba.
+ *
+ * La chispa es nuestra (usuario, 18-11: «lo que esta en naranja, diseña algo
+ * bonito»): una estrella de cuatro puntas, como las del fondo, con otra pequena
+ * que titila. Gira mientras trabaja y solo late mientras te espera a ti.
  */
-const lineaEspera = el("div", "nota espera");
-lineaEspera.setAttribute("aria-hidden", "true");
-const textoEspera = el("span", "nota-cuerpo");
-lineaEspera.append(el("span", "nota-signo", "◌"), textoEspera);
-let esperaDesde: number | null = null;
+const lineaActividad = el("div", "actividad");
+lineaActividad.setAttribute("aria-hidden", "true");
+const chispa = el("span", "chispa");
+const textoActividad = el("span", "actividad-texto");
+const tiempoActividad = el("span", "actividad-tiempo");
+lineaActividad.append(chispa, textoActividad, tiempoActividad);
+let actividad: Actividad | null = null;
 
-function pintarEspera(): void {
-  const texto = textoDeEspera(esperaDesde, Date.now());
-  if (texto === null) {
-    lineaEspera.remove();
+function pintarActividad(): void {
+  if (!actividad || !ocupada || !hayMensajes) {
+    lineaActividad.remove();
     return;
   }
-  textoEspera.textContent = texto;
+  lineaActividad.dataset["quien"] = actividad.quien;
+  // Solo si cambia: reescribirlo cada segundo reiniciaria el brillo que lo recorre.
+  if (textoActividad.textContent !== actividad.texto) textoActividad.textContent = actividad.texto;
+  tiempoActividad.textContent = textoDelTiempo(actividad.desde, Date.now()) ?? "";
   // Siempre la ultima: lo que se anadio despues la dejaria en medio del hilo.
-  if (hayMensajes && columna.lastElementChild !== lineaEspera) columna.append(lineaEspera);
+  if (columna.lastElementChild !== lineaActividad) columna.append(lineaActividad);
 }
 
-setInterval(pintarEspera, 1000);
+setInterval(pintarActividad, 1000);
 
 function lineaDeCierre(datos: {
   tocados?: string[] | undefined;
@@ -1202,6 +1211,29 @@ function ponerCuentas(caja: HTMLDetailsElement, cambio: CambioDeArchivo): void {
 }
 
 /**
+ * Lo que se ejecuto, como en el recuadro de Claude Code (usuario, 18-11, con su
+ * captura): «Comando» y su boton de copiar arriba, y el comando entero debajo, en
+ * la letra del codigo y con su `$`. Al acabar, `ponerSalida` le anade la salida.
+ */
+function recuadroDelComando(comando: string): HTMLDivElement {
+  const recuadro = el("div", "terminal");
+  const cabeza = el("div", "terminal-cabeza");
+  cabeza.append(el("span", undefined, "Comando"));
+  if (comando) cabeza.append(botonCopiar(comando, "Copiar el comando", "Copiado", "terminal-copiar"));
+  const linea = el("pre", "terminal-comando");
+  const signo = el("span", "terminal-signo", "$ ");
+  signo.setAttribute("aria-hidden", "true");
+  linea.append(signo, comando);
+  recuadro.append(cabeza, linea);
+  return recuadro;
+}
+
+/** La salida de un comando, en su recuadro. Como acabo («salida 0») ya va en la fila, a la vista. */
+function ponerSalida(recuadro: HTMLDivElement, salida: string): void {
+  recuadro.append(el("div", "terminal-cabeza terminal-cabeza-salida", "Salida"), el("pre", "terminal-salida", salida));
+}
+
+/**
  * El cambio abierto, como en un editor: el numero de linea, el signo y la linea,
  * verde con su barra lo anadido y rojo lo quitado, y «⋯» entre trozos. Una sola
  * rejilla para todo el diff: los numeros de todos los trozos caen en la misma
@@ -1235,7 +1267,7 @@ function vistaDelCambio(cambio: CambioDeArchivo): HTMLDivElement {
 }
 
 function pintar(evento: EventoDeVentana): void {
-  esperaDesde = esperaTras(evento.tipo, Date.now(), esperaDesde);
+  actividad = actividadTras(evento, Date.now(), actividad);
   // Como en la terminal: cualquier cosa que no sea seguir pensando cierra el
   // pensamiento, y cualquier cosa que no sea texto cierra el parrafo.
   if (evento.tipo !== "pensando") cerrarPensamiento();
@@ -1355,10 +1387,15 @@ function pintar(evento: EventoDeVentana): void {
       if (evento.archivoNuevo) caja.dataset["nuevo"] = "";
       const resumen = el("summary");
       const esComando = evento.nombre === "correr";
-      // `correr` se pinta como una linea de terminal: `$ node prueba.js`. Lo
-      // demas, conjugado como en Claude Code: «Editando» hasta que acaba (`marcar`).
-      const nombre = el("span", "herramienta-nombre", esComando ? "$" : verbo(evento.nombre, "corriendo", evento.archivoNuevo === true));
+      // Con su descripcion, la fila de un comando dice que hace y el comando se ve
+      // al abrirla, como en Claude Code (usuario, 18-11). Sin ella (un hilo de
+      // antes, un modelo que no la pone), la linea de terminal de siempre:
+      // `$ node prueba.js`. Lo demas, conjugado: «Editando» hasta que acaba (`marcar`).
+      const titulo = esComando ? evento.descripcion : undefined;
+      if (titulo) caja.dataset["titulo"] = "";
+      const nombre = el("span", "herramienta-nombre", esComando ? (titulo ? undefined : "$") : verbo(evento.nombre, "corriendo", evento.archivoNuevo === true));
       if (esComando) nombre.classList.add("es-comando");
+      if (titulo) nombre.append(icono(...ICONOS.terminal));
       // Como en Claude: el comando se copia desde su fila, con un boton que sale al pasar por encima.
       const fin = el("span", "herramienta-fin");
       if (esComando && evento.pista) fin.append(botonCopiar(evento.pista, "Copiar el comando", "Copiado", "herramienta-copiar"));
@@ -1366,10 +1403,13 @@ function pintar(evento: EventoDeVentana): void {
       // La ruta va dentro de la pista y no es la pista: detras, al acabar, van
       // las cuentas, y los puntos suspensivos se comen la ruta, no las cuentas.
       const pista = el("span", "herramienta-pista");
-      pista.append(el("span", "herramienta-ruta", evento.pista));
+      pista.append(el("span", titulo ? "herramienta-ruta herramienta-titulo" : "herramienta-ruta", titulo ?? evento.pista));
       resumen.append(el("span", "herramienta-marca"), nombre, pista, fin);
       resumen.title = `${evento.nombre} ${evento.pista}`;
       caja.append(resumen);
+      // Abierta, un comando ensena lo que se ejecuto en su recuadro, desde que
+      // empieza: no hace falta esperar a que acabe para ver que corre.
+      if (esComando) caja.append(recuadroDelComando(evento.pista));
       turno.herramienta = caja;
       anadir(caja);
       break;
@@ -1394,7 +1434,10 @@ function pintar(evento: EventoDeVentana): void {
       // Con un cambio, abierta, el cambio como lo ensena un editor; debajo, solo lo
       // que el diff no dice (los errores nuevos, el aviso de los saltos de linea).
       if (evento.cambio) caja.append(vistaDelCambio(evento.cambio));
-      if (fila.cuerpo !== null) caja.append(el("pre", "herramienta-salida", fila.cuerpo));
+      // La salida de un comando, en su recuadro, debajo de lo que se ejecuto.
+      const recuadro = caja.querySelector<HTMLDivElement>(".terminal");
+      if (fila.cuerpo !== null && recuadro) ponerSalida(recuadro, fila.cuerpo);
+      else if (fila.cuerpo !== null) caja.append(el("pre", "herramienta-salida", fila.cuerpo));
       turno.herramienta = null;
       break;
     }
@@ -1533,7 +1576,7 @@ function pintar(evento: EventoDeVentana): void {
       void sinPintar;
     }
   }
-  pintarEspera();
+  pintarActividad();
 }
 
 // ── Hablar con el servidor ─────────────────────────────────────
@@ -1607,9 +1650,9 @@ async function conectar(): Promise<void> {
 }
 
 function reintentar(): void {
-  // Sin conexion no se sabe que hace el modelo: el reloj no puede seguir contando.
-  esperaDesde = null;
-  pintarEspera();
+  // Sin conexion no se sabe que hace el turno: el reloj no puede seguir contando.
+  actividad = null;
+  pintarActividad();
   ponerEstado("sin-conexion", "Sin conexión");
   avisoConexion.textContent = "Sin conexión con el agente. Reintentando…";
   avisoConexion.hidden = false;

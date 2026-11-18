@@ -1,79 +1,128 @@
 /**
- * El reloj de "Esperando al modelo" de la ventana.
+ * La linea de actividad de la ventana: que hace el turno ahora y desde cuando.
  *
- * [medido, 24-09-2026, proxy contra NVIDIA con GLM 5.3] El proveedor manda los
- * argumentos de una herramienta ENTEROS al final: 116,9 s sin un byte y despues
- * 15.984 caracteres de golpe. En ese rato la ventana no tenia nada que pintar,
- * parecia colgada, y el usuario corto turnos que iban bien. Un contador de lo
- * que va escribiendo no puede moverse si no llega nada; lo unico honesto es
- * decir cuanto se lleva esperando, y solo cuando se espera AL MODELO.
+ * Nacio como "Esperando al modelo · 1:05": [medido, 24-09-2026, proxy contra
+ * NVIDIA con GLM 5.3] el proveedor manda los argumentos de una herramienta
+ * ENTEROS al final (116,9 s sin un byte y despues 15.984 caracteres de golpe), la
+ * ventana parecia colgada y el usuario corto turnos que iban bien. El 18-11 el
+ * usuario, con una captura de Claude Code («Ejecutando un comando 1min 17s»):
+ * «solo dice esperando al modelo, no dice que es lo que hace». Ahora dice que
+ * hace (pensar, escribir, cada herramienta, esperar a la persona) y cuanto lleva.
  */
 
 import { describe, expect, it } from "vitest";
 
 import type { EventoDeVentana } from "../src/eventos.js";
-import { UMBRAL_ESPERA, esperaTras, textoDeEspera, textoDelPaso } from "../src/ventana/espera.js";
+import { actividadTras, queHace, textoDelPaso, textoDelTiempo } from "../src/ventana/espera.js";
+import type { Actividad } from "../src/ventana/espera.js";
 
-describe("esperaTras: cuando se espera al modelo", () => {
-  it("al pedirle un paso empieza a contar, y cada cosa que manda lo pone a cero", () => {
-    let desde = esperaTras("paso", 1_000, null);
-    expect(desde).toBe(1_000);
-    for (const [tipo, ahora] of [["pensando", 2_000], ["trozo", 3_000], ["textoFin", 4_000], ["aviso", 5_000]] as const) {
-      desde = esperaTras(tipo, ahora, desde);
-      expect(desde).toBe(ahora);
-    }
+/** Lo que dice la linea tras una tanda de eventos, cada uno a su hora. */
+function tras(eventos: Array<[EventoDeVentana, number]>, antes: Actividad | null = null): Actividad | null {
+  return eventos.reduce<Actividad | null>((a, [evento, ahora]) => actividadTras(evento, ahora, a), antes);
+}
+
+const paso = (n = 1): EventoDeVentana => ({ tipo: "paso", n, de: 24 });
+const herramienta = (nombre: string, pista: string, extra: { archivoNuevo?: boolean } = {}): EventoDeVentana =>
+  ({ tipo: "herramienta", paso: 1, nombre, pista, ...extra });
+const resultado = (nombre: string): EventoDeVentana =>
+  ({ tipo: "resultado", paso: 1, nombre, texto: "ok", datos: { fallo: false, tramos: [] } });
+
+describe("actividadTras: que hace el turno", () => {
+  it("al pedirle un paso, piensa; mientras razona, sigue pensando, sin volver a empezar el reloj", () => {
+    expect(tras([[{ tipo: "inicio", modelo: "m", carpeta: "c", permitidos: [], soloPlan: false }, 500], [paso(), 1_000]]))
+      .toEqual({ texto: "Pensando", quien: "modelo", desde: 500 });
+    expect(tras([[paso(), 1_000], [{ tipo: "pensando", paso: 1, texto: "a ver" }, 4_000]]))
+      .toEqual({ texto: "Pensando", quien: "modelo", desde: 1_000 });
   });
 
-  it("lo que llega sin estar esperando no arranca el reloj", () => {
-    // Un aviso fuera de un paso (el de las reglas del proyecto, al empezar) no
-    // es el modelo callado.
-    expect(esperaTras("aviso", 5_000, null)).toBe(null);
-    expect(esperaTras("trozo", 5_000, null)).toBe(null);
+  it("escribiendo la respuesta lo dice, y al cerrar el parrafo vuelve a pensar desde ahi", () => {
+    const escribiendo = tras([[paso(), 1_000], [{ tipo: "trozo", paso: 1, texto: "Ho" }, 2_000], [{ tipo: "trozo", paso: 1, texto: "la" }, 3_000]]);
+    expect(escribiendo).toEqual({ texto: "Escribiendo", quien: "modelo", desde: 2_000 });
+    expect(actividadTras({ tipo: "textoFin", paso: 1, texto: "Hola" }, 5_000, escribiendo))
+      .toEqual({ texto: "Pensando", quien: "modelo", desde: 5_000 });
   });
 
-  it("con una herramienta en marcha, una pregunta a la persona o el turno acabado, no se espera al modelo", () => {
-    // `correr` puede tardar minutos (un `npm install`) y la pregunta de borrar
-    // espera a la persona: decir ahi "esperando al modelo" seria mentir.
-    const noEsElModelo: EventoDeVentana["tipo"][] = [
-      "plan", "herramienta", "resultado", "punto", "permiso", "charla", "fin", "error", "cancelado",
-      "listo", "esperando", "inicio", "usuario", "comando", "sinComando", "hola", "modelo",
+  it("con una herramienta en marcha dice cual, desde que empezo; al acabar, vuelve a pensar", () => {
+    const corriendo = tras([[paso(), 1_000], [herramienta("correr", "npm test"), 9_000]]);
+    expect(corriendo).toEqual({ texto: "Ejecutando un comando", quien: "herramienta", desde: 9_000 });
+    const despues = actividadTras(resultado("correr"), 86_000, corriendo);
+    expect(despues).toEqual({ texto: "Pensando", quien: "modelo", desde: 86_000 });
+    // El paso siguiente sigue el mismo pensar: el reloj no salta a cero otra vez.
+    expect(actividadTras(paso(2), 86_400, despues)).toEqual(despues);
+  });
+
+  it("una pregunta a la persona es esperarla a ella, no al modelo", () => {
+    const permiso: EventoDeVentana = { tipo: "permiso", detalle: "borrar a.txt" };
+    expect(tras([[paso(), 1_000], [permiso, 2_000]])).toEqual({ texto: "Esperando tu permiso", quien: "persona", desde: 2_000 });
+  });
+
+  it("el turno acabado, cortado o fallido no tiene actividad", () => {
+    const acaban: EventoDeVentana[] = [
+      { tipo: "fin", resumen: "", resumenYaEnsenado: false, tocados: [], pasosUsados: 1 },
+      { tipo: "error", texto: "se cayo" },
+      { tipo: "cancelado", tocados: [], pudoTocar: false, pasosUsados: 1, gasto: "" },
+      { tipo: "charla", paso: 1, texto: "hola" },
+      { tipo: "listo", hilo: null },
+      { tipo: "esperando" },
     ];
-    for (const tipo of noEsElModelo) expect(esperaTras(tipo, 5_000, 1_000), tipo).toBe(null);
+    const pensando = tras([[paso(), 1_000]]);
+    for (const evento of acaban) expect(actividadTras(evento, 2_000, pensando), evento.tipo).toBe(null);
   });
 
-  it("cambiar el tema a mitad de una espera no la corta ni la reinicia", () => {
-    // Se puede elegir con un turno en marcha: no dice nada del modelo.
-    expect(esperaTras("tema", 9_000, 1_000)).toBe(1_000);
-    expect(esperaTras("tema", 9_000, null)).toBe(null);
+  it("lo que no dice nada del turno (el tema, el fondo, un aviso, el punto) no lo cambia ni reinicia el reloj", () => {
+    const corriendo = tras([[paso(), 1_000], [herramienta("correr", "npm test"), 2_000]]);
+    const quietos: EventoDeVentana[] = [
+      { tipo: "aviso", texto: "Reintento en 5 s" },
+      { tipo: "punto", punto: "a".repeat(40) },
+      { tipo: "plan", paso: 1, pasos: [] },
+      { tipo: "nombre", carpeta: "c", nombre: "trabajo" },
+    ];
+    for (const evento of quietos) expect(actividadTras(evento, 9_000, corriendo), evento.tipo).toEqual(corriendo);
+    // Y sin turno, tampoco lo arrancan: un aviso al empezar no es el modelo pensando.
+    for (const evento of quietos) expect(actividadTras(evento, 9_000, null), evento.tipo).toBe(null);
   });
 
-  it("cambiar el fondo o la imagen a mitad de una espera, tampoco", () => {
-    expect(esperaTras("fondo", 9_000, 1_000)).toBe(1_000);
-    expect(esperaTras("fondo", 9_000, null)).toBe(null);
+  it("el caso medido: 116,9 s callado tras el ultimo trozo se ve pensando, con su tiempo, hasta que llega la herramienta", () => {
+    let a = tras([[paso(), 0], [{ tipo: "pensando", paso: 1, texto: "…" }, 800], [{ tipo: "trozo", paso: 1, texto: "Voy" }, 7_431]]);
+    a = actividadTras({ tipo: "textoFin", paso: 1, texto: "Voy" }, 7_500, a);
+    expect(a?.texto).toBe("Pensando");
+    expect(textoDelTiempo(a!.desde, 7_500 + 116_900)).toBe("1 min 56 s");
+    a = actividadTras(herramienta("escribir_archivo", "web/index.html", { archivoNuevo: true }), 124_354, a);
+    expect(a).toEqual({ texto: "Creando index.html", quien: "herramienta", desde: 124_354 });
   });
 });
 
-describe("textoDeEspera", () => {
-  it("nada si no se espera, o si aun no se nota", () => {
-    // [medido, 24-09] Razonando con normalidad hubo huecos de 3,0 s entre trozos.
-    expect(UMBRAL_ESPERA).toBeGreaterThan(3_000);
-    expect(textoDeEspera(null, 100_000)).toBe(null);
-    expect(textoDeEspera(10_000, 10_000 + UMBRAL_ESPERA - 1)).toBe(null);
+describe("queHace: cada herramienta en palabras", () => {
+  it("las de archivos, con el verbo de su fila y el nombre del archivo, sin la carpeta", () => {
+    expect(queHace("leer_archivo", "src/ventana/estilo.css")).toBe("Leyendo estilo.css");
+    expect(queHace("editar_archivo", "src\\caja.ts")).toBe("Editando caja.ts");
+    expect(queHace("escribir_archivo", "notas.md")).toBe("Escribiendo notas.md");
+    expect(queHace("escribir_archivo", "notas.md", true)).toBe("Creando notas.md");
+    expect(queHace("borrar", "viejo.txt")).toBe("Borrando viejo.txt");
   });
 
-  it("pasado el umbral, minutos y segundos, sin redondear hacia arriba", () => {
-    expect(textoDeEspera(0, UMBRAL_ESPERA)).toBe("Esperando al modelo · 0:05");
-    expect(textoDeEspera(0, 65_900)).toBe("Esperando al modelo · 1:05");
-    expect(textoDeEspera(0, 723_000)).toBe("Esperando al modelo · 12:03");
+  it("un comando no se repite: la fila ya lo ensena", () => {
+    expect(queHace("correr", "node -e \"setTimeout(() => {}, 9000)\"")).toBe("Ejecutando un comando");
   });
 
-  it("el caso medido: tras el ultimo trozo, 116,9 s callado hasta que llega el archivo entero", () => {
-    let desde = esperaTras("paso", 0, null);
-    desde = esperaTras("pensando", 800, desde);
-    desde = esperaTras("trozo", 7_431, desde);
-    expect(textoDeEspera(desde, 7_431 + 116_900)).toBe("Esperando al modelo · 1:56");
-    // Llega la herramienta: ya no se espera al modelo, se ejecuta.
-    expect(esperaTras("herramienta", 124_354, desde)).toBe(null);
+  it("buscar dice que, corto; listar, donde; y lo que no es de escuadron, su nombre", () => {
+    expect(queHace("buscar", "dos")).toBe("Buscando «dos»");
+    expect(queHace("buscar", "x".repeat(60))).toBe(`Buscando «${"x".repeat(29)}…»`);
+    expect(queHace("listar", "src")).toBe("Listando src");
+    expect(queHace("listar", "")).toBe("Listando archivos");
+    expect(queHace("ver_codigo", "errores src/a.ts")).toBe("Analizando el código");
+    expect(queHace("WebFetch", "https://example.com")).toBe("Usando WebFetch");
+  });
+});
+
+describe("textoDelTiempo", () => {
+  it("nada en el primer segundo; despues, segundos, minutos y horas, sin redondear hacia arriba", () => {
+    expect(textoDelTiempo(10_000, 10_999)).toBe(null);
+    expect(textoDelTiempo(0, 1_000)).toBe("1 s");
+    expect(textoDelTiempo(0, 59_999)).toBe("59 s");
+    expect(textoDelTiempo(0, 60_000)).toBe("1 min");
+    expect(textoDelTiempo(0, 77_900)).toBe("1 min 17 s");
+    expect(textoDelTiempo(0, 3_723_000)).toBe("1 h 2 min");
   });
 });
 

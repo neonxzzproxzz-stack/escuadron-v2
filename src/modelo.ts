@@ -61,7 +61,8 @@ export const MAX_TOKENS = 8_192;
  * vigilante corto tres veces seguidas la escritura de un index.html: el turno
  * murio con la carpeta vacia. Con el tope de 8.192 y esa velocidad, 300 s deja
  * margen; lo que se pierde es tardar dos minutos mas en ver un proveedor
- * colgado de verdad, y eso la ventana ya lo ensena ("Esperando al modelo").
+ * colgado de verdad, y eso la ventana ya lo ensena (su linea de actividad:
+ * «Pensando · 2 min 10 s»).
  *
  * Es el de `MAX_TOKENS` y el SUELO: con un tope mayor, `silencioPara`.
  */

@@ -54,8 +54,13 @@ export type Evento =
    * `archivoNuevo`: un `escribir_archivo` donde aun no hay archivo. La cara dice
    * «Creando» y no «Escribiendo» mientras corre, como Claude Code (usuario,
    * 03-11-2026); al acabar ya lo dice el `cambio`.
+   *
+   * `descripcion`: lo que hace un `correr`, en palabras del modelo (el Bash de Claude
+   * Code trae la suya). La ventana la pone de titulo de la fila y ensena el comando al
+   * abrirla, como Claude Code (usuario, 18-11-2026). Solo `correr`, ya en una linea y
+   * con tope (`descripcionDeComando`); sin ella, la fila es el comando, como antes.
    */
-  | { tipo: "herramienta"; paso: number; nombre: string; pista: string; archivoNuevo?: boolean }
+  | { tipo: "herramienta"; paso: number; nombre: string; pista: string; archivoNuevo?: boolean; descripcion?: string }
   /**
    * `texto`, lo que lee el modelo; `datos`, lo que el resultado dice de si (si fallo,
    * el codigo de un `correr`, de que esta hecho el texto...): las caras pintan por
@@ -490,4 +495,23 @@ export function eventosRotos(eventos: Evento[]): string {
     }
   }
   return "";
+}
+
+/**
+ * Lo mas largo que llega a la fila una `descripcion`: es un titulo, de una linea. Claude
+ * Code pide de 5 a 10 palabras en la suya; esto deja el doble antes de cortar.
+ */
+export const DESCRIPCION_MAX = 100;
+
+/**
+ * La `descripcion` de un `herramienta`, de lo que escribio el modelo: en una linea, sin
+ * espacios de mas y con tope. Lo que no es texto, o es solo espacio, no se ensena. Aqui y
+ * no en una cara porque la escriben dos motores (el de escuadron y el traductor de Claude
+ * Code) y el repintado de un hilo, y las tres tienen que decir lo mismo.
+ */
+export function descripcionDeComando(valor: unknown): string | undefined {
+  if (typeof valor !== "string") return undefined;
+  const linea = valor.replace(/\s+/g, " ").trim();
+  if (!linea) return undefined;
+  return linea.length > DESCRIPCION_MAX ? `${linea.slice(0, DESCRIPCION_MAX - 1).trimEnd()}…` : linea;
 }

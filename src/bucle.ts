@@ -20,7 +20,7 @@ import path from "node:path";
 import type {
   AlEvento, CambioDeArchivo, DatosDeResultado, EventoDeSesion, FichaDeCarpeta, PasoDelPlan, ResumenDeCambios,
 } from "./eventos.js";
-import { alVacio } from "./eventos.js";
+import { alVacio, descripcionDeComando } from "./eventos.js";
 import { diferencia } from "./diferencia.js";
 import type { LlamadaDeHerramienta, Mensaje } from "./historial.js";
 import { LIMITE_HISTORIAL, encogerResultadosViejos, historialRoto, podar } from "./historial.js";
@@ -355,6 +355,15 @@ export function pistaDe(crudos: Record<string, unknown>): string {
   // ventana y "sumar" no decia si se pidio su definicion o sus usos [visto, 31-10].
   const que = typeof crudos["que"] === "string" ? crudos["que"] : "";
   return [que, objeto].filter(Boolean).join(" ");
+}
+
+/**
+ * La descripcion de la fila de un `correr` (`descripcionDeComando`), o nada: en otra
+ * herramienta no se ensena, aunque el modelo la mande (zod la quita al ejecutar).
+ */
+export function descripcionDe(nombre: string, crudos: Record<string, unknown>): { descripcion?: string } {
+  const descripcion = nombre === "correr" ? descripcionDeComando(crudos["descripcion"]) : undefined;
+  return descripcion ? { descripcion } : {};
 }
 
 /** Si los argumentos de una llamada son JSON entero, con el mismo criterio que al ejecutarla. */
@@ -1953,6 +1962,8 @@ export class Conversacion implements Motor {
 
         const crudos = (argsRotos ? {} : args) as Record<string, unknown>;
         const pista = pistaDe(crudos);
+        // Lo que va en la fila de la ventana, sea cual sea la puerta que la niegue.
+        const fila = { nombre, pista, ...descripcionDe(nombre, crudos) };
 
         // Unos argumentos que no son JSON no se ejecutan como `{}` en silencio.
         // Casi siempre es una respuesta que se quedo sin `max_tokens` a mitad
@@ -1980,7 +1991,7 @@ export class Conversacion implements Motor {
             `ejecutado. Aqui solo puedes leer, buscar y listar. Estudia lo que haga falta y ` +
             `cierra con \`terminar\` explicando el plan que seguirias: los pasos en orden y ` +
             `que archivos tocarias. El usuario lo ejecutara despues, fuera del modo plan.`;
-          alEvento({ tipo: "herramienta", paso, nombre, pista });
+          alEvento({ tipo: "herramienta", paso, ...fila });
           negar(negado);
           continue;
         }
@@ -1995,7 +2006,7 @@ export class Conversacion implements Motor {
             `proyecto: \`${prohibida}\`. No es un fallo tuyo ni del comando: no lo reintentes ` +
             `de otra forma ni busques un rodeo. Sigue con el resto del trabajo y dilo en tu ` +
             `resumen.`;
-          alEvento({ tipo: "herramienta", paso, nombre, pista });
+          alEvento({ tipo: "herramienta", paso, ...fila });
           negar(negado);
           continue;
         }
@@ -2039,7 +2050,7 @@ export class Conversacion implements Motor {
             fueraPreguntado = true;
           }
           if (negado !== null) {
-            alEvento({ tipo: "herramienta", paso, nombre, pista });
+            alEvento({ tipo: "herramienta", paso, ...fila });
             negar(negado);
             continue;
           }
@@ -2058,7 +2069,7 @@ export class Conversacion implements Motor {
           const pedido = await conEstaVez(async () => peticionDeCorrer(this.caja, crudos));
           if (pedido !== null && "error" in pedido) {
             const negado = `ERROR: ${pedido.error}`;
-            alEvento({ tipo: "herramienta", paso, nombre, pista });
+            alEvento({ tipo: "herramienta", paso, ...fila });
             negar(negado);
             continue;
           }
@@ -2076,7 +2087,7 @@ export class Conversacion implements Motor {
                 `ERROR: el usuario no ha dado permiso para correr esta linea (${peticion.programas.join(", ")}, ` +
                 `fuera de la caja), asi que no se ha ejecutado nada de ella. No insistas ni lo intentes por otra ` +
                 `via: si de verdad lo necesitas, pideselo al usuario en tu resumen y sigue con el resto del trabajo.`;
-              alEvento({ tipo: "herramienta", paso, nombre, pista });
+              alEvento({ tipo: "herramienta", paso, ...fila });
               negar(negado);
               continue;
             }
@@ -2107,7 +2118,7 @@ export class Conversacion implements Motor {
               `ERROR: el usuario no ha dado permiso para borrar ${peticion.ruta}. No insistas ni ` +
               `lo intentes por otra via (tampoco con \`correr\`): sigue con el resto del trabajo ` +
               `y dilo en tu resumen.`;
-            alEvento({ tipo: "herramienta", paso, nombre, pista });
+            alEvento({ tipo: "herramienta", paso, ...fila });
             negar(negado);
             continue;
           }
@@ -2138,7 +2149,7 @@ export class Conversacion implements Motor {
         const escribe = nombre === "escribir_archivo" || nombre === "editar_archivo";
         const archivoNuevo = nombre === "escribir_archivo" && typeof crudos["ruta"] === "string" &&
           !this.caja.existe(crudos["ruta"]);
-        alEvento({ tipo: "herramienta", paso, nombre, pista, ...(archivoNuevo ? { archivoNuevo } : {}) });
+        alEvento({ tipo: "herramienta", paso, ...fila, ...(archivoNuevo ? { archivoNuevo } : {}) });
 
         enCurso.pudoTocar ||= !soloLee(nombre);
         // Uno de otra llamada no puede salir con esta (un `correr` no deja ninguno).
