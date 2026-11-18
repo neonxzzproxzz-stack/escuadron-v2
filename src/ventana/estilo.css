@@ -80,9 +80,13 @@
   --mono: "Cascadia Mono", Consolas, ui-monospace, "SF Mono", monospace;
 
   --t-titulo: 1.75rem;
-  --t-cuerpo: 0.875rem;
-  --t-menor: 0.8125rem;
-  --t-meta: 0.75rem;
+  /* Un punto mas que hasta el 18-11 (usuario: «la letra la siento un poco
+     pequena»). [medido en sus capturas, 18-11] La prosa de Claude Code ocupa 14
+     filas de pixeles por linea y la nuestra 13 (~15 px frente a 14); sus lineas
+     grises, lo mismo que su prosa, y las nuestras iban a 13 px. */
+  --t-cuerpo: 0.9375rem;
+  --t-menor: 0.875rem;
+  --t-meta: 0.8125rem;
 
   --ancho-columna: 48rem;
   --ancho-lateral: 17rem;
@@ -1252,7 +1256,8 @@ svg {
   overflow-wrap: anywhere;
   color: rgba(255, 255, 255, 0.92);
   font-size: var(--t-cuerpo);
-  line-height: 1.75;
+  /* Con la letra a 15 px, el mismo paso entre lineas que con 14 y 1,75 (~24,5 px). */
+  line-height: 1.65;
   text-shadow: 0 1px 2px rgba(5, 8, 30, 0.4);
 }
 
@@ -1344,95 +1349,233 @@ svg {
   animation: parpadeo 1s steps(2) infinite;
 }
 
-/* Las filas de la maquina (pensar, herramientas, notas) comparten un canal a
-   la izquierda para su marca: alineadas se leen como un registro. */
-
-.pensamiento {
-  color: var(--tinta-3);
-  font-size: var(--t-menor);
-}
-
+/* Lo que hace el agente, en lineas grises que se abren, como en Claude Code
+   (usuario, 18-11, con su captura: «Leído real-ventana.png ›»; las tarjetas de
+   antes «no se veian limpias»). Pensar, cada herramienta y cada grupo son la
+   misma linea: del tamano de la prosa, como alli [medido en su captura: la tinta
+   de una linea gris ocupa las mismas 14 filas de pixeles que la de la prosa],
+   el verbo en gris, lo que toca mas claro, y la flecha justo detras del texto,
+   que gira al abrir. La linea mide lo que su texto: se pulsa el texto, no el
+   hueco de su derecha. */
 .pensamiento summary,
-.racha-resumen {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding-left: calc(0.85rem + 1px);
+.racha-resumen,
+.herramienta > summary {
+  /* La flecha va con su color y no con `currentColor`: mientras brilla, el texto
+     es transparente (`-webkit-text-fill-color`) y la flecha no puede irse con el. */
+  --flecha: var(--tinta-3);
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  width: fit-content;
+  max-width: 100%;
+  color: var(--tinta-3);
+  font-size: var(--t-cuerpo);
+  line-height: 1.5;
   list-style: none;
   cursor: pointer;
+  border-radius: 6px;
+  /* La de la prosa: sin tarjeta debajo, en escuadron van encima de la ilustracion. */
+  text-shadow: 0 1px 2px rgba(5, 8, 30, 0.4);
   transition: color 150ms;
 }
 
 .pensamiento summary:hover,
-.racha-resumen:hover {
+.racha-resumen:hover,
+.herramienta > summary:hover {
+  --flecha: var(--tinta-2);
   color: var(--tinta-2);
 }
 
 .pensamiento summary::-webkit-details-marker,
-.racha-resumen::-webkit-details-marker {
+.racha-resumen::-webkit-details-marker,
+.herramienta > summary::-webkit-details-marker {
   display: none;
 }
 
-.pensamiento summary::before,
-.racha-resumen::before {
+/* «›» cerrada y «⌄» abierta. Un cuadrado con dos bordes, girado: a 15 px un
+   caracter de la letra salia de otra fuente y descentrado. Al pasar, un pixel
+   hacia donde se abre. */
+.pensamiento summary::after,
+.racha-resumen::after,
+.herramienta > summary::after {
   content: "";
-  width: 0.4rem;
-  height: 0.4rem;
-  margin: 0 0.3rem;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: rotate(-45deg);
-  transition: transform 180ms var(--suave);
+  flex: none;
+  order: 1;
+  align-self: center;
+  width: 0.36rem;
+  height: 0.36rem;
+  margin: 0 0.15rem 0 0.05rem;
+  border-right: 1.5px solid var(--flecha);
+  border-bottom: 1.5px solid var(--flecha);
+  transform: translateX(0) rotate(-45deg);
+  transition:
+    transform 180ms var(--suave),
+    border-color 150ms;
 }
 
-.pensamiento[open] summary::before,
-.racha[open] > .racha-resumen::before {
-  transform: rotate(45deg);
+.pensamiento summary:hover::after,
+.racha-resumen:hover::after,
+.herramienta > summary:hover::after {
+  transform: translateX(1px) rotate(-45deg);
 }
 
-/* Lo seguido de un turno, plegado en una linea (`Racha`, en ventana.ts; usuario,
-   18-11, con una captura de Claude Code): la de «Pensó», con su flecha y la
-   frase en gris, la ruta en la letra del codigo y las cuentas en su color, como
-   en la fila. Abierto, lo de siempre debajo. */
-.racha-resumen {
-  color: var(--tinta-3);
-  font-size: var(--t-menor);
+.pensamiento[open] > summary::after,
+.racha[open] > .racha-resumen::after,
+.herramienta[open] > summary::after {
+  transform: translateY(-0.12rem) rotate(45deg);
 }
 
+/* Lo que toca, mas claro que el verbo, como el archivo en Claude Code. Cerrada,
+   en una linea con sus puntos suspensivos; abierta, la ruta entera. */
+.herramienta-linea {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.herramienta-ruta,
 .racha-ruta {
   color: var(--tinta-2);
-  font-family: var(--mono);
+  transition: color 150ms;
 }
 
+.herramienta > summary:hover .herramienta-ruta,
+.racha-resumen:hover .racha-ruta {
+  color: var(--tinta);
+}
+
+.herramienta[open]:not([data-nombre="correr"]) .herramienta-linea {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Un comando sin su descripcion es el comando tal cual: en la letra del codigo,
+   un punto mas pequena para que no abulte mas que el texto de al lado. */
+.herramienta-ruta.es-comando {
+  font: 0.92em var(--mono);
+}
+
+.herramienta-signo {
+  color: var(--chispa);
+}
+
+/* Las cuentas, pegadas al texto y en su color, y entran al acabar: es lo que
+   cambia en la linea. */
+.herramienta-cuentas,
 .racha-mas,
 .racha-menos {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
+.herramienta-cuentas {
+  display: inline-flex;
+  flex: none;
+  gap: 0.35rem;
+}
+
+.herramienta > summary .herramienta-cuentas {
+  animation: marca 220ms var(--suave);
+}
+
+.cuenta-mas,
 .racha-mas {
   color: var(--bien);
 }
 
+.cuenta-menos,
 .racha-menos {
   color: var(--falla);
 }
 
+.cuenta-igual {
+  color: var(--tinta-3);
+}
+
+/* Como acabo («salida 0», «falló», «en segundo plano»), detras de un punto
+   medio y en gris: el color, solo para lo que hay que mirar. */
+.herramienta-meta,
 .racha-meta {
-  color: var(--falla);
-  font-size: var(--t-meta);
+  flex: none;
+  color: var(--tinta-3);
+  font-size: var(--t-menor);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
+.herramienta-meta:not(:empty)::before {
+  content: "·";
+  margin-right: 0.45rem;
+  color: var(--tinta-3);
+}
+
+.herramienta-meta:empty,
 .racha-meta:empty {
   display: none;
+}
+
+.herramienta-meta[data-salida="falla"],
+.racha-meta {
+  color: var(--falla);
+}
+
+/* Lavanda, el color de lo que pasa ahora: sigue corriendo, pero ya no se le espera. */
+.herramienta[data-estado="sigue"] .herramienta-meta {
+  color: var(--acento);
+}
+
+/* Lo que corre brilla: un tramo claro cruza el texto, el mismo de la linea de
+   actividad (usuario, 18-11: «cuando Claude Code ejecuta algo hay una animacion
+   en la letra»). Calido en escuadron, blanco en el oscuro (`--chispa-brillo`). El
+   texto es su fondo recortado: con `-webkit-text-fill-color`, que heredan los de
+   dentro aunque lleven su `color` (el verbo y la ruta brillan juntos), y no con
+   `color: transparent`, que se llevaria la flecha. Un grupo brilla solo plegado:
+   abierto ya brilla su linea, y dos a la vez es ruido. Solo se mueve el fondo,
+   que no recoloca nada; sin movimiento, nada de esto (el verbo ya dice
+   «Leyendo»). */
+@media (prefers-reduced-motion: no-preference) {
+  .herramienta[data-estado="corriendo"] .herramienta-linea,
+  .pensamiento[data-vivo] > summary,
+  .racha:not([open]):has(.herramienta[data-estado="corriendo"]) .racha-texto {
+    background: linear-gradient(
+        100deg,
+        var(--tinta-3) 0 38%,
+        var(--chispa-brillo) 50%,
+        var(--tinta-3) 62% 100%
+      )
+      0 0 / 300% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    /* Con el texto transparente, la sombra se veria a traves y lo apagaria. */
+    text-shadow: none;
+    animation: brillo 2s linear infinite;
+  }
+}
+
+/* Lo de dentro de un grupo, colgado de una raya fina, como una linea de tiempo:
+   se ve que es de esa linea y no del hilo. Se aclara al pasar por el grupo. */
+.racha-texto {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .racha-cuerpo {
   display: flex;
   flex-direction: column;
-  gap: var(--hueco);
-  margin-top: var(--hueco);
+  gap: 0.55rem;
+  margin: 0.55rem 0 0.2rem 0.3rem;
+  padding: 0.1rem 0 0.1rem 1rem;
+  border-left: 1px solid var(--borde);
+  transition: border-color 200ms;
+}
+
+.racha:hover > .racha-cuerpo {
+  border-left-color: var(--borde-fuerte);
 }
 
 .racha[open] > .racha-cuerpo {
@@ -1450,200 +1593,51 @@ svg {
   animation: none;
 }
 
+/* Lo que pensó, colgado de su raya como lo de un grupo. */
 .pensamiento-texto {
   max-height: 12rem;
-  margin: 0.45rem 0 0 calc(1.35rem + 1px);
-  padding-left: 0.9rem;
+  margin: 0.5rem 0 0.2rem 0.3rem;
+  padding-left: 1rem;
   overflow-y: auto;
-  border-left: 1px solid var(--borde-fuerte);
-  line-height: 1.55;
-  white-space: pre-wrap;
-}
-
-/* Cada herramienta, una fila del registro que se abre para ver la salida. Las
-   que van seguidas se pegan en un solo bloque, separadas por un filete. */
-.herramienta {
-  /* La columna del verbo, comun a la fila y a su salida: la salida empieza
-     donde la ruta. El diff ya no (05-11): va en su bloque, como en la captura. */
-  /* [medido, 03-11, Segoe UI semibold a 13 px] «Escribiendo», el mas ancho que
-     sale, 68 px; «Terminando», 70 (y nunca sale: `terminar` solo falla). */
-  --ancho-verbo: 4.6rem;
-  background: var(--panel);
-  border: 1px solid var(--borde);
-  border-radius: 12px;
-}
-
-.herramienta + .herramienta {
-  margin-top: calc(-1 * var(--hueco) - 1px);
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-}
-
-.herramienta:has(+ .herramienta) {
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-}
-
-/* Arriba y no al centro: abierta, la linea del comando se parte en varias y
-   la marca, la salida y el pico se quedan en la primera. Cada pieza mide una
-   `--fila` (la linea de 13 px) para que cerrada todo quede centrado igual. */
-.herramienta summary {
-  --fila: calc(var(--t-menor) * 1.4);
-  display: grid;
-  grid-template-columns: 1rem auto minmax(0, 1fr) auto 0.6rem;
-  align-items: start;
-  gap: 0.7rem;
-  padding: 0.6rem 0.85rem;
-  list-style: none;
-  cursor: pointer;
+  border-left: 1px solid var(--borde);
+  color: var(--tinta-3);
   font-size: var(--t-menor);
-  line-height: 1.4;
-  border-radius: inherit;
-  transition: background 150ms;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
-.herramienta summary:hover {
-  background: rgba(255, 255, 255, 0.05);
+/* Abierta, lo de siempre debajo de la linea y alineado con ella: el recuadro del
+   comando y su salida, el diff, o lo que devolvio. Vacia (lo que aun corre y no
+   es un comando), nada. */
+.herramienta-cuerpo {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0.5rem 0 0.25rem;
 }
 
-.herramienta summary::-webkit-details-marker {
+.herramienta-cuerpo:empty {
   display: none;
 }
 
-.herramienta summary::after {
-  content: "";
-  width: 0.35rem;
-  height: 0.35rem;
-  /* El pico mide 0,35rem mas el borde: su centro, en el de la fila. */
-  margin-top: calc(var(--fila) / 2 - 0.175rem - 0.75px);
-  border-right: 1.5px solid var(--tinta-3);
-  border-bottom: 1.5px solid var(--tinta-3);
-  transform: rotate(-45deg);
-  transition: transform 180ms var(--suave);
+.herramienta[open] > .herramienta-cuerpo {
+  animation: desplegar 200ms var(--suave);
 }
 
-.herramienta[open] summary::after {
-  transform: rotate(45deg);
+.herramienta-cuerpo > :is(.terminal, .cambio, .herramienta-salida) {
+  margin: 0;
 }
 
-/* Ancho fijo y a la derecha: los argumentos de todas las filas caen en la
-   misma columna, y el `$` de un comando queda pegado a lo que corre. Y la ruta
-   no salta al pasar de «Escribiendo» a «Creó»: cabe el verbo mas largo
-   (`filas.ts`, 11 letras como mucho). */
-.herramienta-nombre {
-  width: var(--ancho-verbo);
-  color: var(--tinta-3);
-  font-weight: 600;
-  text-align: right;
-  white-space: nowrap;
-}
-
-.herramienta-nombre.es-comando {
-  font-family: var(--mono);
-  font-weight: 400;
-}
-
-/* Un comando con su descripcion: en la columna del verbo, el icono de una
-   terminal en vez del `$` (detras no va el comando, va lo que hace). */
-.herramienta-nombre.es-comando svg {
-  width: 15px;
-  height: 15px;
-  vertical-align: -3px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-/* La ruta (o el comando) y, al acabar, sus cuentas detras, pegadas a ella
-   como en Claude Code: «estilo.css +10 −13». */
-.herramienta-pista {
-  display: flex;
-  align-items: baseline;
-  gap: 0.55rem;
-  min-width: 0;
-  color: var(--tinta);
-  font: var(--t-menor) / var(--fila) var(--mono);
-}
-
-/* Cerrada, una linea con sus puntos suspensivos, que se comen la ruta y no las
-   cuentas; abierta, la ruta o el comando entero: es lo que se abre para mirar. */
-.herramienta-ruta {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.herramienta[open] .herramienta-ruta {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-/* Lo que hace un comando, dicho por el modelo: es texto para leer, en la letra
-   de la ventana. Abierta la fila sigue en una linea: el comando entero va en su
-   recuadro. */
-.herramienta-titulo {
-  font-family: var(--letra);
-}
-
-.herramienta[data-titulo][open] .herramienta-ruta,
-.herramienta[data-nombre="correr"][open] .herramienta-ruta {
-  white-space: nowrap;
-}
-
-/* En la letra de la ventana y no en la del codigo, como en la captura de
-   Claude: son cifras para leer de un vistazo, no parte de la ruta. */
-.herramienta-cuentas {
-  display: inline-flex;
-  flex: none;
-  gap: 0.35rem;
-  font: 500 var(--t-menor) / var(--fila) var(--letra);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.cuenta-mas {
-  color: var(--bien);
-}
-
-.cuenta-menos {
-  color: var(--falla);
-}
-
-.cuenta-igual {
-  color: var(--tinta-3);
-}
-
-/* Copiar y la salida, en la primera linea como la marca y el pico. */
-.herramienta-fin {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  height: var(--fila);
-}
-
-/* "salida 0" va en gris: el chulito ya dice que salio bien, y con los dos en
-   verde una lista de diez filas eran veinte marcas verdes. El color se queda
-   para lo que hay que mirar. */
-.herramienta-meta {
-  color: var(--tinta-3);
-  font-size: var(--t-meta);
-  line-height: var(--fila);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.herramienta-meta[data-salida="falla"] {
-  color: var(--falla);
-}
-
-/* Copiar el comando, como en Claude: sale al pasar por la fila o al llegarle el
-   foco con el Tab. Su sitio esta siempre, para que nada salte al aparecer, y el
-   margen negativo no deja que engorde la fila. */
+/* Copiar el comando, como en Claude: detras de la flecha (`order`), y sale al
+   pasar por la linea o al llegarle el foco con el Tab. Su sitio esta siempre,
+   para que nada salte al aparecer, y el margen negativo no engorda la linea. */
 .herramienta-copiar {
   display: inline-grid;
+  flex: none;
+  order: 2;
+  align-self: center;
   place-items: center;
   width: 1.5rem;
   height: 1.5rem;
@@ -1684,41 +1678,11 @@ svg {
     opacity: 0;
   }
 
-  .herramienta summary:hover .herramienta-copiar,
+  .herramienta > summary:hover .herramienta-copiar,
   .herramienta-copiar:focus-visible,
   .herramienta-copiar[data-copiado] {
     opacity: 1;
   }
-}
-
-.herramienta-marca {
-  display: grid;
-  place-items: center;
-  width: 1rem;
-  height: var(--fila);
-}
-
-/* Mas grueso que el resto de iconos: con 1,6 el chulito se quedaba en un pelo
-   al lado del circulo que gira. Entra creciendo un poco al acabar la
-   herramienta, que es el cambio que se esta mirando. */
-.herramienta-marca svg {
-  width: 16px;
-  height: 16px;
-  stroke-width: 2;
-  animation: marca 180ms var(--suave);
-}
-
-/* Cada dibujo llena una parte distinta de su caja: igualados a ojo con el
-   circulo que gira (0,75rem). */
-.herramienta[data-estado="falla"] .herramienta-marca svg {
-  width: 14px;
-  height: 14px;
-}
-
-.herramienta[data-estado="sigue"] .herramienta-marca svg {
-  width: 15px;
-  height: 15px;
-  stroke-width: 1.8;
 }
 
 @keyframes marca {
@@ -1728,34 +1692,10 @@ svg {
   }
 }
 
-.herramienta[data-estado="corriendo"] .herramienta-marca::before {
-  content: "";
-  width: 0.75rem;
-  height: 0.75rem;
-  border: 1.5px solid rgba(255, 255, 255, 0.2);
-  border-top-color: var(--acento);
-  border-radius: 50%;
-  animation: giro 0.8s linear infinite;
-}
-
-.herramienta[data-estado="bien"] .herramienta-marca {
-  color: var(--bien);
-}
-
-.herramienta[data-estado="falla"] .herramienta-marca {
-  color: var(--falla);
-}
-
-/* Lavanda, el color de lo que pasa ahora: sigue corriendo, pero ya no se le espera. */
-.herramienta[data-estado="sigue"] .herramienta-marca {
-  color: var(--acento);
-}
-
-/* Lo que devolvio una herramienta, en un recuadro metido en la fila, como el
-   diff y el del comando: abierta, todo lo que se ve dentro es un recuadro. */
+/* Lo que devolvio una herramienta, en un recuadro como el diff y el del comando:
+   abierta, todo lo que se ve dentro es un recuadro. */
 .herramienta-salida {
   max-height: 20rem;
-  margin: 0.15rem 0.75rem 0.75rem;
   padding: 0.6rem 0.8rem;
   overflow: auto;
   background: rgba(3, 6, 22, 0.45);
@@ -1770,17 +1710,10 @@ svg {
   scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
-/* Al abrirla, lo de dentro baja y se aclara en vez de saltar. Corta: se abre a
-   menudo. La animacion arranca sola cada vez que pasa a verse. */
-.herramienta[open] :is(.herramienta-salida, .terminal) {
-  animation: desplegar 200ms var(--suave);
-}
-
 /* Lo que se ejecuto, como el recuadro de Claude Code (usuario, 18-11, con su
    captura): un rotulo arriba con copiar a su derecha, el comando entero en la
    letra del codigo, y al acabar la salida, separada por un filete. */
 .terminal {
-  margin: 0.15rem 0.75rem 0.75rem;
   overflow: hidden;
   background: rgba(3, 6, 22, 0.45);
   border: 1px solid var(--borde);
@@ -1887,10 +1820,6 @@ svg {
   scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
-.herramienta[open] .cambio {
-  animation: desplegar 200ms var(--suave);
-}
-
 /* Un archivo creado es todo `+`: el signo no dice nada y se va, como en la
    captura. En una edicion se queda: con daltonismo, los dos fondos se ven
    iguales y el signo es lo que los separa (`--diff-mas`, arriba). */
@@ -1900,12 +1829,6 @@ svg {
 
 .cambio[data-creado] .cambio-signo {
   display: none;
-}
-
-/* Debajo del bloque, lo que el diff no dice (los errores nuevos, el aviso de
-   los saltos de linea), en la columna de la ruta como cualquier salida. */
-.cambio + .herramienta-salida {
-  border-top-style: dashed;
 }
 
 .cambio-linea {
@@ -2105,7 +2028,6 @@ svg {
   grid-template-columns: 1rem minmax(0, 1fr);
   gap: 0.7rem;
   align-items: baseline;
-  padding-left: calc(0.85rem + 1px);
   color: var(--tinta-3);
   font-size: var(--t-menor);
 }
@@ -2143,7 +2065,6 @@ svg {
   display: flex;
   align-items: center;
   gap: 0.7rem;
-  padding-left: calc(0.85rem + 1px);
   font-size: var(--t-menor);
   animation: entrar 220ms var(--suave);
 }
@@ -2420,7 +2341,7 @@ svg {
   font-weight: 400;
 }
 
-/* El pico de las dos, el de las filas de herramienta: a la derecha, gira al abrir. */
+/* El pico de las dos, a la derecha (es una tarjeta, no una linea gris), gira al abrir. */
 .archivos-resumen::after,
 .archivo > summary::after {
   content: "";
@@ -4526,7 +4447,7 @@ svg {
 
 /* El `$` del recuadro de un comando va con la chispa; blanca, se confundia con
    el comando: aqui, el gris de lo secundario. */
-:root:is([data-tema="oscuro"], [data-tema="espejo"]) .terminal-signo {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) :is(.terminal-signo, .herramienta-signo) {
   color: var(--tinta-3);
 }
 
@@ -4562,7 +4483,8 @@ svg {
 }
 
 :root:is([data-tema="oscuro"], [data-tema="espejo"]) .vacio,
-:root:is([data-tema="oscuro"], [data-tema="espejo"]) .prosa {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .prosa,
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) :is(.pensamiento summary, .racha-resumen, .herramienta > summary) {
   text-shadow: none;
 }
 
@@ -4840,11 +4762,10 @@ svg {
   --espejo-desenfoque: blur(24px);
 }
 
-/* El plan, cada fila de herramienta (crear, editar, correr…), el parte del
-   turno y la pregunta ya contestada. La pregunta, en su regla: dentro del
-   `:is()`, su especificidad pasaria a todas, y lo de abajo (las filas pegadas,
-   el parte sin caja) ya no podria con ella. */
-:root[data-tema="espejo"] :is(.plan, .herramienta, .parte, .archivos),
+/* El plan, el parte del turno, la tarjeta de los archivos y la pregunta ya
+   contestada. La pregunta, en su regla: dentro del `:is()`, su especificidad
+   pasaria a todas, y lo de abajo (el parte sin caja) ya no podria con ella. */
+:root[data-tema="espejo"] :is(.plan, .parte, .archivos),
 :root[data-tema="espejo"] .pregunta:not(.pregunta-correr)[data-contestada] {
   background: var(--espejo-fondo);
   border-color: var(--espejo-filo);
@@ -4852,10 +4773,15 @@ svg {
   backdrop-filter: var(--espejo-desenfoque);
 }
 
-/* Las filas seguidas son un solo bloque: la luz, solo en el borde de arriba
-   del primero. */
-:root[data-tema="espejo"] .herramienta + .herramienta {
-  box-shadow: none;
+/* Lo de crear, editar y correr (16-11) ya no es una tarjeta sino una linea
+   (18-11, como Claude Code): el vidrio pasa a lo que se ve al abrirla, el
+   recuadro del comando, el diff y la salida. Oscuro como el codigo de la prosa
+   (abajo): es texto en monoespaciada. */
+:root[data-tema="espejo"] .herramienta-cuerpo > :is(.terminal, .cambio, .herramienta-salida) {
+  background: rgba(0, 0, 0, 0.3);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: var(--espejo-luz);
+  backdrop-filter: var(--espejo-desenfoque);
 }
 
 /* Lo de la persona, del mismo vidrio y un punto mas claro: se sigue viendo

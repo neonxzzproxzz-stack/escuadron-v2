@@ -26,7 +26,7 @@ import {
 } from "./aspecto.js";
 import { actividadTras, textoDelTiempo, textoDelPaso } from "./espera.js";
 import type { Actividad } from "./espera.js";
-import { cuentas, filaAcabada, resumenDeRacha, verbo } from "./filas.js";
+import { cuentas, filaAcabada, partesDeLinea, resumenDeRacha, verbo } from "./filas.js";
 import type { PiezaDeRacha } from "./filas.js";
 import { excepcionesDe, filasDeLaFicha, haceCuanto } from "./inicio.js";
 import type { Excepcion, FilaDeFicha } from "./inicio.js";
@@ -535,7 +535,6 @@ const ICONOS = {
   hecho: ["m5 12.5 4.5 4.5L19 7.5"],
   cerrar: ["M6 6l12 12", "M18 6 6 18"],
   archivo: ["M14 3.5H7A1.5 1.5 0 0 0 5.5 5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8Z", "M14 3.5V8h4.5"],
-  reloj: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "M12 7.5V12l3 2"],
   aviso: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "M12 7.5v5", "M12 16.25h.01"],
   prohibido: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "m5.65 5.65 12.7 12.7"],
 };
@@ -753,6 +752,7 @@ document.addEventListener("click", (e) => {
 function cerrarPensamiento(): void {
   if (!turno.pensando) return;
   turno.pensando.el.open = false;
+  delete turno.pensando.el.dataset["vivo"];
   turno.pensando.resumen.textContent = "Pensó";
   turno.pensando = null;
 }
@@ -1268,10 +1268,10 @@ function cerrarTurno(): void {
 }
 
 /**
- * El chulito de una fila al acabar: un dibujo de ICONOS, no un caracter de la
- * letra (salia de otra fuente, mas fino y descentrado junto al circulo que gira).
- * `sigue` es una linea que paso a segundo plano por el plazo: no ha acabado, y
- * un chulito verde diria que acabo bien.
+ * Una linea al acabar. Sin chulito, como en Claude Code (usuario, 18-11): que acabo
+ * lo dicen el verbo («Leyendo» pasa a «Leyó») y que deja de brillar; que fallo, el
+ * infinitivo («Leer») y «falló» en rojo. `sigue` es una linea que paso a segundo
+ * plano por el plazo: no ha acabado, y lo dice su `meta`.
  */
 function marcar(caja: HTMLDetailsElement, estado: "bien" | "falla" | "sigue"): void {
   caja.dataset["estado"] = estado;
@@ -1281,21 +1281,16 @@ function marcar(caja: HTMLDetailsElement, estado: "bien" | "falla" | "sigue"): v
     pieza.nuevo = caja.dataset["nuevo"] !== undefined;
     pintarGrupo();
   }
-  // «Editando» pasa a «Editó», o a «Editar» si fallo. El `$` de un comando no se conjuga.
-  const rotulo = caja.querySelector(".herramienta-nombre")!;
-  if (!rotulo.classList.contains("es-comando")) {
-    rotulo.textContent = verbo(caja.dataset["nombre"] ?? "", estado, caja.dataset["nuevo"] !== undefined);
+  // Un comando no lleva verbo: dice lo que hace o es el comando.
+  const rotulo = caja.querySelector(".herramienta-nombre");
+  if (rotulo) rotulo.textContent = verbo(caja.dataset["nombre"] ?? "", estado, caja.dataset["nuevo"] !== undefined);
+  // El resultado dice por que fallo («salida 2»); sin el (el turno se corto con ella
+  // en marcha), al menos que fallo: antes lo decia la X roja.
+  const meta = caja.querySelector<HTMLSpanElement>(".herramienta-meta")!;
+  if (estado === "falla" && !meta.textContent) {
+    meta.textContent = "falló";
+    meta.dataset["salida"] = "falla";
   }
-  const marca = caja.querySelector(".herramienta-marca")!;
-  const [dibujo, nombre] =
-    estado === "bien"
-      ? [ICONOS.hecho, "Hecho"]
-      : estado === "falla"
-        ? [ICONOS.cerrar, "Falló"]
-        : [ICONOS.reloj, "Sigue en segundo plano"];
-  marca.setAttribute("role", "img");
-  marca.setAttribute("aria-label", nombre);
-  marca.replaceChildren(icono(...dibujo));
 }
 
 /**
@@ -1318,7 +1313,8 @@ function ponerCuentas(caja: HTMLDetailsElement, cambio: CambioDeArchivo): void {
     if (menos) lugar.append(el("span", "cuenta-menos", menos));
     if (aproximado) lugar.title = "Aproximado: los dos eran tan distintos que no se compararon línea a línea";
   }
-  caja.querySelector(".herramienta-pista")!.append(lugar);
+  // Pegadas al texto, como en Claude Code: «Editó estilo.css +10 −13 ›».
+  caja.querySelector(".herramienta-linea")!.after(lugar);
 }
 
 // ── Los archivos del turno ─────────────────────────────────────
@@ -1539,6 +1535,8 @@ function pintar(evento: EventoDeVentana): void {
       if (!turno.pensando) {
         const caja = el("details", "pensamiento");
         caja.open = true;
+        // Mientras piensa, «Pensando…» brilla como lo que corre (`estilo.css`).
+        caja.dataset["vivo"] = "";
         const resumen = el("summary", undefined, "Pensando…");
         const cuerpo = el("div", "pensamiento-texto");
         caja.append(resumen, cuerpo);
@@ -1574,31 +1572,35 @@ function pintar(evento: EventoDeVentana): void {
       caja.dataset["estado"] = "corriendo";
       caja.dataset["nombre"] = evento.nombre;
       if (evento.archivoNuevo) caja.dataset["nuevo"] = "";
-      const resumen = el("summary");
       const esComando = evento.nombre === "correr";
-      // Con su descripcion, la fila de un comando dice que hace y el comando se ve
-      // al abrirla, como en Claude Code (usuario, 18-11). Sin ella (un hilo de
-      // antes, un modelo que no la pone), la linea de terminal de siempre:
-      // `$ node prueba.js`. Lo demas, conjugado: «Editando» hasta que acaba (`marcar`).
-      const titulo = esComando ? evento.descripcion : undefined;
-      if (titulo) caja.dataset["titulo"] = "";
-      const nombre = el("span", "herramienta-nombre", esComando ? (titulo ? undefined : "$") : verbo(evento.nombre, "corriendo", evento.archivoNuevo === true));
-      if (esComando) nombre.classList.add("es-comando");
-      if (titulo) nombre.append(icono(...ICONOS.terminal));
-      // Como en Claude: el comando se copia desde su fila, con un boton que sale al pasar por encima.
-      const fin = el("span", "herramienta-fin");
-      if (esComando && evento.pista) fin.append(botonCopiar(evento.pista, "Copiar el comando", "Copiado", "herramienta-copiar"));
-      fin.append(el("span", "herramienta-meta"));
-      // La ruta va dentro de la pista y no es la pista: detras, al acabar, van
-      // las cuentas, y los puntos suspensivos se comen la ruta, no las cuentas.
-      const pista = el("span", "herramienta-pista");
-      pista.append(el("span", titulo ? "herramienta-ruta herramienta-titulo" : "herramienta-ruta", titulo ?? evento.pista));
-      resumen.append(el("span", "herramienta-marca"), nombre, pista, fin);
+      // Una linea gris que se abre, como en Claude Code (usuario, 18-11, con su
+      // captura): «Leyendo styles.css» mientras corre (brilla, `estilo.css`) y
+      // «Leyó styles.css» al acabar (`marcar`). Un comando dice lo que hace, o es el
+      // comando con su `$` si no trae descripcion (`partesDeLinea`, `filas.ts`).
+      const partes = partesDeLinea(evento, "corriendo", evento.archivoNuevo === true);
+      const resumen = el("summary");
+      const linea = el("span", "herramienta-linea");
+      if (partes.verbo) linea.append(el("span", "herramienta-nombre", partes.verbo), " ");
+      const objeto = el("span", partes.codigo ? "herramienta-ruta es-comando" : "herramienta-ruta");
+      if (partes.codigo) {
+        const signo = el("span", "herramienta-signo", "$ ");
+        signo.setAttribute("aria-hidden", "true");
+        objeto.append(signo);
+      }
+      objeto.append(partes.objeto);
+      linea.append(objeto);
+      // Detras del texto, al acabar: las cuentas (`ponerCuentas`) y como acabo.
+      resumen.append(linea, el("span", "herramienta-meta"));
+      // Como en Claude: el comando se copia desde su linea, con un boton que sale al
+      // pasar por encima. Va detras de la flecha (`order`, en el CSS), para que la
+      // flecha quede pegada al texto aunque el boton ocupe su sitio.
+      if (esComando && evento.pista) resumen.append(botonCopiar(evento.pista, "Copiar el comando", "Copiado", "herramienta-copiar"));
       resumen.title = `${evento.nombre} ${evento.pista}`;
-      caja.append(resumen);
-      // Abierta, un comando ensena lo que se ejecuto en su recuadro, desde que
-      // empieza: no hace falta esperar a que acabe para ver que corre.
-      if (esComando) caja.append(recuadroDelComando(evento.pista));
+      // Lo que se ve al abrirla: el recuadro del comando desde que empieza (no hace
+      // falta esperar a que acabe para ver que corre), y al acabar el diff o la salida.
+      const cuerpo = el("div", "herramienta-cuerpo");
+      if (esComando) cuerpo.append(recuadroDelComando(evento.pista));
+      caja.append(resumen, cuerpo);
       turno.herramienta = caja;
       anadir(caja, true);
       contarPieza(caja, { nombre: evento.nombre, pista: evento.pista, estado: "corriendo", nuevo: evento.archivoNuevo === true });
@@ -1628,11 +1630,12 @@ function pintar(evento: EventoDeVentana): void {
       }
       // Con un cambio, abierta, el cambio como lo ensena un editor; debajo, solo lo
       // que el diff no dice (los errores nuevos, el aviso de los saltos de linea).
-      if (evento.cambio) caja.append(vistaDelCambio(evento.cambio));
+      const cuerpo = caja.querySelector<HTMLDivElement>(".herramienta-cuerpo")!;
+      if (evento.cambio) cuerpo.append(vistaDelCambio(evento.cambio));
       // La salida de un comando, en su recuadro, debajo de lo que se ejecuto.
-      const recuadro = caja.querySelector<HTMLDivElement>(".terminal");
+      const recuadro = cuerpo.querySelector<HTMLDivElement>(".terminal");
       if (fila.cuerpo !== null && recuadro) ponerSalida(recuadro, fila.cuerpo);
-      else if (fila.cuerpo !== null) caja.append(el("pre", "herramienta-salida", fila.cuerpo));
+      else if (fila.cuerpo !== null) cuerpo.append(el("pre", "herramienta-salida", fila.cuerpo));
       turno.herramienta = null;
       break;
     }

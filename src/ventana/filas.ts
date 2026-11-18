@@ -18,9 +18,8 @@ export interface Conjugacion {
 /**
  * Los nombres son los de `HERRAMIENTAS` (`src/herramientas.ts`), que la ventana
  * no puede importar: no es Node. Que no falte ninguna lo mira la prueba; una
- * que faltara saldria con su nombre crudo. `correr` no esta: se pinta como una
- * linea de terminal, con su `$`. Ninguno pasa de 11 letras: la columna es fija
- * para que la ruta no salte al cambiar de «Escribiendo» a «Creó».
+ * que faltara saldria con su nombre crudo. `correr` no esta: su linea dice lo
+ * que hace (su descripcion) o el comando (`partesDeLinea`).
  */
 export const VERBOS: Record<string, Conjugacion> = {
   leer_archivo: { haciendo: "Leyendo", hecho: "Leyó", fallido: "Leer" },
@@ -46,6 +45,43 @@ export function verbo(nombre: string, estado: EstadoDeFila, archivoNuevo: boolea
   if (!conjugacion) return nombre;
   if (estado === "corriendo") return conjugacion.haciendo;
   return estado === "falla" ? conjugacion.fallido : conjugacion.hecho;
+}
+
+/**
+ * La carpeta de trabajo en palabras: `listar` sin carpeta, o con `.`, es ella, y
+ * «Listó .» no se entiende [su captura, 18-11]. Otra cualquiera, tal cual.
+ */
+export function carpetaDicha(pista: string): string {
+  return /^\s*(\.[\\/]?)?\s*$/.test(pista) ? "la carpeta" : pista;
+}
+
+/** Las partes de la linea de una herramienta, como la monta la ventana. */
+export interface PartesDeLinea {
+  /** «Leyó», «Editando»…; null en un comando, que no se conjuga. */
+  verbo: string | null;
+  /** La ruta, el patron, lo que hace un comando o el comando. */
+  objeto: string;
+  /** El objeto es un comando tal cual: va en la letra del codigo, con su `$`. */
+  codigo: boolean;
+}
+
+/**
+ * La linea gris de una herramienta, como en Claude Code (usuario, 18-11-2026, con
+ * su captura: «Leído real-ventana.png ›»): el verbo conjugado y lo que toca. Un
+ * comando con su descripcion dice lo que hace, en la letra de la ventana; sin ella
+ * (un hilo de antes, un modelo que no la pone), el comando, en la del codigo.
+ */
+export function partesDeLinea(
+  herramienta: { nombre: string; pista: string; descripcion?: string },
+  estado: EstadoDeFila,
+  nuevo: boolean,
+): PartesDeLinea {
+  const { nombre, pista, descripcion } = herramienta;
+  if (nombre === "correr") {
+    return descripcion ? { verbo: null, objeto: descripcion, codigo: false } : { verbo: null, objeto: pista, codigo: true };
+  }
+  const objeto = nombre === "listar" ? carpetaDicha(pista) : pista;
+  return { verbo: verbo(nombre, estado, nuevo), objeto, codigo: false };
 }
 
 /**
@@ -283,7 +319,7 @@ function fraseDe(hecho: Hecho): TramoDeResumen[][] {
     case "listados":
       return [
         hecho.rutas.length === 1
-          ? [texto(`listó ${hecho.rutas[0] || "la carpeta"}`)]
+          ? [texto(`listó ${carpetaDicha(hecho.rutas[0]!)}`)]
           : [texto(`listó ${hecho.rutas.length} carpetas`)],
       ];
     case "movidos":

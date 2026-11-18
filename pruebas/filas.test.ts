@@ -15,7 +15,7 @@ import { HERRAMIENTAS } from "../src/herramientas.js";
 import type { CambioDeArchivo } from "../src/eventos.js";
 import { conMas, type Resultado } from "../src/resultado.js";
 import { datosPorElTexto } from "../src/resultados-viejos.js";
-import { VERBOS, cuentas, filaAcabada, resumenDeRacha, verbo } from "../src/ventana/filas.js";
+import { VERBOS, carpetaDicha, cuentas, filaAcabada, partesDeLinea, resumenDeRacha, verbo } from "../src/ventana/filas.js";
 import type { PiezaDeRacha } from "../src/ventana/filas.js";
 
 describe("el verbo de cada fila", () => {
@@ -46,13 +46,42 @@ describe("el verbo de cada fila", () => {
     expect(verbo("otra_herramienta", "bien", false)).toBe("otra_herramienta");
   });
 
-  it("los verbos caben en su columna: ninguno pasa de 11 letras", () => {
-    // La columna es fija para que la ruta no salte al pasar de «Escribiendo» a
-    // «Creó»; un verbo mas largo se partiria en dos lineas.
-    const largos = Object.values(VERBOS)
-      .flatMap((v) => [v.haciendo, v.hecho, v.fallido])
-      .filter((v) => v.length > 11);
-    expect(largos).toEqual([]);
+});
+
+/**
+ * [usuario, 18-11-2026, con una captura de Claude Code] Cada herramienta, una linea
+ * gris que se despliega («Leyó styles.css ›»), sin tarjeta. La ventana la monta con
+ * estas partes: el verbo, lo que toca y si va en la letra del codigo.
+ */
+describe("la linea de cada herramienta", () => {
+  it("el verbo conjugado y lo que toca, en la letra de la ventana", () => {
+    const leer = { nombre: "leer_archivo", pista: "src/styles.css" };
+    expect(partesDeLinea(leer, "corriendo", false)).toEqual({ verbo: "Leyendo", objeto: "src/styles.css", codigo: false });
+    expect(partesDeLinea(leer, "bien", false)).toEqual({ verbo: "Leyó", objeto: "src/styles.css", codigo: false });
+    expect(partesDeLinea(leer, "falla", false)).toEqual({ verbo: "Leer", objeto: "src/styles.css", codigo: false });
+    expect(partesDeLinea({ nombre: "escribir_archivo", pista: "web/index.html" }, "bien", true).verbo).toBe("Creó");
+  });
+
+  it("un comando con su descripcion dice lo que hace; sin ella, el comando en la letra del codigo", () => {
+    const conDescripcion = { nombre: "correr", pista: "node saludo.js", descripcion: "Ejecutar saludo.js con node" };
+    expect(partesDeLinea(conDescripcion, "bien", false)).toEqual({ verbo: null, objeto: "Ejecutar saludo.js con node", codigo: false });
+    expect(partesDeLinea({ nombre: "correr", pista: "node saludo.js" }, "corriendo", false))
+      .toEqual({ verbo: null, objeto: "node saludo.js", codigo: true });
+    // Una descripcion vacia es como no tenerla: la linea no puede quedarse en blanco.
+    expect(partesDeLinea({ nombre: "correr", pista: "ls", descripcion: "" }, "bien", false)).toEqual({ verbo: null, objeto: "ls", codigo: true });
+  });
+
+  it("listar la carpeta de trabajo dice «la carpeta», no «.»", () => {
+    // [su captura, 18-11] «Listó . y leyó 4 archivos»: el punto es la carpeta.
+    expect(partesDeLinea({ nombre: "listar", pista: "." }, "bien", false)).toEqual({ verbo: "Listó", objeto: "la carpeta", codigo: false });
+    expect(partesDeLinea({ nombre: "listar", pista: "src" }, "bien", false).objeto).toBe("src");
+  });
+});
+
+describe("la carpeta, dicha", () => {
+  it("la de trabajo, en palabras; otra, tal cual", () => {
+    for (const misma of [".", "./", ".\\", "", "  ", " . "]) expect(carpetaDicha(misma), JSON.stringify(misma)).toBe("la carpeta");
+    for (const otra of ["src", "./src", "..", ".git", "src/."]) expect(carpetaDicha(otra), otra).toBe(otra);
   });
 });
 
@@ -217,6 +246,7 @@ describe("resumenDeRacha: las herramientas seguidas, en una frase", () => {
       pieza("WebFetch", "https://example.com"),
     ])).toBe("Hizo 2 búsquedas, listó src, analizó el código, movió a.txt, borró basura.txt y usó WebFetch");
     expect(dicho([pieza("buscar", "x".repeat(60)), pieza("listar", "")])).toBe(`Buscó «${"x".repeat(29)}…» y listó la carpeta`);
+    expect(dicho([pieza("listar", "."), pieza("leer_archivo", "a.md"), pieza("leer_archivo", "b.md")])).toBe("Listó la carpeta y leyó 2 archivos");
   });
 
   it("un `terminar` frenado no es trabajo: ni en la frase ni entre lo que fallo", () => {
