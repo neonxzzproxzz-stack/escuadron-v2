@@ -255,6 +255,19 @@ describe("resumenDeRacha: las herramientas seguidas, en una frase", () => {
     expect(resumenDeRacha(piezas).fallaron).toBe(0);
   });
 
+  it("un grupo de una sola que fallo dice cual: «1 herramienta» no dice nada", () => {
+    // [usuario, 18-11, «el grupo como Claude Code»] Desde la primera herramienta hay
+    // grupo: uno de una sola que fallo es lo normal, no un caso raro.
+    const leer = [pieza("leer_archivo", "estilos/no-existe.css", { estado: "falla" })];
+    expect(dicho(leer)).toBe("Leer no-existe.css");
+    expect(resumenDeRacha(leer).fallaron).toBe(1);
+    expect(dicho([pieza("listar", ".", { estado: "falla" })])).toBe("Listar la carpeta");
+    // Un `terminar` frenado solo: su linea, sin contarlo entre lo que fallo.
+    const frenado = [pieza("terminar", "sin ejecutar", { estado: "falla" })];
+    expect(dicho(frenado)).toBe("Terminar sin ejecutar");
+    expect(resumenDeRacha(frenado).fallaron).toBe(0);
+  });
+
   it("si no queda nada que contar, cuantas herramientas fueron", () => {
     const piezas = [pieza("leer_archivo", "a.md", { estado: "falla" }), pieza("editar_archivo", "a.md", { estado: "falla" })];
     expect(dicho(piezas)).toBe("2 herramientas");

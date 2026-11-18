@@ -263,6 +263,7 @@ export function resumenDeRacha(piezas: PiezaDeRacha[]): { tramos: TramoDeResumen
   }
 
   const frases = hechos.flatMap((h) => fraseDe(h));
+  if (!frases.length && piezas.length === 1) return { tramos: lineaSola(piezas[0]!), fallaron };
   if (!frases.length) {
     const n = trabajo.length;
     return { tramos: [{ es: "texto", texto: `${n} ${n === 1 ? "herramienta" : "herramientas"}` }], fallaron };
@@ -279,6 +280,23 @@ export function resumenDeRacha(piezas: PiezaDeRacha[]): { tramos: TramoDeResumen
 
 const texto = (t: string): TramoDeResumen => ({ es: "texto", texto: t });
 const ruta = (completa: string): TramoDeResumen => ({ es: "ruta", texto: nombreDe(completa), completa });
+
+/** Las que toman la ruta de un archivo: su nombre va como ruta, con la entera en el `title`. */
+const CON_ARCHIVO = new Set(["leer_archivo", "escribir_archivo", "editar_archivo", "mover", "borrar"]);
+
+/**
+ * Un grupo de una sola herramienta que no hizo nada contable (fallo, o un `terminar`
+ * frenado): su linea, «Leer no-existe.css», como la dice su fila. Desde el 18-11 hay
+ * grupo desde la primera herramienta (como en Claude Code), y esto es lo normal.
+ */
+function lineaSola(pieza: PiezaDeRacha): TramoDeResumen[] {
+  const { verbo: conjugado, objeto } = partesDeLinea(pieza, pieza.estado, pieza.nuevo);
+  if (!conjugado) return [texto(objeto)];
+  const lugar = CON_ARCHIVO.has(pieza.nombre)
+    ? ruta(objeto)
+    : texto(pieza.nombre === "buscar" ? `«${patronCorto(objeto)}»` : objeto);
+  return [texto(`${conjugado} `), lugar];
+}
 
 /** «verbo nombre» con uno, «verbo N cosas» con varios. */
 function unoOVarios(verbo: string, rutas: string[], cosas: string): TramoDeResumen[] {

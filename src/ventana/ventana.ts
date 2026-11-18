@@ -157,20 +157,28 @@ let ultimoMensaje: HTMLElement | null = null;
 const rehaceres = new Map<string, HTMLButtonElement>();
 
 /**
- * Las herramientas seguidas de un turno, con lo que piensa entre ellas y su punto
- * de retorno: una «racha». Desde la segunda herramienta se pliegan bajo una linea,
- * «Ejecutó 2 comandos y editó notas.md +2», como en Claude Code (usuario, 18-11,
- * con su captura). Abierta mientras trabaja, para ver lo que corre; plegada en
- * cuanto llega otra cosa (su texto, una pregunta, el cierre), salvo que la persona
- * la haya abierto o cerrado a mano mientras tanto. Lo de dentro son las filas de
- * siempre, cada una con su flecha.
+ * Las herramientas seguidas de un turno, con lo que piensa entre ellas: una
+ * «racha». Desde la primera herramienta van en un grupo, como en Claude Code
+ * (usuario, 18-11, con sus capturas): mientras trabaja, su linea dice que hace
+ * ahora y cuanto lleva, con la estrella (la linea de actividad se muda ahi:
+ * `pintarActividad`); al acabar, lo hecho, «Ejecutó 2 comandos y editó notas.md
+ * +2». Abierto, un recuadro con una fila por paso. Abierto mientras trabaja, para
+ * ver lo que corre; plegado en cuanto llega otra cosa (su texto, una pregunta, el
+ * cierre), salvo que la persona lo haya abierto o cerrado a mano mientras tanto.
  */
 interface Racha {
   /** Lo de la racha, en orden: filas, pensamientos y la nota del punto. */
   elementos: HTMLElement[];
   /** Cada fila de herramienta, con lo que la frase necesita saber de ella. */
   piezas: Map<HTMLDetailsElement, PiezaDeRacha>;
-  grupo: { caja: HTMLDetailsElement; texto: HTMLSpanElement; meta: HTMLSpanElement; cuerpo: HTMLDivElement } | null;
+  grupo: {
+    caja: HTMLDetailsElement;
+    /** Donde va la linea de actividad mientras el grupo trabaja. */
+    vivo: HTMLSpanElement;
+    texto: HTMLSpanElement;
+    meta: HTMLSpanElement;
+    cuerpo: HTMLDivElement;
+  } | null;
   /** La persona la abrio o la cerro con la racha en marcha: al acabar se respeta. */
   tocado: boolean;
 }
@@ -237,22 +245,26 @@ function anadir(nodo: HTMLElement, trabajo = false): HTMLElement {
 
 // ── Las rachas: lo seguido, plegado en una linea ───────────────
 
-/** Una fila de herramienta entra en la racha; con la segunda, se pliega bajo su linea. */
+/** Una fila de herramienta entra en la racha; con la primera, nace su grupo. */
 function contarPieza(caja: HTMLDetailsElement, pieza: PiezaDeRacha): void {
   const racha = turno.racha;
   if (!racha) return;
   racha.piezas.set(caja, pieza);
-  if (!racha.grupo && racha.piezas.size >= 2) agrupar(racha);
+  if (!racha.grupo) agrupar(racha);
   pintarGrupo();
 }
 
 function agrupar(racha: Racha): void {
   const caja = el("details", "racha");
   caja.open = true;
+  // Mientras trabaja se ve `vivo` (la estrella, que hace y cuanto lleva); al
+  // acabar, `texto` y `meta` (lo hecho y lo que fallo): el CSS esconde estos
+  // mientras en `vivo` este la linea de actividad.
   const resumen = el("summary", "racha-resumen");
+  const vivo = el("span", "racha-vivo");
   const texto = el("span", "racha-texto");
   const meta = el("span", "racha-meta");
-  resumen.append(texto, meta);
+  resumen.append(vivo, texto, meta);
   // Solo lo que hace la persona: abrirla o cerrarla por codigo tambien dispara `toggle`.
   resumen.addEventListener("click", () => {
     if (turno.racha === racha) racha.tocado = true;
@@ -263,7 +275,8 @@ function agrupar(racha: Racha): void {
   // Ya se veian: al moverlos, su animacion de entrada volveria a empezar.
   for (const elemento of racha.elementos) elemento.dataset["movido"] = "";
   cuerpo.append(...racha.elementos);
-  racha.grupo = { caja, texto, meta, cuerpo };
+  racha.grupo = { caja, vivo, texto, meta, cuerpo };
+  pintarActividad();
 }
 
 /** La linea del grupo, con lo que ya acabo: la frase la decide `resumenDeRacha` (`filas.ts`). */
@@ -288,6 +301,8 @@ function cerrarRacha(): void {
   turno.racha = null;
   pintarGrupo(racha);
   if (racha.grupo && !racha.tocado) racha.grupo.caja.open = false;
+  // La linea de actividad vuelve abajo del hilo, si el turno sigue.
+  pintarActividad();
 }
 
 /**
@@ -870,8 +885,15 @@ function pintarActividad(): void {
   // Solo si cambia: reescribirlo cada segundo reiniciaria el brillo que lo recorre.
   if (textoActividad.textContent !== actividad.texto) textoActividad.textContent = actividad.texto;
   tiempoActividad.textContent = textoDelTiempo(actividad.desde, Date.now()) ?? "";
-  // Siempre la ultima: lo que se anadio despues la dejaria en medio del hilo.
-  if (columna.lastElementChild !== lineaActividad) columna.append(lineaActividad);
+  // Con un grupo trabajando, en su linea, como en Claude Code: lo que hace ahora
+  // es lo de ese grupo. Si no, la ultima del hilo: lo que se anadio despues la
+  // dejaria en medio.
+  const grupo = turno.racha?.grupo;
+  if (grupo) {
+    if (lineaActividad.parentElement !== grupo.vivo) grupo.vivo.append(lineaActividad);
+  } else if (columna.lastElementChild !== lineaActividad) {
+    columna.append(lineaActividad);
+  }
 }
 
 setInterval(pintarActividad, 1000);
@@ -1424,26 +1446,24 @@ function cuentasDeArchivos(anadidas: number | null, quitadas: number | null): HT
 }
 
 /**
- * Lo que se ejecuto, como en el recuadro de Claude Code (usuario, 18-11, con su
- * captura): «Comando» y su boton de copiar arriba, y el comando entero debajo, en
- * la letra del codigo y con su `$`. Al acabar, `ponerSalida` le anade la salida.
+ * Lo que se ejecuto, como en Claude Code (usuario, 18-11, con sus capturas): el
+ * comando entero en su recuadro, en la letra del codigo y con su `$`, y copiar
+ * arriba a la derecha. Al acabar, `ponerSalida` pone la salida DEBAJO, suelta.
  */
 function recuadroDelComando(comando: string): HTMLDivElement {
   const recuadro = el("div", "terminal");
-  const cabeza = el("div", "terminal-cabeza");
-  cabeza.append(el("span", undefined, "Comando"));
-  if (comando) cabeza.append(botonCopiar(comando, "Copiar el comando", "Copiado", "terminal-copiar"));
   const linea = el("pre", "terminal-comando");
   const signo = el("span", "terminal-signo", "$ ");
   signo.setAttribute("aria-hidden", "true");
   linea.append(signo, comando);
-  recuadro.append(cabeza, linea);
+  recuadro.append(linea);
+  if (comando) recuadro.append(botonCopiar(comando, "Copiar el comando", "Copiado", "terminal-copiar"));
   return recuadro;
 }
 
-/** La salida de un comando, en su recuadro. Como acabo («salida 0») ya va en la fila, a la vista. */
+/** La salida de un comando, debajo de su recuadro y fuera de el. Como acabo («salida 0») ya va en la fila. */
 function ponerSalida(recuadro: HTMLDivElement, salida: string): void {
-  recuadro.append(el("div", "terminal-cabeza terminal-cabeza-salida", "Salida"), el("pre", "terminal-salida", salida));
+  recuadro.after(el("pre", "terminal-salida", salida));
 }
 
 /**

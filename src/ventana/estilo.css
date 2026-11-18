@@ -1555,8 +1555,6 @@ svg {
   }
 }
 
-/* Lo de dentro de un grupo, colgado de una raya fina, como una linea de tiempo:
-   se ve que es de esa linea y no del hilo. Se aclara al pasar por el grupo. */
 .racha-texto {
   min-width: 0;
   overflow: hidden;
@@ -1564,18 +1562,64 @@ svg {
   text-overflow: ellipsis;
 }
 
+/* Mientras el grupo trabaja, su linea es la de actividad (`pintarActividad` la
+   muda aqui): la estrella, que hace ahora y cuanto lleva, como «Running the full
+   suite again 13min 6s» en Claude Code (usuario, 18-11, con su captura). Lo
+   hecho sale al acabar, cuando la linea vuelve abajo del hilo. */
+.racha-vivo {
+  display: contents;
+}
+
+.racha-resumen:has(.actividad) > :is(.racha-texto, .racha-meta) {
+  display: none;
+}
+
+.racha-vivo .actividad {
+  gap: 0.55rem;
+  font-size: inherit;
+  animation: none;
+}
+
+/* Abierto, un recuadro con una fila por paso, separadas por un filete, como en
+   Claude Code (la misma captura): se ve que es de esa linea y no del hilo. Las
+   filas, un punto mas pequenas que la linea del grupo, que es la que se lee. */
 .racha-cuerpo {
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
-  margin: 0.55rem 0 0.2rem 0.3rem;
-  padding: 0.1rem 0 0.1rem 1rem;
-  border-left: 1px solid var(--borde);
-  transition: border-color 200ms;
+  margin: 0.55rem 0 0.15rem;
+  background: var(--panel);
+  border: 1px solid var(--borde);
+  border-radius: 12px;
 }
 
-.racha:hover > .racha-cuerpo {
-  border-left-color: var(--borde-fuerte);
+.racha-cuerpo > * {
+  padding: 0.6rem 0.95rem;
+}
+
+.racha-cuerpo > * + * {
+  border-top: 1px solid var(--borde);
+}
+
+.racha-cuerpo > :first-child {
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+}
+
+.racha-cuerpo > :last-child {
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
+}
+
+.racha-cuerpo > :is(.herramienta, .pensamiento) {
+  transition: background 150ms;
+}
+
+.racha-cuerpo > :is(.herramienta, .pensamiento):has(> summary:hover) {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.racha-cuerpo > :is(.herramienta, .pensamiento) > summary {
+  font-size: var(--t-menor);
 }
 
 .racha[open] > .racha-cuerpo {
@@ -1593,7 +1637,7 @@ svg {
   animation: none;
 }
 
-/* Lo que pensó, colgado de su raya como lo de un grupo. */
+/* Lo que pensó, colgado de una raya fina. */
 .pensamiento-texto {
   max-height: 12rem;
   margin: 0.5rem 0 0.2rem 0.3rem;
@@ -1692,15 +1736,14 @@ svg {
   }
 }
 
-/* Lo que devolvio una herramienta, en un recuadro como el diff y el del comando:
-   abierta, todo lo que se ve dentro es un recuadro. */
-.herramienta-salida {
+/* Lo que devolvio una herramienta o un comando, suelto, debajo de lo que se
+   ejecuto, como en Claude Code (usuario, 18-11, con su captura): sin recuadro, en
+   la letra del codigo y en gris. Con tope de alto y su propia barra. */
+.herramienta-salida,
+.terminal-salida {
   max-height: 20rem;
-  padding: 0.6rem 0.8rem;
+  margin: 0;
   overflow: auto;
-  background: rgba(3, 6, 22, 0.45);
-  border: 1px solid var(--borde);
-  border-radius: 8px;
   color: var(--tinta-2);
   font: var(--t-meta)/1.6 var(--mono);
   white-space: pre-wrap;
@@ -1710,36 +1753,22 @@ svg {
   scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
-/* Lo que se ejecuto, como el recuadro de Claude Code (usuario, 18-11, con su
-   captura): un rotulo arriba con copiar a su derecha, el comando entero en la
-   letra del codigo, y al acabar la salida, separada por un filete. */
+/* El comando, en su recuadro y en la letra del codigo, con copiar arriba a la
+   derecha (la misma captura). La salida va fuera, debajo (`ponerSalida`). */
 .terminal {
-  overflow: hidden;
+  position: relative;
   background: rgba(3, 6, 22, 0.45);
   border: 1px solid var(--borde);
   border-radius: 8px;
 }
 
-.terminal-cabeza {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 1.9rem;
-  padding: 0.3rem 0.35rem 0 0.8rem;
-  color: var(--tinta-3);
-  font-size: var(--t-meta);
-  font-weight: 600;
-}
-
-.terminal-cabeza-salida {
-  border-top: 1px solid var(--borde);
-}
-
-.terminal-comando,
-.terminal-salida {
+.terminal-comando {
+  max-height: 12rem;
   margin: 0;
-  padding: 0.1rem 0.8rem 0.65rem;
+  /* A la derecha, el sitio de copiar: el comando no pasa por debajo. */
+  padding: 0.6rem 2.6rem 0.6rem 0.85rem;
   overflow: auto;
+  color: var(--tinta);
   font: var(--t-meta)/1.6 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1747,23 +1776,16 @@ svg {
   scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
-.terminal-comando {
-  max-height: 12rem;
-  color: var(--tinta);
-}
-
-.terminal-salida {
-  max-height: 20rem;
-  color: var(--tinta-2);
-}
-
 .terminal-signo {
   color: var(--chispa);
   user-select: none;
 }
 
-/* El de la cabecera se ve siempre: el recuadro ya se abrio para mirarlo. */
+/* Se ve siempre: el recuadro ya se abrio para mirarlo. */
 .terminal-copiar {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
   display: inline-grid;
   place-items: center;
   width: 1.5rem;
@@ -4577,7 +4599,6 @@ svg {
   background: rgba(0, 0, 0, 0.35);
 }
 
-:root:is([data-tema="oscuro"], [data-tema="espejo"]) .herramienta-salida,
 :root:is([data-tema="oscuro"], [data-tema="espejo"]) .terminal,
 :root:is([data-tema="oscuro"], [data-tema="espejo"]) .cambio {
   background: rgba(0, 0, 0, 0.28);
@@ -4858,15 +4879,20 @@ svg {
   backdrop-filter: var(--espejo-desenfoque);
 }
 
-/* Lo de crear, editar y correr (16-11) ya no es una tarjeta sino una linea
-   (18-11, como Claude Code): el vidrio pasa a lo que se ve al abrirla, el
-   recuadro del comando, el diff y la salida. Oscuro como el codigo de la prosa
-   (abajo): es texto en monoespaciada. */
-:root[data-tema="espejo"] .herramienta-cuerpo > :is(.terminal, .cambio, .herramienta-salida) {
-  background: rgba(0, 0, 0, 0.3);
-  border-color: rgba(255, 255, 255, 0.14);
+/* Lo de crear, editar y correr (16-11) va ahora en el recuadro de su grupo
+   (18-11, como Claude Code): el vidrio, en el recuadro. Lo de dentro (el comando,
+   el diff), oscuro como el codigo de la prosa y sin desenfocar otra vez: ya esta
+   encima del vidrio. */
+:root[data-tema="espejo"] .racha-cuerpo {
+  background: var(--espejo-fondo);
+  border-color: var(--espejo-filo);
   box-shadow: var(--espejo-luz);
   backdrop-filter: var(--espejo-desenfoque);
+}
+
+:root[data-tema="espejo"] .racha-cuerpo :is(.terminal, .cambio) {
+  background: rgba(0, 0, 0, 0.3);
+  border-color: rgba(255, 255, 255, 0.14);
 }
 
 /* Lo de la persona, del mismo vidrio y un punto mas claro: se sigue viendo
