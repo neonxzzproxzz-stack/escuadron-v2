@@ -26,7 +26,7 @@
  */
 
 import type { EventoDeVentana } from "../eventos.js";
-import { verbo } from "./filas.js";
+import { nombreDe, patronCorto, verbo } from "./filas.js";
 
 export interface Actividad {
   /** Lo que se lee: «Pensando», «Ejecutando un comando», «Editando caja.ts». */
@@ -62,6 +62,13 @@ export function actividadTras(evento: EventoDeVentana, ahora: number, antes: Act
       return delModelo("Escribiendo", ahora, antes);
     case "herramienta":
       return { texto: queHace(evento.nombre, evento.pista, evento.archivoNuevo === true), quien: "herramienta", desde: ahora };
+    // El modelo esta escribiendo una llamada: lo que escribe es el archivo o el comando.
+    // Lo de argumentos cortos (leer, buscar) pasaria en un parpadeo: sigue lo de antes.
+    case "preparando": {
+      if (evento.nombre === "correr") return delModelo("Preparando un comando", ahora, antes);
+      if (evento.nombre !== "escribir_archivo" && evento.nombre !== "editar_archivo") return antes;
+      return delModelo(queHace(evento.nombre, evento.ruta ?? "", evento.archivoNuevo === true), ahora, antes);
+    }
     case "permiso":
       return { texto: "Esperando tu permiso", quien: "persona", desde: ahora };
     // No dicen que hace el turno: lo de antes sigue, con su reloj. Un aviso (un
@@ -98,13 +105,6 @@ export function actividadTras(evento: EventoDeVentana, ahora: number, antes: Act
   }
 }
 
-/** El nombre del archivo, sin su carpeta: la linea es corta y la fila ya lleva la ruta. */
-function nombreDe(ruta: string): string {
-  return ruta.split(/[\\/]/).filter(Boolean).at(-1) ?? ruta;
-}
-
-const BUSQUEDA_MAX = 30;
-
 /**
  * Una herramienta en marcha, en palabras: el verbo de su fila (`filas.ts`) y sobre
  * que. Un comando no se repite: es largo y la fila de encima ya lo ensena.
@@ -119,11 +119,8 @@ export function queHace(nombre: string, pista: string, archivoNuevo = false): st
     case "mover":
     case "borrar":
       return pista ? `${verbo(nombre, "corriendo", archivoNuevo)} ${nombreDe(pista)}` : verbo(nombre, "corriendo", archivoNuevo);
-    case "buscar": {
-      if (!pista) return "Buscando";
-      const corto = pista.length > BUSQUEDA_MAX ? `${pista.slice(0, BUSQUEDA_MAX - 1)}…` : pista;
-      return `Buscando «${corto}»`;
-    }
+    case "buscar":
+      return pista ? `Buscando «${patronCorto(pista)}»` : "Buscando";
     case "listar":
       return `Listando ${pista || "archivos"}`;
     case "ver_codigo":

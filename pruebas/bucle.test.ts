@@ -3790,3 +3790,33 @@ describe("la descripcion de un comando, para su fila", () => {
     expect(parametros.required).not.toContain("descripcion");
   });
 });
+
+describe("lo que el modelo esta escribiendo, para la linea de actividad", () => {
+  // [usuario, 18-11: «Creando» como en Claude Code] El modelo no sabe si el archivo
+  // existe; el bucle si: «Creando» o «Escribiendo», como la fila al correr.
+  it("un `preparando` de escribir_archivo dice si el archivo es nuevo; los demas pasan tal cual", async () => {
+    writeFileSync(path.join(banco.carpeta, "existe.md"), "x\n");
+    let vez = 0;
+    const pedir: Pedir = async (_mensajes, { paso, alEvento }) => {
+      if (++vez === 1) {
+        alEvento({ tipo: "preparando", paso, nombre: "escribir_archivo", ruta: "nuevo.md" });
+        alEvento({ tipo: "preparando", paso, nombre: "escribir_archivo", ruta: "existe.md" });
+        alEvento({ tipo: "preparando", paso, nombre: "escribir_archivo", ruta: "../fuera.md" });
+        alEvento({ tipo: "preparando", paso, nombre: "correr" });
+      }
+      return { texto: "Hecho.", llamadas: [] };
+    };
+    await new Conversacion(banco.caja, pedir, "(de mentira)").turno("escribe", {
+      maxPasos: 3,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(deTipo(banco.eventos, "preparando")).toEqual([
+      { tipo: "preparando", paso: 1, nombre: "escribir_archivo", ruta: "nuevo.md", archivoNuevo: true },
+      { tipo: "preparando", paso: 1, nombre: "escribir_archivo", ruta: "existe.md" },
+      // Una ruta que la caja no deja pasar no se mira: no se sabe, y no se dice.
+      { tipo: "preparando", paso: 1, nombre: "escribir_archivo", ruta: "../fuera.md" },
+      { tipo: "preparando", paso: 1, nombre: "correr" },
+    ]);
+  });
+});

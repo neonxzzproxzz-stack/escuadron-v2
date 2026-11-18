@@ -44,7 +44,7 @@ import { eventosRotos } from "../src/eventos.js";
 import { guardarHilo, leerHilo } from "../src/hilos.js";
 import type { Hilo } from "../src/hilos.js";
 import { LIMITE_HISTORIAL, historialRoto } from "../src/historial.js";
-import { Puntos, describirCambios } from "../src/puntos.js";
+import { Puntos, TOPE_DIFERENCIAS, describirCambios } from "../src/puntos.js";
 import type { Cambios, RedDeSeguridad } from "../src/puntos.js";
 import { repasar } from "../src/sesion.js";
 
@@ -200,6 +200,37 @@ describe("que cambio desde un punto", () => {
     expect(cambios.anadidas).toBe(2);
     expect(new Set(cambios.rutas)).toEqual(new Set(["uno.ts", "dos.ts"]));
     expect(describirCambios(cambios)).toBe("2 archivos, +2 -0");
+  });
+
+  it("cada archivo con sus cuentas (un binario, sin lineas), y lo que tenia en el punto", () => {
+    // [usuario, 18-11] La tarjeta «Editó 2 archivos» del cierre: cada uno con lo suyo.
+    escribir("edita.ts", "uno\ndos\n");
+    escribir("borra.txt", "adios\n");
+    escribir("con espacio ñ.md", "a\n");
+    const p = nuevos();
+    const punto = p.crear("antes")!;
+    escribir("edita.ts", "uno\ntres\ncuatro\n");
+    rmSync(path.join(trabajo, "borra.txt"));
+    escribir("nuevo.md", "# hola\n");
+    escribir("con espacio ñ.md", "a\nb\n");
+    writeFileSync(path.join(trabajo, "imagen.bin"), Buffer.from([0, 1, 2, 0, 3]));
+
+    const cambios = p.cambiosDesde(punto);
+    expect(cambios.porArchivo).toEqual([
+      { ruta: "borra.txt", anadidas: 0, quitadas: 1 },
+      { ruta: "con espacio ñ.md", anadidas: 1, quitadas: 0 },
+      { ruta: "edita.ts", anadidas: 2, quitadas: 1 },
+      { ruta: "imagen.bin", anadidas: null, quitadas: null },
+      { ruta: "nuevo.md", anadidas: 1, quitadas: 0 },
+    ]);
+    // Lo que habia: byte a byte, y nada para lo que no existia.
+    const antes = p.contenidosEn(punto, ["edita.ts", "borra.txt", "nuevo.md", "con espacio ñ.md"]);
+    expect(antes.get("edita.ts")?.toString()).toBe("uno\ndos\n");
+    expect(antes.get("borra.txt")?.toString()).toBe("adios\n");
+    expect(antes.get("con espacio ñ.md")?.toString()).toBe("a\n");
+    expect(antes.get("nuevo.md")).toBe(null);
+    // Un punto que no es un hash no llega a git.
+    expect(p.contenidosEn("--hard", ["edita.ts"]).size).toBe(0);
   });
 
   it("un nombre con acentos sale tal cual, no escapado", () => {
@@ -411,6 +442,8 @@ describe("la red en memoria de las pruebas", () => {
     const despues = arbol(enMemoria);
     expect(arbol(trabajo)).toEqual(despues);
     expect(memoria.cambiosDesde(deMemoria)).toEqual(git.cambiosDesde(deGit));
+    const preguntadas = ["lo_edita.ts", "lo_borra.ts", "sub/nueva/invento.ts", "sub/queda.md"];
+    expect(memoria.contenidosEn(deMemoria, preguntadas)).toEqual(git.contenidosEn(deGit, preguntadas));
 
     // Deshacer: lo creado se va con su carpeta, y lo demas vuelve.
     const rescateDeGit = git.volverA(deGit);
@@ -529,7 +562,7 @@ class EspiaDePuntos implements RedDeSeguridad {
   }
 
   cambiosDesde(): Cambios {
-    return { archivos: 0, anadidas: 0, quitadas: 0, rutas: [] };
+    return { archivos: 0, anadidas: 0, quitadas: 0, rutas: [], porArchivo: [] };
   }
 
   readonly motivoAlVolver = "";
@@ -559,7 +592,7 @@ class RedSinGit implements RedDeSeguridad {
   }
 
   cambiosDesde(): Cambios {
-    return { archivos: 0, anadidas: 0, quitadas: 0, rutas: [] };
+    return { archivos: 0, anadidas: 0, quitadas: 0, rutas: [], porArchivo: [] };
   }
 
   volverA(): string {
@@ -592,6 +625,50 @@ describe("enganchado al bucle", () => {
     // Lo que prueba el orden: cuando se tomo el punto, el archivo no existia.
     expect(espia.vistas[0]).not.toContain("notas.md");
     expect(existsSync(path.join(banco.carpeta, "notas.md"))).toBe(true);
+  });
+
+  it("el cierre trae cada archivo con su diff desde el punto; un .env y un binario, sin el", async () => {
+    // [usuario, 18-11, con una captura de Claude Code] «Editó 2 archivos +215 −111»,
+    // que se abre y ensena lo de cada uno. Un `correr` tambien cambia archivos: salen.
+    writeFileSync(path.join(banco.carpeta, "existia.md"), "uno\ndos\n");
+    writeFileSync(path.join(banco.carpeta, "borra.txt"), "adios\n");
+    writeFileSync(path.join(banco.carpeta, ".env"), "A=1\n");
+    const guion =
+      "const fs = require('fs'); fs.appendFileSync('.env', 'B=2\\n'); fs.writeFileSync('a.bin', Buffer.from([0, 1, 0])); " +
+      "fs.writeFileSync('existia.md', 'uno\\ntres\\n'); fs.rmSync('borra.txt')";
+    writeFileSync(path.join(banco.carpeta, "cambia.js"), guion);
+    const modelo = new ModeloDeMentira(
+      escribe("nuevo.md"),
+      contesta("", [llamada("correr", { comando: "node cambia.js" })]),
+      termina(),
+    );
+    await turno(new RedEnMemoria(banco.carpeta), modelo);
+
+    const fin = deTipo(banco.eventos, "fin")[0]!;
+    const porRuta = new Map((fin.cambios?.porArchivo ?? []).map((a) => [a.ruta, a]));
+    expect([...porRuta.keys()]).toEqual([".env", "a.bin", "borra.txt", "existia.md", "nuevo.md"]);
+    expect(porRuta.get("existia.md")).toMatchObject({ anadidas: 1, quitadas: 1, cambio: { creado: false, anadidas: 1, quitadas: 1 } });
+    expect(porRuta.get("nuevo.md")).toMatchObject({ anadidas: 1, quitadas: 0, cambio: { creado: true, anadidas: 1 } });
+    expect(porRuta.get("borra.txt")).toMatchObject({ quitadas: 1, borrado: true, cambio: { quitadas: 1 } });
+    // Lo que no se ensena dice por que, y no lleva diff: el de un .env llevaria sus claves a la ventana.
+    expect(porRuta.get(".env")?.sinVer).toMatch(/claves/);
+    expect(porRuta.get(".env")).not.toHaveProperty("cambio");
+    expect(porRuta.get("a.bin")).toMatchObject({ anadidas: null, sinVer: expect.stringMatching(/binario/) });
+    expect(porRuta.get("a.bin")).not.toHaveProperty("cambio");
+  });
+
+  it("pasado el tope de diffs, los demas archivos salen con sus cuentas y sin diff, diciendolo", async () => {
+    const muchos = TOPE_DIFERENCIAS + 2;
+    const guion = `const fs = require('fs'); for (let i = 0; i < ${muchos}; i++) fs.writeFileSync('f' + String(i).padStart(2, '0') + '.txt', 'x\\n')`;
+    writeFileSync(path.join(banco.carpeta, "muchos.js"), guion);
+    await turno(new RedEnMemoria(banco.carpeta), new ModeloDeMentira(contesta("", [llamada("correr", { comando: "node muchos.js" })]), termina()));
+
+    const archivos = deTipo(banco.eventos, "fin")[0]!.cambios!.porArchivo!;
+    expect(archivos).toHaveLength(muchos);
+    expect(archivos.filter((a) => a.cambio)).toHaveLength(TOPE_DIFERENCIAS);
+    const sinDiff = archivos.filter((a) => !a.cambio);
+    expect(sinDiff.map((a) => a.anadidas)).toEqual([1, 1]);
+    for (const a of sinDiff) expect(a.sinVer).toMatch(/12/);
   });
 
   it("una sola vez por turno, aunque escriba muchas veces", async () => {

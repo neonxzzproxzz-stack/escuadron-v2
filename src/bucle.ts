@@ -40,7 +40,7 @@ import type { Reglas } from "./permisos.js";
 import type { Uso } from "./uso.js";
 import { Contador, describir, describirAlCortar } from "./uso.js";
 import type { UsoDelTurno } from "./eventos.js";
-import { TOPE_RUTAS, describirCambios } from "./puntos.js";
+import { TOPE_RUTAS, archivosCambiados, describirCambios } from "./puntos.js";
 import { visionApagada } from "./vision/vision.js";
 import type { RedDeSeguridad } from "./puntos.js";
 import { bien, fallido, mensajeDeResultado, resultado as resultadoDe, resultadosRotos } from "./resultado.js";
@@ -1623,11 +1623,19 @@ export class Conversacion implements Motor {
       };
     };
 
-    /** Lo que viaja en el cierre para poder deshacer. Vacio si no hubo punto. */
+    /**
+     * Lo que viaja en el cierre para poder deshacer, y cada archivo con su diff para la
+     * tarjeta «Editó 2 archivos» de la ventana (`archivosCambiados`). Vacio si no hubo punto.
+     */
     const deshacer = (): { punto?: string; cambios?: ResumenDeCambios } => {
       if (!punto || !this.red) return {};
       const cambios = this.red.cambiosDesde(punto);
-      return { punto, cambios: { ...cambios, texto: describirCambios(cambios) } };
+      const { porArchivo, ...cuentas } = cambios;
+      const archivos = porArchivo.length ? archivosCambiados(this.red, punto, cambios, this.caja.raiz) : [];
+      return {
+        punto,
+        cambios: { ...cuentas, texto: describirCambios(cambios), ...(archivos.length ? { porArchivo: archivos } : {}) },
+      };
     };
 
     /**
@@ -1708,13 +1716,28 @@ export class Conversacion implements Motor {
       alEvento({ tipo: "paso", n: paso, de: maxPasos });
 
       let respuesta: Respuesta;
+      /**
+       * El modelo no sabe si el archivo que escribe existe; la carpeta si: «Creando»
+       * o «Escribiendo», como la fila al correr. Una ruta que la caja no deja pasar
+       * no se mira: no se sabe, y no se dice.
+       */
+      const conArchivoNuevo: AlEvento = (evento) => {
+        if (evento.tipo !== "preparando" || evento.nombre !== "escribir_archivo" || !evento.ruta) return alEvento(evento);
+        let real: string;
+        try {
+          real = this.caja.resolver(evento.ruta);
+        } catch {
+          return alEvento(evento);
+        }
+        return alEvento(existsSync(real) ? evento : { ...evento, archivoNuevo: true });
+      };
       // Mientras esto es true, lo que se lleve un Ctrl+C no entra en la cuenta:
       // el proveedor puede cobrar esta peticion y aun no ha dicho cuanto.
       enCurso.pidiendo = true;
       try {
         respuesta = await this.pedir(this.mensajes, {
           paso,
-          alEvento,
+          alEvento: conArchivoNuevo,
           conPermiso: Boolean(opciones.permiso),
           ...(opciones.senal ? { senal: opciones.senal } : {}),
         });

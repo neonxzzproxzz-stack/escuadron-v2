@@ -15,7 +15,8 @@ import { HERRAMIENTAS } from "../src/herramientas.js";
 import type { CambioDeArchivo } from "../src/eventos.js";
 import { conMas, type Resultado } from "../src/resultado.js";
 import { datosPorElTexto } from "../src/resultados-viejos.js";
-import { VERBOS, cuentas, filaAcabada, verbo } from "../src/ventana/filas.js";
+import { VERBOS, cuentas, filaAcabada, resumenDeRacha, verbo } from "../src/ventana/filas.js";
+import type { PiezaDeRacha } from "../src/ventana/filas.js";
 
 describe("el verbo de cada fila", () => {
   it("se conjuga con lo que pasa: haciendo, hecho, o el infinitivo si fallo", () => {
@@ -133,5 +134,100 @@ describe("lo que queda del resultado bajo el diff", () => {
 
   it("un texto de antes que no conoce se ensena entero: mejor de mas que comerse algo", () => {
     expect(debajoDeAntes("editar_archivo", "otra cosa")).toBe("otra cosa");
+  });
+});
+
+describe("resumenDeRacha: las herramientas seguidas, en una frase", () => {
+  // [usuario, 18-11, con una captura de Claude Code: «Ejecutó 2 comandos, editó
+  // espera.test.ts +101 −52»] Lo seguido se pliega en una linea que se abre.
+  const pieza = (nombre: string, pista: string, extra: Partial<PiezaDeRacha> = {}): PiezaDeRacha =>
+    ({ nombre, pista, estado: "bien", nuevo: false, ...extra });
+  const dicho = (piezas: PiezaDeRacha[]): string => resumenDeRacha(piezas).tramos.map((t) => t.texto).join("");
+
+  it("el caso de la captura: dos comandos y una edicion, con sus cuentas", () => {
+    const piezas = [
+      pieza("correr", "npm test"),
+      pieza("editar_archivo", "pruebas/espera.test.ts", { anadidas: 101, quitadas: 52 }),
+      pieza("correr", "npx tsc"),
+    ];
+    expect(dicho(piezas)).toBe("Ejecutó 2 comandos y editó espera.test.ts +101 −52");
+    const { tramos, fallaron } = resumenDeRacha(piezas);
+    // La ruta y las cuentas van aparte: la ventana las pinta en su letra y su color.
+    expect(tramos.filter((t) => t.es !== "texto")).toEqual([
+      { es: "ruta", texto: "espera.test.ts", completa: "pruebas/espera.test.ts" },
+      { es: "mas", texto: "+101" },
+      { es: "menos", texto: "−52" },
+    ]);
+    expect(fallaron).toBe(0);
+  });
+
+  it("cada cosa en el orden en que paso, con «y» antes de la ultima", () => {
+    expect(dicho([pieza("leer_archivo", "a.md"), pieza("correr", "ls"), pieza("editar_archivo", "b.ts", { anadidas: 1, quitadas: 0 })]))
+      .toBe("Leyó a.md, ejecutó un comando y editó b.ts +1");
+  });
+
+  it("un archivo leido dos veces es uno; dos distintos, «2 archivos»", () => {
+    expect(dicho([pieza("leer_archivo", "src/a.ts"), pieza("leer_archivo", "src/a.ts")])).toBe("Leyó a.ts");
+    expect(dicho([pieza("leer_archivo", "src/a.ts"), pieza("leer_archivo", "src/b.ts")])).toBe("Leyó 2 archivos");
+  });
+
+  it("varios editados suman sus cuentas; uno creado y luego editado cuenta como creado", () => {
+    expect(dicho([
+      pieza("editar_archivo", "a.ts", { anadidas: 3, quitadas: 1 }),
+      pieza("escribir_archivo", "b.ts", { anadidas: 2, quitadas: 0 }),
+    ])).toBe("Editó 2 archivos +5 −1");
+    expect(dicho([
+      pieza("escribir_archivo", "web/index.html", { nuevo: true, anadidas: 40, quitadas: 0 }),
+      pieza("editar_archivo", "web/index.html", { anadidas: 2, quitadas: 1 }),
+      pieza("correr", "node prueba.js"),
+    ])).toBe("Creó index.html +42 −1 y ejecutó un comando");
+  });
+
+  it("una edicion que no cambio nada no lleva cuentas", () => {
+    expect(dicho([pieza("editar_archivo", "a.ts", { anadidas: 0, quitadas: 0 }), pieza("correr", "ls")]))
+      .toBe("Editó a.ts y ejecutó un comando");
+  });
+
+  it("lo que fallo se cuenta aparte; un comando que fallo se ejecuto igual, una edicion que fallo no edito", () => {
+    const { fallaron } = resumenDeRacha([
+      pieza("correr", "npm test", { estado: "falla" }),
+      pieza("editar_archivo", "a.ts", { estado: "falla" }),
+      pieza("correr", "npm test"),
+    ]);
+    expect(fallaron).toBe(2);
+    expect(dicho([
+      pieza("correr", "npm test", { estado: "falla" }),
+      pieza("editar_archivo", "a.ts", { estado: "falla" }),
+      pieza("correr", "npm test"),
+    ])).toBe("Ejecutó 2 comandos");
+  });
+
+  it("lo que aun corre no entra en la frase: aun no lo hizo", () => {
+    expect(dicho([pieza("leer_archivo", "a.md"), pieza("correr", "npm test", { estado: "corriendo" })])).toBe("Leyó a.md");
+  });
+
+  it("buscar, listar, analizar, mover, borrar y las de Claude Code que no son de escuadron", () => {
+    expect(dicho([
+      pieza("buscar", "dos"),
+      pieza("buscar", "tres"),
+      pieza("listar", "src"),
+      pieza("ver_codigo", "errores"),
+      pieza("mover", "viejo/a.txt"),
+      pieza("borrar", "basura.txt"),
+      pieza("WebFetch", "https://example.com"),
+    ])).toBe("Hizo 2 búsquedas, listó src, analizó el código, movió a.txt, borró basura.txt y usó WebFetch");
+    expect(dicho([pieza("buscar", "x".repeat(60)), pieza("listar", "")])).toBe(`Buscó «${"x".repeat(29)}…» y listó la carpeta`);
+  });
+
+  it("un `terminar` frenado no es trabajo: ni en la frase ni entre lo que fallo", () => {
+    const piezas = [pieza("correr", "node a.js"), pieza("terminar", "sin ejecutar", { estado: "falla" })];
+    expect(dicho(piezas)).toBe("Ejecutó un comando");
+    expect(resumenDeRacha(piezas).fallaron).toBe(0);
+  });
+
+  it("si no queda nada que contar, cuantas herramientas fueron", () => {
+    const piezas = [pieza("leer_archivo", "a.md", { estado: "falla" }), pieza("editar_archivo", "a.md", { estado: "falla" })];
+    expect(dicho(piezas)).toBe("2 herramientas");
+    expect(resumenDeRacha(piezas).fallaron).toBe(2);
   });
 });

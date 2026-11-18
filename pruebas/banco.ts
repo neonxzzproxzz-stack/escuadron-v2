@@ -272,13 +272,29 @@ export class RedEnMemoria implements RedDeSeguridad {
       const viejo = antes.get(ruta);
       const nuevo = ahora.get(ruta);
       if (viejo && nuevo && viejo.equals(nuevo)) continue;
-      const [mas, menos] = lineasDistintas(viejo, nuevo);
       cambios.archivos++;
+      // Un binario, como en el `--numstat` de git: archivo sin lineas.
+      if (viejo?.includes(0) || nuevo?.includes(0)) {
+        if (cambios.rutas.length < TOPE_RUTAS) {
+          cambios.rutas.push(ruta);
+          cambios.porArchivo.push({ ruta, anadidas: null, quitadas: null });
+        }
+        continue;
+      }
+      const [mas, menos] = lineasDistintas(viejo, nuevo);
       cambios.anadidas += mas;
       cambios.quitadas += menos;
-      if (cambios.rutas.length < TOPE_RUTAS) cambios.rutas.push(ruta);
+      if (cambios.rutas.length < TOPE_RUTAS) {
+        cambios.rutas.push(ruta);
+        cambios.porArchivo.push({ ruta, anadidas: mas, quitadas: menos });
+      }
     }
     return cambios;
+  }
+
+  contenidosEn(punto: string, rutas: string[]): Map<string, Buffer | null> {
+    const foto = this.fotos.get(punto);
+    return new Map(foto ? rutas.map((r) => [r, foto.get(r) ?? null]) : []);
   }
 
   volverA(punto: string): string | null {

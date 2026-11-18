@@ -66,6 +66,7 @@ export function trazaDe(eventos: Evento[]): string {
       case "paso":
       case "trozo":
       case "pensando":
+      case "preparando":
       case "punto":
       case "cancelado":
         break;

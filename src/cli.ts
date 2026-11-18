@@ -93,6 +93,9 @@ function pintarDeshacer(punto: string | undefined, cambios: string | undefined):
 }
 
 export function pintarEnTerminal(evento: Evento): void {
+  // En la terminal no hay linea de actividad: lo que escribe sale al ejecutarse. Y
+  // antes de lo de abajo, que cerraria el parrafo o el pensamiento a medias.
+  if (evento.tipo === "preparando") return;
   // El texto sale por `trozo` segun se genera; cualquier otro evento cierra el
   // parrafo para que no se peguen dos cosas en la misma linea. Menos el
   // razonamiento: con la respuesta a medias, espera a que acabe.

@@ -51,6 +51,27 @@ describe("actividadTras: que hace el turno", () => {
     expect(actividadTras(paso(2), 86_400, despues)).toEqual(despues);
   });
 
+  it("mientras escribe un archivo lo dice, «Creando index.html»; un comando, «Preparando un comando»", () => {
+    // [usuario, 18-11, con su captura de Claude Code: «Creando 10min 16s»] Solo con un
+    // proveedor que manda la llamada a trozos: NVIDIA la manda entera al final.
+    const pensando = tras([[paso(), 1_000]]);
+    const preparando = (nombre: string, extra: { ruta?: string; archivoNuevo?: boolean } = {}): EventoDeVentana =>
+      ({ tipo: "preparando", paso: 1, nombre, ...extra });
+    expect(actividadTras(preparando("escribir_archivo", { ruta: "web/index.html", archivoNuevo: true }), 2_000, pensando))
+      .toEqual({ texto: "Creando index.html", quien: "modelo", desde: 2_000 });
+    expect(actividadTras(preparando("editar_archivo", { ruta: "src/a.ts" }), 2_000, pensando))
+      .toEqual({ texto: "Editando a.ts", quien: "modelo", desde: 2_000 });
+    expect(actividadTras(preparando("correr"), 2_000, pensando))
+      .toEqual({ texto: "Preparando un comando", quien: "modelo", desde: 2_000 });
+    // Sin la ruta aun, el verbo solo. Lo que tiene argumentos cortos (leer, buscar) no se anuncia.
+    expect(actividadTras(preparando("escribir_archivo"), 2_000, pensando)?.texto).toBe("Escribiendo");
+    expect(actividadTras(preparando("leer_archivo", { ruta: "a.md" }), 2_000, pensando)).toEqual(pensando);
+    // Y cuando se ejecuta, ya es la herramienta, desde entonces.
+    const creando = actividadTras(preparando("escribir_archivo", { ruta: "web/index.html", archivoNuevo: true }), 2_000, pensando);
+    expect(actividadTras(herramienta("escribir_archivo", "web/index.html", { archivoNuevo: true }), 61_000, creando))
+      .toEqual({ texto: "Creando index.html", quien: "herramienta", desde: 61_000 });
+  });
+
   it("una pregunta a la persona es esperarla a ella, no al modelo", () => {
     const permiso: EventoDeVentana = { tipo: "permiso", detalle: "borrar a.txt" };
     expect(tras([[paso(), 1_000], [permiso, 2_000]])).toEqual({ texto: "Esperando tu permiso", quien: "persona", desde: 2_000 });
