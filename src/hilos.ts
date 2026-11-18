@@ -191,6 +191,10 @@ const DATOS = z.object({
       salida: z.string().regex(/^[^\r\n]{1,4096}$/).optional(),
     })
     .optional(),
+  // Sin esto zod lo quitaria al leer, y la fila de una lectura reabierta no diria el trozo.
+  lectura: z
+    .object({ desde: z.number().int().positive(), hasta: z.number().int().positive(), total: z.number().int().nonnegative() })
+    .optional(),
   tramos: z
     .array(
       z.object({

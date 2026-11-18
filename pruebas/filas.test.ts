@@ -20,20 +20,24 @@ import type { PiezaDeRacha } from "../src/ventana/filas.js";
 
 describe("el verbo de cada fila", () => {
   it("se conjuga con lo que pasa: haciendo, hecho, o el infinitivo si fallo", () => {
+    // [usuario, 18-11, mirando Claude Code: «dice leyendo, después de leer, leído»]
+    // La fila de un paso, en participio; la linea del grupo sigue contando («Leyó 3 archivos»).
     expect(verbo("editar_archivo", "corriendo", false)).toBe("Editando");
-    expect(verbo("editar_archivo", "bien", false)).toBe("Editó");
-    // «Editó … falló» se contradice: lo que fallo no se hizo.
+    expect(verbo("editar_archivo", "bien", false)).toBe("Editado");
+    // «Editado … falló» se contradice: lo que fallo no se hizo.
     expect(verbo("editar_archivo", "falla", false)).toBe("Editar");
-    expect(verbo("leer_archivo", "bien", false)).toBe("Leyó");
+    expect(verbo("leer_archivo", "bien", false)).toBe("Leído");
+    expect(verbo("listar", "bien", false)).toBe("Listado");
+    expect(verbo("buscar", "bien", false)).toBe("Buscado");
   });
 
   it("escribir un archivo que no existia es crearlo, mientras corre y al acabar", () => {
     expect(verbo("escribir_archivo", "corriendo", true)).toBe("Creando");
-    expect(verbo("escribir_archivo", "bien", true)).toBe("Creó");
+    expect(verbo("escribir_archivo", "bien", true)).toBe("Creado");
     expect(verbo("escribir_archivo", "falla", true)).toBe("Crear");
     // Sobre uno que ya estaba, no.
     expect(verbo("escribir_archivo", "corriendo", false)).toBe("Escribiendo");
-    expect(verbo("escribir_archivo", "bien", false)).toBe("Escribió");
+    expect(verbo("escribir_archivo", "bien", false)).toBe("Escrito");
   });
 
   it("todas las herramientas de la lista tienen el suyo, menos `correr` (va con su `$`) y `plan`", () => {
@@ -57,9 +61,9 @@ describe("la linea de cada herramienta", () => {
   it("el verbo conjugado y lo que toca, en la letra de la ventana", () => {
     const leer = { nombre: "leer_archivo", pista: "src/styles.css" };
     expect(partesDeLinea(leer, "corriendo", false)).toEqual({ verbo: "Leyendo", objeto: "src/styles.css", codigo: false });
-    expect(partesDeLinea(leer, "bien", false)).toEqual({ verbo: "Leyó", objeto: "src/styles.css", codigo: false });
+    expect(partesDeLinea(leer, "bien", false)).toEqual({ verbo: "Leído", objeto: "src/styles.css", codigo: false });
     expect(partesDeLinea(leer, "falla", false)).toEqual({ verbo: "Leer", objeto: "src/styles.css", codigo: false });
-    expect(partesDeLinea({ nombre: "escribir_archivo", pista: "web/index.html" }, "bien", true).verbo).toBe("Creó");
+    expect(partesDeLinea({ nombre: "escribir_archivo", pista: "web/index.html" }, "bien", true).verbo).toBe("Creado");
   });
 
   it("un comando con su descripcion dice lo que hace; sin ella, el comando en la letra del codigo", () => {
@@ -73,7 +77,7 @@ describe("la linea de cada herramienta", () => {
 
   it("listar la carpeta de trabajo dice «la carpeta», no «.»", () => {
     // [su captura, 18-11] «Listó . y leyó 4 archivos»: el punto es la carpeta.
-    expect(partesDeLinea({ nombre: "listar", pista: "." }, "bien", false)).toEqual({ verbo: "Listó", objeto: "la carpeta", codigo: false });
+    expect(partesDeLinea({ nombre: "listar", pista: "." }, "bien", false)).toEqual({ verbo: "Listado", objeto: "la carpeta", codigo: false });
     expect(partesDeLinea({ nombre: "listar", pista: "src" }, "bien", false).objeto).toBe("src");
   });
 });

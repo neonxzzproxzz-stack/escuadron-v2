@@ -243,6 +243,12 @@ export interface DatosDeResultado {
   /** Solo `correr`. */
   correr?: DatosDeCorrer;
   /**
+   * Solo `leer_archivo` que devolvio contenido (no el indice ni un error): las
+   * lineas que devolvio y cuantas tiene el archivo. La ventana dice el trozo
+   * («Leído estilo.css (1–30, 31–60)», como Claude Code; usuario, 18-11-2026).
+   */
+  lectura?: { desde: number; hasta: number; total: number };
+  /**
    * De que esta hecho el texto, en orden y por su largo: suman lo que el texto. Lo
    * que no sea `texto` lo trata alguna cara de otra forma (ver `QueEsElTramo`).
    */

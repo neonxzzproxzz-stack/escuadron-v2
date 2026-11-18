@@ -13,8 +13,9 @@
  *   mas le cuesta a un Celeron con 4 GB. La excepcion es el tema Espejo, que
  *   existe para eso (usuario, 16-11): se elige sabiendolo (ver su seccion).
  * - **Una sola letra, Segoe UI, y tres tamanos** (usuario, 03-11, con una
- *   captura de referencia): 14 px lo que se lee, 13 lo de la maquina y el
- *   armazon, 12 las pistas y las cifras, y 28 solo el saludo. La jerarquia va
+ *   captura de referencia; un punto mas el 18-11, «la siento un poco pequena»):
+ *   15 px lo que se lee, 14 lo de la maquina y el armazon, 13 las pistas y las
+ *   cifras, y 28 solo el saludo. La jerarquia va
  *   con el peso (400 y 600, no hay mas) y con el gris, no con el tamano. La
  *   Segoe UI de siempre, la de su captura: a 13 px se ve igual que la Variable
  *   [medido, 03-11, las dos a 4x junto a la captura]; lo que no era de la
@@ -1448,6 +1449,23 @@ svg {
 .herramienta[open]:not([data-nombre="correr"]) .herramienta-linea {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* Las lineas que leyo, detras del archivo y en gris: «(1–30, 31–60)» (`ponerLectura`). */
+.herramienta-tramo {
+  flex: none;
+  color: var(--tinta-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.herramienta-tramo:empty {
+  display: none;
+}
+
+/* Lo que penso antes de este paso, arriba de lo que se ve al abrirlo (`meterLoPensado`). */
+.herramienta-cuerpo > .pensamiento-texto {
+  margin: 0;
 }
 
 /* Un comando sin su descripcion es el comando tal cual: en la letra del codigo,

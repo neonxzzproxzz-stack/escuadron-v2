@@ -181,6 +181,12 @@ interface Racha {
   } | null;
   /** La persona la abrio o la cerro con la racha en marcha: al acabar se respeta. */
   tocado: boolean;
+  /**
+   * Lo que penso desde el ultimo paso: entra en el paso siguiente (`meterLoPensado`),
+   * como en Claude Code (usuario, 18-11: «junta lo pensó con el paso que viene»). Si
+   * no llega otro paso (contesta con texto), se queda como su fila «Pensó».
+   */
+  pensados: HTMLDetailsElement[];
 }
 
 interface Turno {
@@ -237,7 +243,7 @@ function anadir(nodo: HTMLElement, trabajo = false): HTMLElement {
     columna.append(nodo);
     return nodo;
   }
-  turno.racha ??= { elementos: [], piezas: new Map(), grupo: null, tocado: false };
+  turno.racha ??= { elementos: [], piezas: new Map(), grupo: null, tocado: false, pensados: [] };
   (turno.racha.grupo?.cuerpo ?? columna).append(nodo);
   turno.racha.elementos.push(nodo);
   return nodo;
@@ -1374,6 +1380,66 @@ function ponerCuentas(caja: HTMLDetailsElement, cambio: CambioDeArchivo): void {
   caja.querySelector(".herramienta-linea")!.after(lugar);
 }
 
+/**
+ * Lo que penso desde el paso anterior, dentro de este paso: arriba de lo que se ve
+ * al abrirlo. Su fila «Pensó» se va (usuario, 18-11: once filas para cuatro lecturas
+ * y una escritura eran «muchas cosas»; la mitad eran «Pensó»). Uno vacio (Opus a
+ * veces solo manda la firma) no deja nada.
+ */
+function meterLoPensado(cuerpo: HTMLDivElement): void {
+  const racha = turno.racha;
+  if (!racha) return;
+  const textos: HTMLElement[] = [];
+  for (const pensado of racha.pensados.splice(0)) {
+    const texto = pensado.querySelector<HTMLElement>(".pensamiento-texto");
+    if (texto?.textContent?.trim()) textos.push(texto);
+    pensado.remove();
+    racha.elementos = racha.elementos.filter((e) => e !== pensado);
+  }
+  cuerpo.prepend(...textos);
+}
+
+/**
+ * Las lineas que leyo, detras del archivo y en gris, como Claude Code (usuario,
+ * 18-11, con su captura: «Leído estilo.css (1–30, 31–60)»). Leido entero no lleva
+ * nada. La misma lectura que la fila de antes (el mismo archivo, sin nada entre
+ * medias) va en esa fila, con su trozo detras: si entre las dos lo hubiera
+ * editado, habria otra fila en medio y no se juntan.
+ */
+function ponerLectura(caja: HTMLDetailsElement, lectura: { desde: number; hasta: number; total: number }): void {
+  const anterior = caja.previousElementSibling;
+  const junta =
+    anterior instanceof HTMLDetailsElement &&
+    anterior.dataset["nombre"] === "leer_archivo" &&
+    anterior.dataset["estado"] === "bien" &&
+    anterior.dataset["ruta"] === caja.dataset["ruta"] &&
+    anterior.dataset["lecturas"] !== undefined;
+  const fila = junta ? anterior : caja;
+  const lecturas = [...JSON.parse(fila.dataset["lecturas"] ?? "[]"), lectura] as (typeof lectura)[];
+  fila.dataset["lecturas"] = JSON.stringify(lecturas);
+  if (junta) {
+    // Lo de esta (lo que penso antes y lo que leyo) pasa detras de lo de la otra.
+    fila.querySelector(".herramienta-cuerpo")!.append(...caja.querySelector(".herramienta-cuerpo")!.childNodes);
+    caja.remove();
+    const racha = turno.racha;
+    if (racha) {
+      racha.elementos = racha.elementos.filter((e) => e !== caja);
+      racha.piezas.delete(caja);
+      pintarGrupo();
+    }
+  }
+  const trozos = lecturas.some((l) => l.desde > 1 || l.hasta < l.total)
+    ? `(${lecturas.map((l) => `${l.desde.toLocaleString("es")}–${l.hasta.toLocaleString("es")}`).join(", ")})`
+    : "";
+  let lugar = fila.querySelector<HTMLSpanElement>(".herramienta-tramo");
+  if (!lugar) {
+    lugar = el("span", "herramienta-tramo");
+    fila.querySelector(".herramienta-linea")!.after(lugar);
+  }
+  lugar.textContent = trozos;
+  lugar.title = lecturas.length === 1 ? `De ${lecturas[0]!.total.toLocaleString("es")} líneas` : `${lecturas.length} lecturas`;
+}
+
 // ── Los archivos del turno ─────────────────────────────────────
 
 /**
@@ -1602,8 +1668,10 @@ function pintar(evento: EventoDeVentana): void {
         caja.append(resumen, cuerpo);
         turno.pensando = { el: caja, resumen, cuerpo };
         // Lo que piensa entre herramientas va con ellas: si no, un modelo que razona
-        // en cada paso (Nemotron) partiria cada racha en filas sueltas.
+        // en cada paso (Nemotron) partiria cada racha en filas sueltas. Mientras
+        // piensa es su fila «Pensando…»; al llegar el paso, entra en el.
         anadir(caja, true);
+        turno.racha?.pensados.push(caja);
       }
       turno.pensando.cuerpo.textContent += evento.texto;
       turno.pensando.cuerpo.scrollTop = turno.pensando.cuerpo.scrollHeight;
@@ -1661,6 +1729,8 @@ function pintar(evento: EventoDeVentana): void {
       const cuerpo = el("div", "herramienta-cuerpo");
       if (esComando) cuerpo.append(recuadroDelComando(evento.pista));
       caja.append(resumen, cuerpo);
+      caja.dataset["ruta"] = evento.pista;
+      meterLoPensado(cuerpo);
       turno.herramienta = caja;
       anadir(caja, true);
       contarPieza(caja, { nombre: evento.nombre, pista: evento.pista, estado: "corriendo", nuevo: evento.archivoNuevo === true });
@@ -1696,6 +1766,7 @@ function pintar(evento: EventoDeVentana): void {
       const recuadro = cuerpo.querySelector<HTMLDivElement>(".terminal");
       if (fila.cuerpo !== null && recuadro) ponerSalida(recuadro, fila.cuerpo);
       else if (fila.cuerpo !== null) cuerpo.append(el("pre", "herramienta-salida", fila.cuerpo));
+      if (evento.datos.lectura && fila.estado === "bien") ponerLectura(caja, evento.datos.lectura);
       turno.herramienta = null;
       break;
     }

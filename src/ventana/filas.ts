@@ -1,8 +1,10 @@
 /**
  * Como dice la ventana lo que hace cada herramienta, conjugado como en Claude
- * Code (usuario, 03-11-2026): «Editando estilo.css» mientras corre, «Editó
- * estilo.css +10 −13» al acabar. Si fallo, el infinitivo: «Editó … falló» se
- * contradice, y lo que fallo no se hizo.
+ * Code (usuario, 03-11-2026): «Editando estilo.css» mientras corre, «Editado
+ * estilo.css +10 −13» al acabar (en participio desde el 18-11, como alli: «dice
+ * leyendo, después de leer, leído»). Si fallo, el infinitivo: «Editado … falló»
+ * se contradice, y lo que fallo no se hizo. La linea del grupo cuenta en
+ * preterito («Leyó 3 archivos»: `resumenDeRacha`).
  *
  * Aparte de `ventana.ts` y sin DOM, para probarlo (`pruebas/filas.test.ts`).
  */
@@ -22,20 +24,20 @@ export interface Conjugacion {
  * que hace (su descripcion) o el comando (`partesDeLinea`).
  */
 export const VERBOS: Record<string, Conjugacion> = {
-  leer_archivo: { haciendo: "Leyendo", hecho: "Leyó", fallido: "Leer" },
-  escribir_archivo: { haciendo: "Escribiendo", hecho: "Escribió", fallido: "Escribir" },
-  editar_archivo: { haciendo: "Editando", hecho: "Editó", fallido: "Editar" },
-  mover: { haciendo: "Moviendo", hecho: "Movió", fallido: "Mover" },
-  borrar: { haciendo: "Borrando", hecho: "Borró", fallido: "Borrar" },
-  buscar: { haciendo: "Buscando", hecho: "Buscó", fallido: "Buscar" },
-  ver_codigo: { haciendo: "Analizando", hecho: "Analizó", fallido: "Analizar" },
-  listar: { haciendo: "Listando", hecho: "Listó", fallido: "Listar" },
+  leer_archivo: { haciendo: "Leyendo", hecho: "Leído", fallido: "Leer" },
+  escribir_archivo: { haciendo: "Escribiendo", hecho: "Escrito", fallido: "Escribir" },
+  editar_archivo: { haciendo: "Editando", hecho: "Editado", fallido: "Editar" },
+  mover: { haciendo: "Moviendo", hecho: "Movido", fallido: "Mover" },
+  borrar: { haciendo: "Borrando", hecho: "Borrado", fallido: "Borrar" },
+  buscar: { haciendo: "Buscando", hecho: "Buscado", fallido: "Buscar" },
+  ver_codigo: { haciendo: "Analizando", hecho: "Analizado", fallido: "Analizar" },
+  listar: { haciendo: "Listando", hecho: "Listado", fallido: "Listar" },
   // Solo sale cuando el bucle lo frena (`frenoSinCorrer`): siempre fallido.
-  terminar: { haciendo: "Terminando", hecho: "Terminó", fallido: "Terminar" },
+  terminar: { haciendo: "Terminando", hecho: "Terminado", fallido: "Terminar" },
 };
 
 /** `escribir_archivo` donde no habia nada: crear, no escribir. */
-const CREAR: Conjugacion = { haciendo: "Creando", hecho: "Creó", fallido: "Crear" };
+const CREAR: Conjugacion = { haciendo: "Creando", hecho: "Creado", fallido: "Crear" };
 
 export type EstadoDeFila = "corriendo" | "bien" | "falla" | "sigue";
 
