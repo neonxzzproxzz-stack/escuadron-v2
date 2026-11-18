@@ -22,11 +22,13 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
 import { resolverEjecutable } from "./comando.js";
+import { diferencia } from "./diferencia.js";
+import type { ArchivoCambiado } from "./eventos.js";
 import { esSecreto } from "./lectura.js";
 
 /** Milisegundos por orden de git. Un proyecto grande tarda. */
@@ -102,10 +104,12 @@ export interface Cambios {
   anadidas: number;
   quitadas: number;
   rutas: string[];
+  /** Cada archivo con sus cuentas, con el mismo tope que `rutas`; null en un binario. */
+  porArchivo: Array<{ ruta: string; anadidas: number | null; quitadas: number | null }>;
 }
 
 export function sinCambios(): Cambios {
-  return { archivos: 0, anadidas: 0, quitadas: 0, rutas: [] };
+  return { archivos: 0, anadidas: 0, quitadas: 0, rutas: [], porArchivo: [] };
 }
 
 export function describirCambios(cambios: Cambios): string {
@@ -136,6 +140,11 @@ export interface EntradaDeHistoria {
 export interface RedDeSeguridad {
   crear(etiqueta: string): string | null;
   cambiosDesde(punto: string): Cambios;
+  /**
+   * Lo que tenia cada ruta en ese punto, byte a byte; null si no existia. Las que no
+   * pudo leer no estan. Opcional: sin el, el cierre lleva las cuentas sin los diffs.
+   */
+  contenidosEn?(punto: string, rutas: string[]): Map<string, Buffer | null>;
   volverA(punto: string): string | null;
   readonly motivo: string;
   readonly motivoAlVolver: string;
@@ -345,14 +354,64 @@ export class Puntos implements RedDeSeguridad {
         if (mas === undefined || menos === undefined || ruta === undefined || sobra.length) continue;
         cambios.archivos++;
         // Un binario sale como "-\t-\t": cuenta como archivo, no como lineas.
-        cambios.anadidas += /^\d+$/.test(mas) ? Number(mas) : 0;
-        cambios.quitadas += /^\d+$/.test(menos) ? Number(menos) : 0;
-        if (cambios.rutas.length < TOPE_RUTAS) cambios.rutas.push(ruta.trim().replace(/\\/g, "/"));
+        const anadidas = /^\d+$/.test(mas) ? Number(mas) : null;
+        const quitadas = /^\d+$/.test(menos) ? Number(menos) : null;
+        cambios.anadidas += anadidas ?? 0;
+        cambios.quitadas += quitadas ?? 0;
+        if (cambios.rutas.length < TOPE_RUTAS) {
+          const limpia = ruta.trim().replace(/\\/g, "/");
+          cambios.rutas.push(limpia);
+          cambios.porArchivo.push({ ruta: limpia, anadidas, quitadas });
+        }
       }
       return cambios;
     } catch {
       return sinCambios();
     }
+  }
+
+  /**
+   * Lo que tenia cada ruta en ese punto, en UNA orden (`cat-file --batch`): una por
+   * archivo eran doce procesos mas al cerrar cada turno, y en Windows cada uno cuesta.
+   * Byte a byte (un `Buffer`: el tamano que dice git es en bytes), null si no existia.
+   */
+  contenidosEn(punto: string, rutas: string[]): Map<string, Buffer | null> {
+    const contenidos = new Map<string, Buffer | null>();
+    // El formato primero: un "punto" como `--batch-all-objects` no llega a git.
+    if (!rutas.length || !this.disponible || !this.estrenado || !/^[0-9a-f]{40}$/i.test(punto)) return contenidos;
+    // Una ruta con un salto de linea partiria la entrada: esa, sin leer.
+    const pedidas = rutas.filter((r) => !/[\r\n]/.test(r));
+    const ejecutable = resolverEjecutable(this.git);
+    if (!ejecutable || !pedidas.length) return contenidos;
+    const hecho = spawnSync(ejecutable, [...OPCIONES, "--git-dir", this.almacen, "cat-file", "--batch"], {
+      cwd: this.raiz,
+      input: pedidas.map((r) => `${punto}:${r}\n`).join(""),
+      timeout: ESPERA,
+      windowsHide: true,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    if (hecho.error || hecho.status !== 0) return contenidos;
+    const salida = hecho.stdout;
+    let i = 0;
+    for (const ruta of pedidas) {
+      const fin = salida.indexOf(0x0a, i);
+      if (fin === -1) break;
+      const cabecera = salida.subarray(i, fin).toString("utf8");
+      i = fin + 1;
+      // «<punto>:<ruta> missing»: en el punto no estaba.
+      if (cabecera.endsWith(" missing")) {
+        contenidos.set(ruta, null);
+        continue;
+      }
+      // «<hash> blob <bytes>», el contenido y un salto de linea. Otra cosa (una
+      // carpeta, un «ambiguous») deja el resto sin leer: mejor sin diff que torcido.
+      const [, tipo, bytes] = cabecera.split(" ");
+      const largo = Number(bytes);
+      if (tipo !== "blob" || !Number.isInteger(largo) || i + largo > salida.length) break;
+      contenidos.set(ruta, Buffer.from(salida.subarray(i, i + largo)));
+      i += largo + 1;
+    }
+    return contenidos;
   }
 
   /** No se pudo volver: se dice por que, sin apagar la red. */
@@ -433,4 +492,55 @@ export class Puntos implements RedDeSeguridad {
       return [];
     }
   }
+}
+
+
+/**
+ * Cuantos archivos llevan su diff en el cierre. Cada uno se lee dos veces y se
+ * compara, y el evento viaja entero a la ventana: con doce y el tope de lineas de
+ * `diferencia`, como mucho unos cientos de KB.
+ */
+export const TOPE_DIFERENCIAS = 12;
+/** Por lado: un archivo mas grande no se compara (ni se ensena en una tarjeta). */
+export const TOPE_BYTES_DIFERENCIA = 512 * 1024;
+
+/**
+ * Cada archivo que cambio desde el punto, para la tarjeta del cierre: sus cuentas
+ * (las de git, las del total) y su diff neto desde el punto, con `diferencia`, como el
+ * de una escritura. Sin diff, dicho por que: un archivo de claves (su diff llevaria las
+ * claves a la ventana, con `esSecreto`, el mismo que las tapa al leer), un binario,
+ * un enlace, uno enorme, o pasado `TOPE_DIFERENCIAS`. Lo de ahora se lee del disco;
+ * lo de antes, de la red. Nunca lanza: sin diffs, el cierre sigue.
+ */
+export function archivosCambiados(red: RedDeSeguridad, punto: string, cambios: Cambios, raiz: string): ArchivoCambiado[] {
+  const comparables = cambios.porArchivo.filter((a) => a.anadidas !== null && !esSecreto(a.ruta));
+  const conDiff = new Set(comparables.slice(0, TOPE_DIFERENCIAS).map((a) => a.ruta));
+  let antes = new Map<string, Buffer | null>();
+  try {
+    antes = red.contenidosEn?.(punto, [...conDiff]) ?? antes;
+  } catch {
+    // sin lo de antes no hay diff; las cuentas siguen
+  }
+  return cambios.porArchivo.map((a): ArchivoCambiado => {
+    const base: ArchivoCambiado = { ruta: a.ruta, anadidas: a.anadidas, quitadas: a.quitadas };
+    if (esSecreto(a.ruta)) return { ...base, sinVer: "Puede llevar claves: su diff no se enseña." };
+    if (a.anadidas === null) return { ...base, sinVer: "Es binario: no tiene líneas que enseñar." };
+    if (!conDiff.has(a.ruta)) return { ...base, sinVer: `Solo se enseñan los diffs de los ${TOPE_DIFERENCIAS} primeros archivos.` };
+    if (!antes.has(a.ruta)) return base;
+    const viejo = antes.get(a.ruta) ?? null;
+    let nuevo: Buffer | null = null;
+    try {
+      const donde = path.join(raiz, a.ruta);
+      if (lstatSync(donde).isSymbolicLink()) return { ...base, sinVer: "Es un enlace: no se sigue." };
+      nuevo = readFileSync(donde);
+    } catch {
+      nuevo = null; // ya no esta: lo borro
+    }
+    if ((viejo?.length ?? 0) > TOPE_BYTES_DIFERENCIA || (nuevo?.length ?? 0) > TOPE_BYTES_DIFERENCIA) {
+      return { ...base, sinVer: "Es demasiado grande para enseñarlo aquí." };
+    }
+    if (viejo?.includes(0) || nuevo?.includes(0)) return { ...base, sinVer: "Es binario: no tiene líneas que enseñar." };
+    const cambio = diferencia(viejo === null ? null : viejo.toString("utf8"), nuevo?.toString("utf8") ?? "");
+    return { ...base, cambio, ...(nuevo === null ? { borrado: true as const } : {}) };
+  });
 }

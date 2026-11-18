@@ -291,6 +291,22 @@ describe("los mensajes del SDK, dichos como eventos de escuadron", () => {
     expect(aviso?.texto).toMatch(/\d{1,2}:\d{2}/);
   });
 
+  it("un Bash con `description` la lleva a su fila, en una linea; sin ella, no hay campo", () => {
+    // [usuario, 18-11] La fila de un comando dice que hace, como en Claude Code.
+    const { eventos } = turno([
+      asistente("msg_1", [pide("toolu_a", "Bash", { command: "npm test", description: "Corre las\n pruebas" })]),
+      devuelve("toolu_a", "ok"),
+      asistente("msg_2", [pide("toolu_b", "Bash", { command: "ls" })]),
+      devuelve("toolu_b", "a.txt"),
+      asistente("msg_3", [pide("toolu_c", "Read", { file_path: "<CARPETA>/a.txt", description: "no es de Bash" })]),
+    ]);
+    const filas = deTipo(eventos, "herramienta");
+
+    expect(filas.map((f) => f.descripcion)).toEqual(["Corre las pruebas", undefined, undefined]);
+    expect(filas[1]).not.toHaveProperty("descripcion");
+    expect(filas[2]).not.toHaveProperty("descripcion");
+  });
+
   it("la pista de un archivo es relativa, tambien con c:\\ en vez de C:\\", () => {
     const { eventos } = turno(
       [asistente("msg_1", [pide("toolu_r", "Read", { file_path: "c:\\Users\\x\\proyecto\\src\\a.ts" })])],

@@ -281,8 +281,8 @@ lo estrecho, en el panel.
   el marco de `enmarcarSiDaOrdenes` (`avisoSiDaOrdenes`, que lo pone como tramo).
 - **El bucle no imprime: emite eventos** (`src/eventos.ts`). Uno nuevo sin
   pintar no compila (el `default` con `never` de `cli.ts` y `ventana.ts`), y
-  hay que decidir en `src/ventana/espera.ts` si con él se sigue esperando al
-  modelo. Un `resultado` va SIEMPRE detrás de su `herramienta`: `eventosRotos()`.
+  hay que decidir en `src/ventana/espera.ts` qué dice con él la línea de
+  actividad. Un `resultado` va SIEMPRE detrás de su `herramienta`: `eventosRotos()`.
 - **Una cara solo pinta, lee teclas y pregunta**: lo demás (la cola, la
   pregunta de borrar, el turno en marcha y su corte, guardar el hilo) vive en
   `Sesion` (`src/sesion.ts`), que emite `EventoDeSesion` (los del motor más
@@ -320,7 +320,8 @@ lo estrecho, en el panel.
   [medido, 12-11, `edicion`, N=5; el ahorro de pasos, sin demostrar].
 - **Los tramos leídos, no un booleano**: pisar un archivo entero exige haberlo
   visto entero. Un `.env` se lee TAPADO y no cuenta como leído (se escribirían
-  los asteriscos encima de las claves); tampoco se borra ni se mueve.
+  los asteriscos encima de las claves); tampoco se borra ni se mueve, ni su diff
+  sale en la tarjeta del cierre (`archivosCambiados`, con el mismo `esSecreto`).
 - **Un hueco de tokens NO es un cero** (`src/uso.ts`): en streaming se piden con
   `stream_options: { include_usage: true }`; si aun así faltan se DICE, sin
   estimar ni enseñar un 0, y un total al que le faltan pasos va **PARCIAL**
@@ -335,8 +336,9 @@ lo estrecho, en el panel.
   escalón del retroceso, aunque el proveedor diga 0.
 - **Un silencio de minutos no es un cuelgue**: NVIDIA guarda los argumentos de
   una herramienta y los manda enteros al final [medido, proxy, `4a46e84`]. Por
-  eso no hay contador de lo escrito, la ventana cuenta "Esperando al modelo ·
-  1:05" (`espera.ts`) solo mientras espera AL MODELO, y `SILENCIO_MAX` (5 min)
+  eso no hay contador de lo escrito, la ventana dice qué hace el turno y cuánto
+  lleva («Pensando · 1 min 56 s», «Ejecutando un comando»; `espera.ts`, desde el
+  18-11, como Claude Code: «Pensando» no niega que escriba), y `SILENCIO_MAX` (5 min)
   no baja de lo que tarda en generarse `max_tokens` entero (con 180 s cortaba a
   Nemotron).
 - **`finish_reason: "length"` llega `cortada` y se le DICE (`CORTADA`), no se le

@@ -61,7 +61,8 @@ export const MAX_TOKENS = 8_192;
  * vigilante corto tres veces seguidas la escritura de un index.html: el turno
  * murio con la carpeta vacia. Con el tope de 8.192 y esa velocidad, 300 s deja
  * margen; lo que se pierde es tardar dos minutos mas en ver un proveedor
- * colgado de verdad, y eso la ventana ya lo ensena ("Esperando al modelo").
+ * colgado de verdad, y eso la ventana ya lo ensena (su linea de actividad:
+ * «Pensando · 2 min 10 s»).
  *
  * Es el de `MAX_TOKENS` y el SUELO: con un tope mayor, `silencioPara`.
  */
@@ -436,6 +437,8 @@ export class Ensamblador {
   /** El `finish_reason` del proveedor, si lo dijo. "length" es el tope de tokens. */
   fin: string | null = null;
   private readonly porIndice = new Map<number, LlamadaDeHerramienta>();
+  /** De cada llamada ya dicha (`preparadas`), si ya se dijo su ruta. */
+  private readonly dichas = new Map<number, boolean>();
 
   anadir(trozo: {
     choices?: Array<{
@@ -483,6 +486,26 @@ export class Ensamblador {
     return nuevo;
   }
 
+  /**
+   * Lo nuevo de las llamadas desde la ultima vez: la que empezo a llegar y la ruta que
+   * ya se lee entera en sus argumentos, cada cosa una vez (el evento `preparando`). El
+   * nombre se da por entero cuando llegan sus argumentos: antes puede venir partido.
+   */
+  preparadas(): Array<{ nombre: string; ruta?: string }> {
+    const nuevas: Array<{ nombre: string; ruta?: string }> = [];
+    for (const [indice, llamada] of this.porIndice) {
+      const { name: nombre, arguments: argumentos } = llamada.function;
+      if (!nombre || !argumentos) continue;
+      const conRuta = this.dichas.get(indice);
+      if (conRuta) continue;
+      const ruta = rutaYaEscrita(argumentos);
+      if (conRuta === false && ruta === null) continue;
+      this.dichas.set(indice, ruta !== null);
+      nuevas.push(ruta === null ? { nombre } : { nombre, ruta });
+    }
+    return nuevas;
+  }
+
   get respuesta(): Respuesta {
     const llamadas = [...this.porIndice.entries()]
       .sort(([a], [b]) => a - b)
@@ -493,6 +516,17 @@ export class Ensamblador {
         id: llamada.id || `call_${indice}_${Date.now()}`,
       }));
     return { texto: this.texto, llamadas, ...(this.fin === "length" ? { cortada: true } : {}) };
+  }
+}
+
+/** La `ruta` de unos argumentos a medio llegar, si ya esta entera (con su comilla de cierre). */
+function rutaYaEscrita(argumentos: string): string | null {
+  const encontrada = /"ruta"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(argumentos);
+  if (!encontrada) return null;
+  try {
+    return JSON.parse(`"${encontrada[1]}"`) as string;
+  } catch {
+    return null;
   }
 }
 
@@ -641,6 +675,8 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
             emitido = true;
             alEvento({ tipo: "trozo", paso, texto: nuevo });
           }
+          // Como el razonamiento, tampoco marca `emitido`: es un aviso, no lo escrito.
+          for (const llamada of ensamblador.preparadas()) alEvento({ tipo: "preparando", paso, ...llamada });
         }
         // [medido, 12-09-2026] Abortado a mitad del stream, el iterador del SDK
         // NO lanza: termina como si el modelo hubiera acabado, y esto devolvia

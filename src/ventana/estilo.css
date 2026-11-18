@@ -50,6 +50,15 @@
   --bien: #72e0a6;
   --falla: #ff8f85;
   --alerta: #ffc46b;
+  /* La chispa de la linea de actividad (usuario, 18-11, con una captura de
+     Claude Code: «lo que esta en naranja, diseña algo bonito»). Naranja que
+     tira a oro, como una estrella sobre el azul noche; solo ahi y en el `$` del
+     recuadro de un comando, para que siga diciendo «esto esta pasando». */
+  --chispa: #ff9a5c;
+  --chispa-2: #ffd58a;
+  --chispa-halo: rgba(255, 154, 92, 0.55);
+  /* El tramo claro que cruza el texto de la linea, calido como la chispa. */
+  --chispa-brillo: #fff1e0;
   /* El diff de un archivo (usuario, 05-11, con una captura de Claude: «un
      verde que pegue con nuestro fondo»). El tinte de antes, verde al 11 %
      encima del azul noche, salia azulado (#172532, tono 247 en OKLCH)
@@ -1343,7 +1352,8 @@ svg {
   font-size: var(--t-menor);
 }
 
-.pensamiento summary {
+.pensamiento summary,
+.racha-resumen {
   display: inline-flex;
   align-items: center;
   gap: 0.6rem;
@@ -1353,15 +1363,18 @@ svg {
   transition: color 150ms;
 }
 
-.pensamiento summary:hover {
+.pensamiento summary:hover,
+.racha-resumen:hover {
   color: var(--tinta-2);
 }
 
-.pensamiento summary::-webkit-details-marker {
+.pensamiento summary::-webkit-details-marker,
+.racha-resumen::-webkit-details-marker {
   display: none;
 }
 
-.pensamiento summary::before {
+.pensamiento summary::before,
+.racha-resumen::before {
   content: "";
   width: 0.4rem;
   height: 0.4rem;
@@ -1372,8 +1385,69 @@ svg {
   transition: transform 180ms var(--suave);
 }
 
-.pensamiento[open] summary::before {
+.pensamiento[open] summary::before,
+.racha[open] > .racha-resumen::before {
   transform: rotate(45deg);
+}
+
+/* Lo seguido de un turno, plegado en una linea (`Racha`, en ventana.ts; usuario,
+   18-11, con una captura de Claude Code): la de «Pensó», con su flecha y la
+   frase en gris, la ruta en la letra del codigo y las cuentas en su color, como
+   en la fila. Abierto, lo de siempre debajo. */
+.racha-resumen {
+  color: var(--tinta-3);
+  font-size: var(--t-menor);
+}
+
+.racha-ruta {
+  color: var(--tinta-2);
+  font-family: var(--mono);
+}
+
+.racha-mas,
+.racha-menos {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.racha-mas {
+  color: var(--bien);
+}
+
+.racha-menos {
+  color: var(--falla);
+}
+
+.racha-meta {
+  color: var(--falla);
+  font-size: var(--t-meta);
+  white-space: nowrap;
+}
+
+.racha-meta:empty {
+  display: none;
+}
+
+.racha-cuerpo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hueco);
+  margin-top: var(--hueco);
+}
+
+.racha[open] > .racha-cuerpo {
+  animation: desplegar 200ms var(--suave);
+}
+
+/* Lo que ya se veia y paso al grupo al formarse no vuelve a entrar: solo lo
+   nuevo, como en el hilo. Y el grupo tampoco, que aparece donde ya estaba lo suyo. */
+.racha-cuerpo > * {
+  animation: entrar 240ms var(--suave);
+}
+
+.racha-cuerpo > [data-movido],
+.columna > .racha {
+  animation: none;
 }
 
 .pensamiento-texto {
@@ -1469,6 +1543,19 @@ svg {
   font-weight: 400;
 }
 
+/* Un comando con su descripcion: en la columna del verbo, el icono de una
+   terminal en vez del `$` (detras no va el comando, va lo que hace). */
+.herramienta-nombre.es-comando svg {
+  width: 15px;
+  height: 15px;
+  vertical-align: -3px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 /* La ruta (o el comando) y, al acabar, sus cuentas detras, pegadas a ella
    como en Claude Code: «estilo.css +10 −13». */
 .herramienta-pista {
@@ -1492,6 +1579,18 @@ svg {
 .herramienta[open] .herramienta-ruta {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Lo que hace un comando, dicho por el modelo: es texto para leer, en la letra
+   de la ventana. Abierta la fila sigue en una linea: el comando entero va en su
+   recuadro. */
+.herramienta-titulo {
+  font-family: var(--letra);
+}
+
+.herramienta[data-titulo][open] .herramienta-ruta,
+.herramienta[data-nombre="correr"][open] .herramienta-ruta {
+  white-space: nowrap;
 }
 
 /* En la letra de la ventana y no en la del codigo, como en la captura de
@@ -1652,14 +1751,16 @@ svg {
   color: var(--acento);
 }
 
+/* Lo que devolvio una herramienta, en un recuadro metido en la fila, como el
+   diff y el del comando: abierta, todo lo que se ve dentro es un recuadro. */
 .herramienta-salida {
   max-height: 20rem;
-  margin: 0;
-  /* Empieza en la columna de los argumentos. */
-  padding: 0.75rem 0.9rem 0.85rem calc(0.85rem + 1rem + 0.7rem + var(--ancho-verbo) + 0.7rem);
+  margin: 0.15rem 0.75rem 0.75rem;
+  padding: 0.6rem 0.8rem;
   overflow: auto;
   background: rgba(3, 6, 22, 0.45);
-  border-top: 1px solid var(--borde);
+  border: 1px solid var(--borde);
+  border-radius: 8px;
   color: var(--tinta-2);
   font: var(--t-meta)/1.6 var(--mono);
   white-space: pre-wrap;
@@ -1669,14 +1770,98 @@ svg {
   scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
-/* Al abrirla, la salida baja y se aclara en vez de saltar. Corta: se abre a
-   menudo. La animacion arranca sola cada vez que el `pre` pasa a verse. */
-.herramienta[open] .herramienta-salida {
+/* Al abrirla, lo de dentro baja y se aclara en vez de saltar. Corta: se abre a
+   menudo. La animacion arranca sola cada vez que pasa a verse. */
+.herramienta[open] :is(.herramienta-salida, .terminal) {
   animation: desplegar 200ms var(--suave);
 }
 
-.herramienta:not(:has(+ .herramienta)) .herramienta-salida {
-  border-radius: 0 0 11px 11px;
+/* Lo que se ejecuto, como el recuadro de Claude Code (usuario, 18-11, con su
+   captura): un rotulo arriba con copiar a su derecha, el comando entero en la
+   letra del codigo, y al acabar la salida, separada por un filete. */
+.terminal {
+  margin: 0.15rem 0.75rem 0.75rem;
+  overflow: hidden;
+  background: rgba(3, 6, 22, 0.45);
+  border: 1px solid var(--borde);
+  border-radius: 8px;
+}
+
+.terminal-cabeza {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 1.9rem;
+  padding: 0.3rem 0.35rem 0 0.8rem;
+  color: var(--tinta-3);
+  font-size: var(--t-meta);
+  font-weight: 600;
+}
+
+.terminal-cabeza-salida {
+  border-top: 1px solid var(--borde);
+}
+
+.terminal-comando,
+.terminal-salida {
+  margin: 0;
+  padding: 0.1rem 0.8rem 0.65rem;
+  overflow: auto;
+  font: var(--t-meta)/1.6 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.terminal-comando {
+  max-height: 12rem;
+  color: var(--tinta);
+}
+
+.terminal-salida {
+  max-height: 20rem;
+  color: var(--tinta-2);
+}
+
+.terminal-signo {
+  color: var(--chispa);
+  user-select: none;
+}
+
+/* El de la cabecera se ve siempre: el recuadro ya se abrio para mirarlo. */
+.terminal-copiar {
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: var(--tinta-3);
+  transition:
+    background 150ms ease,
+    color 150ms ease,
+    transform 120ms var(--suave);
+}
+
+.terminal-copiar svg {
+  width: 14px;
+  height: 14px;
+}
+
+.terminal-copiar:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--tinta);
+}
+
+.terminal-copiar:active {
+  transform: scale(0.92);
+}
+
+.terminal-copiar[data-copiado] {
+  color: var(--bien);
 }
 
 /* El cambio de un archivo abierto, como en la captura de Claude del usuario
@@ -1950,15 +2135,138 @@ svg {
   font: var(--t-meta) var(--mono);
 }
 
-/* El reloj de "Esperando al modelo" (`espera.ts`): late como la pildora de
-   arriba, para que se lea vivo y no colgado; las cifras no bailan al contar. */
-.espera .nota-signo {
-  color: var(--acento);
-  animation: latido 1.3s ease-in-out infinite;
+/* La linea de actividad (`espera.ts`): que hace el turno y cuanto lleva, en el
+   canal de las notas. La chispa gira mientras trabaja, para que se lea vivo y no
+   colgado; un brillo recorre el texto, como en Claude Code; las cifras no bailan
+   al contar. */
+.actividad {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding-left: calc(0.85rem + 1px);
+  font-size: var(--t-menor);
+  animation: entrar 220ms var(--suave);
 }
 
-.espera .nota-cuerpo {
+/* Una estrella de cuatro puntas, como las del fondo, y otra pequena arriba a la
+   derecha que titila a su ritmo. El halo, en la caja (`drop-shadow`): en la
+   estrella, el `clip-path` se lo comeria. Solo se anima `transform` y
+   `opacity`, que no repintan. */
+.chispa {
+  position: relative;
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  filter: drop-shadow(0 0 3px var(--chispa-halo));
+}
+
+.chispa::before,
+.chispa::after {
+  content: "";
+  position: absolute;
+  background: linear-gradient(135deg, var(--chispa-2), var(--chispa) 70%);
+  /* Las puntas interiores a un tercio: mas cerca del centro salia un aspa fina
+     que a 13 px no se leia como estrella [visto a 3x, 18-11]. */
+  clip-path: polygon(50% 0, 64% 36%, 100% 50%, 64% 64%, 50% 100%, 36% 64%, 0 50%, 36% 36%);
+}
+
+.chispa::before {
+  inset: 0;
+  animation: chispa-girar 2.4s var(--suave) infinite;
+}
+
+.chispa::after {
+  top: -0.25rem;
+  right: -0.35rem;
+  width: 0.55rem;
+  height: 0.55rem;
+  animation: chispa-titilar 1.2s ease-in-out infinite;
+}
+
+/* Un cuarto de vuelta por ciclo: la estrella tiene cuatro puntas, asi que el
+   final es el principio y no se nota el salto. */
+@keyframes chispa-girar {
+  0% {
+    transform: rotate(0) scale(0.82);
+  }
+  50% {
+    transform: rotate(45deg) scale(1.06);
+  }
+  100% {
+    transform: rotate(90deg) scale(0.82);
+  }
+}
+
+@keyframes chispa-titilar {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.55);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Con una herramienta en marcha, a ritmo de motor: vuelta seguida y sin pausa. */
+.actividad[data-quien="herramienta"] .chispa::before {
+  animation: chispa-girar 1.3s linear infinite;
+}
+
+/* Esperandote a ti: quieta, solo late. Girar seria meter prisa. */
+.actividad[data-quien="persona"] .chispa::before {
+  transform: scale(0.9);
+  animation: latido 1.6s ease-in-out infinite;
+}
+
+.actividad[data-quien="persona"] .chispa::after {
+  animation: none;
+  opacity: 0;
+}
+
+/* El brillo: un tramo claro y calido que cruza el texto de izquierda a
+   derecha. El texto es su fondo recortado; en reposo, el gris de siempre. */
+.actividad-texto {
+  background: linear-gradient(
+      100deg,
+      var(--tinta-2) 0 40%,
+      var(--chispa-brillo) 50%,
+      var(--tinta-2) 60% 100%
+    )
+    0 0 / 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: brillo 2.4s linear infinite;
+}
+
+@keyframes brillo {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+.actividad[data-quien="persona"] .actividad-texto {
+  animation: none;
+}
+
+.actividad-tiempo {
+  color: var(--tinta-3);
+  font-size: var(--t-meta);
   font-variant-numeric: tabular-nums;
+}
+
+/* Sin movimiento: el texto, sin el recorte (con el brillo quieto se veria a
+   medias), y la estrella, quieta del todo. */
+@media (prefers-reduced-motion: reduce) {
+  .actividad-texto {
+    background: none;
+    color: var(--tinta-2);
+  }
 }
 
 .boton-texto {
@@ -2044,6 +2352,143 @@ svg {
 .cierre-cortado > p {
   margin: 0;
   white-space: pre-wrap;
+}
+
+/* Los archivos del turno (usuario, 18-11, con una captura de Claude Code, «sin
+   copiarle todo»): una tarjeta como el parte, «Editó 2 archivos +215 −111», que
+   se abre en la lista, y cada archivo en su diff. Con uno solo, el diff directo. */
+.archivos {
+  background: var(--panel);
+  border: 1px solid var(--borde);
+  border-radius: 12px;
+  font-size: var(--t-menor);
+}
+
+.archivos-resumen,
+.archivo > summary {
+  list-style: none;
+  cursor: pointer;
+  transition: background 150ms;
+}
+
+.archivos-resumen::-webkit-details-marker,
+.archivo > summary::-webkit-details-marker {
+  display: none;
+}
+
+.archivos-resumen {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.7rem 1rem;
+  border-radius: inherit;
+}
+
+.archivos[open] > .archivos-resumen {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.archivos-resumen:hover,
+.archivo > summary:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.archivos-resumen > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--tinta-3);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.archivos-titulo {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--tinta);
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.archivos-ruta,
+.archivo-ruta {
+  font-family: var(--mono);
+  font-weight: 400;
+}
+
+/* El pico de las dos, el de las filas de herramienta: a la derecha, gira al abrir. */
+.archivos-resumen::after,
+.archivo > summary::after {
+  content: "";
+  flex: none;
+  width: 0.35rem;
+  height: 0.35rem;
+  margin: 0 0.15rem 0 0.35rem;
+  border-right: 1.5px solid var(--tinta-3);
+  border-bottom: 1.5px solid var(--tinta-3);
+  transform: rotate(-45deg);
+  transition: transform 180ms var(--suave);
+}
+
+.archivos[open] > .archivos-resumen::after,
+.archivo[open] > summary::after {
+  transform: rotate(45deg);
+}
+
+.archivos-lista {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--borde);
+}
+
+.archivos-lista > li + li {
+  border-top: 1px solid var(--borde);
+}
+
+/* Debajo del titulo, donde empieza su texto: el icono queda solo a la izquierda. */
+.archivo > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.5rem 1rem 0.5rem 2.6rem;
+}
+
+.archivo-ruta {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--tinta-2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.archivo-etiqueta {
+  color: var(--tinta-3);
+  font-size: var(--t-meta);
+}
+
+.archivo-etiqueta:empty {
+  display: none;
+}
+
+.archivo-sin-ver,
+.archivos-mas {
+  margin: 0;
+  padding: 0.1rem 1rem 0.7rem 2.6rem;
+  color: var(--tinta-3);
+}
+
+.archivos-mas {
+  padding-top: 0.5rem;
+}
+
+.archivos[open] :is(.cambio, .archivo-sin-ver) {
+  animation: desplegar 200ms var(--suave);
 }
 
 /* El parte del turno: lo que cambio, lo que costo y los pasos, con las mismas
@@ -4069,6 +4514,20 @@ svg {
   --nueva-fondo-encima: rgba(255, 255, 255, 0.19);
   --nueva-filo: rgba(255, 255, 255, 0.25);
   --nueva-filo-encima: rgba(255, 255, 255, 0.3);
+  /* La chispa, blanca (usuario, 18-11: «que la estrella cambie a blanco en el
+     modo oscuro»): sobre el gris, el naranja era lo unico con color. Blanca con
+     un punto de gris abajo, para que se lea la forma; el halo y el brillo del
+     texto, sin el calido. */
+  --chispa: #c9ccd6;
+  --chispa-2: #ffffff;
+  --chispa-halo: rgba(255, 255, 255, 0.45);
+  --chispa-brillo: #ffffff;
+}
+
+/* El `$` del recuadro de un comando va con la chispa; blanca, se confundia con
+   el comando: aqui, el gris de lo secundario. */
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .terminal-signo {
+  color: var(--tinta-3);
 }
 
 /*
@@ -4112,6 +4571,7 @@ svg {
 }
 
 :root:is([data-tema="oscuro"], [data-tema="espejo"]) .herramienta-salida,
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .terminal,
 :root:is([data-tema="oscuro"], [data-tema="espejo"]) .cambio {
   background: rgba(0, 0, 0, 0.28);
 }
@@ -4384,7 +4844,7 @@ svg {
    turno y la pregunta ya contestada. La pregunta, en su regla: dentro del
    `:is()`, su especificidad pasaria a todas, y lo de abajo (las filas pegadas,
    el parte sin caja) ya no podria con ella. */
-:root[data-tema="espejo"] :is(.plan, .herramienta, .parte),
+:root[data-tema="espejo"] :is(.plan, .herramienta, .parte, .archivos),
 :root[data-tema="espejo"] .pregunta:not(.pregunta-correr)[data-contestada] {
   background: var(--espejo-fondo);
   border-color: var(--espejo-filo);

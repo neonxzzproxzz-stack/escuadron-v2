@@ -11,7 +11,7 @@
  * doble Ctrl+C para salir son de la terminal; los botones, de la ventana.
  */
 
-import { PISTA_DEL_FRENO, normalizarPlan, pistaDe, resumenRepiteElTexto } from "./bucle.js";
+import { PISTA_DEL_FRENO, descripcionDe, normalizarPlan, pistaDe, resumenRepiteElTexto } from "./bucle.js";
 import type {
   Conversacion, EstadoDeConversacion, OpcionesDeTurno, Permiso, PeticionDePermiso, RespuestaDePermiso, Vuelta,
 } from "./bucle.js";
@@ -466,7 +466,7 @@ export function repasar(
   const cambioEn = new Map(cambios.map(({ mensaje, cambio }) => [mensaje, cambio]));
   const eventos: EventoDeSesion[] = [];
   /** Las llamadas que esperan su respuesta, para pintar cada una justo delante de ella. */
-  const pendientes = new Map<string, { nombre: string; pista: string }>();
+  const pendientes = new Map<string, { nombre: string; pista: string; descripcion?: string }>();
   /** Los `terminar` que esperan la suya: lo que recibieron dice si cerraron o se frenaron. */
   const cierres = new Map<string, { resumen: string; texto: string | null }>();
   let abierto = false;
@@ -493,7 +493,7 @@ export function repasar(
         } else if (nombre === "terminar") {
           cierres.set(llamada.id, { resumen: String(args["resumen"] ?? "").trim(), texto: mensaje.content });
         } else {
-          pendientes.set(llamada.id, { nombre, pista: pistaDe(args) });
+          pendientes.set(llamada.id, { nombre, pista: pistaDe(args), ...descripcionDe(nombre, args) });
         }
       }
     } else if (mensaje.role === "tool") {

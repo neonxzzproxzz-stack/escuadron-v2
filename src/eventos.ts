@@ -46,6 +46,16 @@ export type Evento =
    * Solo se ensena: no vuelve al historial ni se le reenvia al modelo.
    */
   | { tipo: "pensando"; paso: number; texto: string }
+  /**
+   * El modelo empezo a escribir una llamada a `nombre`, y `ruta` en cuanto se lee
+   * entera en lo que va llegando: la linea de actividad dice «Creando index.html»
+   * mientras escribe el archivo (usuario, 18-11, con su captura de Claude Code).
+   * `archivoNuevo` lo pone el bucle, que ve la carpeta. Solo con un proveedor que
+   * manda las llamadas a trozos: [medido, 18-11] NVIDIA con Nemotron 3 Ultra la manda
+   * entera al final (nombre y 1.072 caracteres en un trozo, tras 5,1 s callado), y ahi
+   * sale justo antes de ejecutarla. No es lo escrito: eso es su `herramienta`.
+   */
+  | { tipo: "preparando"; paso: number; nombre: string; ruta?: string; archivoNuevo?: boolean }
   /** El parrafo cerrado. La cara sabe que ya no crece. */
   | { tipo: "textoFin"; paso: number; texto: string }
   /**
@@ -54,8 +64,13 @@ export type Evento =
    * `archivoNuevo`: un `escribir_archivo` donde aun no hay archivo. La cara dice
    * «Creando» y no «Escribiendo» mientras corre, como Claude Code (usuario,
    * 03-11-2026); al acabar ya lo dice el `cambio`.
+   *
+   * `descripcion`: lo que hace un `correr`, en palabras del modelo (el Bash de Claude
+   * Code trae la suya). La ventana la pone de titulo de la fila y ensena el comando al
+   * abrirla, como Claude Code (usuario, 18-11-2026). Solo `correr`, ya en una linea y
+   * con tope (`descripcionDeComando`); sin ella, la fila es el comando, como antes.
    */
-  | { tipo: "herramienta"; paso: number; nombre: string; pista: string; archivoNuevo?: boolean }
+  | { tipo: "herramienta"; paso: number; nombre: string; pista: string; archivoNuevo?: boolean; descripcion?: string }
   /**
    * `texto`, lo que lee el modelo; `datos`, lo que el resultado dice de si (si fallo,
    * el codigo de un `correr`, de que esta hecho el texto...): las caras pintan por
@@ -144,6 +159,30 @@ export interface ResumenDeCambios {
   rutas: string[];
   /** Ya dicho en palabras, para que todas las caras lo cuenten igual. */
   texto: string;
+  /**
+   * Cada archivo, para la tarjeta «Editó 2 archivos» del cierre (usuario, 18-11, con
+   * una captura de Claude Code). Lo pone el cierre de un turno con punto; deshacer y
+   * su previa no lo necesitan, y pueden traerlo sin diffs.
+   */
+  porArchivo?: ArchivoCambiado[];
+}
+
+/**
+ * Un archivo que cambio desde el punto. Las cuentas son las de git (`--numstat`), las
+ * mismas que el total; el diff, el neto desde el punto (`diferencia`), como el de una
+ * escritura, y con su `creado`. Sin diff, `sinVer` dice por que: un binario, un
+ * archivo de claves (su diff llevaria las claves a la ventana), uno enorme, o pasado
+ * el tope de archivos (`archivosCambiados`, en `puntos.ts`).
+ */
+export interface ArchivoCambiado {
+  ruta: string;
+  /** null en un binario: git no le cuenta lineas. */
+  anadidas: number | null;
+  quitadas: number | null;
+  cambio?: CambioDeArchivo;
+  /** Estaba en el punto y ya no esta. */
+  borrado?: true;
+  sinVer?: string;
 }
 
 /**
@@ -490,4 +529,23 @@ export function eventosRotos(eventos: Evento[]): string {
     }
   }
   return "";
+}
+
+/**
+ * Lo mas largo que llega a la fila una `descripcion`: es un titulo, de una linea. Claude
+ * Code pide de 5 a 10 palabras en la suya; esto deja el doble antes de cortar.
+ */
+export const DESCRIPCION_MAX = 100;
+
+/**
+ * La `descripcion` de un `herramienta`, de lo que escribio el modelo: en una linea, sin
+ * espacios de mas y con tope. Lo que no es texto, o es solo espacio, no se ensena. Aqui y
+ * no en una cara porque la escriben dos motores (el de escuadron y el traductor de Claude
+ * Code) y el repintado de un hilo, y las tres tienen que decir lo mismo.
+ */
+export function descripcionDeComando(valor: unknown): string | undefined {
+  if (typeof valor !== "string") return undefined;
+  const linea = valor.replace(/\s+/g, " ").trim();
+  if (!linea) return undefined;
+  return linea.length > DESCRIPCION_MAX ? `${linea.slice(0, DESCRIPCION_MAX - 1).trimEnd()}…` : linea;
 }

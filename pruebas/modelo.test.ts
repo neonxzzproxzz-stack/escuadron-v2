@@ -24,6 +24,7 @@ import {
   rechazaElUso,
 } from "../src/modelo.js";
 import { esquemaParaElModelo, NOMBRES } from "../src/herramientas.js";
+import type { Evento } from "../src/eventos.js";
 
 /** Un trozo del stream, con la forma que manda la API. */
 const trozo = (delta: unknown) => ({ choices: [{ delta: delta as never }] });
@@ -48,6 +49,31 @@ describe("Ensamblador", () => {
     const [llamada] = e.respuesta.llamadas;
     expect(llamada).toMatchObject({ id: "call_1", function: { name: "leer_archivo" } });
     expect(JSON.parse(llamada!.function.arguments)).toEqual({ ruta: "a.ts" });
+  });
+
+  it("dice la llamada que empieza a llegar y, en cuanto se lee entera, su ruta; cada cosa una vez", () => {
+    // [usuario, 18-11: «Creando» como en Claude Code] Mientras el modelo escribe un
+    // archivo grande, la ventana dice cual: el nombre llega antes que los argumentos.
+    const e = new Ensamblador();
+    e.anadir(trozo({ tool_calls: [{ index: 0, id: "c", function: { name: "escribir_" } }] }));
+    // El nombre puede llegar partido: hasta que llegan sus argumentos no se da por entero.
+    expect(e.preparadas()).toEqual([]);
+    e.anadir(trozo({ tool_calls: [{ index: 0, function: { name: "archivo", arguments: '{"ru' } }] }));
+    expect(e.preparadas()).toEqual([{ nombre: "escribir_archivo" }]);
+    e.anadir(trozo({ tool_calls: [{ index: 0, function: { arguments: 'ta": "web/in' } }] }));
+    expect(e.preparadas()).toEqual([]);
+    e.anadir(trozo({ tool_calls: [{ index: 0, function: { arguments: 'dex.html", "contenido": "<h1>' } }] }));
+    expect(e.preparadas()).toEqual([{ nombre: "escribir_archivo", ruta: "web/index.html" }]);
+    e.anadir(trozo({ tool_calls: [{ index: 0, function: { arguments: 'Hola</h1>"}' } }] }));
+    expect(e.preparadas()).toEqual([]);
+  });
+
+  it("con todo de una vez (asi lo manda NVIDIA), nombre y ruta en un solo aviso", () => {
+    // [medido, 18-11, Nemotron 3 Ultra] nombre y 1.072 caracteres en un trozo, tras 5,1 s callado.
+    const e = new Ensamblador();
+    e.anadir(trozo({ tool_calls: [{ index: 0, id: "c", function: { name: "editar_archivo", arguments: '{"ruta":"src\\\\a.ts","viejo":"x","nuevo":"y"}' } }] }));
+    expect(e.preparadas()).toEqual([{ nombre: "editar_archivo", ruta: "src\\a.ts" }]);
+    expect(e.preparadas()).toEqual([]);
   });
 
   it("no mezcla dos llamadas cuyos trozos vienen intercalados", () => {
@@ -378,6 +404,27 @@ describe("crearPedir no se cuelga ni reintenta a escondidas", () => {
       pedir([{ role: "user", content: "hola" }], { paso: 1, alEvento: () => {} }),
     ).rejects.toThrow(/pide esperar 301 s/);
     expect(peticiones).toBe(1);
+  }, 20_000);
+
+  it("mientras llega una llamada a trozos avisa de cual es (`preparando`), sin contarlo como lo escrito", async () => {
+    await levantar((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const llamada = (args: string, extra: Record<string, unknown> = {}) =>
+        `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, ...extra, function: { ...extra["function"] as object, arguments: args } }] } }] })}\n\n`;
+      res.write(llamada('{"ruta": "web/hola.html", ', { id: "c1", function: { name: "escribir_archivo" } }));
+      res.write(llamada('"contenido": "<h1>Hola</h1>"}'));
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "tool_calls" }] })}\n\n`);
+      res.end("data: [DONE]\n\n");
+    });
+    const pedir = crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 0 });
+    const vistos: Evento[] = [];
+
+    const respuesta = await pedir([{ role: "user", content: "hola" }], { paso: 3, alEvento: (e) => vistos.push(e) });
+
+    expect(vistos.filter((e) => e.tipo === "preparando")).toEqual([
+      { tipo: "preparando", paso: 3, nombre: "escribir_archivo", ruta: "web/hola.html" },
+    ]);
+    expect(respuesta.llamadas).toHaveLength(1);
   }, 20_000);
 
   it("un proveedor que manda las cabeceras y se calla se corta, y lo dice", async () => {

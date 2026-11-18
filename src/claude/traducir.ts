@@ -18,6 +18,7 @@ import path from "node:path";
 import { z } from "zod";
 
 import { TOPE_LARGO_DE_LINEA, TOPE_LINEAS_ENSENADAS, diferencia } from "../diferencia.js";
+import { descripcionDeComando } from "../eventos.js";
 import type { CambioDeArchivo, Evento, LineaDeCambio, UsoDelTurno } from "../eventos.js";
 import { usoDelPlan } from "../piloto/claude.js";
 import type { UsoDelPlan } from "../piloto/claude.js";
@@ -162,6 +163,11 @@ function pistaDe(herramienta: string, entrada: Record<string, unknown>, carpeta:
   return texto(entrada["command"]) ?? texto(entrada["file_path"]) ?? texto(entrada["pattern"]) ?? texto(entrada["path"]) ?? "";
 }
 
+/** Lo de la fila de una pendiente: su nombre, su pista y, si la trae, su descripcion. */
+function filaDe(p: { nombre: string; pista: string; descripcion: string | undefined }): { nombre: string; pista: string; descripcion?: string } {
+  return { nombre: p.nombre, pista: p.pista, ...(p.descripcion ? { descripcion: p.descripcion } : {}) };
+}
+
 /** El archivo que escribe una herramienta que escribe, relativo a la carpeta. */
 function rutaQueToca(herramienta: string, entrada: Record<string, unknown>, carpeta: string): string | undefined {
   if (!ESCRIBEN.has(herramienta)) return undefined;
@@ -285,6 +291,8 @@ interface Pendiente {
   /** El de Claude Code: `ESCRIBEN` y `SOLO_MIRAN` van por el. */
   crudo: string;
   pista: string;
+  /** La `description` de un Bash, para el titulo de su fila (`descripcionDeComando`). */
+  descripcion: string | undefined;
   ruta: string | undefined;
   /** Su `herramienta` ya salio: es la fila abierta. */
   emitida: boolean;
@@ -413,7 +421,7 @@ export class Traductor {
       const p = this.pendientes.get(unica)!;
       p.emitida = true;
       this.abierta = unica;
-      eventos.push({ tipo: "herramienta", paso: this.paso, nombre: p.nombre, pista: p.pista });
+      eventos.push({ tipo: "herramienta", paso: this.paso, ...filaDe(p) });
     }
     return eventos;
   }
@@ -423,6 +431,7 @@ export class Traductor {
       nombre: NOMBRES[nombre] ?? nombre,
       crudo: nombre,
       pista: pistaDe(nombre, entrada, this.carpeta),
+      descripcion: nombre === "Bash" ? descripcionDeComando(entrada["description"]) : undefined,
       ruta: rutaQueToca(nombre, entrada, this.carpeta),
       emitida: false,
     });
@@ -459,7 +468,7 @@ export class Traductor {
         continue;
       }
       const fila: Evento = {
-        tipo: "herramienta", paso: this.paso, nombre: p.nombre, pista: p.pista, ...(cambio?.creado ? { archivoNuevo: true } : {}),
+        tipo: "herramienta", paso: this.paso, ...filaDe(p), ...(cambio?.creado ? { archivoNuevo: true } : {}),
       };
       // Con otra fila abierta, la suya iria en medio de aquella y su resultado: espera.
       if (this.abierta !== null) this.enEspera.push(fila, salida);

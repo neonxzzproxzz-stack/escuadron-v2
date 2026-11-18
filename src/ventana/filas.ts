@@ -114,3 +114,198 @@ export function filaAcabada(evento: {
   if (evento.cambio) return { estado, meta, cuerpo: sinTramos(evento.texto, datos, "loDiceElDiff").trim() || null };
   return { estado, meta, cuerpo: sinTramos(evento.texto, datos, "codigo") || "(sin salida)" };
 }
+
+// ── Lo seguido, en una frase ────────────────────────────────────
+
+/** El nombre del archivo, sin su carpeta: una frase corta, y la fila ya lleva la ruta entera. */
+export function nombreDe(ruta: string): string {
+  return ruta.split(/[\\/]/).filter(Boolean).at(-1) ?? ruta;
+}
+
+/** Lo mas largo de un patron de `buscar` que sale en una frase. */
+export const BUSQUEDA_MAX = 30;
+
+export function patronCorto(patron: string): string {
+  return patron.length > BUSQUEDA_MAX ? `${patron.slice(0, BUSQUEDA_MAX - 1)}…` : patron;
+}
+
+/** Una fila de herramienta, para la frase de su grupo. */
+export interface PiezaDeRacha {
+  nombre: string;
+  pista: string;
+  estado: EstadoDeFila;
+  /** `escribir_archivo` donde no habia nada. */
+  nuevo: boolean;
+  /** Lo que cambio, si escribio de verdad (el `cambio` de su resultado). */
+  anadidas?: number;
+  quitadas?: number;
+}
+
+/** Un trozo de la frase: la ruta y las cuentas van aparte para pintarlas con su letra y su color. */
+export interface TramoDeResumen {
+  es: "texto" | "ruta" | "mas" | "menos";
+  texto: string;
+  /** La ruta entera, para el `title` de una `ruta`. */
+  completa?: string;
+}
+
+/** Cada cosa que se hizo, en el orden en que paso por primera vez. */
+type Hecho =
+  | { es: "comandos"; n: number }
+  | { es: "leidos"; rutas: string[] }
+  | { es: "listados"; rutas: string[] }
+  | { es: "movidos"; rutas: string[] }
+  | { es: "borrados"; rutas: string[] }
+  | { es: "busquedas"; patrones: string[] }
+  | { es: "analisis"; n: number }
+  | { es: "escritos"; archivos: Map<string, { nuevo: boolean; anadidas: number; quitadas: number }> }
+  | { es: "otras"; nombres: string[] };
+
+/**
+ * Las herramientas seguidas de un turno, en una frase: «Ejecutó 2 comandos y editó
+ * espera.test.ts +101 −52», como la linea plegable de Claude Code (usuario, 18-11).
+ *
+ * Solo lo que ya acabo: lo que corre aun no lo hizo, y ya lo dice la linea de
+ * actividad. Un comando que fallo se ejecuto igual; una edicion que fallo no edito
+ * nada: no se cuenta como hecha, va en `fallaron`. Un `terminar` frenado no es
+ * trabajo (es el bucle diciendole que verifique): ni una cosa ni otra.
+ */
+export function resumenDeRacha(piezas: PiezaDeRacha[]): { tramos: TramoDeResumen[]; fallaron: number } {
+  const trabajo = piezas.filter((p) => p.nombre !== "terminar");
+  const fallaron = trabajo.filter((p) => p.estado === "falla").length;
+  const hechos: Hecho[] = [];
+  const de = <E extends Hecho["es"]>(es: E, nuevo: () => Extract<Hecho, { es: E }>): Extract<Hecho, { es: E }> => {
+    const ya = hechos.find((h): h is Extract<Hecho, { es: E }> => h.es === es);
+    if (ya) return ya;
+    const hecho = nuevo();
+    hechos.push(hecho);
+    return hecho;
+  };
+  const sinRepetir = (lista: string[], valor: string): void => {
+    if (!lista.includes(valor)) lista.push(valor);
+  };
+
+  for (const p of trabajo) {
+    if (p.estado === "corriendo") continue;
+    if (p.nombre === "correr") {
+      de("comandos", () => ({ es: "comandos", n: 0 })).n++;
+      continue;
+    }
+    if (p.estado === "falla") continue;
+    switch (p.nombre) {
+      case "leer_archivo":
+        sinRepetir(de("leidos", () => ({ es: "leidos", rutas: [] })).rutas, p.pista);
+        break;
+      case "listar":
+        sinRepetir(de("listados", () => ({ es: "listados", rutas: [] })).rutas, p.pista);
+        break;
+      case "mover":
+        sinRepetir(de("movidos", () => ({ es: "movidos", rutas: [] })).rutas, p.pista);
+        break;
+      case "borrar":
+        sinRepetir(de("borrados", () => ({ es: "borrados", rutas: [] })).rutas, p.pista);
+        break;
+      case "buscar":
+        de("busquedas", () => ({ es: "busquedas", patrones: [] })).patrones.push(p.pista);
+        break;
+      case "ver_codigo":
+        de("analisis", () => ({ es: "analisis", n: 0 })).n++;
+        break;
+      case "escribir_archivo":
+      case "editar_archivo": {
+        // Por archivo: el que se creo en esta racha sigue siendo «creado» aunque luego se edite.
+        const archivos = de("escritos", () => ({ es: "escritos", archivos: new Map() })).archivos;
+        const ya = archivos.get(p.pista) ?? { nuevo: p.nombre === "escribir_archivo" && p.nuevo, anadidas: 0, quitadas: 0 };
+        ya.anadidas += p.anadidas ?? 0;
+        ya.quitadas += p.quitadas ?? 0;
+        archivos.set(p.pista, ya);
+        break;
+      }
+      default:
+        sinRepetir(de("otras", () => ({ es: "otras", nombres: [] })).nombres, p.nombre);
+    }
+  }
+
+  const frases = hechos.flatMap((h) => fraseDe(h));
+  if (!frases.length) {
+    const n = trabajo.length;
+    return { tramos: [{ es: "texto", texto: `${n} ${n === 1 ? "herramienta" : "herramientas"}` }], fallaron };
+  }
+  const tramos: TramoDeResumen[] = [];
+  frases.forEach((frase, i) => {
+    if (i > 0) tramos.push({ es: "texto", texto: i === frases.length - 1 ? " y " : ", " });
+    tramos.push(...frase);
+  });
+  const primero = tramos[0]!;
+  tramos[0] = { ...primero, texto: primero.texto.charAt(0).toUpperCase() + primero.texto.slice(1) };
+  return { tramos, fallaron };
+}
+
+const texto = (t: string): TramoDeResumen => ({ es: "texto", texto: t });
+const ruta = (completa: string): TramoDeResumen => ({ es: "ruta", texto: nombreDe(completa), completa });
+
+/** «verbo nombre» con uno, «verbo N cosas» con varios. */
+function unoOVarios(verbo: string, rutas: string[], cosas: string): TramoDeResumen[] {
+  return rutas.length === 1 ? [texto(`${verbo} `), ruta(rutas[0]!)] : [texto(`${verbo} ${rutas.length} ${cosas}`)];
+}
+
+/** Las cuentas detras de lo escrito, sin el lado que es cero (`cuentas`). */
+function conCuentas(anadidas: number, quitadas: number): TramoDeResumen[] {
+  const { texto: dichas } = cuentas({ creado: false, anadidas, quitadas, tramos: [], sinEnsenar: 0, aproximado: false });
+  if (!dichas) return [];
+  const [mas, menos] = dichas;
+  return [
+    ...(mas ? [texto(" "), { es: "mas" as const, texto: mas }] : []),
+    ...(menos ? [texto(" "), { es: "menos" as const, texto: menos }] : []),
+  ];
+}
+
+/** Lo escrito, separado en creado y editado, cada uno con sus cuentas. */
+function escritos(archivos: Map<string, { nuevo: boolean; anadidas: number; quitadas: number }>): TramoDeResumen[][] {
+  const frases: TramoDeResumen[][] = [];
+  for (const nuevo of [true, false]) {
+    const estos = [...archivos].filter(([, a]) => a.nuevo === nuevo);
+    if (!estos.length) continue;
+    const verbo = nuevo ? "creó" : "editó";
+    const anadidas = estos.reduce((suma, [, a]) => suma + a.anadidas, 0);
+    const quitadas = estos.reduce((suma, [, a]) => suma + a.quitadas, 0);
+    frases.push([...unoOVarios(verbo, estos.map(([r]) => r), "archivos"), ...conCuentas(anadidas, quitadas)]);
+  }
+  return frases;
+}
+
+function fraseDe(hecho: Hecho): TramoDeResumen[][] {
+  switch (hecho.es) {
+    case "comandos":
+      return [[texto(hecho.n === 1 ? "ejecutó un comando" : `ejecutó ${hecho.n} comandos`)]];
+    case "leidos":
+      return [unoOVarios("leyó", hecho.rutas, "archivos")];
+    case "listados":
+      return [
+        hecho.rutas.length === 1
+          ? [texto(`listó ${hecho.rutas[0] || "la carpeta"}`)]
+          : [texto(`listó ${hecho.rutas.length} carpetas`)],
+      ];
+    case "movidos":
+      return [unoOVarios("movió", hecho.rutas, "archivos")];
+    case "borrados":
+      return [unoOVarios("borró", hecho.rutas, "archivos")];
+    case "busquedas":
+      return [
+        hecho.patrones.length === 1
+          ? [texto(`buscó «${patronCorto(hecho.patrones[0]!)}»`)]
+          : [texto(`hizo ${hecho.patrones.length} búsquedas`)],
+      ];
+    case "analisis":
+      return [[texto(hecho.n === 1 ? "analizó el código" : `analizó el código ${hecho.n} veces`)]];
+    case "escritos":
+      return escritos(hecho.archivos);
+    case "otras":
+      return [[texto(`usó ${hecho.nombres.join(", ")}`)]];
+    default: {
+      const sinDecir: never = hecho;
+      void sinDecir;
+      return [];
+    }
+  }
+}

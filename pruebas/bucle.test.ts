@@ -12,7 +12,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Banco, ModeloDeMentira, PathDePrueba, contesta, deAntes, deTipo, idaYVuelta, llamada } from "./banco.js";
-import { eventosRotos } from "../src/eventos.js";
+import { DESCRIPCION_MAX, eventosRotos } from "../src/eventos.js";
 import { LIMITE_HISTORIAL, historialRoto, tamano } from "../src/historial.js";
 import { repasar } from "../src/sesion.js";
 import {
@@ -29,6 +29,7 @@ import {
   umbralDeAviso,
   verificaAlgo,
 } from "../src/bucle.js";
+import { esquemaParaElModelo } from "../src/herramientas.js";
 import { reglaQueBloquea } from "../src/permisos.js";
 import type { Pedir, PeticionDePermiso, Respuesta } from "../src/bucle.js";
 import type { Evento } from "../src/eventos.js";
@@ -3726,5 +3727,96 @@ describe("lo que escribe, contado como un diff (el «Editó estilo.css +10 −13
       expect(estado.mensajes[mensaje]).toMatchObject({ role: "tool" });
       expect((estado.mensajes[mensaje] as { content: string }).content).toMatch(/^Escrito f\d+\.txt/);
     }
+  });
+});
+
+describe("la descripcion de un comando, para su fila", () => {
+  // [usuario, 18-11, con una captura de Claude Code] La fila de un comando dice en
+  // palabras que hace, y el comando se ve al abrirla. La descripcion la escribe el
+  // modelo en `correr`, como la de Claude Code en su Bash.
+  it("viaja en su `herramienta` en una linea, en vivo y al reabrir; sin ella, no hay campo", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("correr", { comando: 'node -e "console.log(1)"', descripcion: "  Corre la\n  prueba  " })]),
+      contesta("", [llamada("correr", { comando: 'node -e "console.log(2)"' })]),
+      contesta("Hecho."),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("corre", { maxPasos: 5, alEvento: (e) => banco.eventos.push(e) });
+
+    const enVivo = deTipo(banco.eventos, "herramienta");
+    expect(enVivo.map((f) => f.descripcion)).toEqual(["Corre la prueba", undefined]);
+    expect(enVivo[1]).not.toHaveProperty("descripcion");
+    // Se corrio igual que sin ella.
+    expect(deTipo(banco.eventos, "resultado").map((r) => r.datos.correr?.codigo)).toEqual([0, 0]);
+
+    const estado = conversacion.estado()!;
+    const alReabrir = repasar(estado.mensajes, estado.puntos, estado.cambios).flatMap((e) =>
+      e.tipo === "herramienta" ? [e.descripcion] : [],
+    );
+    expect(alReabrir).toEqual(["Corre la prueba", undefined]);
+  });
+
+  it("una que no es texto no tumba el comando, y una larga se corta", async () => {
+    const larga = "palabra ".repeat(40);
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("correr", { comando: 'node -e "console.log(1)"', descripcion: null })]),
+      contesta("", [llamada("correr", { comando: 'node -e "console.log(2)"', descripcion: larga })]),
+      contesta("Hecho."),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("corre", { maxPasos: 5, alEvento: (e) => banco.eventos.push(e) });
+
+    const [sinTexto, cortada] = deTipo(banco.eventos, "herramienta");
+    expect(sinTexto).not.toHaveProperty("descripcion");
+    expect(cortada?.descripcion?.length).toBeLessThanOrEqual(DESCRIPCION_MAX);
+    expect(cortada?.descripcion?.endsWith("…")).toBe(true);
+    // Un campo para ensenar no puede costar un paso: los dos corrieron.
+    expect(deTipo(banco.eventos, "resultado").map((r) => r.datos.fallo)).toEqual([false, false]);
+  });
+
+  it("solo en `correr`: en otra herramienta no se ensena", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("listar", { descripcion: "Mira que hay" })]),
+      contesta("Ya está."),
+    );
+    await banco.conversacion(modelo).turno("mira", { maxPasos: 5, alEvento: (e) => banco.eventos.push(e) });
+    expect(deTipo(banco.eventos, "herramienta")[0]).not.toHaveProperty("descripcion");
+  });
+
+  it("el esquema de `correr` la ofrece como texto opcional", () => {
+    const correr = esquemaParaElModelo(4096).find((h) => h.function.name === "correr")!;
+    const parametros = correr.function.parameters as { properties: Record<string, { type?: string }>; required: string[] };
+    expect(parametros.properties["descripcion"]?.type).toBe("string");
+    expect(parametros.required).not.toContain("descripcion");
+  });
+});
+
+describe("lo que el modelo esta escribiendo, para la linea de actividad", () => {
+  // [usuario, 18-11: «Creando» como en Claude Code] El modelo no sabe si el archivo
+  // existe; el bucle si: «Creando» o «Escribiendo», como la fila al correr.
+  it("un `preparando` de escribir_archivo dice si el archivo es nuevo; los demas pasan tal cual", async () => {
+    writeFileSync(path.join(banco.carpeta, "existe.md"), "x\n");
+    let vez = 0;
+    const pedir: Pedir = async (_mensajes, { paso, alEvento }) => {
+      if (++vez === 1) {
+        alEvento({ tipo: "preparando", paso, nombre: "escribir_archivo", ruta: "nuevo.md" });
+        alEvento({ tipo: "preparando", paso, nombre: "escribir_archivo", ruta: "existe.md" });
+        alEvento({ tipo: "preparando", paso, nombre: "escribir_archivo", ruta: "../fuera.md" });
+        alEvento({ tipo: "preparando", paso, nombre: "correr" });
+      }
+      return { texto: "Hecho.", llamadas: [] };
+    };
+    await new Conversacion(banco.caja, pedir, "(de mentira)").turno("escribe", {
+      maxPasos: 3,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(deTipo(banco.eventos, "preparando")).toEqual([
+      { tipo: "preparando", paso: 1, nombre: "escribir_archivo", ruta: "nuevo.md", archivoNuevo: true },
+      { tipo: "preparando", paso: 1, nombre: "escribir_archivo", ruta: "existe.md" },
+      // Una ruta que la caja no deja pasar no se mira: no se sabe, y no se dice.
+      { tipo: "preparando", paso: 1, nombre: "escribir_archivo", ruta: "../fuera.md" },
+      { tipo: "preparando", paso: 1, nombre: "correr" },
+    ]);
   });
 });
