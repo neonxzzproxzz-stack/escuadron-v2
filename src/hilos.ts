@@ -245,6 +245,12 @@ const HILO = z.object({
       .optional(),
     // Sin esto zod lo quitaria al leer, y las filas de un hilo retomado salian sin «+10 −13».
     cambios: z.array(z.object({ mensaje: z.number().int().nonnegative(), cambio: CAMBIO })).optional(),
+    // Cuando escribio la persona cada mensaje: solo se ensena («Hace 26 minutos») y
+    // no llega al modelo, asi que unas rotas se quitan sin tirar el hilo entero.
+    horas: z
+      .array(z.object({ mensaje: z.number().int().nonnegative(), cuando: z.iso.datetime() }))
+      .optional()
+      .catch(undefined),
     // Quien escribio cada mensaje del usuario. Desde el 14-11-2026; un hilo sin
     // esto es de antes, y se le pone al leerlo. Una version de antes lo ignora.
     marcas: z.array(MARCA).optional(),

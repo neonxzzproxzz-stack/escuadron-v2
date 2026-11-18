@@ -2214,20 +2214,105 @@ svg {
   text-decoration: none;
 }
 
-/* Debajo de un mensaje con punto de retorno: volver a antes de el, como en
-   Claude Code. Pegado al mensaje, no al hueco de la columna. */
-.usuario-acciones {
+/* El pie de un mensaje de la persona, como en Claude Code (usuario, 18-11, con su
+   captura): «Hace 26 minutos», volver a antes de el y copiarlo, en gris y a la
+   derecha, bajo la burbuja. Pegado a ella: el margen negativo se come el hueco de
+   la columna, y al bajar el raton del mensaje a sus botones no cruza un vacio que
+   lo esconderia. */
+.usuario-pie {
   align-self: flex-end;
-  margin-top: calc(var(--hueco) * -0.6);
-}
-
-.usuario-acciones .boton-texto {
-  font-size: var(--t-meta);
+  display: flex;
+  align-items: center;
+  gap: 0.1rem;
+  margin-top: calc(var(--hueco) * -1);
+  padding-top: 0.3rem;
   color: var(--tinta-3);
+  font-size: var(--t-menor);
+  transition: opacity 160ms ease;
 }
 
-.usuario-acciones .boton-texto:hover:not(:disabled) {
+.usuario-pie:empty {
+  display: none;
+}
+
+.usuario-hora {
+  margin-right: 0.4rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.usuario-accion {
+  display: inline-grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: var(--tinta-3);
+  transition:
+    background 150ms ease,
+    color 150ms ease,
+    transform 120ms var(--suave);
+}
+
+.usuario-accion svg {
+  width: 15px;
+  height: 15px;
+}
+
+.usuario-accion:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
   color: var(--tinta);
+}
+
+.usuario-accion:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.usuario-accion:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.usuario-accion[data-copiado] {
+  color: var(--bien);
+}
+
+/* Mientras mira que cambiaria, la flecha da vueltas hacia atras: es lo que va a hacer. */
+.boton-volver[aria-busy="true"] svg {
+  animation: girar-atras 0.9s linear infinite;
+}
+
+@keyframes girar-atras {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+/* Siempre a la vista estorbaba (usuario, 18-11): sale al pasar por el mensaje o
+   por el pie, con el foco del Tab, y mientras se usa (la pregunta de volver
+   abierta, mirando, recien copiado). Su sitio esta siempre: nada salta al salir.
+   Sin raton (una pantalla tactil) no hay «pasar por encima»: se ve siempre. */
+@media (hover: hover) {
+  .usuario-pie {
+    opacity: 0;
+  }
+
+  :is(.usuario, .usuario-adjuntos):hover + .usuario-pie,
+  .usuario-pie:hover,
+  .usuario-pie:focus-within,
+  .usuario-pie:has(+ .pregunta-volver),
+  .usuario-pie:has([aria-busy="true"], [data-copiado]) {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .boton-volver[aria-busy="true"] svg {
+    animation: none;
+  }
 }
 
 .cierre {

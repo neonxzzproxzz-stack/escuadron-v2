@@ -143,6 +143,12 @@ describe("guardar y leer un hilo", () => {
     expect(leerHilo(guardado.id, carpeta)).toEqual({ hilo: guardado });
   });
 
+  it("con la hora de cada mensaje de la persona: reabrirlo dice cuanto hace", () => {
+    const guardado = hilo({ estado: { mensajes: conversacion(), corte: null, horas: [{ mensaje: 0, cuando: "2026-11-18T10:00:00.000Z" }] } });
+    guardarHilo(guardado, carpeta);
+    expect(leerHilo(guardado.id, carpeta)).toEqual({ hilo: guardado });
+  });
+
   it("se escribe de una vez: no queda ningun temporal al lado", () => {
     guardarHilo(hilo(), carpeta);
     expect(readdirSync(carpeta)).toEqual([`${hilo().id}.json`]);
@@ -207,6 +213,15 @@ describe("lo que se lee de disco no se da por bueno", () => {
     escribir(id, JSON.stringify(hilo({ estado: { mensajes: conversacion(), corte: "error", turnoCortado } })));
     const leido = leerHilo(id, carpeta);
     expect("motivo" in leido && leido.motivo).toMatch(/no es un hilo valido/);
+  });
+
+  it("unas horas rotas se ignoran sin tirar el hilo: solo se ensenan, no llegan al modelo", () => {
+    for (const horas of [[{ mensaje: 0, cuando: "ayer" }], [{ mensaje: -1, cuando: "2026-11-18T10:00:00.000Z" }], "x", [{ mensaje: 0 }]]) {
+      const id = hilo().id;
+      escribir(id, JSON.stringify(hilo({ estado: { mensajes: conversacion(), corte: null, horas } as never })));
+      const leido = leerHilo(id, carpeta);
+      expect("hilo" in leido && leido.hilo.estado.horas, JSON.stringify(horas)).toBeUndefined();
+    }
   });
 
   it("un punto que no es un hash se rechaza: acaba en una orden de git", () => {

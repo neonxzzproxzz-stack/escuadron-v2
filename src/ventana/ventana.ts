@@ -535,6 +535,8 @@ const ICONOS = {
   hecho: ["m5 12.5 4.5 4.5L19 7.5"],
   cerrar: ["M6 6l12 12", "M18 6 6 18"],
   archivo: ["M14 3.5H7A1.5 1.5 0 0 0 5.5 5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8Z", "M14 3.5V8h4.5"],
+  // Una flecha que vuelve hacia atras, como la de Claude Code bajo cada mensaje.
+  volver: ["M4.75 12a7.25 7.25 0 1 0 2.12-5.13L4.75 9", "M4.75 4.75V9H9"],
   aviso: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "M12 7.5v5", "M12 16.25h.01"],
   prohibido: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "m5.65 5.65 12.7 12.7"],
 };
@@ -920,14 +922,19 @@ function conTarjeta(
  * siguiente. Antes de tocar nada se ensena que cambia y se pide que si.
  */
 function ponerVolver(mensaje: HTMLElement, punto: string): void {
-  if (mensaje.nextElementSibling?.classList.contains("usuario-acciones")) return; // uno por mensaje
-  const fila = el("div", "usuario-acciones");
-  const boton = el("button", "boton-texto boton-volver", "Volver a antes de este mensaje");
+  const pie = mensaje.nextElementSibling;
+  if (!(pie instanceof HTMLElement) || !pie.classList.contains("usuario-pie")) return;
+  if (pie.querySelector(".boton-volver")) return; // uno por mensaje
+  const boton = el("button", "usuario-accion boton-volver");
   boton.type = "button";
   boton.dataset["punto"] = punto;
-  boton.addEventListener("click", () => void confirmarVolver(fila, boton, punto));
-  fila.append(boton);
-  mensaje.after(fila);
+  boton.setAttribute("aria-label", "Volver a antes de este mensaje");
+  boton.append(icono(...ICONOS.volver));
+  boton.addEventListener("click", () => void confirmarVolver(pie, boton, punto));
+  // Entre la hora y copiar, como en Claude Code.
+  const copiar = pie.querySelector(".usuario-copiar");
+  if (copiar) copiar.before(boton);
+  else pie.append(boton);
   ponerVolverDisponible(boton);
 }
 
@@ -936,7 +943,35 @@ function ponerVolverDisponible(boton: HTMLButtonElement): void {
   boton.disabled = ocupada;
   boton.title = ocupada
     ? "Espera a que acabe el turno para deshacer"
-    : "Deja los archivos de la carpeta como estaban antes de este mensaje";
+    : "Volver a antes de este mensaje: deja los archivos de la carpeta como estaban";
+}
+
+/**
+ * El pie de un mensaje de la persona, como en Claude Code (usuario, 18-11-2026, con
+ * su captura): cuanto hace que lo escribio, volver a antes de el (`ponerVolver`, al
+ * llegar su punto) y copiarlo. Sale al pasar por el mensaje (`estilo.css`): siempre
+ * a la vista, «estorbaba». Un hilo de antes del 18-11 no trae la hora: sin ella, no
+ * se inventa.
+ */
+function pieDelMensaje(texto: string, cuando: string | undefined): { pie: HTMLDivElement; refrescar: () => void } {
+  const pie = el("div", "usuario-pie");
+  let refrescar = (): void => {};
+  const fecha = cuando ? new Date(cuando) : null;
+  if (fecha && !Number.isNaN(fecha.getTime())) {
+    const hora = el("span", "usuario-hora");
+    hora.title = fecha.toLocaleString("es", { dateStyle: "long", timeStyle: "short" });
+    // «Hace 26 minutos» envejece: se rehace cada vez que se va a ver.
+    refrescar = () => {
+      const dicho = haceCuanto(fecha, new Date());
+      hora.textContent = dicho.charAt(0).toUpperCase() + dicho.slice(1);
+    };
+    refrescar();
+    pie.addEventListener("mouseenter", refrescar);
+    pie.addEventListener("focusin", refrescar);
+    pie.append(hora);
+  }
+  if (texto) pie.append(botonCopiar(texto, "Copiar el mensaje", "Copiado", "usuario-accion usuario-copiar"));
+  return { pie, refrescar };
 }
 
 /** "nuevo.md", o "3 archivos": lo que vuelve atras, en corto. */
@@ -948,9 +983,9 @@ function archivosEnPalabras(cambios: ResumenDeCambios): string {
 /** La caja de confirmar, debajo del boton. Una sola abierta a la vez. */
 async function confirmarVolver(fila: HTMLElement, boton: HTMLButtonElement, punto: string): Promise<void> {
   columna.querySelector(".pregunta-volver")?.remove();
-  const rotulo = boton.textContent;
+  // Es un icono: mientras se mira que cambia, gira hacia atras (`estilo.css`).
   boton.disabled = true;
-  boton.textContent = "Mirando qué cambia…";
+  boton.setAttribute("aria-busy", "true");
   let cambios: ResumenDeCambios | null = null;
   let fallo = "";
   try {
@@ -958,7 +993,7 @@ async function confirmarVolver(fila: HTMLElement, boton: HTMLButtonElement, punt
   } catch (error) {
     fallo = (error as Error).message;
   }
-  boton.textContent = rotulo;
+  boton.removeAttribute("aria-busy");
   ponerVolverDisponible(boton);
   // Mientras se miraba pudo empezar un turno: entonces no se ofrece nada.
   if (ocupada) return;
@@ -1509,6 +1544,11 @@ function pintar(evento: EventoDeVentana): void {
         ultimoMensaje = anadir(fichas);
       }
       if (evento.texto || !adjuntos.length) ultimoMensaje = anadir(el("div", "usuario", evento.texto));
+      // Pegado debajo, su pie: la hora, volver (con su punto) y copiar.
+      const { pie, refrescar } = pieDelMensaje(evento.texto, evento.cuando);
+      anadir(pie);
+      // Sale al pasar por el mensaje: la hora, al dia en ese momento.
+      ultimoMensaje?.addEventListener("mouseenter", refrescar);
       // Un mensaje nuevo es mirar hacia abajo otra vez.
       seguimiento.retomar();
       break;
@@ -1643,11 +1683,10 @@ function pintar(evento: EventoDeVentana): void {
       nota(evento.texto);
       break;
     case "punto": {
-      // Va con lo que hace el turno: se pliega con sus herramientas. Deshacer y
-      // rehacer llevan su mismo signo, pero son de entre turnos: esas no.
-      const cuerpo = nota("Punto de retorno", "punto", true);
-      cuerpo.append(el("code", undefined, evento.punto.slice(0, 12)));
-      // El boton va en el mensaje, como en Claude Code: es "antes de ESTE mensaje".
+      // Solo en el mensaje, como en Claude Code (usuario, 18-11: «para que no
+      // estorbe, ponlo en el mensaje»): su boton de volver. La linea «Punto de
+      // retorno» que salia en el hilo ya no; deshacer y rehacer, que son de entre
+      // turnos, siguen diciendose en el hilo.
       if (ultimoMensaje) ponerVolver(ultimoMensaje, evento.punto);
       break;
     }

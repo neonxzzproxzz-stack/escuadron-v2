@@ -288,7 +288,7 @@ export class Sesion<M extends Motor = Conversacion> {
         if (crudo === null) return;
         const texto = crudo.trim();
         if (!texto) continue;
-        this.opciones.alEvento(loDeLaPersona(texto));
+        this.opciones.alEvento(loDeLaPersona(texto, new Date().toISOString()));
         if (texto === "/salir") return;
         const resuelto = this.resolver(texto);
         if (resuelto === null) continue;
@@ -462,8 +462,10 @@ export function repasar(
   mensajes: Mensaje[],
   puntos: EstadoDeConversacion["puntos"] = [],
   cambios: EstadoDeConversacion["cambios"] = [],
+  horas: EstadoDeConversacion["horas"] = [],
 ): EventoDeSesion[] {
   const cambioEn = new Map(cambios.map(({ mensaje, cambio }) => [mensaje, cambio]));
+  const horaEn = new Map(horas.map(({ mensaje, cuando }) => [mensaje, cuando]));
   const eventos: EventoDeSesion[] = [];
   /** Las llamadas que esperan su respuesta, para pintar cada una justo delante de ella. */
   const pendientes = new Map<string, { nombre: string; pista: string; descripcion?: string }>();
@@ -474,7 +476,9 @@ export function repasar(
     if (mensaje.role === "user") {
       if (loEscribioElBucle(mensaje)) continue;
       if (abierto) eventos.push({ tipo: "listo", hilo: null });
-      for (const texto of loQueEscribio(mensaje)) eventos.push(loDeLaPersona(texto));
+      // La hora es la del ultimo que escribio (en uno juntado, el de despues).
+      const escritos = loQueEscribio(mensaje);
+      escritos.forEach((texto, j) => eventos.push(loDeLaPersona(texto, j === escritos.length - 1 ? horaEn.get(i) : undefined)));
       for (const { punto, mensaje: de } of puntos) if (de === i) eventos.push({ tipo: "punto", punto });
       abierto = true;
     } else if (mensaje.role === "assistant") {
@@ -553,9 +557,9 @@ function loQuePintaUnTerminar(
  * El evento de lo que escribio la persona, con los archivos adjuntos aparte:
  * igual en vivo que al repintar, que es lo que la ventana compara.
  */
-function loDeLaPersona(mensaje: string): EventoDeSesion {
+function loDeLaPersona(mensaje: string, cuando?: string): EventoDeSesion {
   const { texto, adjuntos } = separarAdjuntos(mensaje);
-  return adjuntos.length ? { tipo: "usuario", texto, adjuntos } : { tipo: "usuario", texto };
+  return { tipo: "usuario", texto, ...(adjuntos.length ? { adjuntos } : {}), ...(cuando ? { cuando } : {}) };
 }
 
 /**
