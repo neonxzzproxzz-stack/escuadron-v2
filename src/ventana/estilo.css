@@ -672,9 +672,10 @@ svg {
   display: none;
 }
 
-/* Sin raton no hay «pasar por encima»: «…» siempre, y la carpeta en su hueco. */
+/* Sin raton no hay «pasar por encima»: «…» siempre, y la flecha entera. */
 @media (hover: none) {
-  .grupo-mas {
+  .grupo-mas,
+  .grupo-flecha {
     opacity: 1;
   }
 
@@ -5076,10 +5077,31 @@ svg {
   background: rgba(14, 14, 16, 0.66);
 }
 
+/* La raya de la derecha, que casi se funda (usuario, 19-11: «se nota
+   demasiado»): 9 niveles sobre el lateral, los de su referencia («Recents»,
+   #202020 sobre #171717); con el 7 % eran 16 (#2b2b2c sobre #1b1b1c) [medido en
+   sus capturas]. Con imagen detras, lo mismo. */
 :root:is([data-tema="oscuro"], [data-tema="espejo"]) .lateral {
   background: rgba(255, 255, 255, 0.025);
-  border-right-color: rgba(255, 255, 255, 0.07);
+  border-right-color: rgba(255, 255, 255, 0.04);
   backdrop-filter: none;
+  /* Las filas, mas apagadas que fuera del lateral (usuario, 19-11: la abierta
+     salia «gris clara» y la quiere «de tipo oscuro»). La abierta sube 15 niveles
+     sobre el lateral (con el 9 %, 21: #303030 [medido en su captura]) y al pasar,
+     6: sin bajar tambien esta, las dos se confundian; con 13 y 7 aun se parecian
+     [visto, 19-11, una abierta y otra debajo al pasar]. */
+  --fila-encima: rgba(255, 255, 255, 0.025);
+  --fila-abierta: rgba(255, 255, 255, 0.065);
+  /* La fila de carpeta al pasar, entre las dos: con el 7,6 % de Claude Code
+     brillaba mas que la abierta (usuario, 19-11: «bájalo»). Sigue por encima de
+     la de una conversacion, que la carpeta tiene que encenderse. */
+  --carpeta-encima: rgba(255, 255, 255, 0.045);
+}
+
+/* La abierta no se apaga al pasar por ella: el paso de encima es mas tenue que
+   ella, y sin esto bajaba a el y parecia que dejaba de estar abierta. */
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .hilos li .hilo-abrir[aria-current="true"] {
+  background: var(--fila-abierta);
 }
 
 /* Encima de una imagen, el lateral vuelve a ser vidrio, gris, como en el de
@@ -5088,7 +5110,7 @@ svg {
 @media (min-width: 821px) {
   :root:is([data-tema="oscuro"], [data-tema="espejo"]):not([data-fondo="liso"]) .lateral {
     background: rgba(20, 20, 22, 0.6);
-    border-right-color: rgba(255, 255, 255, 0.08);
+    border-right-color: rgba(255, 255, 255, 0.04);
     backdrop-filter: blur(2px);
   }
 }
