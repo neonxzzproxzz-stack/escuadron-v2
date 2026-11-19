@@ -15,7 +15,7 @@ import { HERRAMIENTAS } from "../src/herramientas.js";
 import type { CambioDeArchivo } from "../src/eventos.js";
 import { conMas, type Resultado } from "../src/resultado.js";
 import { datosPorElTexto } from "../src/resultados-viejos.js";
-import { VERBOS, carpetaDicha, cuentas, filaAcabada, lineasLeidas, partesDeLinea, resumenDeRacha, verbo } from "../src/ventana/filas.js";
+import { VERBOS, carpetaDicha, cuentas, filaAcabada, lineasLeidas, partesDeLinea, queCierra, resumenDeRacha, verbo } from "../src/ventana/filas.js";
 import type { PiezaDeRacha } from "../src/ventana/filas.js";
 
 describe("el verbo de cada fila", () => {
@@ -313,5 +313,31 @@ describe("resumenDeRacha: las herramientas seguidas, en una frase", () => {
     const piezas = [pieza("leer_archivo", "a.md", { estado: "falla" }), pieza("editar_archivo", "a.md", { estado: "falla" })];
     expect(dicho(piezas)).toBe("2 herramientas");
     expect(resumenDeRacha(piezas).fallaron).toBe(2);
+  });
+});
+
+describe("lo que cierra cada evento de lo que el turno tiene abierto", () => {
+  it("el tema, el fondo y el nombre de una carpeta no parten lo pensado ni el parrafo", () => {
+    // [visto, 19-11, con el proveedor de mentira y Chromium] Se cambian con un turno en
+    // marcha. El tema a mitad del razonamiento dejaba «Pensó» y abria otro «Pensando…»;
+    // el fondo y el nombre a mitad del texto, tres bloques: «…tres c», «uatro cinco
+    // seis s» y el texto entero otra vez (`textoFin` lo pone en el ultimo abierto).
+    for (const tipo of ["tema", "fondo", "nombre"] as const) {
+      expect(queCierra(tipo), tipo).toEqual({ pensamiento: false, prosa: false });
+    }
+  });
+
+  it("como en la terminal: pensar mas no cierra nada, el texto cierra lo pensado y lo demas, los dos", () => {
+    expect(queCierra("pensando")).toEqual({ pensamiento: false, prosa: false });
+    // Solo es para la linea de actividad.
+    expect(queCierra("preparando")).toEqual({ pensamiento: false, prosa: false });
+    // `textoFin` cierra su parrafo el mismo, despues de poner el texto entero.
+    expect(queCierra("trozo")).toEqual({ pensamiento: true, prosa: false });
+    expect(queCierra("textoFin")).toEqual({ pensamiento: true, prosa: false });
+    // Un paso nuevo razona en su fila; un reintento (`aviso`) empieza el texto otra vez;
+    // lo demas pone algo en el hilo, que va debajo de lo que habia.
+    for (const tipo of ["paso", "herramienta", "aviso", "permiso", "charla", "fin", "error", "cancelado", "listo", "modelo", "modo", "deshecho"] as const) {
+      expect(queCierra(tipo), tipo).toEqual({ pensamiento: true, prosa: true });
+    }
   });
 });
