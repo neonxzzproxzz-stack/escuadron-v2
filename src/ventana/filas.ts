@@ -6,10 +6,13 @@
  * se contradice, y lo que fallo no se hizo. La linea del grupo cuenta en
  * preterito («Leyó 3 archivos»: `resumenDeRacha`).
  *
+ * Y que cierra cada evento de lo que el turno tiene abierto en el hilo, la fila
+ * «Pensando…» y el parrafo que llega (`queCierra`).
+ *
  * Aparte de `ventana.ts` y sin DOM, para probarlo (`pruebas/filas.test.ts`).
  */
 
-import type { CambioDeArchivo, DatosDeResultado, QueEsElTramo } from "../eventos.js";
+import type { CambioDeArchivo, DatosDeResultado, EventoDeVentana, QueEsElTramo } from "../eventos.js";
 
 export interface Conjugacion {
   haciendo: string;
@@ -400,6 +403,85 @@ function fraseDe(hecho: Hecho): TramoDeResumen[][] {
       const sinDecir: never = hecho;
       void sinDecir;
       return [];
+    }
+  }
+}
+
+/** Lo que un evento cierra de lo que el turno tiene abierto en el hilo (`queCierra`). */
+export interface Cierre {
+  /** La fila «Pensando…»: cerrada dice «Pensó», y lo que piense despues va en otra. */
+  pensamiento: boolean;
+  /** El parrafo que va llegando: cerrado, el texto que siga va en otro bloque. */
+  prosa: boolean;
+}
+
+const NADA: Readonly<Cierre> = { pensamiento: false, prosa: false };
+const SOLO_LO_PENSADO: Readonly<Cierre> = { pensamiento: true, prosa: false };
+const LOS_DOS: Readonly<Cierre> = { pensamiento: true, prosa: true };
+
+/**
+ * Que cierra cada evento de lo que el turno tiene abierto (`pintar`, `ventana.ts`).
+ * Como en la terminal: lo que no es seguir pensando cierra lo pensado, y lo que no
+ * es texto, el parrafo; lo que no es del turno ni escribe en el hilo, nada. Lo
+ * cerrado no se reabre: lo que siga va en otra fila u otro bloque. Un evento nuevo
+ * obliga a decidirlo aqui (el `never` del final), como su linea de actividad en
+ * `espera.ts`.
+ */
+export function queCierra(tipo: EventoDeVentana["tipo"]): Readonly<Cierre> {
+  switch (tipo) {
+    // Siguen en lo suyo: pensar mas no parte lo pensado, ni el parrafo (lo que
+    // razona a medias no parte la respuesta), y `preparando` solo es para la linea
+    // de actividad: el modelo esta escribiendo una llamada.
+    case "pensando":
+    case "preparando":
+      return NADA;
+    // No son el turno ni escriben en el hilo, y se cambian con uno en marcha: es el
+    // aspecto, y como se llama una carpeta. Cerraban, y partian lo que llegaba: el
+    // tema a mitad del razonamiento dejaba «Pensó» y otro «Pensando…»; el fondo y el
+    // nombre a mitad del texto, tres bloques, «…tres c», «uatro cinco seis s» y el
+    // texto entero otra vez, que `textoFin` pone en el ultimo abierto [visto, 19-11,
+    // con el proveedor de mentira y Chromium].
+    case "tema":
+    case "fondo":
+    case "nombre":
+      return NADA;
+    // El texto cierra lo pensado; su parrafo sigue, y `textoFin` lo cierra el mismo
+    // despues de poner el texto entero.
+    case "trozo":
+    case "textoFin":
+      return SOLO_LO_PENSADO;
+    // Lo demas es del turno (un paso nuevo, una herramienta y el punto que la
+    // precede, el final) o escribe en el hilo (una nota, una pregunta, el mensaje de
+    // la persona, otra conversacion): lo que siga va debajo, en lo suyo. El modelo,
+    // el modo y deshacer o rehacer escriben su nota, y solo llegan entre turnos (409
+    // con uno en marcha).
+    case "hola":
+    case "usuario":
+    case "comando":
+    case "sinComando":
+    case "inicio":
+    case "paso":
+    case "plan":
+    case "herramienta":
+    case "resultado":
+    case "aviso":
+    case "punto":
+    case "permiso":
+    case "charla":
+    case "fin":
+    case "error":
+    case "cancelado":
+    case "listo":
+    case "esperando":
+    case "modelo":
+    case "modo":
+    case "deshecho":
+    case "rehecho":
+      return LOS_DOS;
+    default: {
+      const sinDecidir: never = tipo;
+      void sinDecidir;
+      return LOS_DOS;
     }
   }
 }

@@ -26,7 +26,7 @@ import {
 } from "./aspecto.js";
 import { actividadTras, textoDelTiempo, textoDelPaso } from "./espera.js";
 import type { Actividad } from "./espera.js";
-import { cuentas, filaAcabada, lineasLeidas, partesDeLinea, resumenDeRacha, verbo } from "./filas.js";
+import { cuentas, filaAcabada, lineasLeidas, partesDeLinea, queCierra, resumenDeRacha, verbo } from "./filas.js";
 import type { PiezaDeRacha } from "./filas.js";
 import { excepcionesDe, filasDeLaFicha, haceCuanto } from "./inicio.js";
 import type { Excepcion, FilaDeFicha } from "./inicio.js";
@@ -1594,17 +1594,17 @@ function vistaDelCambio(cambio: CambioDeArchivo): HTMLDivElement {
 
 function pintar(evento: EventoDeVentana): void {
   actividad = actividadTras(evento, Date.now(), actividad);
-  // Solo es para la linea de actividad: no cierra el pensamiento ni el parrafo.
-  if (evento.tipo === "preparando") {
-    pintarActividad();
-    return;
-  }
-  // Como en la terminal: cualquier cosa que no sea seguir pensando cierra el
-  // pensamiento, y cualquier cosa que no sea texto cierra el parrafo.
-  if (evento.tipo !== "pensando") cerrarPensamiento();
-  if (evento.tipo !== "trozo" && evento.tipo !== "textoFin" && evento.tipo !== "pensando") cerrarProsa();
+  // Como en la terminal: lo que no es seguir pensando cierra el pensamiento, y lo
+  // que no es texto, el parrafo; lo que no es del turno (el tema, el fondo, el
+  // nombre de una carpeta), nada. Evento a evento, en `queCierra` (`filas.ts`).
+  const cierra = queCierra(evento.tipo);
+  if (cierra.pensamiento) cerrarPensamiento();
+  if (cierra.prosa) cerrarProsa();
 
   switch (evento.tipo) {
+    // Solo es para la linea de actividad, que se pinta al final.
+    case "preparando":
+      break;
     case "hola": {
       // Otra carpeta no cierra la busqueda ni pliega «Mostrar más»: el lateral
       // ensena todas, y abrir una de otra carpeta es lo mismo que abrir otra.
