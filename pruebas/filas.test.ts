@@ -15,7 +15,7 @@ import { HERRAMIENTAS } from "../src/herramientas.js";
 import type { CambioDeArchivo } from "../src/eventos.js";
 import { conMas, type Resultado } from "../src/resultado.js";
 import { datosPorElTexto } from "../src/resultados-viejos.js";
-import { VERBOS, carpetaDicha, cuentas, filaAcabada, partesDeLinea, resumenDeRacha, verbo } from "../src/ventana/filas.js";
+import { VERBOS, carpetaDicha, cuentas, filaAcabada, lineasLeidas, partesDeLinea, resumenDeRacha, verbo } from "../src/ventana/filas.js";
 import type { PiezaDeRacha } from "../src/ventana/filas.js";
 
 describe("el verbo de cada fila", () => {
@@ -79,6 +79,43 @@ describe("la linea de cada herramienta", () => {
     // [su captura, 18-11] «Listó . y leyó 4 archivos»: el punto es la carpeta.
     expect(partesDeLinea({ nombre: "listar", pista: "." }, "bien", false)).toEqual({ verbo: "Listado", objeto: "la carpeta", codigo: false });
     expect(partesDeLinea({ nombre: "listar", pista: "src" }, "bien", false).objeto).toBe("src");
+  });
+});
+
+/**
+ * [usuario, 19-11-2026, con una captura de Claude Code: la lectura abierta, con los
+ * numeros en una columna gris y el codigo pegado a ellos] El texto que lee el modelo
+ * lleva el numero relleno hasta 5 y un `|` (`caja.ts`: asi sabe donde empieza la
+ * sangria); la ventana lo parte en numero y linea para pintarlo en columnas.
+ */
+describe("lineasLeidas: lo leido, en numero y linea", () => {
+  it("cada linea con su numero, sin el relleno ni el `|`, y la sangria intacta", () => {
+    const leido = lineasLeidas("a.ts: lineas 1-3 de 3\n    1|uno\n    2|  dos|tres\n    3|");
+    expect(leido).toEqual({
+      antes: "",
+      lineas: [
+        { n: 1, texto: "uno" },
+        { n: 2, texto: "  dos|tres" },
+        { n: 3, texto: "" },
+      ],
+      despues: "",
+    });
+  });
+
+  it("la cabecera se va (el trozo ya va en la fila); los avisos de antes y de despues se quedan", () => {
+    const leido = lineasLeidas(
+      "(Este archivo guarda claves: los valores van TAPADOS.)\n.env: lineas 1-1 de 9\n    1|CLAVE=***\n" +
+        "... quedan 8 lineas. Pidelas con desde=2.",
+    );
+    expect(leido?.antes).toBe("(Este archivo guarda claves: los valores van TAPADOS.)");
+    expect(leido?.lineas).toEqual([{ n: 1, texto: "CLAVE=***" }]);
+    expect(leido?.despues).toBe("... quedan 8 lineas. Pidelas con desde=2.");
+  });
+
+  it("los numeros de cinco cifras tambien; lo que no es una lectura numerada, null", () => {
+    expect(lineasLeidas("x: lineas 12345-12345 de 12345\n12345|fin")?.lineas).toEqual([{ n: 12345, texto: "fin" }]);
+    expect(lineasLeidas("ERROR: no existe a.ts")).toBeNull();
+    expect(lineasLeidas("")).toBeNull();
   });
 });
 

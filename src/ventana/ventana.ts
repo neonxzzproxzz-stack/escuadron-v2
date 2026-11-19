@@ -26,7 +26,7 @@ import {
 } from "./aspecto.js";
 import { actividadTras, textoDelTiempo, textoDelPaso } from "./espera.js";
 import type { Actividad } from "./espera.js";
-import { cuentas, filaAcabada, partesDeLinea, resumenDeRacha, verbo } from "./filas.js";
+import { cuentas, filaAcabada, lineasLeidas, partesDeLinea, resumenDeRacha, verbo } from "./filas.js";
 import type { PiezaDeRacha } from "./filas.js";
 import { excepcionesDe, filasDeLaFicha, haceCuanto } from "./inicio.js";
 import type { Excepcion, FilaDeFicha } from "./inicio.js";
@@ -1419,7 +1419,9 @@ function ponerLectura(caja: HTMLDetailsElement, lectura: { desde: number; hasta:
   fila.dataset["lecturas"] = JSON.stringify(lecturas);
   if (junta) {
     // Lo de esta (lo que penso antes y lo que leyo) pasa detras de lo de la otra.
-    fila.querySelector(".herramienta-cuerpo")!.append(...caja.querySelector(".herramienta-cuerpo")!.childNodes);
+    // Su ruta no: es la misma, y ya esta arriba.
+    const suyo = [...caja.querySelector(".herramienta-cuerpo")!.children].filter((e) => !e.classList.contains("lectura-ruta"));
+    fila.querySelector(".herramienta-cuerpo")!.append(...suyo);
     caja.remove();
     const racha = turno.racha;
     if (racha) {
@@ -1438,6 +1440,31 @@ function ponerLectura(caja: HTMLDetailsElement, lectura: { desde: number; hasta:
   }
   lugar.textContent = trozos;
   lugar.title = lecturas.length === 1 ? `De ${lecturas[0]!.total.toLocaleString("es")} líneas` : `${lecturas.length} lecturas`;
+}
+
+/**
+ * Lo que leyo, como lo ensena Claude Code al abrir su lectura (usuario, 19-11, con
+ * su captura): la ruta arriba, una vez, y un recuadro con el numero de cada linea
+ * en una columna gris y el codigo pegado a el (`lineasLeidas`, `filas.ts`); una
+ * linea larga sigue debajo del codigo, no del numero. Sin lineas numeradas (algo
+ * que no se esperaba), el texto tal cual.
+ */
+function ponerLoLeido(caja: HTMLDetailsElement, cuerpo: HTMLDivElement, texto: string): void {
+  if (!cuerpo.querySelector(".lectura-ruta")) cuerpo.prepend(el("div", "lectura-ruta", caja.dataset["ruta"] ?? ""));
+  const leido = lineasLeidas(texto);
+  if (!leido) {
+    cuerpo.append(el("pre", "herramienta-salida", texto));
+    return;
+  }
+  if (leido.antes) cuerpo.append(el("p", "lectura-nota", leido.antes));
+  const vista = el("div", "lectura");
+  for (const linea of leido.lineas) {
+    const n = el("span", "lectura-n", String(linea.n));
+    n.setAttribute("aria-hidden", "true");
+    vista.append(n, el("span", "lectura-texto", linea.texto));
+  }
+  cuerpo.append(vista);
+  if (leido.despues) cuerpo.append(el("p", "lectura-nota", leido.despues));
 }
 
 // ── Los archivos del turno ─────────────────────────────────────
@@ -1765,6 +1792,7 @@ function pintar(evento: EventoDeVentana): void {
       // La salida de un comando, en su recuadro, debajo de lo que se ejecuto.
       const recuadro = cuerpo.querySelector<HTMLDivElement>(".terminal");
       if (fila.cuerpo !== null && recuadro) ponerSalida(recuadro, fila.cuerpo);
+      else if (fila.cuerpo !== null && evento.datos.lectura) ponerLoLeido(caja, cuerpo, fila.cuerpo);
       else if (fila.cuerpo !== null) cuerpo.append(el("pre", "herramienta-salida", fila.cuerpo));
       if (evento.datos.lectura && fila.estado === "bien") ponerLectura(caja, evento.datos.lectura);
       turno.herramienta = null;

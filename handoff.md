@@ -1,5 +1,11 @@
 # Handoff — escuadron v2 (TypeScript)
 
+> **19-11, misma rama `claude/relaxed-noether-ga9yry` (encima de `8e355ba`; commiteada, SIN subir, como `8e355ba`: falta el sí del usuario): lo leído, en columnas como Claude Code.** El usuario: «¿por qué la pones más a la derecha en vez de pegado a la izquierda?» (el relleno del número hasta 5 caracteres, que es para el modelo: `caja.ts`), y con una captura de Claude Code abriendo «Leído lateral.ts (1–25)»: la ruta arriba y el código con los números en una columna gris.
+>
+> - **`lineasLeidas`** (`filas.ts`, pura): parte el texto de una lectura en número y línea, sin el relleno ni el `|` y con la sangría intacta; quita la cabecera «a.ts: lineas 1-25 de 140» (el trozo ya va en la fila) y deja como texto lo de antes (el aviso de un archivo con claves o de un texto que da órdenes) y lo de después («quedan 220 lineas…»). Sin líneas numeradas, null y se enseña tal cual.
+> - **`ponerLoLeido`** (`ventana.ts`): la ruta una vez arriba (también con dos trozos juntos en la fila) y un recuadro `.lectura`: una rejilla con el número en gris a la derecha de su columna y el código pegado; una línea larga sigue debajo del código. Al seleccionar se copia el código sin números. El modelo recibe lo mismo que antes.
+> - **Pruebas**: 3 nuevas en `filas.test.ts`, en rojo antes del código; 4 roturas a propósito, todas en rojo y el fuente igual. `npm run todo` (Node 22.23): 54 archivos, 1.670 pasan y 7 saltadas. **Visto** con el proveedor de mentira a 1100 y 390 px (la línea larga partida bajo el código, la sangría de `<h1>` respetada). **Sin ver**: en Edge.
+
 > **18-11 (noche, 4), misma rama `claude/relaxed-noether-ga9yry` (encima de `e2b924b`, ya en GitHub; commiteada, SIN subir: falta el sí del usuario): «Leído», el trozo leído y lo pensado dentro de su paso.** El usuario, con su grupo de Nemotron (11 filas: cinco «Pensó» y «Leyó style.css» dos veces): «muchas cosas»; tras ver cómo lo pinta Claude Code (le hice leer archivos en esta sesión: «Leído estilo.css (1–30, 31–60)», una fila por archivo, y «Leyendo» mientras lee): «escuadron hacer eso y que vea la línea que leyó», y antes, «junta lo pensó con el paso que viene».
 >
 > - **Participio en las filas** (`VERBOS.hecho`: «Leído», «Editado», «Creado», «Escrito», «Listado», «Buscado»…); la línea del grupo sigue en pretérito («Leyó 3 archivos»), como Claude Code.

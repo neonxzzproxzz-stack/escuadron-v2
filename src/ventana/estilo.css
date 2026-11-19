@@ -1463,6 +1463,56 @@ svg {
   display: none;
 }
 
+/* Lo que leyo, abierto, como en Claude Code (usuario, 19-11, con su captura): la ruta
+   arriba y un recuadro con el numero de cada linea en su columna, gris y a la
+   derecha, y el codigo pegado a el (`ponerLoLeido`). Una rejilla para todo el
+   recuadro: los numeros caen en la misma columna, tan ancha como el mas largo, y una
+   linea larga sigue debajo del codigo. Al seleccionar se copia el codigo, sin numeros. */
+.lectura-ruta {
+  color: var(--tinta-2);
+  font: var(--t-meta) / 1.5 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.lectura {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  max-height: 20rem;
+  padding: 0.5rem 0;
+  overflow: auto;
+  background: rgba(3, 6, 22, 0.45);
+  border: 1px solid var(--borde);
+  border-radius: 8px;
+  color: var(--tinta-2);
+  font: var(--t-meta) / 1.6 var(--mono);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.lectura-n {
+  padding: 0 1rem 0 0.9rem;
+  color: var(--tinta-3);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.lectura-texto {
+  padding-right: 0.9rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* El aviso de un archivo con claves, «quedan 8 lineas…»: lo que no es una linea. */
+.lectura-nota {
+  margin: 0;
+  color: var(--tinta-3);
+  font: var(--t-meta) / 1.6 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Lo que penso antes de este paso, arriba de lo que se ve al abrirlo (`meterLoPensado`). */
 .herramienta-cuerpo > .pensamiento-texto {
   margin: 0;
@@ -4617,6 +4667,7 @@ svg {
   background: rgba(0, 0, 0, 0.35);
 }
 
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .lectura,
 :root:is([data-tema="oscuro"], [data-tema="espejo"]) .terminal,
 :root:is([data-tema="oscuro"], [data-tema="espejo"]) .cambio {
   background: rgba(0, 0, 0, 0.28);
@@ -4908,7 +4959,7 @@ svg {
   backdrop-filter: var(--espejo-desenfoque);
 }
 
-:root[data-tema="espejo"] .racha-cuerpo :is(.terminal, .cambio) {
+:root[data-tema="espejo"] .racha-cuerpo :is(.terminal, .cambio, .lectura) {
   background: rgba(0, 0, 0, 0.3);
   border-color: rgba(255, 255, 255, 0.14);
 }

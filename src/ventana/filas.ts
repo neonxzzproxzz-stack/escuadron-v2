@@ -153,6 +153,44 @@ export function filaAcabada(evento: {
   return { estado, meta, cuerpo: sinTramos(evento.texto, datos, "codigo") || "(sin salida)" };
 }
 
+// ── Lo leido, en columnas ───────────────────────────────────────
+
+/** Una linea leida: su numero y su texto tal cual, con su sangria. */
+export interface LineaLeida {
+  n: number;
+  texto: string;
+}
+
+/** Como numera `leerArchivo` (`caja.ts`): el numero relleno hasta 5 y un `|`. */
+const NUMERADA = /^ *(\d{1,7})\|(.*)$/;
+/** Su primera linea, «a.ts: lineas 1-25 de 140»: el trozo ya lo dice la fila. */
+const CABECERA = /^.+: lineas \d+-\d+ de \d+$/;
+
+/**
+ * Lo que devolvio una lectura, partido en numero y linea para pintarlo en dos
+ * columnas, como Claude Code (usuario, 19-11-2026, con su captura): el relleno
+ * del numero es para el modelo, que asi distingue el margen de la sangria, y en
+ * la ventana empujaba el codigo a la derecha. Lo de antes (el aviso de un archivo
+ * con claves, el de un texto que da ordenes) y lo de despues («quedan 8 lineas»)
+ * se quedan como texto. null si no hay ninguna linea numerada: se ensena tal cual.
+ */
+export function lineasLeidas(texto: string): { antes: string; lineas: LineaLeida[]; despues: string } | null {
+  const filas = texto.split("\n");
+  const primera = filas.findIndex((f) => NUMERADA.test(f));
+  if (primera === -1) return null;
+  let ultima = primera;
+  while (ultima + 1 < filas.length && NUMERADA.test(filas[ultima + 1]!)) ultima++;
+  const lineas = filas.slice(primera, ultima + 1).map((f) => {
+    const [, n, linea] = NUMERADA.exec(f)!;
+    return { n: Number(n), texto: linea! };
+  });
+  return {
+    antes: filas.slice(0, primera).filter((f) => !CABECERA.test(f)).join("\n").trim(),
+    lineas,
+    despues: filas.slice(ultima + 1).join("\n").trim(),
+  };
+}
+
 // ── Lo seguido, en una frase ────────────────────────────────────
 
 /** El nombre del archivo, sin su carpeta: una frase corta, y la fila ya lleva la ruta entera. */
