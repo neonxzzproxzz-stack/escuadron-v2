@@ -56,6 +56,7 @@ const chipPlan = $<HTMLSpanElement>("chip-plan");
 const progreso = $<HTMLElement>("progreso");
 const progresoCabeza = $<HTMLButtonElement>("progreso-cabeza");
 const progresoLista = $<HTMLOListElement>("progreso-lista");
+const botonProgreso = $<HTMLButtonElement>("boton-progreso");
 const avisoConexion = $<HTMLDivElement>("aviso-conexion");
 const redactor = $<HTMLFormElement>("redactor");
 const texto = $<HTMLTextAreaElement>("texto");
@@ -864,6 +865,8 @@ function pasoDicho(paso: PasoDelPlan): string {
 function pintarProgreso(pasos: PasoDelPlan[] | null): void {
   const hay = !!pasos?.length;
   progreso.hidden = !hay;
+  // Sin plan, el boton de la barra no tendria nada que ensenar: fuera, no apagado.
+  botonProgreso.hidden = !hay;
   // Con el, el hilo y la caja se apartan para dejarle su columna (estilo.css).
   if (hay) app.dataset["progreso"] = "si";
   else delete app.dataset["progreso"];
@@ -921,6 +924,21 @@ function circuloDePaso(): SVGSVGElement {
   svg.append(circulo("progreso-aro"), giro, marca);
   return svg;
 }
+
+/**
+ * El boton de la barra lo quita y lo trae, como el del lateral (`data-plegado`):
+ * oculto, el hilo vuelve a usar todo el ancho. Vale para toda la ventana, tambien
+ * para el plan que llegue despues: lo decidio la persona. No se guarda al cerrar,
+ * como el lateral plegado.
+ */
+botonProgreso.addEventListener("click", () => {
+  const ocultar = app.dataset["progresoOculto"] !== "si";
+  app.dataset["progresoOculto"] = ocultar ? "si" : "";
+  const rotulo = ocultar ? "Ver el progreso" : "Ocultar el progreso";
+  botonProgreso.setAttribute("aria-expanded", String(!ocultar));
+  botonProgreso.setAttribute("aria-label", rotulo);
+  botonProgreso.title = rotulo;
+});
 
 /** La flecha lo pliega a su cabecera, como el de Claude Code; vale para toda la ventana. */
 progresoCabeza.addEventListener("click", () => {
