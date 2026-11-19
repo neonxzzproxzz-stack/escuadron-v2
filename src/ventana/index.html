@@ -216,6 +216,20 @@
           </div>
         </form>
 
+        <!-- El plan de ahora, a la derecha, como «Progress» de Claude Code (usuario,
+             19-11, con su captura): un circulo por paso y la flecha lo pliega a su
+             cabecera. Solo con un plan y solo si cabe junto al hilo (estilo.css);
+             la tarjeta del plan sigue en el hilo. Lo pinta `pintarProgreso`. -->
+        <aside class="progreso" id="progreso" aria-labelledby="progreso-titulo" hidden>
+          <button class="progreso-cabeza" id="progreso-cabeza" type="button" aria-expanded="true" aria-controls="progreso-cuerpo">
+            <span id="progreso-titulo">Progreso</span>
+            <svg class="progreso-flecha" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" /></svg>
+          </button>
+          <div class="progreso-cuerpo" id="progreso-cuerpo">
+            <ol class="progreso-lista" id="progreso-lista"></ol>
+          </div>
+        </aside>
+
         <!-- El inicio del tema oscuro (usuario, 06-11): la caja sube al centro y,
              debajo, la ultima conversacion de esta carpeta. Con la ilustracion no
              sale (estilo.css): ese inicio es el de su maqueta. Lo pinta `pintarSeguir`. -->

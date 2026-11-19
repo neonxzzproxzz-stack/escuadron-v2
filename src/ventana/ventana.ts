@@ -53,6 +53,9 @@ const barraCarpeta = $<HTMLSpanElement>("barra-carpeta");
 const estado = $<HTMLSpanElement>("estado");
 const estadoTexto = $<HTMLSpanElement>("estado-texto");
 const chipPlan = $<HTMLSpanElement>("chip-plan");
+const progreso = $<HTMLElement>("progreso");
+const progresoCabeza = $<HTMLButtonElement>("progreso-cabeza");
+const progresoLista = $<HTMLOListElement>("progreso-lista");
 const avisoConexion = $<HTMLDivElement>("aviso-conexion");
 const redactor = $<HTMLFormElement>("redactor");
 const texto = $<HTMLTextAreaElement>("texto");
@@ -838,10 +841,93 @@ function pintarPlan(pasos: PasoDelPlan[]): void {
     }
     fila.dataset["estado"] = paso.estado;
     fila.querySelector(".paso-texto")!.textContent = paso.texto;
-    fila.setAttribute("aria-label", `${paso.texto}: ${paso.estado === "hecho" ? "hecho" : paso.estado === "haciendo" ? "en curso" : "pendiente"}`);
+    fila.setAttribute("aria-label", pasoDicho(paso));
+  });
+  for (const sobra of filas.slice(pasos.length)) sobra.remove();
+  pintarProgreso(pasos);
+}
+
+/** Lo que oye quien usa un lector de pantalla, en la tarjeta y en Progreso. */
+function pasoDicho(paso: PasoDelPlan): string {
+  return `${paso.texto}: ${paso.estado === "hecho" ? "hecho" : paso.estado === "haciendo" ? "en curso" : "pendiente"}`;
+}
+
+// ── Progreso: el plan de ahora, a la derecha ───────────────────
+
+/**
+ * El ultimo plan de esta conversacion, de este turno o de uno anterior, a la
+ * derecha, como «Progress» de Claude Code (usuario, 19-11, con su captura): hasta
+ * que llegue otro o se cambie de conversacion (`null`). La tarjeta del hilo se
+ * queda: es lo que paso en cada turno, y en una ventana estrecha esto no cabe y
+ * el CSS lo quita. Sin pasos no hay nada que ensenar.
+ */
+function pintarProgreso(pasos: PasoDelPlan[] | null): void {
+  const hay = !!pasos?.length;
+  progreso.hidden = !hay;
+  // Con el, el hilo y la caja se apartan para dejarle su columna (estilo.css).
+  if (hay) app.dataset["progreso"] = "si";
+  else delete app.dataset["progreso"];
+  if (!pasos) {
+    progresoLista.replaceChildren();
+    return;
+  }
+  // Las filas se reutilizan, como en la tarjeta: asi el chulito y el tachado se
+  // animan al acabar un paso, en vez de salir ya hechos en una fila nueva.
+  const filas = [...progresoLista.children] as HTMLLIElement[];
+  pasos.forEach((paso, i) => {
+    let fila = filas[i];
+    if (!fila) {
+      fila = el("li", "progreso-paso");
+      fila.append(circuloDePaso(), el("span", "progreso-texto"));
+      progresoLista.append(fila);
+    }
+    fila.dataset["estado"] = paso.estado;
+    const texto = fila.querySelector<HTMLSpanElement>(".progreso-texto")!;
+    texto.textContent = paso.texto;
+    // Va en una linea, con «…» si no cabe: entero, al pasar por encima.
+    texto.title = paso.texto;
+    fila.setAttribute("aria-label", pasoDicho(paso));
   });
   for (const sobra of filas.slice(pasos.length)) sobra.remove();
 }
+
+/**
+ * El circulo de un paso, con las tres piezas que el CSS enciende segun su estado:
+ * el aro (pendiente), el arco que gira (en curso) y el relleno con su chulito
+ * (hecho). Fijas y nuestras, como los iconos: aqui tampoco entra HTML.
+ */
+function circuloDePaso(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 18 18");
+  svg.setAttribute("class", "progreso-icono");
+  svg.setAttribute("aria-hidden", "true");
+  const circulo = (clase: string): SVGCircleElement => {
+    const c = document.createElementNS(ns, "circle");
+    c.setAttribute("class", clase);
+    c.setAttribute("cx", "9");
+    c.setAttribute("cy", "9");
+    c.setAttribute("r", "7.25");
+    return c;
+  };
+  const giro = circulo("progreso-giro");
+  // En centesimas de la vuelta: el arco mide lo mismo sea cual sea el radio.
+  giro.setAttribute("pathLength", "100");
+  const marca = document.createElementNS(ns, "path");
+  marca.setAttribute("class", "progreso-marca");
+  marca.setAttribute("d", "M5.6 9.3 7.85 11.5 12.4 6.9");
+  // De 0 a 1: el CSS lo dibuja de una punta a la otra al acabar el paso.
+  marca.setAttribute("pathLength", "1");
+  svg.append(circulo("progreso-aro"), giro, marca);
+  return svg;
+}
+
+/** La flecha lo pliega a su cabecera, como el de Claude Code; vale para toda la ventana. */
+progresoCabeza.addEventListener("click", () => {
+  const abrir = progresoCabeza.getAttribute("aria-expanded") !== "true";
+  progresoCabeza.setAttribute("aria-expanded", String(abrir));
+  progreso.toggleAttribute("data-plegado", !abrir);
+});
 
 type Signo = "aviso" | "punto" | "comando" | "modelo" | "modo";
 const SIGNOS: Record<Signo, string> = { aviso: "!", punto: "↺", comando: "/", modelo: "⇄", modo: "◐" };
@@ -1646,6 +1732,8 @@ function pintar(evento: EventoDeVentana): void {
       donde.title = evento.carpeta;
       ponerModelo(evento.modelo);
       vacio();
+      // Otra conversacion: su plan, si lo tiene, llega con su repaso.
+      pintarProgreso(null);
       ponerOcupada(evento.ocupada);
       cargarHilos();
       break;
