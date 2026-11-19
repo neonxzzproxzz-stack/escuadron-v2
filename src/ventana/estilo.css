@@ -77,8 +77,9 @@
   --diff-menos: #ea6a66;
   --diff-mas-fondo: #1b3727;
   --diff-menos-fondo: #462625;
-  /* Las cuentas «+10 −13» de una fila y de la tarjeta de archivos. Aqui, las de
-     bien y falla; el oscuro las cambia (su seccion), sin tocar lo demas que es verde o rojo. */
+  /* Las cuentas «+10 −13» de una fila y de la tarjeta de archivos, y el signo de
+     cada linea del diff. Aqui, las de bien y falla; el oscuro las cambia (su
+     seccion), sin tocar lo demas que es verde o rojo. */
   --cuenta-mas: var(--bien);
   --cuenta-menos: var(--falla);
 
@@ -2050,11 +2051,11 @@ svg {
 }
 
 .cambio-linea[data-tipo="+"] > .cambio-signo {
-  color: var(--bien);
+  color: var(--cuenta-mas);
 }
 
 .cambio-linea[data-tipo="-"] > .cambio-signo {
-  color: var(--falla);
+  color: var(--cuenta-menos);
 }
 
 /* Entre dos trozos, las lineas que no se ensenan. */
@@ -5035,6 +5036,16 @@ svg {
      [visto, 19-11, los dos pares lado a lado]. Los numeros ya van con `tabular-nums`. */
   --cuenta-mas: #4ab99c;
   --cuenta-menos: #fb7185;
+  /* El diff abierto, de la misma familia (usuario, 19-11: «que se sienta mas
+     premium»): con el verde bosque y el rojo ladrillo del azul chocaba con las
+     cuentas de encima [visto, 19-11, lado a lado]. Las barras no van a la misma
+     luz que las cuentas, por lo de arriba (`--diff-mas`): ΔE 11,1 en deuteranopia,
+     y 5,2 con el par de las cuentas, que separa el signo. Los fondos, cada color al
+     17 % sobre el del bloque, opacos: texto al 78 %, 9,5:1 y 9,7:1. */
+  --diff-mas: #6fd3b4;
+  --diff-menos: #f4637b;
+  --diff-mas-fondo: #192c29;
+  --diff-menos-fondo: #372025;
 }
 
 /* El `$` del recuadro de un comando va con la chispa; blanca, se confundia con
