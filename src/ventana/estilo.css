@@ -92,6 +92,8 @@
 
   --ancho-columna: 48rem;
   --ancho-lateral: 17rem;
+  /* «Progreso», a la derecha: lo que mide el de Claude Code en su captura (19-11). */
+  --ancho-progreso: 17rem;
   --hueco: 1rem;
   --suave: cubic-bezier(0.22, 1, 0.36, 1);
 
@@ -874,6 +876,10 @@ svg {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  /* La columna de «Progreso», cuando esta y cabe (su seccion): el hilo, el aviso
+     y la caja se centran en lo que queda; la barra no (abajo). */
+  padding-right: var(--reserva-progreso, 0px);
+  transition: padding-right 320ms var(--suave);
 }
 
 /* ── Barra de arriba ─────────────────────────────────────── */
@@ -884,7 +890,9 @@ svg {
   gap: 1rem;
   height: 3.6rem;
   padding: 0 1.6rem;
-  transition: padding-left 320ms var(--suave);
+  /* De lado a lado aunque «Progreso» aparte lo de debajo: el estado, arriba a la derecha. */
+  margin-right: calc(-1 * var(--reserva-progreso, 0px));
+  transition: padding-left 320ms var(--suave), margin-right 320ms var(--suave);
 }
 
 /*
@@ -2131,6 +2139,225 @@ svg {
 
 .paso[data-estado="hecho"] .paso-texto {
   background-size: 100% 1.5px;
+}
+
+/* ── Progreso: el plan de ahora, a la derecha ────────────── */
+
+/*
+ * Como «Progress» de Claude Code (usuario, 19-11, con su captura): una tarjeta
+ * arriba a la derecha, bajo la barra, con «Progreso» y una flecha que la pliega a
+ * su cabecera, y un paso por linea con su circulo. [medido en su captura, 1x] La
+ * tarjeta, 10 de luz sobre el fondo (38 sobre 28) y 270 px; el circulo, 20 px y
+ * relleno de gris con el chulito del color de la tarjeta; un paso cada 30 px; lo
+ * hecho, tachado y mas apagado que el titulo (102 frente a 148). Lo que no es de
+ * su captura es de escuadron: el paso en curso, con su arco lavanda girando (el
+ * acento es «lo que pasa ahora»), y lo pendiente, el aro solo.
+ *
+ * No se mueve con el hilo (el hilo se aparta, en `.principal`): lleva vidrio con
+ * desenfoque como la caja, que no cuesta en cada fotograma del scroll.
+ */
+.progreso {
+  --progreso-hueco: var(--noche);
+  position: absolute;
+  top: 3.6rem;
+  right: 1rem;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  width: var(--ancho-progreso);
+  background: rgba(14, 20, 58, 0.55);
+  border: 1px solid var(--borde);
+  border-radius: 12px;
+  backdrop-filter: blur(14px) saturate(1.15);
+  animation: progreso-entrar 320ms var(--suave);
+}
+
+@keyframes progreso-entrar {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+
+.progreso-cabeza {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.6rem 0.75rem 0.6rem 0.9rem;
+  background: none;
+  border: 0;
+  border-radius: 11px;
+  color: var(--tinta-2);
+  font-size: var(--t-cuerpo);
+  line-height: 1.4;
+  text-align: left;
+  transition: color 150ms;
+}
+
+.progreso-cabeza:hover {
+  color: var(--tinta);
+}
+
+.progreso-flecha {
+  color: var(--tinta-3);
+  transition: transform 240ms var(--suave), color 150ms;
+}
+
+.progreso-cabeza:hover .progreso-flecha {
+  color: var(--tinta-2);
+}
+
+/* Plegado: la flecha mira a donde se abriria, como las del hilo. */
+.progreso[data-plegado] .progreso-flecha {
+  transform: rotate(-90deg);
+}
+
+/* Se pliega de alto con la fila de la rejilla (1fr a 0fr): sin medir nada en
+   JS. `visibility` espera a que acabe, y asi lo plegado no se lee ni se enfoca. */
+.progreso-cuerpo {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 280ms var(--suave);
+}
+
+.progreso[data-plegado] .progreso-cuerpo {
+  grid-template-rows: 0fr;
+}
+
+/* Un plan largo se desplaza dentro, sin pasar del alto de la ventana: la barra
+   (3,6rem), la cabecera (~2,7rem) y un margen abajo. */
+.progreso-lista {
+  min-height: 0;
+  max-height: calc(100dvh - 8rem);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+  transition: visibility 0s;
+}
+
+.progreso[data-plegado] .progreso-lista {
+  visibility: hidden;
+  transition: visibility 0s 280ms;
+}
+
+.progreso-paso {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.3rem 0.9rem;
+  font-size: var(--t-menor);
+  line-height: 1.5;
+}
+
+/* El aire de abajo, en la ultima fila y no en la lista: un relleno no baja de su
+   alto, y plegada la tarjeta se quedaba 7 px mas alta que su cabecera [visto, 19-11]. */
+.progreso-paso:last-child {
+  margin-bottom: 0.45rem;
+}
+
+.progreso-icono {
+  width: 18px;
+  height: 18px;
+  overflow: visible;
+}
+
+.progreso-aro {
+  fill: transparent;
+  stroke: var(--tinta-3);
+  stroke-width: 1.4;
+  transition: fill 260ms, stroke 260ms;
+}
+
+.progreso-giro {
+  display: none;
+  stroke: var(--acento);
+  stroke-width: 1.8;
+  stroke-dasharray: 28 72;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: giro 1.1s linear infinite;
+}
+
+/* El chulito se dibuja de una punta a la otra cuando el paso se acaba. */
+.progreso-marca {
+  stroke: var(--progreso-hueco);
+  stroke-width: 1.8;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 360ms var(--suave) 120ms;
+}
+
+/* En una linea, como en su captura: entero, en su `title`. El tachado aparece
+   con el color, sin dibujarse: la raya de la tarjeta del hilo es un fondo, y
+   aqui lo cortaria el «…». */
+.progreso-texto {
+  overflow: hidden;
+  color: var(--tinta-2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-decoration: line-through;
+  text-decoration-color: transparent;
+  text-decoration-thickness: 1px;
+  transition: color 250ms, text-decoration-color 250ms;
+}
+
+.progreso-paso[data-estado="haciendo"] .progreso-aro {
+  stroke: rgba(165, 180, 255, 0.28);
+}
+
+.progreso-paso[data-estado="haciendo"] .progreso-giro {
+  display: inline;
+}
+
+.progreso-paso[data-estado="haciendo"] .progreso-texto {
+  color: var(--tinta);
+}
+
+.progreso-paso[data-estado="hecho"] .progreso-aro {
+  fill: rgba(255, 255, 255, 0.55);
+  stroke: transparent;
+}
+
+.progreso-paso[data-estado="hecho"] .progreso-marca {
+  stroke-dashoffset: 0;
+}
+
+.progreso-paso[data-estado="hecho"] .progreso-texto {
+  color: rgba(255, 255, 255, 0.4);
+  text-decoration-color: currentColor;
+}
+
+/* Solo si cabe junto al hilo y deja a la columna ~600 px; si no, no sale, y el
+   plan sigue en su tarjeta del hilo. Con el lateral a la vista, desde 1160 px;
+   plegado, desde 880. Por debajo de 821 el lateral es un cajon y no se pliega. */
+@media (min-width: 1160px) {
+  .app[data-progreso="si"] {
+    --reserva-progreso: calc(var(--ancho-progreso) + 1.5rem);
+  }
+}
+
+@media (min-width: 880px) {
+  .app[data-progreso="si"][data-plegado="si"] {
+    --reserva-progreso: calc(var(--ancho-progreso) + 1.5rem);
+  }
+}
+
+@media (max-width: 1159.98px) {
+  .app:not([data-plegado="si"]) .progreso {
+    display: none;
+  }
+}
+
+@media (max-width: 879.98px) {
+  .progreso {
+    display: none;
+  }
 }
 
 /* ── Notas, cierres y preguntas ──────────────────────────── */
@@ -4912,6 +5139,15 @@ svg {
   justify-content: flex-end;
 }
 
+/* «Progreso», como la tarjeta de su captura: 10 de luz sobre el fondo, opaca y
+   sin desenfoque, como la caja de este tema. El chulito, del color de la tarjeta. */
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .progreso {
+  --progreso-hueco: #1f1f22;
+  background: #1f1f22;
+  border-color: rgba(255, 255, 255, 0.08);
+  backdrop-filter: none;
+}
+
 /*
  * Los menus desplegables (carpeta, «+», modo, modelo, los tres puntos de cada
  * conversacion y Configuracion), de vidrio translucido como las maquetas de
@@ -5069,7 +5305,7 @@ svg {
 /* El plan, el parte del turno, la tarjeta de los archivos y la pregunta ya
    contestada. La pregunta, en su regla: dentro del `:is()`, su especificidad
    pasaria a todas, y lo de abajo (el parte sin caja) ya no podria con ella. */
-:root[data-tema="espejo"] :is(.plan, .parte, .archivos),
+:root[data-tema="espejo"] :is(.plan, .parte, .archivos, .progreso),
 :root[data-tema="espejo"] .pregunta:not(.pregunta-correr)[data-contestada] {
   background: var(--espejo-fondo);
   border-color: var(--espejo-filo);
