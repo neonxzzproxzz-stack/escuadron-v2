@@ -958,6 +958,45 @@ svg {
   translate: 1px 0;
 }
 
+/* El de «Progreso», el mismo en espejo y en la barra, al final: su borde derecho
+   cae sobre el de la tarjeta (1rem del borde de la ventana), como el del lateral
+   se sienta sobre el lateral. La flecha, otra vez adonde ira: › la quita, ‹ la trae. */
+.boton-progreso {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  margin: 0 -0.6rem 0 -0.4rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: var(--tinta-2);
+  transition: background 150ms, color 150ms;
+}
+
+.boton-progreso:hover {
+  background: var(--fila-encima);
+  color: var(--tinta);
+}
+
+.boton-progreso:active .icono-lateral {
+  transform: scale(0.9);
+}
+
+.boton-progreso[aria-expanded="false"] .icono-lateral-flecha {
+  transform: rotate(180deg);
+}
+
+.boton-progreso[aria-expanded="true"]:hover .icono-lateral-flecha {
+  translate: 1px 0;
+}
+
+.boton-progreso[aria-expanded="false"]:hover .icono-lateral-flecha {
+  translate: -1px 0;
+}
+
 .barra-titulo {
   display: flex;
   align-items: baseline;
@@ -2170,6 +2209,16 @@ svg {
   border-radius: 12px;
   backdrop-filter: blur(14px) saturate(1.15);
   animation: progreso-entrar 320ms var(--suave);
+  transition: opacity 220ms var(--suave), transform 320ms var(--suave), visibility 0s;
+}
+
+/* Oculta con el boton de la barra: se va hacia la derecha mientras el hilo vuelve
+   a su sitio, y `visibility` espera a que acabe para sacarla del Tab. */
+.app[data-progreso-oculto="si"] .progreso {
+  opacity: 0;
+  transform: translateX(12px);
+  visibility: hidden;
+  transition: opacity 200ms var(--suave), transform 320ms var(--suave), visibility 0s 320ms;
 }
 
 @keyframes progreso-entrar {
@@ -2333,29 +2382,30 @@ svg {
   text-decoration-color: currentColor;
 }
 
-/* Solo si cabe junto al hilo y deja a la columna ~600 px; si no, no sale, y el
-   plan sigue en su tarjeta del hilo. Con el lateral a la vista, desde 1160 px;
-   plegado, desde 880. Por debajo de 821 el lateral es un cajon y no se pliega. */
+/* Solo si cabe junto al hilo y deja a la columna ~600 px; si no, no sale, ni su
+   boton (no haria nada), y el plan sigue en su tarjeta del hilo. Con el lateral a
+   la vista, desde 1160 px; plegado, desde 880. Por debajo de 821 el lateral es un
+   cajon y no se pliega. Oculta con su boton, no aparta nada. */
 @media (min-width: 1160px) {
-  .app[data-progreso="si"] {
+  .app[data-progreso="si"]:not([data-progreso-oculto="si"]) {
     --reserva-progreso: calc(var(--ancho-progreso) + 1.5rem);
   }
 }
 
 @media (min-width: 880px) {
-  .app[data-progreso="si"][data-plegado="si"] {
+  .app[data-progreso="si"][data-plegado="si"]:not([data-progreso-oculto="si"]) {
     --reserva-progreso: calc(var(--ancho-progreso) + 1.5rem);
   }
 }
 
 @media (max-width: 1159.98px) {
-  .app:not([data-plegado="si"]) .progreso {
+  .app:not([data-plegado="si"]) :is(.progreso, .boton-progreso) {
     display: none;
   }
 }
 
 @media (max-width: 879.98px) {
-  .progreso {
+  :is(.progreso, .boton-progreso) {
     display: none;
   }
 }

@@ -84,6 +84,17 @@
             <span class="estado-punto" aria-hidden="true"></span>
             <span id="estado-texto">Conectando…</span>
           </span>
+          <!-- Muestra y oculta «Progreso», como el boton del panel de la derecha de
+               Claude y DeepSeek (usuario, 19-11, con su captura): el del lateral en
+               espejo, con la raya a la derecha y la flecha hacia donde ira. Solo con
+               un plan que ensenar y donde el panel cabe (estilo.css). -->
+          <button class="boton-progreso" id="boton-progreso" type="button" aria-controls="progreso" aria-expanded="true" aria-label="Ocultar el progreso" title="Ocultar el progreso" hidden>
+            <svg class="icono-lateral" viewBox="0 0 20 20" aria-hidden="true">
+              <rect x="2.75" y="3.75" width="14.5" height="12.5" rx="3.25" />
+              <path d="M12.75 3.75v12.5" />
+              <path class="icono-lateral-flecha" d="M6.5 7.25 9.25 10 6.5 12.75" />
+            </svg>
+          </button>
         </header>
 
         <div class="aviso-conexion" id="aviso-conexion" role="alert" hidden>
