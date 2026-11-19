@@ -15,25 +15,29 @@ import { HERRAMIENTAS } from "../src/herramientas.js";
 import type { CambioDeArchivo } from "../src/eventos.js";
 import { conMas, type Resultado } from "../src/resultado.js";
 import { datosPorElTexto } from "../src/resultados-viejos.js";
-import { VERBOS, cuentas, filaAcabada, resumenDeRacha, verbo } from "../src/ventana/filas.js";
+import { VERBOS, carpetaDicha, cuentas, filaAcabada, lineasLeidas, partesDeLinea, resumenDeRacha, verbo } from "../src/ventana/filas.js";
 import type { PiezaDeRacha } from "../src/ventana/filas.js";
 
 describe("el verbo de cada fila", () => {
   it("se conjuga con lo que pasa: haciendo, hecho, o el infinitivo si fallo", () => {
+    // [usuario, 18-11, mirando Claude Code: «dice leyendo, después de leer, leído»]
+    // La fila de un paso, en participio; la linea del grupo sigue contando («Leyó 3 archivos»).
     expect(verbo("editar_archivo", "corriendo", false)).toBe("Editando");
-    expect(verbo("editar_archivo", "bien", false)).toBe("Editó");
-    // «Editó … falló» se contradice: lo que fallo no se hizo.
+    expect(verbo("editar_archivo", "bien", false)).toBe("Editado");
+    // «Editado … falló» se contradice: lo que fallo no se hizo.
     expect(verbo("editar_archivo", "falla", false)).toBe("Editar");
-    expect(verbo("leer_archivo", "bien", false)).toBe("Leyó");
+    expect(verbo("leer_archivo", "bien", false)).toBe("Leído");
+    expect(verbo("listar", "bien", false)).toBe("Listado");
+    expect(verbo("buscar", "bien", false)).toBe("Buscado");
   });
 
   it("escribir un archivo que no existia es crearlo, mientras corre y al acabar", () => {
     expect(verbo("escribir_archivo", "corriendo", true)).toBe("Creando");
-    expect(verbo("escribir_archivo", "bien", true)).toBe("Creó");
+    expect(verbo("escribir_archivo", "bien", true)).toBe("Creado");
     expect(verbo("escribir_archivo", "falla", true)).toBe("Crear");
     // Sobre uno que ya estaba, no.
     expect(verbo("escribir_archivo", "corriendo", false)).toBe("Escribiendo");
-    expect(verbo("escribir_archivo", "bien", false)).toBe("Escribió");
+    expect(verbo("escribir_archivo", "bien", false)).toBe("Escrito");
   });
 
   it("todas las herramientas de la lista tienen el suyo, menos `correr` (va con su `$`) y `plan`", () => {
@@ -46,13 +50,79 @@ describe("el verbo de cada fila", () => {
     expect(verbo("otra_herramienta", "bien", false)).toBe("otra_herramienta");
   });
 
-  it("los verbos caben en su columna: ninguno pasa de 11 letras", () => {
-    // La columna es fija para que la ruta no salte al pasar de «Escribiendo» a
-    // «Creó»; un verbo mas largo se partiria en dos lineas.
-    const largos = Object.values(VERBOS)
-      .flatMap((v) => [v.haciendo, v.hecho, v.fallido])
-      .filter((v) => v.length > 11);
-    expect(largos).toEqual([]);
+});
+
+/**
+ * [usuario, 18-11-2026, con una captura de Claude Code] Cada herramienta, una linea
+ * gris que se despliega («Leyó styles.css ›»), sin tarjeta. La ventana la monta con
+ * estas partes: el verbo, lo que toca y si va en la letra del codigo.
+ */
+describe("la linea de cada herramienta", () => {
+  it("el verbo conjugado y lo que toca, en la letra de la ventana", () => {
+    const leer = { nombre: "leer_archivo", pista: "src/styles.css" };
+    expect(partesDeLinea(leer, "corriendo", false)).toEqual({ verbo: "Leyendo", objeto: "src/styles.css", codigo: false });
+    expect(partesDeLinea(leer, "bien", false)).toEqual({ verbo: "Leído", objeto: "src/styles.css", codigo: false });
+    expect(partesDeLinea(leer, "falla", false)).toEqual({ verbo: "Leer", objeto: "src/styles.css", codigo: false });
+    expect(partesDeLinea({ nombre: "escribir_archivo", pista: "web/index.html" }, "bien", true).verbo).toBe("Creado");
+  });
+
+  it("un comando con su descripcion dice lo que hace; sin ella, el comando en la letra del codigo", () => {
+    const conDescripcion = { nombre: "correr", pista: "node saludo.js", descripcion: "Ejecutar saludo.js con node" };
+    expect(partesDeLinea(conDescripcion, "bien", false)).toEqual({ verbo: null, objeto: "Ejecutar saludo.js con node", codigo: false });
+    expect(partesDeLinea({ nombre: "correr", pista: "node saludo.js" }, "corriendo", false))
+      .toEqual({ verbo: null, objeto: "node saludo.js", codigo: true });
+    // Una descripcion vacia es como no tenerla: la linea no puede quedarse en blanco.
+    expect(partesDeLinea({ nombre: "correr", pista: "ls", descripcion: "" }, "bien", false)).toEqual({ verbo: null, objeto: "ls", codigo: true });
+  });
+
+  it("listar la carpeta de trabajo dice «la carpeta», no «.»", () => {
+    // [su captura, 18-11] «Listó . y leyó 4 archivos»: el punto es la carpeta.
+    expect(partesDeLinea({ nombre: "listar", pista: "." }, "bien", false)).toEqual({ verbo: "Listado", objeto: "la carpeta", codigo: false });
+    expect(partesDeLinea({ nombre: "listar", pista: "src" }, "bien", false).objeto).toBe("src");
+  });
+});
+
+/**
+ * [usuario, 19-11-2026, con una captura de Claude Code: la lectura abierta, con los
+ * numeros en una columna gris y el codigo pegado a ellos] El texto que lee el modelo
+ * lleva el numero relleno hasta 5 y un `|` (`caja.ts`: asi sabe donde empieza la
+ * sangria); la ventana lo parte en numero y linea para pintarlo en columnas.
+ */
+describe("lineasLeidas: lo leido, en numero y linea", () => {
+  it("cada linea con su numero, sin el relleno ni el `|`, y la sangria intacta", () => {
+    const leido = lineasLeidas("a.ts: lineas 1-3 de 3\n    1|uno\n    2|  dos|tres\n    3|");
+    expect(leido).toEqual({
+      antes: "",
+      lineas: [
+        { n: 1, texto: "uno" },
+        { n: 2, texto: "  dos|tres" },
+        { n: 3, texto: "" },
+      ],
+      despues: "",
+    });
+  });
+
+  it("la cabecera se va (el trozo ya va en la fila); los avisos de antes y de despues se quedan", () => {
+    const leido = lineasLeidas(
+      "(Este archivo guarda claves: los valores van TAPADOS.)\n.env: lineas 1-1 de 9\n    1|CLAVE=***\n" +
+        "... quedan 8 lineas. Pidelas con desde=2.",
+    );
+    expect(leido?.antes).toBe("(Este archivo guarda claves: los valores van TAPADOS.)");
+    expect(leido?.lineas).toEqual([{ n: 1, texto: "CLAVE=***" }]);
+    expect(leido?.despues).toBe("... quedan 8 lineas. Pidelas con desde=2.");
+  });
+
+  it("los numeros de cinco cifras tambien; lo que no es una lectura numerada, null", () => {
+    expect(lineasLeidas("x: lineas 12345-12345 de 12345\n12345|fin")?.lineas).toEqual([{ n: 12345, texto: "fin" }]);
+    expect(lineasLeidas("ERROR: no existe a.ts")).toBeNull();
+    expect(lineasLeidas("")).toBeNull();
+  });
+});
+
+describe("la carpeta, dicha", () => {
+  it("la de trabajo, en palabras; otra, tal cual", () => {
+    for (const misma of [".", "./", ".\\", "", "  ", " . "]) expect(carpetaDicha(misma), JSON.stringify(misma)).toBe("la carpeta");
+    for (const otra of ["src", "./src", "..", ".git", "src/."]) expect(carpetaDicha(otra), otra).toBe(otra);
   });
 });
 
@@ -217,12 +287,26 @@ describe("resumenDeRacha: las herramientas seguidas, en una frase", () => {
       pieza("WebFetch", "https://example.com"),
     ])).toBe("Hizo 2 búsquedas, listó src, analizó el código, movió a.txt, borró basura.txt y usó WebFetch");
     expect(dicho([pieza("buscar", "x".repeat(60)), pieza("listar", "")])).toBe(`Buscó «${"x".repeat(29)}…» y listó la carpeta`);
+    expect(dicho([pieza("listar", "."), pieza("leer_archivo", "a.md"), pieza("leer_archivo", "b.md")])).toBe("Listó la carpeta y leyó 2 archivos");
   });
 
   it("un `terminar` frenado no es trabajo: ni en la frase ni entre lo que fallo", () => {
     const piezas = [pieza("correr", "node a.js"), pieza("terminar", "sin ejecutar", { estado: "falla" })];
     expect(dicho(piezas)).toBe("Ejecutó un comando");
     expect(resumenDeRacha(piezas).fallaron).toBe(0);
+  });
+
+  it("un grupo de una sola que fallo dice cual: «1 herramienta» no dice nada", () => {
+    // [usuario, 18-11, «el grupo como Claude Code»] Desde la primera herramienta hay
+    // grupo: uno de una sola que fallo es lo normal, no un caso raro.
+    const leer = [pieza("leer_archivo", "estilos/no-existe.css", { estado: "falla" })];
+    expect(dicho(leer)).toBe("Leer no-existe.css");
+    expect(resumenDeRacha(leer).fallaron).toBe(1);
+    expect(dicho([pieza("listar", ".", { estado: "falla" })])).toBe("Listar la carpeta");
+    // Un `terminar` frenado solo: su linea, sin contarlo entre lo que fallo.
+    const frenado = [pieza("terminar", "sin ejecutar", { estado: "falla" })];
+    expect(dicho(frenado)).toBe("Terminar sin ejecutar");
+    expect(resumenDeRacha(frenado).fallaron).toBe(0);
   });
 
   it("si no queda nada que contar, cuantas herramientas fueron", () => {

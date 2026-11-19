@@ -61,7 +61,11 @@ export function actividadTras(evento: EventoDeVentana, ahora: number, antes: Act
     case "trozo":
       return delModelo("Escribiendo", ahora, antes);
     case "herramienta":
-      return { texto: queHace(evento.nombre, evento.pista, evento.archivoNuevo === true), quien: "herramienta", desde: ahora };
+      return {
+        texto: queHace(evento.nombre, evento.pista, evento.archivoNuevo === true, evento.descripcion),
+        quien: "herramienta",
+        desde: ahora,
+      };
     // El modelo esta escribiendo una llamada: lo que escribe es el archivo o el comando.
     // Lo de argumentos cortos (leer, buscar) pasaria en un parpadeo: sigue lo de antes.
     case "preparando": {
@@ -107,12 +111,14 @@ export function actividadTras(evento: EventoDeVentana, ahora: number, antes: Act
 
 /**
  * Una herramienta en marcha, en palabras: el verbo de su fila (`filas.ts`) y sobre
- * que. Un comando no se repite: es largo y la fila de encima ya lo ensena.
+ * que. Un comando no se repite (es largo y su fila ya lo ensena): dice lo que hace
+ * si trae su descripcion, como la linea del grupo de Claude Code («Running the full
+ * suite again», usuario, 18-11, con su captura), o «Ejecutando un comando».
  */
-export function queHace(nombre: string, pista: string, archivoNuevo = false): string {
+export function queHace(nombre: string, pista: string, archivoNuevo = false, descripcion?: string): string {
   switch (nombre) {
     case "correr":
-      return "Ejecutando un comando";
+      return descripcion || "Ejecutando un comando";
     case "leer_archivo":
     case "escribir_archivo":
     case "editar_archivo":

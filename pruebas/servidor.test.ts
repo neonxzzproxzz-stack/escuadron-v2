@@ -394,7 +394,7 @@ describe("la conversacion por la ventana", () => {
     escucha.cerrar();
 
     expect(escucha.eventos.filter((e) => e.tipo === "usuario")).toEqual([
-      { tipo: "usuario", texto: "resume esto", adjuntos: [{ nombre: "notas.txt", lineas: 2 }] },
+      { tipo: "usuario", texto: "resume esto", adjuntos: [{ nombre: "notas.txt", lineas: 2 }], cuando: expect.any(String) as unknown },
     ]);
     const visto = (modelo.vistos[0] ?? []).flatMap((m) => (m.role === "user" ? [m.content] : [])).join("\n");
     expect(visto).toContain("resume esto");
@@ -433,7 +433,8 @@ describe("la conversacion por la ventana", () => {
     tarde.cerrar();
 
     expect(tarde.eventos[0]?.tipo).toBe("hola");
-    expect(tarde.eventos).toContainEqual({ tipo: "usuario", texto: "que hay aqui?" });
+    // Con la hora en que se escribio: el «Hace 26 minutos» no cambia por conectarse tarde.
+    expect(tarde.eventos).toContainEqual({ tipo: "usuario", texto: "que hay aqui?", cuando: expect.any(String) as unknown });
     expect(tarde.eventos.some((e) => e.tipo === "resultado" && e.nombre === "listar")).toBe(true);
     // Los trozos se juntan al guardarlos: repetir cien eventos de una letra no sirve de nada.
     const trozos = tarde.eventos.filter((e) => e.tipo === "trozo");
@@ -650,7 +651,8 @@ describe("los hilos desde la ventana", () => {
     escucha.cerrar();
 
     // Lo de antes, repintado: el mensaje sin el encuadre del bucle, la herramienta y su resultado.
-    expect(escucha.eventos).toContainEqual({ tipo: "usuario", texto: "me llamo Ana, que hay aqui?" });
+    // Y con la hora que guardo el hilo (`horas`): reabierto, sigue diciendo cuanto hace.
+    expect(escucha.eventos).toContainEqual({ tipo: "usuario", texto: "me llamo Ana, que hay aqui?", cuando: expect.any(String) as unknown });
     expect(escucha.eventos.some((e) => e.tipo === "herramienta" && e.nombre === "listar")).toBe(true);
     expect(eventosRotos(soloDelMotor(escucha.eventos))).toBe("");
     // Y el modelo lo recuerda: es la misma conversacion.

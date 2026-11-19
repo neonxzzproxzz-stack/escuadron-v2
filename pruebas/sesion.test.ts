@@ -1098,6 +1098,39 @@ describe("volver a un punto (el boton de cada mensaje en la ventana)", { timeout
     expect(eventos.find((e) => e.tipo === "punto")).toEqual({ tipo: "punto", punto });
   });
 
+  it("repintar un hilo con horas pone la de cada mensaje en su `usuario`: de ahi el «Hace 26 minutos»", () => {
+    const cuando = "2026-11-18T10:00:00.000Z";
+    const eventos = repasar(
+      deUnHiloDeAntes([
+        { role: "user", content: "Carpeta de trabajo: C:\\trabajo\n\nMensaje del usuario: hola" },
+        { role: "assistant", content: "Hola." },
+        { role: "user", content: "crea x" },
+        { role: "assistant", content: "Hecho." },
+      ]),
+      [],
+      [],
+      [{ mensaje: 2, cuando }],
+    );
+    // El primero no tiene: un hilo de antes del 18-11, o uno de antes de guardarlas.
+    expect(eventos.filter((e) => e.tipo === "usuario")).toEqual([
+      { tipo: "usuario", texto: "hola" },
+      { tipo: "usuario", texto: "crea x", cuando },
+    ]);
+  });
+
+  it("en vivo, el mensaje lleva la hora en que se escribio, y el hilo la guarda", async () => {
+    const antes = Date.now();
+    const s = sesion(new ModeloDeMentira(contesta("Hola.")).pedir);
+    s.mensaje("hola");
+    s.cerrarEntrada();
+    await s.atender();
+    const usuario = eventos.find((e) => e.tipo === "usuario");
+    const cuando = usuario?.tipo === "usuario" ? usuario.cuando : undefined;
+    expect(cuando && new Date(cuando).toISOString()).toBe(cuando);
+    expect(Date.parse(cuando!)).toBeGreaterThanOrEqual(antes);
+    expect(guardados.at(-1)!.estado.horas).toHaveLength(1);
+  });
+
   it("repintar el hilo no le ensena a la persona la nota de deshacer como suya", async () => {
     const s = conGit(new ModeloDeMentira(escribe("nuevo.md"), termina(), contesta("Vale.")).pedir);
     await s.turno("crea nuevo.md");
@@ -1127,7 +1160,8 @@ describe("los archivos adjuntos (el «+» de la ventana)", () => {
     expect(visto).toContain("linea uno\nlinea dos");
     expect(visto).toContain("1,2\n3,4");
     const ficha = { tipo: "usuario", texto: "resume esto", adjuntos: [{ nombre: "notas.txt", lineas: 2 }, { nombre: "datos.csv", lineas: 3 }] };
-    expect(eventos.filter((e) => e.tipo === "usuario")).toEqual([ficha]);
+    // En vivo, con su hora; repintado sin `horas`, sin ella.
+    expect(eventos.filter((e) => e.tipo === "usuario")).toEqual([{ ...ficha, cuando: expect.any(String) as unknown }]);
     expect(repasar(s.conversacion.mensajes.slice(1)).filter((e) => e.tipo === "usuario")).toEqual([ficha]);
   });
 
@@ -1140,7 +1174,7 @@ describe("los archivos adjuntos (el «+» de la ventana)", () => {
 
     expect(modelo.llamadas).toBe(1);
     expect(eventos.filter((e) => e.tipo === "usuario")).toEqual([
-      { tipo: "usuario", texto: "", adjuntos: [{ nombre: "notas.txt", lineas: 2 }, { nombre: "datos.csv", lineas: 3 }] },
+      { tipo: "usuario", texto: "", adjuntos: [{ nombre: "notas.txt", lineas: 2 }, { nombre: "datos.csv", lineas: 3 }], cuando: expect.any(String) as unknown },
     ]);
     expect(guardados[0]!.titulo).toBe("notas.txt, datos.csv");
   });

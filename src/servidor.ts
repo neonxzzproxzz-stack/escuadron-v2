@@ -617,7 +617,7 @@ export async function arrancarServidor(opciones: OpcionesDeServidor): Promise<Se
         if (otraCarpeta) carpeta = path.resolve(hilo.carpeta);
         empezar((nueva) => {
           nueva.retomar(hilo);
-          return repasar(hilo.estado.mensajes, hilo.estado.puntos, hilo.estado.cambios);
+          return repasar(hilo.estado.mensajes, hilo.estado.puntos, hilo.estado.cambios, hilo.estado.horas);
         });
         if (otraCarpeta) recordarAhora();
         return json(res, 200, { sesion: numero });

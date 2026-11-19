@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Mensaje } from "../src/historial.js";
 import { delBucle, loEscribioElBucle, marcaDe, mensajeDe } from "../src/marcas.js";
-import { bien, mensajeDeResultado } from "../src/resultado.js";
+import { bien, datosDe, mensajeDeResultado, resultado } from "../src/resultado.js";
 import { EMPUJE } from "../src/bucle.js";
 import {
   carpetasRecientes,
@@ -143,6 +143,27 @@ describe("guardar y leer un hilo", () => {
     expect(leerHilo(guardado.id, carpeta)).toEqual({ hilo: guardado });
   });
 
+  it("con la hora de cada mensaje de la persona: reabrirlo dice cuanto hace", () => {
+    const guardado = hilo({ estado: { mensajes: conversacion(), corte: null, horas: [{ mensaje: 0, cuando: "2026-11-18T10:00:00.000Z" }] } });
+    guardarHilo(guardado, carpeta);
+    expect(leerHilo(guardado.id, carpeta)).toEqual({ hilo: guardado });
+  });
+
+  it("con las lineas que leyo cada lectura: reabierto, la fila sigue diciendolas", () => {
+    const leida = resultado(false, [{ es: "texto", texto: "a.txt: lineas 1-20 de 36\n..." }], { lectura: { desde: 1, hasta: 20, total: 36 } });
+    const mensajes: Mensaje[] = [
+      ...conversacion().slice(0, 1),
+      { role: "assistant", content: null, tool_calls: [{ id: "call_1", type: "function", function: { name: "leer_archivo", arguments: "{}" } }] },
+      mensajeDeResultado("call_1", leida),
+      { role: "assistant", content: "Leido." },
+    ];
+    const guardado = hilo({ estado: { mensajes, corte: null } });
+    guardarHilo(guardado, carpeta);
+    const leido = leerHilo(guardado.id, carpeta);
+    const respuesta = "hilo" in leido ? leido.hilo.estado.mensajes[2] : undefined;
+    expect(respuesta?.role === "tool" ? datosDe(respuesta).lectura : null).toEqual({ desde: 1, hasta: 20, total: 36 });
+  });
+
   it("se escribe de una vez: no queda ningun temporal al lado", () => {
     guardarHilo(hilo(), carpeta);
     expect(readdirSync(carpeta)).toEqual([`${hilo().id}.json`]);
@@ -207,6 +228,15 @@ describe("lo que se lee de disco no se da por bueno", () => {
     escribir(id, JSON.stringify(hilo({ estado: { mensajes: conversacion(), corte: "error", turnoCortado } })));
     const leido = leerHilo(id, carpeta);
     expect("motivo" in leido && leido.motivo).toMatch(/no es un hilo valido/);
+  });
+
+  it("unas horas rotas se ignoran sin tirar el hilo: solo se ensenan, no llegan al modelo", () => {
+    for (const horas of [[{ mensaje: 0, cuando: "ayer" }], [{ mensaje: -1, cuando: "2026-11-18T10:00:00.000Z" }], "x", [{ mensaje: 0 }]]) {
+      const id = hilo().id;
+      escribir(id, JSON.stringify(hilo({ estado: { mensajes: conversacion(), corte: null, horas } as never })));
+      const leido = leerHilo(id, carpeta);
+      expect("hilo" in leido && leido.hilo.estado.horas, JSON.stringify(horas)).toBeUndefined();
+    }
   });
 
   it("un punto que no es un hash se rechaza: acaba en una orden de git", () => {

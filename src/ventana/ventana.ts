@@ -26,7 +26,7 @@ import {
 } from "./aspecto.js";
 import { actividadTras, textoDelTiempo, textoDelPaso } from "./espera.js";
 import type { Actividad } from "./espera.js";
-import { cuentas, filaAcabada, resumenDeRacha, verbo } from "./filas.js";
+import { cuentas, filaAcabada, lineasLeidas, partesDeLinea, resumenDeRacha, verbo } from "./filas.js";
 import type { PiezaDeRacha } from "./filas.js";
 import { excepcionesDe, filasDeLaFicha, haceCuanto } from "./inicio.js";
 import type { Excepcion, FilaDeFicha } from "./inicio.js";
@@ -157,22 +157,36 @@ let ultimoMensaje: HTMLElement | null = null;
 const rehaceres = new Map<string, HTMLButtonElement>();
 
 /**
- * Las herramientas seguidas de un turno, con lo que piensa entre ellas y su punto
- * de retorno: una «racha». Desde la segunda herramienta se pliegan bajo una linea,
- * «Ejecutó 2 comandos y editó notas.md +2», como en Claude Code (usuario, 18-11,
- * con su captura). Abierta mientras trabaja, para ver lo que corre; plegada en
- * cuanto llega otra cosa (su texto, una pregunta, el cierre), salvo que la persona
- * la haya abierto o cerrado a mano mientras tanto. Lo de dentro son las filas de
- * siempre, cada una con su flecha.
+ * Las herramientas seguidas de un turno, con lo que piensa entre ellas: una
+ * «racha». Desde la primera herramienta van en un grupo, como en Claude Code
+ * (usuario, 18-11, con sus capturas): mientras trabaja, su linea dice que hace
+ * ahora y cuanto lleva, con la estrella (la linea de actividad se muda ahi:
+ * `pintarActividad`); al acabar, lo hecho, «Ejecutó 2 comandos y editó notas.md
+ * +2». Abierto, un recuadro con una fila por paso. Abierto mientras trabaja, para
+ * ver lo que corre; plegado en cuanto llega otra cosa (su texto, una pregunta, el
+ * cierre), salvo que la persona lo haya abierto o cerrado a mano mientras tanto.
  */
 interface Racha {
   /** Lo de la racha, en orden: filas, pensamientos y la nota del punto. */
   elementos: HTMLElement[];
   /** Cada fila de herramienta, con lo que la frase necesita saber de ella. */
   piezas: Map<HTMLDetailsElement, PiezaDeRacha>;
-  grupo: { caja: HTMLDetailsElement; texto: HTMLSpanElement; meta: HTMLSpanElement; cuerpo: HTMLDivElement } | null;
+  grupo: {
+    caja: HTMLDetailsElement;
+    /** Donde va la linea de actividad mientras el grupo trabaja. */
+    vivo: HTMLSpanElement;
+    texto: HTMLSpanElement;
+    meta: HTMLSpanElement;
+    cuerpo: HTMLDivElement;
+  } | null;
   /** La persona la abrio o la cerro con la racha en marcha: al acabar se respeta. */
   tocado: boolean;
+  /**
+   * Lo que penso desde el ultimo paso: entra en el paso siguiente (`meterLoPensado`),
+   * como en Claude Code (usuario, 18-11: «junta lo pensó con el paso que viene»). Si
+   * no llega otro paso (contesta con texto), se queda como su fila «Pensó».
+   */
+  pensados: HTMLDetailsElement[];
 }
 
 interface Turno {
@@ -229,7 +243,7 @@ function anadir(nodo: HTMLElement, trabajo = false): HTMLElement {
     columna.append(nodo);
     return nodo;
   }
-  turno.racha ??= { elementos: [], piezas: new Map(), grupo: null, tocado: false };
+  turno.racha ??= { elementos: [], piezas: new Map(), grupo: null, tocado: false, pensados: [] };
   (turno.racha.grupo?.cuerpo ?? columna).append(nodo);
   turno.racha.elementos.push(nodo);
   return nodo;
@@ -237,22 +251,26 @@ function anadir(nodo: HTMLElement, trabajo = false): HTMLElement {
 
 // ── Las rachas: lo seguido, plegado en una linea ───────────────
 
-/** Una fila de herramienta entra en la racha; con la segunda, se pliega bajo su linea. */
+/** Una fila de herramienta entra en la racha; con la primera, nace su grupo. */
 function contarPieza(caja: HTMLDetailsElement, pieza: PiezaDeRacha): void {
   const racha = turno.racha;
   if (!racha) return;
   racha.piezas.set(caja, pieza);
-  if (!racha.grupo && racha.piezas.size >= 2) agrupar(racha);
+  if (!racha.grupo) agrupar(racha);
   pintarGrupo();
 }
 
 function agrupar(racha: Racha): void {
   const caja = el("details", "racha");
   caja.open = true;
+  // Mientras trabaja se ve `vivo` (la estrella, que hace y cuanto lleva); al
+  // acabar, `texto` y `meta` (lo hecho y lo que fallo): el CSS esconde estos
+  // mientras en `vivo` este la linea de actividad.
   const resumen = el("summary", "racha-resumen");
+  const vivo = el("span", "racha-vivo");
   const texto = el("span", "racha-texto");
   const meta = el("span", "racha-meta");
-  resumen.append(texto, meta);
+  resumen.append(vivo, texto, meta);
   // Solo lo que hace la persona: abrirla o cerrarla por codigo tambien dispara `toggle`.
   resumen.addEventListener("click", () => {
     if (turno.racha === racha) racha.tocado = true;
@@ -263,7 +281,8 @@ function agrupar(racha: Racha): void {
   // Ya se veian: al moverlos, su animacion de entrada volveria a empezar.
   for (const elemento of racha.elementos) elemento.dataset["movido"] = "";
   cuerpo.append(...racha.elementos);
-  racha.grupo = { caja, texto, meta, cuerpo };
+  racha.grupo = { caja, vivo, texto, meta, cuerpo };
+  pintarActividad();
 }
 
 /** La linea del grupo, con lo que ya acabo: la frase la decide `resumenDeRacha` (`filas.ts`). */
@@ -288,6 +307,8 @@ function cerrarRacha(): void {
   turno.racha = null;
   pintarGrupo(racha);
   if (racha.grupo && !racha.tocado) racha.grupo.caja.open = false;
+  // La linea de actividad vuelve abajo del hilo, si el turno sigue.
+  pintarActividad();
 }
 
 /**
@@ -535,7 +556,8 @@ const ICONOS = {
   hecho: ["m5 12.5 4.5 4.5L19 7.5"],
   cerrar: ["M6 6l12 12", "M18 6 6 18"],
   archivo: ["M14 3.5H7A1.5 1.5 0 0 0 5.5 5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8Z", "M14 3.5V8h4.5"],
-  reloj: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "M12 7.5V12l3 2"],
+  // Una flecha que vuelve hacia atras, como la de Claude Code bajo cada mensaje.
+  volver: ["M4.75 12a7.25 7.25 0 1 0 2.12-5.13L4.75 9", "M4.75 4.75V9H9"],
   aviso: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "M12 7.5v5", "M12 16.25h.01"],
   prohibido: ["M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z", "m5.65 5.65 12.7 12.7"],
 };
@@ -753,6 +775,7 @@ document.addEventListener("click", (e) => {
 function cerrarPensamiento(): void {
   if (!turno.pensando) return;
   turno.pensando.el.open = false;
+  delete turno.pensando.el.dataset["vivo"];
   turno.pensando.resumen.textContent = "Pensó";
   turno.pensando = null;
 }
@@ -868,8 +891,15 @@ function pintarActividad(): void {
   // Solo si cambia: reescribirlo cada segundo reiniciaria el brillo que lo recorre.
   if (textoActividad.textContent !== actividad.texto) textoActividad.textContent = actividad.texto;
   tiempoActividad.textContent = textoDelTiempo(actividad.desde, Date.now()) ?? "";
-  // Siempre la ultima: lo que se anadio despues la dejaria en medio del hilo.
-  if (columna.lastElementChild !== lineaActividad) columna.append(lineaActividad);
+  // Con un grupo trabajando, en su linea, como en Claude Code: lo que hace ahora
+  // es lo de ese grupo. Si no, la ultima del hilo: lo que se anadio despues la
+  // dejaria en medio.
+  const grupo = turno.racha?.grupo;
+  if (grupo) {
+    if (lineaActividad.parentElement !== grupo.vivo) grupo.vivo.append(lineaActividad);
+  } else if (columna.lastElementChild !== lineaActividad) {
+    columna.append(lineaActividad);
+  }
 }
 
 setInterval(pintarActividad, 1000);
@@ -920,14 +950,19 @@ function conTarjeta(
  * siguiente. Antes de tocar nada se ensena que cambia y se pide que si.
  */
 function ponerVolver(mensaje: HTMLElement, punto: string): void {
-  if (mensaje.nextElementSibling?.classList.contains("usuario-acciones")) return; // uno por mensaje
-  const fila = el("div", "usuario-acciones");
-  const boton = el("button", "boton-texto boton-volver", "Volver a antes de este mensaje");
+  const pie = mensaje.nextElementSibling;
+  if (!(pie instanceof HTMLElement) || !pie.classList.contains("usuario-pie")) return;
+  if (pie.querySelector(".boton-volver")) return; // uno por mensaje
+  const boton = el("button", "usuario-accion boton-volver");
   boton.type = "button";
   boton.dataset["punto"] = punto;
-  boton.addEventListener("click", () => void confirmarVolver(fila, boton, punto));
-  fila.append(boton);
-  mensaje.after(fila);
+  boton.setAttribute("aria-label", "Volver a antes de este mensaje");
+  boton.append(icono(...ICONOS.volver));
+  boton.addEventListener("click", () => void confirmarVolver(pie, boton, punto));
+  // Entre la hora y copiar, como en Claude Code.
+  const copiar = pie.querySelector(".usuario-copiar");
+  if (copiar) copiar.before(boton);
+  else pie.append(boton);
   ponerVolverDisponible(boton);
 }
 
@@ -936,7 +971,35 @@ function ponerVolverDisponible(boton: HTMLButtonElement): void {
   boton.disabled = ocupada;
   boton.title = ocupada
     ? "Espera a que acabe el turno para deshacer"
-    : "Deja los archivos de la carpeta como estaban antes de este mensaje";
+    : "Volver a antes de este mensaje: deja los archivos de la carpeta como estaban";
+}
+
+/**
+ * El pie de un mensaje de la persona, como en Claude Code (usuario, 18-11-2026, con
+ * su captura): cuanto hace que lo escribio, volver a antes de el (`ponerVolver`, al
+ * llegar su punto) y copiarlo. Sale al pasar por el mensaje (`estilo.css`): siempre
+ * a la vista, «estorbaba». Un hilo de antes del 18-11 no trae la hora: sin ella, no
+ * se inventa.
+ */
+function pieDelMensaje(texto: string, cuando: string | undefined): { pie: HTMLDivElement; refrescar: () => void } {
+  const pie = el("div", "usuario-pie");
+  let refrescar = (): void => {};
+  const fecha = cuando ? new Date(cuando) : null;
+  if (fecha && !Number.isNaN(fecha.getTime())) {
+    const hora = el("span", "usuario-hora");
+    hora.title = fecha.toLocaleString("es", { dateStyle: "long", timeStyle: "short" });
+    // «Hace 26 minutos» envejece: se rehace cada vez que se va a ver.
+    refrescar = () => {
+      const dicho = haceCuanto(fecha, new Date());
+      hora.textContent = dicho.charAt(0).toUpperCase() + dicho.slice(1);
+    };
+    refrescar();
+    pie.addEventListener("mouseenter", refrescar);
+    pie.addEventListener("focusin", refrescar);
+    pie.append(hora);
+  }
+  if (texto) pie.append(botonCopiar(texto, "Copiar el mensaje", "Copiado", "usuario-accion usuario-copiar"));
+  return { pie, refrescar };
 }
 
 /** "nuevo.md", o "3 archivos": lo que vuelve atras, en corto. */
@@ -948,9 +1011,9 @@ function archivosEnPalabras(cambios: ResumenDeCambios): string {
 /** La caja de confirmar, debajo del boton. Una sola abierta a la vez. */
 async function confirmarVolver(fila: HTMLElement, boton: HTMLButtonElement, punto: string): Promise<void> {
   columna.querySelector(".pregunta-volver")?.remove();
-  const rotulo = boton.textContent;
+  // Es un icono: mientras se mira que cambia, gira hacia atras (`estilo.css`).
   boton.disabled = true;
-  boton.textContent = "Mirando qué cambia…";
+  boton.setAttribute("aria-busy", "true");
   let cambios: ResumenDeCambios | null = null;
   let fallo = "";
   try {
@@ -958,7 +1021,7 @@ async function confirmarVolver(fila: HTMLElement, boton: HTMLButtonElement, punt
   } catch (error) {
     fallo = (error as Error).message;
   }
-  boton.textContent = rotulo;
+  boton.removeAttribute("aria-busy");
   ponerVolverDisponible(boton);
   // Mientras se miraba pudo empezar un turno: entonces no se ofrece nada.
   if (ocupada) return;
@@ -1268,10 +1331,10 @@ function cerrarTurno(): void {
 }
 
 /**
- * El chulito de una fila al acabar: un dibujo de ICONOS, no un caracter de la
- * letra (salia de otra fuente, mas fino y descentrado junto al circulo que gira).
- * `sigue` es una linea que paso a segundo plano por el plazo: no ha acabado, y
- * un chulito verde diria que acabo bien.
+ * Una linea al acabar. Sin chulito, como en Claude Code (usuario, 18-11): que acabo
+ * lo dicen el verbo («Leyendo» pasa a «Leyó») y que deja de brillar; que fallo, el
+ * infinitivo («Leer») y «falló» en rojo. `sigue` es una linea que paso a segundo
+ * plano por el plazo: no ha acabado, y lo dice su `meta`.
  */
 function marcar(caja: HTMLDetailsElement, estado: "bien" | "falla" | "sigue"): void {
   caja.dataset["estado"] = estado;
@@ -1281,21 +1344,16 @@ function marcar(caja: HTMLDetailsElement, estado: "bien" | "falla" | "sigue"): v
     pieza.nuevo = caja.dataset["nuevo"] !== undefined;
     pintarGrupo();
   }
-  // «Editando» pasa a «Editó», o a «Editar» si fallo. El `$` de un comando no se conjuga.
-  const rotulo = caja.querySelector(".herramienta-nombre")!;
-  if (!rotulo.classList.contains("es-comando")) {
-    rotulo.textContent = verbo(caja.dataset["nombre"] ?? "", estado, caja.dataset["nuevo"] !== undefined);
+  // Un comando no lleva verbo: dice lo que hace o es el comando.
+  const rotulo = caja.querySelector(".herramienta-nombre");
+  if (rotulo) rotulo.textContent = verbo(caja.dataset["nombre"] ?? "", estado, caja.dataset["nuevo"] !== undefined);
+  // El resultado dice por que fallo («salida 2»); sin el (el turno se corto con ella
+  // en marcha), al menos que fallo: antes lo decia la X roja.
+  const meta = caja.querySelector<HTMLSpanElement>(".herramienta-meta")!;
+  if (estado === "falla" && !meta.textContent) {
+    meta.textContent = "falló";
+    meta.dataset["salida"] = "falla";
   }
-  const marca = caja.querySelector(".herramienta-marca")!;
-  const [dibujo, nombre] =
-    estado === "bien"
-      ? [ICONOS.hecho, "Hecho"]
-      : estado === "falla"
-        ? [ICONOS.cerrar, "Falló"]
-        : [ICONOS.reloj, "Sigue en segundo plano"];
-  marca.setAttribute("role", "img");
-  marca.setAttribute("aria-label", nombre);
-  marca.replaceChildren(icono(...dibujo));
 }
 
 /**
@@ -1318,7 +1376,95 @@ function ponerCuentas(caja: HTMLDetailsElement, cambio: CambioDeArchivo): void {
     if (menos) lugar.append(el("span", "cuenta-menos", menos));
     if (aproximado) lugar.title = "Aproximado: los dos eran tan distintos que no se compararon línea a línea";
   }
-  caja.querySelector(".herramienta-pista")!.append(lugar);
+  // Pegadas al texto, como en Claude Code: «Editó estilo.css +10 −13 ›».
+  caja.querySelector(".herramienta-linea")!.after(lugar);
+}
+
+/**
+ * Lo que penso desde el paso anterior, dentro de este paso: arriba de lo que se ve
+ * al abrirlo. Su fila «Pensó» se va (usuario, 18-11: once filas para cuatro lecturas
+ * y una escritura eran «muchas cosas»; la mitad eran «Pensó»). Uno vacio (Opus a
+ * veces solo manda la firma) no deja nada.
+ */
+function meterLoPensado(cuerpo: HTMLDivElement): void {
+  const racha = turno.racha;
+  if (!racha) return;
+  const textos: HTMLElement[] = [];
+  for (const pensado of racha.pensados.splice(0)) {
+    const texto = pensado.querySelector<HTMLElement>(".pensamiento-texto");
+    if (texto?.textContent?.trim()) textos.push(texto);
+    pensado.remove();
+    racha.elementos = racha.elementos.filter((e) => e !== pensado);
+  }
+  cuerpo.prepend(...textos);
+}
+
+/**
+ * Las lineas que leyo, detras del archivo y en gris, como Claude Code (usuario,
+ * 18-11, con su captura: «Leído estilo.css (1–30, 31–60)»). Leido entero no lleva
+ * nada. La misma lectura que la fila de antes (el mismo archivo, sin nada entre
+ * medias) va en esa fila, con su trozo detras: si entre las dos lo hubiera
+ * editado, habria otra fila en medio y no se juntan.
+ */
+function ponerLectura(caja: HTMLDetailsElement, lectura: { desde: number; hasta: number; total: number }): void {
+  const anterior = caja.previousElementSibling;
+  const junta =
+    anterior instanceof HTMLDetailsElement &&
+    anterior.dataset["nombre"] === "leer_archivo" &&
+    anterior.dataset["estado"] === "bien" &&
+    anterior.dataset["ruta"] === caja.dataset["ruta"] &&
+    anterior.dataset["lecturas"] !== undefined;
+  const fila = junta ? anterior : caja;
+  const lecturas = [...JSON.parse(fila.dataset["lecturas"] ?? "[]"), lectura] as (typeof lectura)[];
+  fila.dataset["lecturas"] = JSON.stringify(lecturas);
+  if (junta) {
+    // Lo de esta (lo que penso antes y lo que leyo) pasa detras de lo de la otra.
+    // Su ruta no: es la misma, y ya esta arriba.
+    const suyo = [...caja.querySelector(".herramienta-cuerpo")!.children].filter((e) => !e.classList.contains("lectura-ruta"));
+    fila.querySelector(".herramienta-cuerpo")!.append(...suyo);
+    caja.remove();
+    const racha = turno.racha;
+    if (racha) {
+      racha.elementos = racha.elementos.filter((e) => e !== caja);
+      racha.piezas.delete(caja);
+      pintarGrupo();
+    }
+  }
+  const trozos = lecturas.some((l) => l.desde > 1 || l.hasta < l.total)
+    ? `(${lecturas.map((l) => `${l.desde.toLocaleString("es")}–${l.hasta.toLocaleString("es")}`).join(", ")})`
+    : "";
+  let lugar = fila.querySelector<HTMLSpanElement>(".herramienta-tramo");
+  if (!lugar) {
+    lugar = el("span", "herramienta-tramo");
+    fila.querySelector(".herramienta-linea")!.after(lugar);
+  }
+  lugar.textContent = trozos;
+  lugar.title = lecturas.length === 1 ? `De ${lecturas[0]!.total.toLocaleString("es")} líneas` : `${lecturas.length} lecturas`;
+}
+
+/**
+ * Lo que leyo, como lo ensena Claude Code al abrir su lectura (usuario, 19-11, con
+ * su captura): la ruta arriba, una vez, y un recuadro con el numero de cada linea
+ * en una columna gris y el codigo pegado a el (`lineasLeidas`, `filas.ts`); una
+ * linea larga sigue debajo del codigo, no del numero. Sin lineas numeradas (algo
+ * que no se esperaba), el texto tal cual.
+ */
+function ponerLoLeido(caja: HTMLDetailsElement, cuerpo: HTMLDivElement, texto: string): void {
+  if (!cuerpo.querySelector(".lectura-ruta")) cuerpo.prepend(el("div", "lectura-ruta", caja.dataset["ruta"] ?? ""));
+  const leido = lineasLeidas(texto);
+  if (!leido) {
+    cuerpo.append(el("pre", "herramienta-salida", texto));
+    return;
+  }
+  if (leido.antes) cuerpo.append(el("p", "lectura-nota", leido.antes));
+  const vista = el("div", "lectura");
+  for (const linea of leido.lineas) {
+    const n = el("span", "lectura-n", String(linea.n));
+    n.setAttribute("aria-hidden", "true");
+    vista.append(n, el("span", "lectura-texto", linea.texto));
+  }
+  cuerpo.append(vista);
+  if (leido.despues) cuerpo.append(el("p", "lectura-nota", leido.despues));
 }
 
 // ── Los archivos del turno ─────────────────────────────────────
@@ -1393,26 +1539,24 @@ function cuentasDeArchivos(anadidas: number | null, quitadas: number | null): HT
 }
 
 /**
- * Lo que se ejecuto, como en el recuadro de Claude Code (usuario, 18-11, con su
- * captura): «Comando» y su boton de copiar arriba, y el comando entero debajo, en
- * la letra del codigo y con su `$`. Al acabar, `ponerSalida` le anade la salida.
+ * Lo que se ejecuto, como en Claude Code (usuario, 18-11, con sus capturas): el
+ * comando entero en su recuadro, en la letra del codigo y con su `$`, y copiar
+ * arriba a la derecha. Al acabar, `ponerSalida` pone la salida DEBAJO, suelta.
  */
 function recuadroDelComando(comando: string): HTMLDivElement {
   const recuadro = el("div", "terminal");
-  const cabeza = el("div", "terminal-cabeza");
-  cabeza.append(el("span", undefined, "Comando"));
-  if (comando) cabeza.append(botonCopiar(comando, "Copiar el comando", "Copiado", "terminal-copiar"));
   const linea = el("pre", "terminal-comando");
   const signo = el("span", "terminal-signo", "$ ");
   signo.setAttribute("aria-hidden", "true");
   linea.append(signo, comando);
-  recuadro.append(cabeza, linea);
+  recuadro.append(linea);
+  if (comando) recuadro.append(botonCopiar(comando, "Copiar el comando", "Copiado", "terminal-copiar"));
   return recuadro;
 }
 
-/** La salida de un comando, en su recuadro. Como acabo («salida 0») ya va en la fila, a la vista. */
+/** La salida de un comando, debajo de su recuadro y fuera de el. Como acabo («salida 0») ya va en la fila. */
 function ponerSalida(recuadro: HTMLDivElement, salida: string): void {
-  recuadro.append(el("div", "terminal-cabeza terminal-cabeza-salida", "Salida"), el("pre", "terminal-salida", salida));
+  recuadro.after(el("pre", "terminal-salida", salida));
 }
 
 /**
@@ -1513,6 +1657,11 @@ function pintar(evento: EventoDeVentana): void {
         ultimoMensaje = anadir(fichas);
       }
       if (evento.texto || !adjuntos.length) ultimoMensaje = anadir(el("div", "usuario", evento.texto));
+      // Pegado debajo, su pie: la hora, volver (con su punto) y copiar.
+      const { pie, refrescar } = pieDelMensaje(evento.texto, evento.cuando);
+      anadir(pie);
+      // Sale al pasar por el mensaje: la hora, al dia en ese momento.
+      ultimoMensaje?.addEventListener("mouseenter", refrescar);
       // Un mensaje nuevo es mirar hacia abajo otra vez.
       seguimiento.retomar();
       break;
@@ -1539,13 +1688,17 @@ function pintar(evento: EventoDeVentana): void {
       if (!turno.pensando) {
         const caja = el("details", "pensamiento");
         caja.open = true;
+        // Mientras piensa, «Pensando…» brilla como lo que corre (`estilo.css`).
+        caja.dataset["vivo"] = "";
         const resumen = el("summary", undefined, "Pensando…");
         const cuerpo = el("div", "pensamiento-texto");
         caja.append(resumen, cuerpo);
         turno.pensando = { el: caja, resumen, cuerpo };
         // Lo que piensa entre herramientas va con ellas: si no, un modelo que razona
-        // en cada paso (Nemotron) partiria cada racha en filas sueltas.
+        // en cada paso (Nemotron) partiria cada racha en filas sueltas. Mientras
+        // piensa es su fila «Pensando…»; al llegar el paso, entra en el.
         anadir(caja, true);
+        turno.racha?.pensados.push(caja);
       }
       turno.pensando.cuerpo.textContent += evento.texto;
       turno.pensando.cuerpo.scrollTop = turno.pensando.cuerpo.scrollHeight;
@@ -1574,31 +1727,37 @@ function pintar(evento: EventoDeVentana): void {
       caja.dataset["estado"] = "corriendo";
       caja.dataset["nombre"] = evento.nombre;
       if (evento.archivoNuevo) caja.dataset["nuevo"] = "";
-      const resumen = el("summary");
       const esComando = evento.nombre === "correr";
-      // Con su descripcion, la fila de un comando dice que hace y el comando se ve
-      // al abrirla, como en Claude Code (usuario, 18-11). Sin ella (un hilo de
-      // antes, un modelo que no la pone), la linea de terminal de siempre:
-      // `$ node prueba.js`. Lo demas, conjugado: «Editando» hasta que acaba (`marcar`).
-      const titulo = esComando ? evento.descripcion : undefined;
-      if (titulo) caja.dataset["titulo"] = "";
-      const nombre = el("span", "herramienta-nombre", esComando ? (titulo ? undefined : "$") : verbo(evento.nombre, "corriendo", evento.archivoNuevo === true));
-      if (esComando) nombre.classList.add("es-comando");
-      if (titulo) nombre.append(icono(...ICONOS.terminal));
-      // Como en Claude: el comando se copia desde su fila, con un boton que sale al pasar por encima.
-      const fin = el("span", "herramienta-fin");
-      if (esComando && evento.pista) fin.append(botonCopiar(evento.pista, "Copiar el comando", "Copiado", "herramienta-copiar"));
-      fin.append(el("span", "herramienta-meta"));
-      // La ruta va dentro de la pista y no es la pista: detras, al acabar, van
-      // las cuentas, y los puntos suspensivos se comen la ruta, no las cuentas.
-      const pista = el("span", "herramienta-pista");
-      pista.append(el("span", titulo ? "herramienta-ruta herramienta-titulo" : "herramienta-ruta", titulo ?? evento.pista));
-      resumen.append(el("span", "herramienta-marca"), nombre, pista, fin);
+      // Una linea gris que se abre, como en Claude Code (usuario, 18-11, con su
+      // captura): «Leyendo styles.css» mientras corre (brilla, `estilo.css`) y
+      // «Leyó styles.css» al acabar (`marcar`). Un comando dice lo que hace, o es el
+      // comando con su `$` si no trae descripcion (`partesDeLinea`, `filas.ts`).
+      const partes = partesDeLinea(evento, "corriendo", evento.archivoNuevo === true);
+      const resumen = el("summary");
+      const linea = el("span", "herramienta-linea");
+      if (partes.verbo) linea.append(el("span", "herramienta-nombre", partes.verbo), " ");
+      const objeto = el("span", partes.codigo ? "herramienta-ruta es-comando" : "herramienta-ruta");
+      if (partes.codigo) {
+        const signo = el("span", "herramienta-signo", "$ ");
+        signo.setAttribute("aria-hidden", "true");
+        objeto.append(signo);
+      }
+      objeto.append(partes.objeto);
+      linea.append(objeto);
+      // Detras del texto, al acabar: las cuentas (`ponerCuentas`) y como acabo.
+      resumen.append(linea, el("span", "herramienta-meta"));
+      // Como en Claude: el comando se copia desde su linea, con un boton que sale al
+      // pasar por encima. Va detras de la flecha (`order`, en el CSS), para que la
+      // flecha quede pegada al texto aunque el boton ocupe su sitio.
+      if (esComando && evento.pista) resumen.append(botonCopiar(evento.pista, "Copiar el comando", "Copiado", "herramienta-copiar"));
       resumen.title = `${evento.nombre} ${evento.pista}`;
-      caja.append(resumen);
-      // Abierta, un comando ensena lo que se ejecuto en su recuadro, desde que
-      // empieza: no hace falta esperar a que acabe para ver que corre.
-      if (esComando) caja.append(recuadroDelComando(evento.pista));
+      // Lo que se ve al abrirla: el recuadro del comando desde que empieza (no hace
+      // falta esperar a que acabe para ver que corre), y al acabar el diff o la salida.
+      const cuerpo = el("div", "herramienta-cuerpo");
+      if (esComando) cuerpo.append(recuadroDelComando(evento.pista));
+      caja.append(resumen, cuerpo);
+      caja.dataset["ruta"] = evento.pista;
+      meterLoPensado(cuerpo);
       turno.herramienta = caja;
       anadir(caja, true);
       contarPieza(caja, { nombre: evento.nombre, pista: evento.pista, estado: "corriendo", nuevo: evento.archivoNuevo === true });
@@ -1628,11 +1787,14 @@ function pintar(evento: EventoDeVentana): void {
       }
       // Con un cambio, abierta, el cambio como lo ensena un editor; debajo, solo lo
       // que el diff no dice (los errores nuevos, el aviso de los saltos de linea).
-      if (evento.cambio) caja.append(vistaDelCambio(evento.cambio));
+      const cuerpo = caja.querySelector<HTMLDivElement>(".herramienta-cuerpo")!;
+      if (evento.cambio) cuerpo.append(vistaDelCambio(evento.cambio));
       // La salida de un comando, en su recuadro, debajo de lo que se ejecuto.
-      const recuadro = caja.querySelector<HTMLDivElement>(".terminal");
+      const recuadro = cuerpo.querySelector<HTMLDivElement>(".terminal");
       if (fila.cuerpo !== null && recuadro) ponerSalida(recuadro, fila.cuerpo);
-      else if (fila.cuerpo !== null) caja.append(el("pre", "herramienta-salida", fila.cuerpo));
+      else if (fila.cuerpo !== null && evento.datos.lectura) ponerLoLeido(caja, cuerpo, fila.cuerpo);
+      else if (fila.cuerpo !== null) cuerpo.append(el("pre", "herramienta-salida", fila.cuerpo));
+      if (evento.datos.lectura && fila.estado === "bien") ponerLectura(caja, evento.datos.lectura);
       turno.herramienta = null;
       break;
     }
@@ -1640,11 +1802,10 @@ function pintar(evento: EventoDeVentana): void {
       nota(evento.texto);
       break;
     case "punto": {
-      // Va con lo que hace el turno: se pliega con sus herramientas. Deshacer y
-      // rehacer llevan su mismo signo, pero son de entre turnos: esas no.
-      const cuerpo = nota("Punto de retorno", "punto", true);
-      cuerpo.append(el("code", undefined, evento.punto.slice(0, 12)));
-      // El boton va en el mensaje, como en Claude Code: es "antes de ESTE mensaje".
+      // Solo en el mensaje, como en Claude Code (usuario, 18-11: «para que no
+      // estorbe, ponlo en el mensaje»): su boton de volver. La linea «Punto de
+      // retorno» que salia en el hilo ya no; deshacer y rehacer, que son de entre
+      // turnos, siguen diciendose en el hilo.
       if (ultimoMensaje) ponerVolver(ultimoMensaje, evento.punto);
       break;
     }

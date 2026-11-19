@@ -243,6 +243,12 @@ export interface DatosDeResultado {
   /** Solo `correr`. */
   correr?: DatosDeCorrer;
   /**
+   * Solo `leer_archivo` que devolvio contenido (no el indice ni un error): las
+   * lineas que devolvio y cuantas tiene el archivo. La ventana dice el trozo
+   * («Leído estilo.css (1–30, 31–60)», como Claude Code; usuario, 18-11-2026).
+   */
+  lectura?: { desde: number; hasta: number; total: number };
+  /**
    * De que esta hecho el texto, en orden y por su largo: suman lo que el texto. Lo
    * que no sea `texto` lo trata alguna cara de otra forma (ver `QueEsElTramo`).
    */
@@ -299,8 +305,10 @@ export type EventoDeSesion =
    * Lo que escribio la persona, al empezar a atenderlo (no al llegar: puede
    * esperar en la cola). Los archivos que adjunto van aparte, solo su ficha: el
    * contenido lo ve el modelo, y en pantalla taparia lo que escribio.
+   * `cuando`, la hora (ISO) en que se empezo a atender: el «Hace 26 minutos» de la
+   * ventana. Al repintar, la que guardo el hilo (`horas`); uno de antes no la trae.
    */
-  | { tipo: "usuario"; texto: string; adjuntos?: AdjuntoVisto[] }
+  | { tipo: "usuario"; texto: string; adjuntos?: AdjuntoVisto[]; cuando?: string }
   /** Se uso un comando guardado: el encargo no es lo que se escribio tal cual. */
   | { tipo: "comando"; nombre: string }
   /** Un `/comando` que no existe. No llega al modelo; `texto` dice cuales hay. */

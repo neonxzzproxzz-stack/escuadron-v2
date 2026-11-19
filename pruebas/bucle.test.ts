@@ -3727,6 +3727,50 @@ describe("lo que escribe, contado como un diff (el «Editó estilo.css +10 −13
       expect(estado.mensajes[mensaje]).toMatchObject({ role: "tool" });
       expect((estado.mensajes[mensaje] as { content: string }).content).toMatch(/^Escrito f\d+\.txt/);
     }
+    // Las horas tambien se mueven con sus mensajes: cada una, en uno de la persona que sigue ahi.
+    const dePersona = estado.mensajes.filter((m) => m.role === "user" && !loEscribioElBucle(m)).length;
+    expect(estado.horas).toHaveLength(dePersona);
+    for (const { mensaje } of estado.horas!) expect(estado.mensajes[mensaje]).toMatchObject({ role: "user" });
+  });
+});
+
+/**
+ * [usuario, 18-11-2026, con una captura de Claude Code] Bajo su mensaje, cuanto
+ * hace que lo escribio («Hace 26 minutos»). El historial no lo guardaba: al
+ * reabrir el hilo no habria de donde sacarlo.
+ */
+describe("la hora de cada mensaje de la persona", () => {
+  it("viaja en el estado, en su mensaje, y sigue ahi al retomar", async () => {
+    const antes = Date.now();
+    const conversacion = banco.conversacion(new ModeloDeMentira(contesta("Hola.")));
+    await conversacion.turno("hola", { maxPasos: 8 });
+    const estado = conversacion.estado()!;
+    expect(estado.horas).toHaveLength(1);
+    const { mensaje, cuando } = estado.horas![0]!;
+    expect(estado.mensajes[mensaje]).toMatchObject({ role: "user" });
+    expect(new Date(cuando).toISOString()).toBe(cuando);
+    expect(Date.parse(cuando)).toBeGreaterThanOrEqual(antes);
+    expect(Date.parse(cuando)).toBeLessThanOrEqual(Date.now());
+
+    const otra = banco.conversacion(new ModeloDeMentira(contesta("Sigo.")));
+    otra.retomar(estado);
+    await otra.turno("sigue", { maxPasos: 8 });
+    const despues = otra.estado()!;
+    expect(despues.horas).toHaveLength(2);
+    expect(despues.horas![0]).toEqual({ mensaje, cuando });
+    expect(despues.mensajes[despues.horas![1]!.mensaje]).toMatchObject({ role: "user" });
+  });
+
+  it("una que no cuelga de un mensaje de la persona no se toma: lo de disco no se da por bueno", async () => {
+    const conversacion = banco.conversacion(new ModeloDeMentira(contesta("Hola.")));
+    await conversacion.turno("hola", { maxPasos: 8 });
+    const estado = conversacion.estado()!;
+    const otra = banco.conversacion(new ModeloDeMentira(contesta("Sigo.")));
+    // El 1 es la respuesta del modelo.
+    otra.retomar({ ...estado, horas: [{ mensaje: 1, cuando: "2026-11-18T10:00:00.000Z" }] });
+    await otra.turno("sigue", { maxPasos: 8 });
+    const despues = otra.estado()!;
+    expect(despues.horas!.map((h) => h.mensaje)).toEqual([2]);
   });
 });
 

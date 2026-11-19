@@ -2632,6 +2632,39 @@ describe("leer tiene tope en los TRES ejes", () => {
   });
 });
 
+/**
+ * [usuario, 18-11-2026, mirando Claude Code: «Leído estilo.css (1–30, 31–60)»] La
+ * ventana dice que lineas se leyeron. Lo dicen los datos del resultado, no su texto.
+ */
+describe("lo que se leyo, en sus datos", () => {
+  const treinta = Array.from({ length: 30 }, (_, i) => `linea ${i + 1}`).join("\n");
+
+  it("las lineas que devolvio y cuantas tiene el archivo", () => {
+    caja().escribirArchivo("treinta.txt", treinta);
+    expect(caja().leerArchivo("treinta.txt").datos.lectura).toEqual({ desde: 1, hasta: 30, total: 30 });
+    expect(caja().leerArchivo("treinta.txt", { desde: 5, hasta: 9 }).datos.lectura).toEqual({ desde: 5, hasta: 9, total: 30 });
+    // Pedir de mas no se apunta como leido: llega hasta donde hay.
+    expect(caja().leerArchivo("treinta.txt", { desde: 25, hasta: 90 }).datos.lectura).toEqual({ desde: 25, hasta: 30, total: 30 });
+  });
+
+  it("cortada por el tope, hasta donde llego de verdad: lo que dice el texto", () => {
+    caja().escribirArchivo("gordo.txt", Array.from({ length: 600 }, () => "y".repeat(500)).join("\n"));
+    const leido = caja().leerArchivo("gordo.txt", { desde: 1 });
+    const [, hasta] = /lineas 1-(\d+) de 600/.exec(leido.texto) ?? [];
+    expect(Number(hasta)).toBeLessThan(600);
+    expect(leido.datos.lectura).toEqual({ desde: 1, hasta: Number(hasta), total: 600 });
+  });
+
+  it("el indice, el esquema y un error no la traen: no se leyo el contenido", () => {
+    caja().escribirArchivo("largo.ts", Array.from({ length: 1_200 }, (_, i) => `function f${i}() {}`).join("\n"));
+    expect(caja().leerArchivo("largo.ts").texto).toContain("INDICE");
+    expect(caja().leerArchivo("largo.ts").datos.lectura).toBeUndefined();
+    caja().escribirArchivo("treinta.txt", treinta);
+    expect(caja().leerArchivo("treinta.txt", { esquema: true }).datos.lectura).toBeUndefined();
+    expect(caja().leerArchivo("no-existe.txt").datos.lectura).toBeUndefined();
+  });
+});
+
 describe("leer no vomita binarios", () => {
   it("un .png se rechaza con un error que ensena", () => {
     writeFileSync(dentro("icono.png"), Buffer.alloc(1024, 7));

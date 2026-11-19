@@ -781,8 +781,8 @@ export class Caja {
         `texto EXACTO, asi que esas lineas no se pueden cambiar asi.)`;
     }
 
-    return bien(`${avisoSecreto}${ruta}: lineas ${arranque}-${ultima} de ${total}\n` +
-      cuerpo.join("\n") + cola);
+    return resultado(false, [{ es: "texto", texto: `${avisoSecreto}${ruta}: lineas ${arranque}-${ultima} de ${total}\n` +
+      cuerpo.join("\n") + cola }], { lectura: { desde: arranque, hasta: ultima, total } });
   }
 
   /**

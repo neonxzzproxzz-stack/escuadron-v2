@@ -1,8 +1,10 @@
 /**
  * Como dice la ventana lo que hace cada herramienta, conjugado como en Claude
- * Code (usuario, 03-11-2026): «Editando estilo.css» mientras corre, «Editó
- * estilo.css +10 −13» al acabar. Si fallo, el infinitivo: «Editó … falló» se
- * contradice, y lo que fallo no se hizo.
+ * Code (usuario, 03-11-2026): «Editando estilo.css» mientras corre, «Editado
+ * estilo.css +10 −13» al acabar (en participio desde el 18-11, como alli: «dice
+ * leyendo, después de leer, leído»). Si fallo, el infinitivo: «Editado … falló»
+ * se contradice, y lo que fallo no se hizo. La linea del grupo cuenta en
+ * preterito («Leyó 3 archivos»: `resumenDeRacha`).
  *
  * Aparte de `ventana.ts` y sin DOM, para probarlo (`pruebas/filas.test.ts`).
  */
@@ -18,25 +20,24 @@ export interface Conjugacion {
 /**
  * Los nombres son los de `HERRAMIENTAS` (`src/herramientas.ts`), que la ventana
  * no puede importar: no es Node. Que no falte ninguna lo mira la prueba; una
- * que faltara saldria con su nombre crudo. `correr` no esta: se pinta como una
- * linea de terminal, con su `$`. Ninguno pasa de 11 letras: la columna es fija
- * para que la ruta no salte al cambiar de «Escribiendo» a «Creó».
+ * que faltara saldria con su nombre crudo. `correr` no esta: su linea dice lo
+ * que hace (su descripcion) o el comando (`partesDeLinea`).
  */
 export const VERBOS: Record<string, Conjugacion> = {
-  leer_archivo: { haciendo: "Leyendo", hecho: "Leyó", fallido: "Leer" },
-  escribir_archivo: { haciendo: "Escribiendo", hecho: "Escribió", fallido: "Escribir" },
-  editar_archivo: { haciendo: "Editando", hecho: "Editó", fallido: "Editar" },
-  mover: { haciendo: "Moviendo", hecho: "Movió", fallido: "Mover" },
-  borrar: { haciendo: "Borrando", hecho: "Borró", fallido: "Borrar" },
-  buscar: { haciendo: "Buscando", hecho: "Buscó", fallido: "Buscar" },
-  ver_codigo: { haciendo: "Analizando", hecho: "Analizó", fallido: "Analizar" },
-  listar: { haciendo: "Listando", hecho: "Listó", fallido: "Listar" },
+  leer_archivo: { haciendo: "Leyendo", hecho: "Leído", fallido: "Leer" },
+  escribir_archivo: { haciendo: "Escribiendo", hecho: "Escrito", fallido: "Escribir" },
+  editar_archivo: { haciendo: "Editando", hecho: "Editado", fallido: "Editar" },
+  mover: { haciendo: "Moviendo", hecho: "Movido", fallido: "Mover" },
+  borrar: { haciendo: "Borrando", hecho: "Borrado", fallido: "Borrar" },
+  buscar: { haciendo: "Buscando", hecho: "Buscado", fallido: "Buscar" },
+  ver_codigo: { haciendo: "Analizando", hecho: "Analizado", fallido: "Analizar" },
+  listar: { haciendo: "Listando", hecho: "Listado", fallido: "Listar" },
   // Solo sale cuando el bucle lo frena (`frenoSinCorrer`): siempre fallido.
-  terminar: { haciendo: "Terminando", hecho: "Terminó", fallido: "Terminar" },
+  terminar: { haciendo: "Terminando", hecho: "Terminado", fallido: "Terminar" },
 };
 
 /** `escribir_archivo` donde no habia nada: crear, no escribir. */
-const CREAR: Conjugacion = { haciendo: "Creando", hecho: "Creó", fallido: "Crear" };
+const CREAR: Conjugacion = { haciendo: "Creando", hecho: "Creado", fallido: "Crear" };
 
 export type EstadoDeFila = "corriendo" | "bien" | "falla" | "sigue";
 
@@ -46,6 +47,43 @@ export function verbo(nombre: string, estado: EstadoDeFila, archivoNuevo: boolea
   if (!conjugacion) return nombre;
   if (estado === "corriendo") return conjugacion.haciendo;
   return estado === "falla" ? conjugacion.fallido : conjugacion.hecho;
+}
+
+/**
+ * La carpeta de trabajo en palabras: `listar` sin carpeta, o con `.`, es ella, y
+ * «Listó .» no se entiende [su captura, 18-11]. Otra cualquiera, tal cual.
+ */
+export function carpetaDicha(pista: string): string {
+  return /^\s*(\.[\\/]?)?\s*$/.test(pista) ? "la carpeta" : pista;
+}
+
+/** Las partes de la linea de una herramienta, como la monta la ventana. */
+export interface PartesDeLinea {
+  /** «Leyó», «Editando»…; null en un comando, que no se conjuga. */
+  verbo: string | null;
+  /** La ruta, el patron, lo que hace un comando o el comando. */
+  objeto: string;
+  /** El objeto es un comando tal cual: va en la letra del codigo, con su `$`. */
+  codigo: boolean;
+}
+
+/**
+ * La linea gris de una herramienta, como en Claude Code (usuario, 18-11-2026, con
+ * su captura: «Leído real-ventana.png ›»): el verbo conjugado y lo que toca. Un
+ * comando con su descripcion dice lo que hace, en la letra de la ventana; sin ella
+ * (un hilo de antes, un modelo que no la pone), el comando, en la del codigo.
+ */
+export function partesDeLinea(
+  herramienta: { nombre: string; pista: string; descripcion?: string },
+  estado: EstadoDeFila,
+  nuevo: boolean,
+): PartesDeLinea {
+  const { nombre, pista, descripcion } = herramienta;
+  if (nombre === "correr") {
+    return descripcion ? { verbo: null, objeto: descripcion, codigo: false } : { verbo: null, objeto: pista, codigo: true };
+  }
+  const objeto = nombre === "listar" ? carpetaDicha(pista) : pista;
+  return { verbo: verbo(nombre, estado, nuevo), objeto, codigo: false };
 }
 
 /**
@@ -113,6 +151,44 @@ export function filaAcabada(evento: {
         : null;
   if (evento.cambio) return { estado, meta, cuerpo: sinTramos(evento.texto, datos, "loDiceElDiff").trim() || null };
   return { estado, meta, cuerpo: sinTramos(evento.texto, datos, "codigo") || "(sin salida)" };
+}
+
+// ── Lo leido, en columnas ───────────────────────────────────────
+
+/** Una linea leida: su numero y su texto tal cual, con su sangria. */
+export interface LineaLeida {
+  n: number;
+  texto: string;
+}
+
+/** Como numera `leerArchivo` (`caja.ts`): el numero relleno hasta 5 y un `|`. */
+const NUMERADA = /^ *(\d{1,7})\|(.*)$/;
+/** Su primera linea, «a.ts: lineas 1-25 de 140»: el trozo ya lo dice la fila. */
+const CABECERA = /^.+: lineas \d+-\d+ de \d+$/;
+
+/**
+ * Lo que devolvio una lectura, partido en numero y linea para pintarlo en dos
+ * columnas, como Claude Code (usuario, 19-11-2026, con su captura): el relleno
+ * del numero es para el modelo, que asi distingue el margen de la sangria, y en
+ * la ventana empujaba el codigo a la derecha. Lo de antes (el aviso de un archivo
+ * con claves, el de un texto que da ordenes) y lo de despues («quedan 8 lineas»)
+ * se quedan como texto. null si no hay ninguna linea numerada: se ensena tal cual.
+ */
+export function lineasLeidas(texto: string): { antes: string; lineas: LineaLeida[]; despues: string } | null {
+  const filas = texto.split("\n");
+  const primera = filas.findIndex((f) => NUMERADA.test(f));
+  if (primera === -1) return null;
+  let ultima = primera;
+  while (ultima + 1 < filas.length && NUMERADA.test(filas[ultima + 1]!)) ultima++;
+  const lineas = filas.slice(primera, ultima + 1).map((f) => {
+    const [, n, linea] = NUMERADA.exec(f)!;
+    return { n: Number(n), texto: linea! };
+  });
+  return {
+    antes: filas.slice(0, primera).filter((f) => !CABECERA.test(f)).join("\n").trim(),
+    lineas,
+    despues: filas.slice(ultima + 1).join("\n").trim(),
+  };
 }
 
 // ── Lo seguido, en una frase ────────────────────────────────────
@@ -227,6 +303,7 @@ export function resumenDeRacha(piezas: PiezaDeRacha[]): { tramos: TramoDeResumen
   }
 
   const frases = hechos.flatMap((h) => fraseDe(h));
+  if (!frases.length && piezas.length === 1) return { tramos: lineaSola(piezas[0]!), fallaron };
   if (!frases.length) {
     const n = trabajo.length;
     return { tramos: [{ es: "texto", texto: `${n} ${n === 1 ? "herramienta" : "herramientas"}` }], fallaron };
@@ -243,6 +320,23 @@ export function resumenDeRacha(piezas: PiezaDeRacha[]): { tramos: TramoDeResumen
 
 const texto = (t: string): TramoDeResumen => ({ es: "texto", texto: t });
 const ruta = (completa: string): TramoDeResumen => ({ es: "ruta", texto: nombreDe(completa), completa });
+
+/** Las que toman la ruta de un archivo: su nombre va como ruta, con la entera en el `title`. */
+const CON_ARCHIVO = new Set(["leer_archivo", "escribir_archivo", "editar_archivo", "mover", "borrar"]);
+
+/**
+ * Un grupo de una sola herramienta que no hizo nada contable (fallo, o un `terminar`
+ * frenado): su linea, «Leer no-existe.css», como la dice su fila. Desde el 18-11 hay
+ * grupo desde la primera herramienta (como en Claude Code), y esto es lo normal.
+ */
+function lineaSola(pieza: PiezaDeRacha): TramoDeResumen[] {
+  const { verbo: conjugado, objeto } = partesDeLinea(pieza, pieza.estado, pieza.nuevo);
+  if (!conjugado) return [texto(objeto)];
+  const lugar = CON_ARCHIVO.has(pieza.nombre)
+    ? ruta(objeto)
+    : texto(pieza.nombre === "buscar" ? `«${patronCorto(objeto)}»` : objeto);
+  return [texto(`${conjugado} `), lugar];
+}
 
 /** «verbo nombre» con uno, «verbo N cosas» con varios. */
 function unoOVarios(verbo: string, rutas: string[], cosas: string): TramoDeResumen[] {
@@ -283,7 +377,7 @@ function fraseDe(hecho: Hecho): TramoDeResumen[][] {
     case "listados":
       return [
         hecho.rutas.length === 1
-          ? [texto(`listó ${hecho.rutas[0] || "la carpeta"}`)]
+          ? [texto(`listó ${carpetaDicha(hecho.rutas[0]!)}`)]
           : [texto(`listó ${hecho.rutas.length} carpetas`)],
       ];
     case "movidos":

@@ -22,7 +22,7 @@ function tras(eventos: Array<[EventoDeVentana, number]>, antes: Actividad | null
 }
 
 const paso = (n = 1): EventoDeVentana => ({ tipo: "paso", n, de: 24 });
-const herramienta = (nombre: string, pista: string, extra: { archivoNuevo?: boolean } = {}): EventoDeVentana =>
+const herramienta = (nombre: string, pista: string, extra: { archivoNuevo?: boolean; descripcion?: string } = {}): EventoDeVentana =>
   ({ tipo: "herramienta", paso: 1, nombre, pista, ...extra });
 const resultado = (nombre: string): EventoDeVentana =>
   ({ tipo: "resultado", paso: 1, nombre, texto: "ok", datos: { fallo: false, tramos: [] } });
@@ -124,6 +124,16 @@ describe("queHace: cada herramienta en palabras", () => {
 
   it("un comando no se repite: la fila ya lo ensena", () => {
     expect(queHace("correr", "node -e \"setTimeout(() => {}, 9000)\"")).toBe("Ejecutando un comando");
+  });
+
+  it("un comando con su descripcion dice lo que hace, como la linea del grupo de Claude Code", () => {
+    // [usuario, 18-11, con su captura: «Running the full suite again 13min 6s»]
+    expect(queHace("correr", "npm test", false, "Correr las pruebas")).toBe("Correr las pruebas");
+    expect(queHace("correr", "npm test", false, "")).toBe("Ejecutando un comando");
+    expect(actividadTras(herramienta("correr", "npm test", { descripcion: "Correr las pruebas" }), 1_000, null))
+      .toEqual({ texto: "Correr las pruebas", quien: "herramienta", desde: 1_000 });
+    // Solo la de un comando: la de otra herramienta (no deberia traerla) no cambia nada.
+    expect(actividadTras(herramienta("leer_archivo", "a.md", { descripcion: "x" }), 1_000, null)?.texto).toBe("Leyendo a.md");
   });
 
   it("buscar dice que, corto; listar, donde; y lo que no es de escuadron, su nombre", () => {

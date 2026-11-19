@@ -24,7 +24,7 @@ import { alVacio, descripcionDeComando } from "./eventos.js";
 import { diferencia } from "./diferencia.js";
 import type { LlamadaDeHerramienta, Mensaje } from "./historial.js";
 import { LIMITE_HISTORIAL, encogerResultadosViejos, historialRoto, podar } from "./historial.js";
-import { anadir, copiaMarcada, delBucle, mensajeDe, quitarDelBucle, marcasRotas } from "./marcas.js";
+import { anadir, copiaMarcada, delBucle, loEscribioElBucle, mensajeDe, quitarDelBucle, marcasRotas } from "./marcas.js";
 import type { MensajeDelHistorial, MensajeMarcado, Parte } from "./marcas.js";
 import type { Caja, RutaDeFuera } from "./caja.js";
 import { PERMITIDOS, banderasDeCaja } from "./caja.js";
@@ -983,6 +983,14 @@ export interface EstadoDeConversacion {
    * el 03-11-2026; sin esto, las filas salen sin cuentas.
    */
   cambios?: Array<{ mensaje: number; cambio: CambioDeArchivo }>;
+  /**
+   * Cuando escribio la persona cada mensaje suyo (ISO), con su posicion en
+   * `mensajes`: el «Hace 26 minutos» de la ventana al reabrir el hilo (usuario,
+   * 18-11-2026, con una captura de Claude Code). Como `cambios`, la posicion se
+   * rehace en cada guardado. En uno juntado (`juntado`), la del ultimo que
+   * escribio. Solo para la ventana: no llega al modelo. Desde el 18-11-2026.
+   */
+  horas?: Array<{ mensaje: number; cuando: string }>;
 }
 
 export class Conversacion implements Motor {
@@ -1063,6 +1071,8 @@ export class Conversacion implements Motor {
    * recorta en su sitio, `podar` lo quita entero), y lo que se va se va con el.
    */
   private readonly cambioDe = new WeakMap<Mensaje, CambioDeArchivo>();
+  /** Cuando escribio la persona cada mensaje suyo (`EstadoDeConversacion.horas`), por el mensaje: `podar` no lo descuadra. */
+  private readonly horaDe = new WeakMap<Mensaje, string>();
 
   constructor(
     readonly caja: Caja,
@@ -1249,6 +1259,10 @@ export class Conversacion implements Motor {
       const cambio = this.cambioDe.get(mensaje);
       return cambio ? [{ mensaje: i, cambio }] : [];
     });
+    const horas = mensajes.flatMap((mensaje, i) => {
+      const cuando = this.horaDe.get(mensaje);
+      return cuando ? [{ mensaje: i, cuando }] : [];
+    });
     // Agotar los pasos va aparte de `corte` (ver `sinPasos`).
     const como = this.corte?.como ?? null;
     const corte = como === "usuario" || como === "error" ? como : null;
@@ -1265,6 +1279,7 @@ export class Conversacion implements Motor {
         ...(puntos.length ? { puntos } : {}),
         ...(this.deshecho ? { deshecho: this.deshecho } : {}),
         ...(cambios.length ? { cambios } : {}),
+        ...(horas.length ? { horas } : {}),
       }),
     };
   }
@@ -1287,6 +1302,11 @@ export class Conversacion implements Motor {
     for (const { mensaje, cambio } of estado.cambios ?? []) {
       const respuesta = copia[mensaje];
       if (respuesta?.role === "tool") this.cambioDe.set(respuesta, structuredClone(cambio));
+    }
+    // Cada hora, a un mensaje de la persona; la que apunte a otro no se toma.
+    for (const { mensaje, cuando } of estado.horas ?? []) {
+      const escrito = copia[mensaje];
+      if (escrito?.role === "user" && !loEscribioElBucle(escrito)) this.horaDe.set(escrito, cuando);
     }
     // Sin `turnoCortado` (un hilo de antes del 27-09), el aviso de siempre.
     this.corte = estado.corte
@@ -1515,6 +1535,8 @@ export class Conversacion implements Motor {
     // lo que quito: los puntos se mueven con sus mensajes. [medido, prueba en
     // rojo, 28-09-2026] Sin esto, al retomar el hilo cada boton salia bajo otro
     // mensaje o se perdia, y el de un turno ya podado, bajo el de uno que sigue.
+    // Su hora va con el mensaje (nuevo o juntado, que es el ultimo): asi `podar` no la mueve.
+    this.horaDe.set(this.mensajes.at(-1)!, new Date().toISOString());
     const quitados = podar(this.mensajes, LIMITE_HISTORIAL);
     for (const de of this.puntosPropios.values()) de.mensaje -= quitados;
     // El mensaje del usuario de este turno, contado como en `estado` (sin el
