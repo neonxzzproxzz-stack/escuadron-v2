@@ -569,20 +569,18 @@ const ICONOS = {
 /**
  * En la rejilla de 16 de la lupa y de los iconos de `index.html`, y con su grosor.
  *
- * La carpeta, cerrada y abierta (usuario, 16-11: «mejorar el icono de carpeta»).
- * La de antes, de 24 y dibujada a 16 px, salia con un trazo de 1 px junto al de
- * 1,6 de la lupa, y era lo mas flojo del lateral. La cerrada lleva el borde del
- * frente subiendo hasta la pestana; la abierta, el frente inclinado. Cada una en
- * UN trazo: el color lleva transparencia (`--tinta-2`), y dos trazos que se cruzan
- * pintan el cruce mas claro [visto, 16-11]. Las mismas en `index.html`: la cerrada
- * en el chip de la carpeta, la abierta en «Elegir otra carpeta…» y en «Cambiar de
- * carpeta…» del «+», que abren otra.
+ * La carpeta (usuario, 16-11: «mejorar el icono de carpeta»), para las recientes
+ * del menu de la carpeta. La de antes, de 24 y dibujada a 16 px, salia con un
+ * trazo de 1 px junto al de 1,6 de la lupa. Lleva el borde del frente subiendo
+ * hasta la pestana, en UN trazo: el color lleva transparencia (`--tinta-2`), y
+ * dos trazos que se cruzan pintan el cruce mas claro [visto, 16-11]. La misma en
+ * `index.html`, en el chip de la carpeta; y alli, la abierta (el frente
+ * inclinado) en «Elegir otra carpeta…» y en «Cambiar de carpeta…» del «+», que
+ * abren otra. En el lateral ya no va (19-11: la fila de la carpeta, sin icono).
  */
 const ICONOS_16 = {
   carpeta:
     "M1.75 4.5A1.5 1.5 0 0 1 3.25 3H5.9C7 3 7.2 4.5 8.4 4.5H12.75A1.5 1.5 0 0 1 14.25 6V11.5A1.5 1.5 0 0 1 12.75 13H3.25A1.5 1.5 0 0 1 1.75 11.5ZM1.75 6.75H7.2C8.7 6.75 8.9 4.5 10.4 4.5",
-  carpetaAbierta:
-    "M4.15 11 4.95 7.95Q5.15 7.25 5.85 7.25H13.8Q14.85 7.25 14.6 8.2L13.55 12.1Q13.3 13 12.4 13H3.25A1.5 1.5 0 0 1 1.75 11.5V4.5A1.5 1.5 0 0 1 3.25 3H5.9C7 3 7.2 4.5 8.4 4.5H11.25A1.5 1.5 0 0 1 12.75 6V7.25",
   /** Apunta a la derecha; con la carpeta abierta gira hacia abajo (estilo.css). */
   flecha: "M6.25 4 10.25 8l-4 4",
 };
@@ -2243,11 +2241,10 @@ interface FilaDeHilo {
 
 /**
  * La carpeta plegada o desplegada, en el sitio y sin repintar la lista: el foco
- * se queda en el boton y la flecha gira. Plegada, la carpeta se cierra.
+ * se queda en el boton y la flecha gira (estilo.css, por `aria-expanded`).
  */
 function ponerPlegada(boton: HTMLButtonElement, contenido: HTMLElement, plegada: boolean): void {
   boton.setAttribute("aria-expanded", String(!plegada));
-  boton.querySelector(".grupo-carpeta-icono")?.replaceChildren(icono16(plegada ? ICONOS_16.carpeta : ICONOS_16.carpetaAbierta));
   contenido.hidden = plegada;
 }
 
@@ -2315,9 +2312,9 @@ function pintarHilos(espacios: EspacioListado[] = ultimosEspacios): void {
 
 /**
  * Una carpeta del lateral con sus conversaciones, o null si buscando no casa
- * ninguna. La fila de la carpeta, como la de DeepSeek (usuario, 16-11, tarde):
- * en reposo, su carpeta; al pasar, la flecha en su sitio y, a la derecha, «…»
- * (estilo.css). Sin «+» para empezar otra en esa carpeta: la caja de arriba lo
+ * ninguna. La fila de la carpeta, como la de Claude Code (usuario, 19-11): el
+ * nombre y a su lado la flecha, sin icono de carpeta; al pasar, a la derecha,
+ * «…», como en DeepSeek (estilo.css). Sin «+» para empezar otra en esa carpeta: la caja de arriba lo
  * hace en la de ahora y, como en Claude Code, la carpeta se cambia en el chip
  * de la caja (usuario, 16-11). El boton que pliega va DENTRO del titulo, como
  * en un acordeon: se sigue oyendo como el titulo de la lista, y ademas como
@@ -2355,12 +2352,9 @@ function grupoDeCarpeta(espacio: EspacioListado, i: number): HTMLElement | null 
   plegar.type = "button";
   plegar.title = espacio.carpeta;
   plegar.setAttribute("aria-controls", `grupo-hilos-${i}`);
-  const iconos = el("span", "fila-icono grupo-iconos");
-  iconos.setAttribute("aria-hidden", "true");
   const flecha = icono16(ICONOS_16.flecha);
   flecha.classList.add("grupo-flecha");
-  iconos.append(el("span", "grupo-carpeta-icono"), flecha);
-  plegar.append(iconos, el("span", "grupo-nombre", nombre));
+  plegar.append(el("span", "grupo-nombre", nombre), flecha);
   cabecera.append(plegar);
 
   const opciones = el("button", "grupo-mas");
@@ -2409,7 +2403,7 @@ function grupoDeCarpeta(espacio: EspacioListado, i: number): HTMLElement | null 
     const mas = el("button", "ver-mas");
     mas.type = "button";
     mas.setAttribute("aria-expanded", String(todas));
-    mas.append(el("span", "fila-icono"), el("span", undefined, todas ? "Mostrar menos" : `Mostrar ${vista.sobran} más`));
+    mas.append(el("span", undefined, todas ? "Mostrar menos" : `Mostrar ${vista.sobran} más`));
     mas.addEventListener("click", () => {
       if (todas) verTodas.delete(espacio.carpeta);
       else verTodas.add(espacio.carpeta);
@@ -2430,13 +2424,17 @@ function filaDeHilo(fila: FilaDeHilo): HTMLLIElement {
   const boton = el("button", "hilo-abrir");
   boton.type = "button";
   if (esLaAbierta) boton.setAttribute("aria-current", "true");
-  const marca = el("span", "hilo-marca");
-  marca.setAttribute("aria-hidden", "true");
-  // Mientras trabaja, la hora no: es ahora, y lo dice el punto.
-  const cuando = el("span", "hilo-cuando", trabaja ? "" : cuandoCorto(new Date(fila.actualizado), new Date()));
-  cuando.dataset["fecha"] = fila.actualizado;
-  boton.append(marca, el("span", "hilo-titulo", fila.titulo || "(sin título)"), cuando);
-  if (trabaja) boton.append(el("span", "solo-lector", ", trabajando"));
+  boton.append(el("span", "hilo-titulo", fila.titulo || "(sin título)"));
+  // Mientras trabaja, en el sitio de la hora, el punto que late: la hora seria «ahora».
+  if (trabaja) {
+    const marca = el("span", "hilo-marca");
+    marca.setAttribute("aria-hidden", "true");
+    boton.append(marca, el("span", "solo-lector", ", trabajando"));
+  } else {
+    const cuando = el("span", "hilo-cuando", cuandoCorto(new Date(fila.actualizado), new Date()));
+    cuando.dataset["fecha"] = fila.actualizado;
+    boton.append(cuando);
+  }
   li.append(boton);
   if (!h) {
     boton.title = `${fila.titulo}\nSe guarda al acabar su primera respuesta.`;

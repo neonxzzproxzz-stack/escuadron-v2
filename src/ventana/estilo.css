@@ -15,7 +15,8 @@
  * - **Una sola letra, Segoe UI, y tres tamanos** (usuario, 03-11, con una
  *   captura de referencia; un punto mas el 18-11, «la siento un poco pequena»):
  *   15 px lo que se lee, 14 lo de la maquina y el armazon, 13 las pistas y las
- *   cifras, y 28 solo el saludo. La jerarquia va
+ *   cifras, y 28 solo el saludo; y 11, solo cuanto hace cada conversacion del
+ *   lateral (usuario, 19-11: «la hora, mas pequeña»). La jerarquia va
  *   con el peso (400 y 600, no hay mas) y con el gris, no con el tamano. La
  *   Segoe UI de siempre, la de su captura: a 13 px se ve igual que la Variable
  *   [medido, 03-11, las dos a 4x junto a la captura]; lo que no era de la
@@ -30,6 +31,8 @@
   --tinta: #ffffff;
   --tinta-2: rgba(255, 255, 255, 0.8);
   --tinta-3: rgba(255, 255, 255, 0.6);
+  /* Lo de menos, debajo del gris: cuanto hace cada conversacion del lateral. */
+  --tinta-4: rgba(255, 255, 255, 0.48);
   --borde: rgba(255, 255, 255, 0.14);
   --borde-fuerte: rgba(255, 255, 255, 0.26);
   --vidrio: rgba(14, 22, 62, 0.42);
@@ -94,6 +97,8 @@
   --t-cuerpo: 0.9375rem;
   --t-menor: 0.875rem;
   --t-meta: 0.8125rem;
+  /* Solo cuanto hace cada conversacion del lateral (19-11, ver la cabecera). */
+  --t-mini: 0.6875rem;
 
   --ancho-columna: 48rem;
   --ancho-lateral: 17rem;
@@ -287,12 +292,13 @@ svg {
  * filas de 39 px, cuatro rotulos de fecha para ocho conversaciones, una
  * tarjeta con borde para «Nueva conversacion» y una raya debajo.
  *
- * Ahora todas las filas comparten una gramatica: un hueco de icono a la
- * izquierda (`--hueco-icono`) y el texto en el mismo borde, a 13 px como el
- * resto del armazon. La marca, las acciones, la carpeta y sus conversaciones
- * leen como una columna, y los grupos los separa el aire, no una raya. El
- * unico color es el lavanda de lo que pasa ahora: el punto de la conversacion
- * que esta trabajando.
+ * Arriba (la marca, las acciones, la configuracion), cada fila con su icono en
+ * un hueco a la izquierda (`--hueco-icono`). La lista, sin hueco: las carpetas,
+ * sus conversaciones y «Mostrar N más» empiezan donde el dibujo de esos iconos
+ * (`--borde-lista`; usuario, 19-11: con el hueco vacio, la lista «se ve a la
+ * derecha», y cada titulo perdia 4 o 5 letras). Los grupos los separa el aire,
+ * no una raya. El unico color es el lavanda de lo que pasa ahora: el punto de
+ * la conversacion que esta trabajando.
  *
  * Ancho fijo y pegado a su derecha: al plegarse, la columna encoge y el
  * lateral sale por la izquierda entero, sin que su texto se recoloque en cada
@@ -302,8 +308,9 @@ svg {
   --fila-alto: 2rem;
   --hueco-icono: 1.375rem;
   --sangria: 0.55rem;
-  /* Donde empieza el texto de una fila: lo usan las que no llevan icono. */
-  --borde-texto: calc(var(--sangria) + var(--hueco-icono) + 0.6rem);
+  /* Donde empieza la lista: en el borde del dibujo de los iconos de arriba
+     (16 px, centrado en su hueco), no detras del hueco. */
+  --borde-lista: calc(var(--sangria) + (var(--hueco-icono) - 16px) / 2);
   display: flex;
   flex-direction: column;
   width: var(--ancho-lateral);
@@ -370,6 +377,13 @@ svg {
   transition: background 120ms, color 120ms;
 }
 
+/* Lo de la lista, sin hueco de icono: en el borde de los iconos de arriba. */
+.grupo-boton,
+.hilo-abrir,
+.ver-mas {
+  padding-left: var(--borde-lista);
+}
+
 .fila-icono {
   display: grid;
   place-items: center;
@@ -400,8 +414,10 @@ svg {
  * La accion principal, con caja y centrada, como «Nueva sesión» de DeepSeek
  * (usuario, 16-11, tarde): plana era una fila mas. Centrada y no en el borde
  * de las filas: alineada a la izquierda y con fondo se confundia con la
- * conversacion abierta, que tambien lo lleva [visto, 16-11]. Sus 38 px de alto,
- * los de la suya [medido en su captura]. El vidrio de las piezas: blanco
+ * conversacion abierta, que tambien lo lleva [visto, 16-11]. Sin negrita, a 13
+ * px y de 34 de alto (usuario, 19-11, «arregla lo de Nueva conversación», con
+ * una maqueta al lado de la de antes): seminegrita y de 38, los de DeepSeek,
+ * era lo que mas pesaba del lateral. El vidrio de las piezas: blanco
  * translucido, el filo y la luz de arriba por dentro. Al pulsar se hunde un
  * punto; el atajo, a la derecha, sale al pasar (abajo).
  */
@@ -412,7 +428,7 @@ svg {
   justify-content: center;
   gap: 0.5rem;
   width: 100%;
-  height: 2.375rem;
+  height: 2.125rem;
   margin-bottom: 0.4rem;
   /* Lo mismo a los dos lados: el atajo va encima del de la derecha, y el texto sigue centrado. */
   padding: 0 3rem;
@@ -423,7 +439,7 @@ svg {
     inset 0 0 0 1px var(--nueva-filo),
     inset 0 1px 0 rgba(255, 255, 255, 0.07);
   color: var(--tinta);
-  font: 600 var(--t-menor)/1 var(--letra);
+  font: 400 var(--t-meta)/1 var(--letra);
   white-space: nowrap;
   transition: background 150ms, box-shadow 150ms, transform 120ms var(--suave);
 }
@@ -445,9 +461,10 @@ svg {
 }
 
 .nueva-icono {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   stroke-width: 1.5;
+  opacity: 0.85;
 }
 
 .nueva .atajo {
@@ -523,14 +540,15 @@ svg {
 
 /*
  * Cada carpeta encabeza sus conversaciones, como en las dos referencias, todas
- * a la vez como en Claude Code (usuario, 16-11), y su fila es la de DeepSeek
- * (usuario, 16-11, tarde, con tres capturas): en reposo, su carpeta (abierta o
- * cerrada, como su lista); al pasar, la flecha en el sitio de la carpeta, que
- * pliega la lista, y a la derecha «…» (su menu). Sin el «+» de la suya: la caja
- * de arriba empieza otra en la carpeta de ahora, y la carpeta se cambia en el
- * chip de la caja, como en Claude Code. El nombre sin negrita, como en la suya:
- * la fila ya la distingue su carpeta. El titulo solo envuelve al boton que
- * pliega; la ruta entera, en su `title`.
+ * a la vez como en Claude Code (usuario, 16-11). Su fila, como la de Claude
+ * Code: el nombre y a su lado la flecha, que dice que se pliega, sin icono de
+ * carpeta (usuario, 19-11, entre las dos maquetas, con y sin: el mismo dibujo
+ * en cada carpeta no decia nada, y su hueco corria la lista a la derecha). La
+ * distinguen de una conversacion el gris, un punto menos de letra y la flecha.
+ * Al pasar se ilumina y sale a la derecha «…» (su menu), como en DeepSeek
+ * (16-11). Sin el «+» de la suya: la caja de arriba empieza otra en la carpeta
+ * de ahora, y la carpeta se cambia en el chip de la caja, como en Claude Code.
+ * El titulo solo envuelve al boton que pliega; la ruta entera, en su `title`.
  */
 .grupo-carpeta {
   position: relative;
@@ -549,9 +567,11 @@ svg {
 /* En reposo, en gris, y al pasar se ilumina (abajo): como las carpetas de Claude
    Code (usuario, 16-11, con dos capturas suyas: el nombre, blanco al 57 % en
    reposo y al 93 % al pasar, sobre un fondo un 7,6 % mas claro [medido]). La
-   carpeta y la flecha, del mismo color que el nombre. */
+   flecha, del mismo color que el nombre y pegada a el. */
 .grupo-boton {
+  gap: 0.3rem;
   color: var(--tinta-3);
+  font-size: var(--t-meta);
 }
 
 .grupo-nombre {
@@ -588,37 +608,19 @@ svg {
   color: var(--tinta);
 }
 
-/* La carpeta y la flecha, una encima de otra en el mismo hueco. */
-.grupo-iconos {
-  display: grid;
-}
-
-.grupo-iconos > * {
-  grid-area: 1 / 1;
-  place-self: center;
-  transition: opacity 120ms, transform 200ms var(--suave);
-}
-
-.grupo-carpeta-icono {
-  display: grid;
-}
-
-/* Apunta a la derecha; con la lista a la vista, hacia abajo. */
+/* Apunta a la derecha; con la lista a la vista, hacia abajo. Siempre a la
+   vista, un punto mas suave que el nombre, y entera al pasar. */
 .grupo-flecha {
-  width: 16px;
-  height: 16px;
+  flex: none;
+  width: 13px;
+  height: 13px;
   stroke-width: 1.5;
-  opacity: 0;
+  opacity: 0.7;
+  transition: opacity 120ms, transform 200ms var(--suave);
 }
 
 .grupo-boton[aria-expanded="true"] .grupo-flecha {
   transform: rotate(90deg);
-}
-
-.grupo-carpeta:hover .grupo-carpeta-icono,
-.grupo-carpeta:has(:focus-visible) .grupo-carpeta-icono,
-.grupo-carpeta:has(.grupo-mas[aria-expanded="true"]) .grupo-carpeta-icono {
-  opacity: 0;
 }
 
 .grupo-carpeta:hover .grupo-flecha,
@@ -694,8 +696,8 @@ svg {
   position: relative;
 }
 
-/* Cada conversacion: el hueco del icono se queda (vacio salvo cuando trabaja)
-   para que su texto empiece donde el nombre de la carpeta. */
+/* Cada conversacion: el titulo y, a la derecha, cuanto hace o, mientras
+   trabaja, su punto. */
 .hilo-titulo {
   flex: 1;
   min-width: 0;
@@ -705,12 +707,14 @@ svg {
 }
 
 /* Cuanto hace, a la derecha. Con ancho minimo: los tres puntos salen en su
-   sitio y siempre caben, tambien en una fila que no lo dice. */
+   sitio y siempre caben, tambien en una fila que no lo dice. A 11 px y mas
+   apagado que el gris de siempre (usuario, 19-11: «la hora, mas pequeña»):
+   diez horas una debajo de otra competian con los titulos. */
 .hilo-cuando {
   flex: none;
   min-width: 1.5rem;
-  color: var(--tinta-3);
-  font-size: var(--t-meta);
+  color: var(--tinta-4);
+  font-size: var(--t-mini);
   font-variant-numeric: tabular-nums;
   text-align: right;
   transition: opacity 120ms;
@@ -731,14 +735,16 @@ svg {
   color: var(--tinta);
 }
 
-/* Lo que pasa ahora: la conversacion que esta trabajando lleva en su hueco el
-   punto que late, el mismo del estado de arriba. La hora no: es «ahora». */
+/* Lo que pasa ahora: la conversacion que esta trabajando lleva, en el sitio
+   de la hora, el punto que late, el mismo del estado de arriba. La hora no: es
+   «ahora». Antes iba en un hueco a la izquierda, vacio en todas las demas. */
 .hilo-marca {
   display: grid;
   place-items: center;
   flex: none;
-  width: var(--hueco-icono);
+  width: 1.5rem;
   height: var(--hueco-icono);
+  transition: opacity 120ms;
 }
 
 .hilos li[data-trabajando] .hilo-marca::before {
@@ -783,9 +789,9 @@ svg {
   opacity: 1;
 }
 
-.hilos li:hover .hilo-cuando,
-.hilos li:has(:focus-visible) .hilo-cuando,
-.hilos li:has(.hilo-mas[aria-expanded="true"]) .hilo-cuando {
+.hilos li:hover :is(.hilo-cuando, .hilo-marca),
+.hilos li:has(:focus-visible) :is(.hilo-cuando, .hilo-marca),
+.hilos li:has(.hilo-mas[aria-expanded="true"]) :is(.hilo-cuando, .hilo-marca) {
   opacity: 0;
 }
 
@@ -806,7 +812,7 @@ svg {
     opacity: 1;
   }
 
-  .hilos li:has(.hilo-abrir[aria-current="true"]) .hilo-cuando {
+  .hilos li:has(.hilo-abrir[aria-current="true"]) :is(.hilo-cuando, .hilo-marca) {
     opacity: 0;
   }
 }
@@ -815,7 +821,7 @@ svg {
 .hilo-nombre {
   width: 100%;
   height: var(--fila-alto);
-  padding: 0 0.55rem 0 var(--borde-texto);
+  padding: 0 0.55rem 0 var(--borde-lista);
   background: var(--fila-encima);
   border: 0;
   border-radius: 8px;
@@ -830,7 +836,7 @@ svg {
   display: none;
 }
 
-/* «Mostrar 6 más»: con la cuenta, en el borde del texto y en gris. */
+/* «Mostrar 6 más»: con la cuenta, en el borde de la lista y en gris. */
 .ver-mas {
   margin-top: 2px;
   color: var(--tinta-3);
@@ -838,7 +844,7 @@ svg {
 
 .hilos-vacio {
   margin: 0.2rem 0 0;
-  padding: 0 0.55rem 0 var(--borde-texto);
+  padding: 0 0.55rem 0 var(--borde-lista);
   color: var(--tinta-3);
   font-size: var(--t-meta);
   line-height: 1.5;
@@ -5005,6 +5011,7 @@ svg {
   --noche: #151517;
   --tinta-2: rgba(255, 255, 255, 0.78);
   --tinta-3: rgba(255, 255, 255, 0.56);
+  --tinta-4: rgba(255, 255, 255, 0.42);
   --borde: rgba(255, 255, 255, 0.09);
   --borde-fuerte: rgba(255, 255, 255, 0.17);
   --vidrio: rgba(255, 255, 255, 0.045);
@@ -5015,12 +5022,13 @@ svg {
   /* El de las carpetas de Claude Code al pasar: 17 de luz sobre su 31 [medido en
      su captura, 16-11]. Mas que el de una conversacion: la fila tiene que encenderse. */
   --carpeta-encima: rgba(255, 255, 255, 0.076);
-  /* El gris de «Nueva sesión» de DeepSeek, que el usuario trajo (16-11): su
-     relleno sube ~37 de luz sobre el fondo y el filo ~59 [medido en su captura]. */
-  --nueva-fondo: rgba(255, 255, 255, 0.155);
-  --nueva-fondo-encima: rgba(255, 255, 255, 0.19);
-  --nueva-filo: rgba(255, 255, 255, 0.25);
-  --nueva-filo-encima: rgba(255, 255, 255, 0.3);
+  /* Mas suave que el gris de «Nueva sesión» de DeepSeek (16-11, relleno al
+     15,5 % y filo al 25 %), que era lo que mas pesaba del lateral: el usuario
+     eligio este con la maqueta delante (19-11). */
+  --nueva-fondo: rgba(255, 255, 255, 0.06);
+  --nueva-fondo-encima: rgba(255, 255, 255, 0.09);
+  --nueva-filo: rgba(255, 255, 255, 0.11);
+  --nueva-filo-encima: rgba(255, 255, 255, 0.16);
   /* La chispa, blanca (usuario, 18-11: «que la estrella cambie a blanco en el
      modo oscuro»): sobre el gris, el naranja era lo unico con color. Blanca con
      un punto de gris abajo, para que se lea la forma; el halo y el brillo del
