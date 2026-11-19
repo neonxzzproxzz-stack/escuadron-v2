@@ -52,9 +52,10 @@
   --falla: #ff8f85;
   --alerta: #ffc46b;
   /* La chispa de la linea de actividad (usuario, 18-11, con una captura de
-     Claude Code: «lo que esta en naranja, diseña algo bonito»). Naranja que
-     tira a oro, como una estrella sobre el azul noche; solo ahi y en el `$` del
-     recuadro de un comando, para que siga diciendo «esto esta pasando». */
+     Claude Code: «lo que esta en naranja, diseña algo bonito»; desde el 19-11,
+     el loto). Naranja que tira a oro, como una estrella sobre el azul noche;
+     solo ahi, en el brillo de lo que corre y en el `$` del recuadro de un
+     comando, para que siga diciendo «esto esta pasando». */
   --chispa: #ff9a5c;
   --chispa-2: #ffd58a;
   --chispa-halo: rgba(255, 154, 92, 0.55);
@@ -1596,30 +1597,51 @@ svg {
 
 /* Lo que corre brilla: un tramo claro cruza el texto, el mismo de la linea de
    actividad (usuario, 18-11: «cuando Claude Code ejecuta algo hay una animacion
-   en la letra»). Calido en escuadron, blanco en el oscuro (`--chispa-brillo`). El
-   texto es su fondo recortado: con `-webkit-text-fill-color`, que heredan los de
-   dentro aunque lleven su `color` (el verbo y la ruta brillan juntos), y no con
-   `color: transparent`, que se llevaria la flecha. Un grupo brilla solo plegado:
+   en la letra»; 19-11: «ponle shimmer a lo que aparece al lado»). El tramo, de
+   5 letras: dorado en los bordes y casi blanco en el medio, la luz del loto, en
+   escuadron; blanco en el oscuro (`--chispa-2`, `--chispa-brillo`). Va encima,
+   sin repetir, de una capa con el gris de siempre, para que mida lo mismo en
+   un texto corto que en uno largo (antes era un tercio del texto, y sobre el
+   gris claro de la linea de actividad casi no se veia). El texto es su fondo
+   recortado: con `-webkit-text-fill-color`, que heredan los de dentro aunque
+   lleven su `color` (el verbo y la ruta brillan juntos), y no con `color:
+   transparent`, que se llevaria la flecha. Un grupo brilla solo plegado:
    abierto ya brilla su linea, y dos a la vez es ruido. Solo se mueve el fondo,
    que no recoloca nada; sin movimiento, nada de esto (el verbo ya dice
    «Leyendo»). */
 @media (prefers-reduced-motion: no-preference) {
   .herramienta[data-estado="corriendo"] .herramienta-linea,
   .pensamiento[data-vivo] > summary,
-  .racha:not([open]):has(.herramienta[data-estado="corriendo"]) .racha-texto {
-    background: linear-gradient(
-        100deg,
-        var(--tinta-3) 0 38%,
-        var(--chispa-brillo) 50%,
-        var(--tinta-3) 62% 100%
-      )
-      0 0 / 300% 100%;
+  .racha:not([open]):has(.herramienta[data-estado="corriendo"]) .racha-texto,
+  .actividad:not([data-quien="persona"]) .actividad-texto {
+    background:
+      linear-gradient(
+          100deg,
+          transparent 8%,
+          var(--chispa-2) 38%,
+          var(--chispa-brillo) 50%,
+          var(--chispa-2) 62%,
+          transparent 92%
+        )
+        -5em 0 / 5em 100% no-repeat,
+      linear-gradient(var(--tinta-3), var(--tinta-3));
     -webkit-background-clip: text;
     background-clip: text;
     -webkit-text-fill-color: transparent;
     /* Con el texto transparente, la sombra se veria a traves y lo apagaria. */
     text-shadow: none;
     animation: brillo 2s linear infinite;
+  }
+}
+
+/* De fuera por la izquierda a fuera por la derecha: con un fondo de 5em sin
+   repetir, `calc(100% + 5em)` deja su borde izquierdo en el final del texto. */
+@keyframes brillo {
+  from {
+    background-position: -5em 0, 0 0;
+  }
+  to {
+    background-position: calc(100% + 5em) 0, 0 0;
   }
 }
 
@@ -1631,7 +1653,7 @@ svg {
 }
 
 /* Mientras el grupo trabaja, su linea es la de actividad (`pintarActividad` la
-   muda aqui): la estrella, que hace ahora y cuanto lleva, como «Running the full
+   muda aqui): el loto, que hace ahora y cuanto lleva, como «Running the full
    suite again 13min 6s» en Claude Code (usuario, 18-11, con su captura). Lo
    hecho sale al acabar, cuando la linea vuelve abajo del hilo. */
 .racha-vivo {
@@ -2148,10 +2170,12 @@ svg {
 }
 
 /* La linea de actividad (`espera.ts`): que hace el turno y cuanto lleva, en el
-   canal de las notas. La chispa gira mientras trabaja, para que se lea vivo y no
-   colgado; un brillo recorre el texto, como en Claude Code; las cifras no bailan
-   al contar. */
+   canal de las notas. El loto se deshace y se rehace mientras trabaja, para que
+   se lea vivo y no colgado; un brillo recorre el texto, como en Claude Code; las
+   cifras no bailan al contar. `--ciclo` es el compas de los dos: el brillo sale
+   cuando el loto vuelve a abrirse. */
 .actividad {
+  --ciclo: 2.8s;
   display: flex;
   align-items: center;
   gap: 0.7rem;
@@ -2159,125 +2183,230 @@ svg {
   animation: entrar 220ms var(--suave);
 }
 
-/* Una estrella de cuatro puntas, como las del fondo, y otra pequena arriba a la
-   derecha que titila a su ritmo. El halo, en la caja (`drop-shadow`): en la
-   estrella, el `clip-path` se lo comeria. Solo se anima `transform` y
-   `opacity`, que no repintan. */
-.chispa {
+/* Con una herramienta en marcha, a ritmo de motor. */
+.actividad[data-quien="herramienta"] {
+  --ciclo: 2s;
+}
+
+/*
+ * El loto (usuario, 19-11: «que no sea una estrella muy generica, que sea un
+ * loto, e igual que Claude se pone en puntos y se reconstruye»). Cinco petalos
+ * que nacen del mismo punto de la base: el del centro, dos a 33° y dos a 64°,
+ * mas cortos y mas oscuros, detras (el orden del DOM es la profundidad). Cada
+ * ciclo, los petalos se encogen hacia su punta, de fuera hacia dentro, hasta
+ * ser una corona de cinco puntos que respira; los puntos bajan por su eje, se
+ * juntan en un capullo y el loto se abre desde el centro, pasandose un poco.
+ *
+ * Cada petalo es una caja con su degradado recortado (`clip-path` en %, que
+ * escala con la caja). Su giro va en `rotate`, que se aplica DESPUES de
+ * `transform`: la animacion encoge y mueve el petalo derecho por su eje, y el
+ * giro lo pone en su sitio. Solo se anima `transform`, y el halo es de la
+ * caja, que no se mueve: lo mueve el compositor sin repintar, como la estrella
+ * de antes. Medidas en % de la caja (18 px), asi que escala con el zoom; los
+ * numeros de los fotogramas salen de ahi (ver `loto-centro`).
+ */
+.loto {
   position: relative;
   flex: none;
-  width: 1rem;
-  height: 1rem;
-  filter: drop-shadow(0 0 3px var(--chispa-halo));
+  width: 1.125rem;
+  height: 1.125rem;
+  filter: drop-shadow(0 0 2px var(--chispa-halo));
 }
 
-.chispa::before,
-.chispa::after {
-  content: "";
+.petalo {
   position: absolute;
-  background: linear-gradient(135deg, var(--chispa-2), var(--chispa) 70%);
-  /* Las puntas interiores a un tercio: mas cerca del centro salia un aspa fina
-     que a 13 px no se leia como estrella [visto a 3x, 18-11]. */
-  clip-path: polygon(50% 0, 64% 36%, 100% 50%, 64% 64%, 50% 100%, 36% 64%, 0 50%, 36% 36%);
+  bottom: 13%;
+  left: 50%;
+  width: 31%;
+  height: 74.4%;
+  margin-left: -15.5%;
+  transform-origin: 50% 100%;
+  background: linear-gradient(to top, var(--chispa), var(--chispa-2));
+  /* Ancho a media altura, la base estrecha y la punta con algo de ojiva: dos
+     curvas de Bezier por lado, en 16 tramos (a 18 px no se ven las aristas). */
+  clip-path: polygon(50% 100%, 55.6% 98.2%, 62.8% 95.1%, 71% 90.8%, 79.3% 85.1%, 86.9% 78.2%, 93% 70%, 97% 60.6%, 98% 50%, 95.9% 40.9%, 91.3% 32.9%, 85.1% 25.9%, 77.8% 19.8%, 69.9% 14.2%, 62.3% 9.2%, 55.4% 4.5%, 50% 0%, 44.6% 4.5%, 37.7% 9.2%, 30.1% 14.2%, 22.3% 19.8%, 14.9% 25.9%, 8.7% 32.9%, 4.1% 40.9%, 2% 50%, 3% 60.6%, 7% 70%, 13.1% 78.2%, 20.8% 85.1%, 29% 90.8%, 37.2% 95.1%, 44.4% 98.2%);
+  animation: loto-centro var(--ciclo) linear infinite;
 }
 
-.chispa::before {
-  inset: 0;
-  animation: chispa-girar 2.4s var(--suave) infinite;
+/* Los de dentro, con la punta menos dorada y un velo abajo: se ve donde
+   empieza el del centro. */
+.petalo[data-anillo="adentro"] {
+  width: 27.8%;
+  height: 64.4%;
+  margin-left: -13.9%;
+  rotate: 33deg;
+  background:
+    linear-gradient(to top, rgba(0, 0, 0, 0.1), transparent),
+    linear-gradient(to top, var(--chispa), var(--chispa-2) 140%);
+  animation-name: loto-adentro;
 }
 
-.chispa::after {
-  top: -0.25rem;
-  right: -0.35rem;
-  width: 0.55rem;
-  height: 0.55rem;
-  animation: chispa-titilar 1.2s ease-in-out infinite;
+/* Los de fuera, los mas oscuros: son los de mas atras. */
+.petalo[data-anillo="afuera"] {
+  width: 23.3%;
+  height: 51.1%;
+  margin-left: -11.65%;
+  rotate: 64deg;
+  background:
+    linear-gradient(to top, rgba(0, 0, 0, 0.22), transparent),
+    linear-gradient(to top, var(--chispa), var(--chispa-2) 285%);
+  animation-name: loto-afuera;
 }
 
-/* Un cuarto de vuelta por ciclo: la estrella tiene cuatro puntas, asi que el
-   final es el principio y no se nota el salto. */
-@keyframes chispa-girar {
-  0% {
-    transform: rotate(0) scale(0.82);
+.petalo[data-anillo="adentro"][data-lado="izq"] {
+  rotate: -33deg;
+}
+
+.petalo[data-anillo="afuera"][data-lado="izq"] {
+  rotate: -64deg;
+}
+
+/*
+ * Los fotogramas de cada anillo, en el marco del petalo sin girar. Con el
+ * origen en la base, `scale(x, y)` lo encoge hacia ella y `translateY` (en %
+ * de su largo) lo sube por su eje. El punto mide lo mismo en los tres anillos
+ * (2,3 px de 18: escala = 2,3 / ancho y 2,3 / largo del petalo) y queda al 86 %
+ * del largo; al respirar, 3 px y al 90 %. El capullo, mas alto en el centro.
+ * Cada anillo empieza a deshacerse un poco despues que el de fuera y se abre un
+ * poco antes: se cierra hacia dentro y se abre desde el centro. La ultima curva
+ * (y 1,3) es la que hace que se pase un poco al abrirse.
+ */
+@keyframes loto-centro {
+  0%,
+  12% {
+    transform: translateY(0%) scale(1, 1);
+    animation-timing-function: cubic-bezier(0.55, 0, 0.45, 1);
   }
-  50% {
-    transform: rotate(45deg) scale(1.06);
+  30% {
+    transform: translateY(-77.4%) scale(0.41, 0.17);
+    animation-timing-function: ease-in-out;
   }
+  39% {
+    transform: translateY(-78.8%) scale(0.54, 0.22);
+    animation-timing-function: ease-in-out;
+  }
+  47% {
+    transform: translateY(-77.4%) scale(0.41, 0.17);
+    animation-timing-function: cubic-bezier(0.55, 0, 0.45, 1);
+  }
+  58%,
+  60% {
+    transform: translateY(0%) scale(0.34, 0.25);
+    animation-timing-function: cubic-bezier(0.34, 1.3, 0.64, 1);
+  }
+  82%,
   100% {
-    transform: rotate(90deg) scale(0.82);
+    transform: translateY(0%) scale(1, 1);
   }
 }
 
-@keyframes chispa-titilar {
+@keyframes loto-adentro {
+  0%,
+  9% {
+    transform: translateY(0%) scale(1, 1);
+    animation-timing-function: cubic-bezier(0.55, 0, 0.45, 1);
+  }
+  27% {
+    transform: translateY(-76.1%) scale(0.46, 0.2);
+    animation-timing-function: ease-in-out;
+  }
+  36% {
+    transform: translateY(-77.1%) scale(0.6, 0.26);
+    animation-timing-function: ease-in-out;
+  }
+  45% {
+    transform: translateY(-76.1%) scale(0.46, 0.2);
+    animation-timing-function: cubic-bezier(0.55, 0, 0.45, 1);
+  }
+  57%,
+  63% {
+    transform: translateY(0%) scale(0.3, 0.15);
+    animation-timing-function: cubic-bezier(0.34, 1.3, 0.64, 1);
+  }
+  84%,
+  100% {
+    transform: translateY(0%) scale(1, 1);
+  }
+}
+
+@keyframes loto-afuera {
+  0%,
+  6% {
+    transform: translateY(0%) scale(1, 1);
+    animation-timing-function: cubic-bezier(0.55, 0, 0.45, 1);
+  }
+  24% {
+    transform: translateY(-73.5%) scale(0.55, 0.25);
+    animation-timing-function: ease-in-out;
+  }
+  33% {
+    transform: translateY(-73.7%) scale(0.71, 0.33);
+    animation-timing-function: ease-in-out;
+  }
+  42% {
+    transform: translateY(-73.5%) scale(0.55, 0.25);
+    animation-timing-function: cubic-bezier(0.55, 0, 0.45, 1);
+  }
+  56%,
+  66% {
+    transform: translateY(0%) scale(0.3, 0.12);
+    animation-timing-function: cubic-bezier(0.34, 1.3, 0.64, 1);
+  }
+  86%,
+  100% {
+    transform: translateY(0%) scale(1, 1);
+  }
+}
+
+/* Esperandote a ti: entero, solo respira. Deshacerse seria meter prisa. */
+.actividad[data-quien="persona"] .loto {
+  transform-origin: 50% 87%;
+  animation: loto-respirar 2.4s ease-in-out infinite;
+}
+
+.actividad[data-quien="persona"] .petalo {
+  animation: none;
+}
+
+@keyframes loto-respirar {
   0%,
   100% {
-    opacity: 0.25;
-    transform: scale(0.55);
+    transform: scale(0.9);
+    opacity: 0.7;
   }
   50% {
-    opacity: 1;
     transform: scale(1);
+    opacity: 1;
   }
 }
 
-/* Con una herramienta en marcha, a ritmo de motor: vuelta seguida y sin pausa. */
-.actividad[data-quien="herramienta"] .chispa::before {
-  animation: chispa-girar 1.3s linear infinite;
-}
-
-/* Esperandote a ti: quieta, solo late. Girar seria meter prisa. */
-.actividad[data-quien="persona"] .chispa::before {
-  transform: scale(0.9);
-  animation: latido 1.6s ease-in-out infinite;
-}
-
-.actividad[data-quien="persona"] .chispa::after {
-  animation: none;
-  opacity: 0;
-}
-
-/* El brillo: un tramo claro y calido que cruza el texto de izquierda a
-   derecha. El texto es su fondo recortado; en reposo, el gris de siempre. */
+/* El texto: quieto, el gris de siempre. Mientras trabaja lleva el brillo de lo
+   que corre (`.herramienta-linea`, arriba), al compas del loto: el tramo
+   cruza el texto cuando el capullo se abre. Esperandote, sin brillo. */
 .actividad-texto {
-  background: linear-gradient(
-      100deg,
-      var(--tinta-2) 0 40%,
-      var(--chispa-brillo) 50%,
-      var(--tinta-2) 60% 100%
-    )
-    0 0 / 300% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: brillo 2.4s linear infinite;
+  color: var(--tinta-2);
 }
 
-@keyframes brillo {
-  from {
-    background-position: 100% 0;
-  }
-  to {
-    background-position: 0 0;
+@media (prefers-reduced-motion: no-preference) {
+  .actividad:not([data-quien="persona"]) .actividad-texto {
+    animation: brillo-del-loto var(--ciclo) linear infinite;
   }
 }
 
-.actividad[data-quien="persona"] .actividad-texto {
-  animation: none;
+@keyframes brillo-del-loto {
+  0%,
+  50% {
+    background-position: -5em 0, 0 0;
+  }
+  100% {
+    background-position: calc(100% + 5em) 0, 0 0;
+  }
 }
 
 .actividad-tiempo {
   color: var(--tinta-3);
   font-size: var(--t-meta);
   font-variant-numeric: tabular-nums;
-}
-
-/* Sin movimiento: el texto, sin el recorte (con el brillo quieto se veria a
-   medias), y la estrella, quieta del todo. */
-@media (prefers-reduced-motion: reduce) {
-  .actividad-texto {
-    background: none;
-    color: var(--tinta-2);
-  }
 }
 
 .boton-texto {

@@ -160,7 +160,7 @@ const rehaceres = new Map<string, HTMLButtonElement>();
  * Las herramientas seguidas de un turno, con lo que piensa entre ellas: una
  * «racha». Desde la primera herramienta van en un grupo, como en Claude Code
  * (usuario, 18-11, con sus capturas): mientras trabaja, su linea dice que hace
- * ahora y cuanto lleva, con la estrella (la linea de actividad se muda ahi:
+ * ahora y cuanto lleva, con el loto (la linea de actividad se muda ahi:
  * `pintarActividad`); al acabar, lo hecho, «Ejecutó 2 comandos y editó notas.md
  * +2». Abierto, un recuadro con una fila por paso. Abierto mientras trabaja, para
  * ver lo que corre; plegado en cuanto llega otra cosa (su texto, una pregunta, el
@@ -263,7 +263,7 @@ function contarPieza(caja: HTMLDetailsElement, pieza: PiezaDeRacha): void {
 function agrupar(racha: Racha): void {
   const caja = el("details", "racha");
   caja.open = true;
-  // Mientras trabaja se ve `vivo` (la estrella, que hace y cuanto lleva); al
+  // Mientras trabaja se ve `vivo` (el loto, que hace y cuanto lleva); al
   // acabar, `texto` y `meta` (lo hecho y lo que fallo): el CSS esconde estos
   // mientras en `vivo` este la linea de actividad.
   const resumen = el("summary", "racha-resumen");
@@ -870,16 +870,33 @@ function nota(frase: string, signo: Signo = "aviso", trabajo = false): HTMLSpanE
  * Fuera de lo que lee el lector de pantalla: cambia cada segundo y el hilo es
  * `aria-live`; que hay un turno en marcha ya lo dice la pildora de arriba.
  *
- * La chispa es nuestra (usuario, 18-11: «lo que esta en naranja, diseña algo
- * bonito»): una estrella de cuatro puntas, como las del fondo, con otra pequena
- * que titila. Gira mientras trabaja y solo late mientras te espera a ti.
+ * El dibujo es nuestro: un loto (usuario, 19-11: «que no sea una estrella muy
+ * generica, que sea un loto, e igual que Claude se pone en puntos y se
+ * reconstruye»; antes, una estrella de cuatro puntas). Mientras trabaja se
+ * deshace en una corona de puntos y vuelve a abrirse desde un capullo; mientras
+ * te espera a ti, entero, solo respira. Todo el movimiento es del CSS (`.loto`).
  */
 const lineaActividad = el("div", "actividad");
 lineaActividad.setAttribute("aria-hidden", "true");
-const chispa = el("span", "chispa");
 const textoActividad = el("span", "actividad-texto");
 const tiempoActividad = el("span", "actividad-tiempo");
-lineaActividad.append(chispa, textoActividad, tiempoActividad);
+lineaActividad.append(loto(), textoActividad, tiempoActividad);
+
+/**
+ * Cinco petalos: los dos de fuera, los dos de dentro y el del centro, en ese
+ * orden, que es el de atras hacia delante (cada uno tapa al anterior).
+ */
+function loto(): HTMLSpanElement {
+  const flor = el("span", "loto");
+  const petalos: [string, string?][] = [["afuera", "izq"], ["afuera", "der"], ["adentro", "izq"], ["adentro", "der"], ["centro"]];
+  for (const [anillo, lado] of petalos) {
+    const petalo = el("span", "petalo");
+    petalo.dataset["anillo"] = anillo;
+    if (lado) petalo.dataset["lado"] = lado;
+    flor.append(petalo);
+  }
+  return flor;
+}
 let actividad: Actividad | null = null;
 
 function pintarActividad(): void {

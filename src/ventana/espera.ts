@@ -31,7 +31,7 @@ import { nombreDe, patronCorto, verbo } from "./filas.js";
 export interface Actividad {
   /** Lo que se lee: «Pensando», «Ejecutando un comando», «Editando caja.ts». */
   texto: string;
-  /** A quien se espera. Cambia el dibujo: a la persona no se la apura con un giro. */
+  /** A quien se espera. Cambia el dibujo: a la persona no se la apura (el loto no se deshace, respira). */
   quien: "modelo" | "herramienta" | "persona";
   /** Desde cuando, para el reloj. Una ventana que se conecta a mitad cuenta desde que se conecto: de menos, nunca de mas. */
   desde: number;
