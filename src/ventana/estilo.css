@@ -77,6 +77,10 @@
   --diff-menos: #ea6a66;
   --diff-mas-fondo: #1b3727;
   --diff-menos-fondo: #462625;
+  /* Las cuentas «+10 −13» de una fila y de la tarjeta de archivos. Aqui, las de
+     bien y falla; el oscuro las cambia (su seccion), sin tocar lo demas que es verde o rojo. */
+  --cuenta-mas: var(--bien);
+  --cuenta-menos: var(--falla);
 
   --letra: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
   --mono: "Cascadia Mono", Consolas, ui-monospace, "SF Mono", monospace;
@@ -1598,12 +1602,12 @@ svg {
 
 .cuenta-mas,
 .racha-mas {
-  color: var(--bien);
+  color: var(--cuenta-mas);
 }
 
 .cuenta-menos,
 .racha-menos {
-  color: var(--falla);
+  color: var(--cuenta-menos);
 }
 
 .cuenta-igual {
@@ -5024,6 +5028,13 @@ svg {
   --chispa-2: #ffffff;
   --chispa-halo: rgba(255, 255, 255, 0.45);
   --chispa-brillo: #ffffff;
+  /* Las cuentas (usuario, 19-11: en el oscuro «no lo siento bien»). Sobre el gris
+     neutro el rojo de bien/falla (#ff8f85) salia salmon, casi naranja, y el verde
+     brillaba mas que el rojo (luz OKLCH 0,83 frente a 0,77). Este par va a la misma
+     luz (0,71 y 0,72): verde azulado y rojo rosado, 7,6:1 y 6,8:1 sobre #151517
+     [visto, 19-11, los dos pares lado a lado]. Los numeros ya van con `tabular-nums`. */
+  --cuenta-mas: #4ab99c;
+  --cuenta-menos: #fb7185;
 }
 
 /* El `$` del recuadro de un comando va con la chispa; blanca, se confundia con
