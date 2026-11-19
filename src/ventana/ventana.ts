@@ -576,13 +576,12 @@ const ICONOS = {
  * UN trazo: el color lleva transparencia (`--tinta-2`), y dos trazos que se cruzan
  * pintan el cruce mas claro [visto, 16-11]. Las mismas en `index.html`: la cerrada
  * en el chip de la carpeta, la abierta en «Elegir otra carpeta…» y en «Cambiar de
- * carpeta…» del «+», que abren otra.
+ * carpeta…» del «+», que abren otra. Las filas de carpeta del lateral ya no llevan
+ * ninguna (usuario, 19-11): aqui solo la cerrada, la del menu de carpetas.
  */
 const ICONOS_16 = {
   carpeta:
     "M1.75 4.5A1.5 1.5 0 0 1 3.25 3H5.9C7 3 7.2 4.5 8.4 4.5H12.75A1.5 1.5 0 0 1 14.25 6V11.5A1.5 1.5 0 0 1 12.75 13H3.25A1.5 1.5 0 0 1 1.75 11.5ZM1.75 6.75H7.2C8.7 6.75 8.9 4.5 10.4 4.5",
-  carpetaAbierta:
-    "M4.15 11 4.95 7.95Q5.15 7.25 5.85 7.25H13.8Q14.85 7.25 14.6 8.2L13.55 12.1Q13.3 13 12.4 13H3.25A1.5 1.5 0 0 1 1.75 11.5V4.5A1.5 1.5 0 0 1 3.25 3H5.9C7 3 7.2 4.5 8.4 4.5H11.25A1.5 1.5 0 0 1 12.75 6V7.25",
   /** Apunta a la derecha; con la carpeta abierta gira hacia abajo (estilo.css). */
   flecha: "M6.25 4 10.25 8l-4 4",
 };
@@ -2243,11 +2242,10 @@ interface FilaDeHilo {
 
 /**
  * La carpeta plegada o desplegada, en el sitio y sin repintar la lista: el foco
- * se queda en el boton y la flecha gira. Plegada, la carpeta se cierra.
+ * se queda en el boton y la flecha gira.
  */
 function ponerPlegada(boton: HTMLButtonElement, contenido: HTMLElement, plegada: boolean): void {
   boton.setAttribute("aria-expanded", String(!plegada));
-  boton.querySelector(".grupo-carpeta-icono")?.replaceChildren(icono16(plegada ? ICONOS_16.carpeta : ICONOS_16.carpetaAbierta));
   contenido.hidden = plegada;
 }
 
@@ -2315,9 +2313,10 @@ function pintarHilos(espacios: EspacioListado[] = ultimosEspacios): void {
 
 /**
  * Una carpeta del lateral con sus conversaciones, o null si buscando no casa
- * ninguna. La fila de la carpeta, como la de DeepSeek (usuario, 16-11, tarde):
- * en reposo, su carpeta; al pasar, la flecha en su sitio y, a la derecha, «…»
- * (estilo.css). Sin «+» para empezar otra en esa carpeta: la caja de arriba lo
+ * ninguna. La fila de la carpeta, como la de DeepSeek (usuario, 16-11, tarde),
+ * sin su icono (usuario, 19-11): en reposo, solo el nombre, en el borde del texto
+ * de las conversaciones; al pasar, la flecha en el hueco de delante (el que en
+ * una conversacion lleva el punto) y, a la derecha, «…» (estilo.css). Sin «+» para empezar otra en esa carpeta: la caja de arriba lo
  * hace en la de ahora y, como en Claude Code, la carpeta se cambia en el chip
  * de la caja (usuario, 16-11). El boton que pliega va DENTRO del titulo, como
  * en un acordeon: se sigue oyendo como el titulo de la lista, y ademas como
@@ -2355,12 +2354,12 @@ function grupoDeCarpeta(espacio: EspacioListado, i: number): HTMLElement | null 
   plegar.type = "button";
   plegar.title = espacio.carpeta;
   plegar.setAttribute("aria-controls", `grupo-hilos-${i}`);
-  const iconos = el("span", "fila-icono grupo-iconos");
-  iconos.setAttribute("aria-hidden", "true");
+  const hueco = el("span", "fila-icono");
+  hueco.setAttribute("aria-hidden", "true");
   const flecha = icono16(ICONOS_16.flecha);
   flecha.classList.add("grupo-flecha");
-  iconos.append(el("span", "grupo-carpeta-icono"), flecha);
-  plegar.append(iconos, el("span", "grupo-nombre", nombre));
+  hueco.append(flecha);
+  plegar.append(hueco, el("span", "grupo-nombre", nombre));
   cabecera.append(plegar);
 
   const opciones = el("button", "grupo-mas");

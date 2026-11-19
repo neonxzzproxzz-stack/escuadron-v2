@@ -524,13 +524,14 @@ svg {
 /*
  * Cada carpeta encabeza sus conversaciones, como en las dos referencias, todas
  * a la vez como en Claude Code (usuario, 16-11), y su fila es la de DeepSeek
- * (usuario, 16-11, tarde, con tres capturas): en reposo, su carpeta (abierta o
- * cerrada, como su lista); al pasar, la flecha en el sitio de la carpeta, que
- * pliega la lista, y a la derecha «…» (su menu). Sin el «+» de la suya: la caja
- * de arriba empieza otra en la carpeta de ahora, y la carpeta se cambia en el
- * chip de la caja, como en Claude Code. El nombre sin negrita, como en la suya:
- * la fila ya la distingue su carpeta. El titulo solo envuelve al boton que
- * pliega; la ruta entera, en su `title`.
+ * (usuario, 16-11, tarde, con tres capturas), sin el icono de carpeta (usuario,
+ * 19-11): en reposo, solo el nombre, en gris y en el borde del texto de las
+ * conversaciones; al pasar, la flecha en el hueco de delante (el del punto de una
+ * conversacion), que pliega la lista, y a la derecha «…» (su menu). Sin el «+»
+ * de la suya: la caja de arriba empieza otra en la carpeta de ahora, y la carpeta
+ * se cambia en el chip de la caja, como en Claude Code. El nombre sin negrita,
+ * como en la suya: lo distinguen el gris y el aire de encima. El titulo solo
+ * envuelve al boton que pliega; la ruta entera, en su `title`.
  */
 .grupo-carpeta {
   position: relative;
@@ -549,7 +550,7 @@ svg {
 /* En reposo, en gris, y al pasar se ilumina (abajo): como las carpetas de Claude
    Code (usuario, 16-11, con dos capturas suyas: el nombre, blanco al 57 % en
    reposo y al 93 % al pasar, sobre un fondo un 7,6 % mas claro [medido]). La
-   carpeta y la flecha, del mismo color que el nombre. */
+   flecha, del mismo color que el nombre. */
 .grupo-boton {
   color: var(--tinta-3);
 }
@@ -588,37 +589,19 @@ svg {
   color: var(--tinta);
 }
 
-/* La carpeta y la flecha, una encima de otra en el mismo hueco. */
-.grupo-iconos {
-  display: grid;
-}
-
-.grupo-iconos > * {
-  grid-area: 1 / 1;
-  place-self: center;
-  transition: opacity 120ms, transform 200ms var(--suave);
-}
-
-.grupo-carpeta-icono {
-  display: grid;
-}
-
-/* Apunta a la derecha; con la lista a la vista, hacia abajo. */
+/* Apunta a la derecha; con la lista a la vista, hacia abajo. Solo al pasar: en
+   reposo su hueco queda en blanco, como el de una conversacion que no trabaja, y
+   el nombre no se mueve al salir ella. */
 .grupo-flecha {
   width: 16px;
   height: 16px;
   stroke-width: 1.5;
   opacity: 0;
+  transition: opacity 120ms, transform 200ms var(--suave);
 }
 
 .grupo-boton[aria-expanded="true"] .grupo-flecha {
   transform: rotate(90deg);
-}
-
-.grupo-carpeta:hover .grupo-carpeta-icono,
-.grupo-carpeta:has(:focus-visible) .grupo-carpeta-icono,
-.grupo-carpeta:has(.grupo-mas[aria-expanded="true"]) .grupo-carpeta-icono {
-  opacity: 0;
 }
 
 .grupo-carpeta:hover .grupo-flecha,
@@ -670,9 +653,11 @@ svg {
   display: none;
 }
 
-/* Sin raton no hay «pasar por encima»: «…» siempre, y la carpeta en su hueco. */
+/* Sin raton no hay «pasar por encima»: «…» y la flecha, siempre. Sin ella, nada
+   diria que la fila se pliega. */
 @media (hover: none) {
-  .grupo-mas {
+  .grupo-mas,
+  .grupo-flecha {
     opacity: 1;
   }
 
@@ -5068,10 +5053,31 @@ svg {
   background: rgba(14, 14, 16, 0.66);
 }
 
+/* La raya de la derecha, que casi se funda (usuario, 19-11: «se nota
+   demasiado»): 9 niveles sobre el lateral, los de su referencia («Recents»,
+   #202020 sobre #171717); con el 7 % eran 16 (#2b2b2c sobre #1b1b1c) [medido en
+   sus capturas]. Con imagen detras, lo mismo. */
 :root:is([data-tema="oscuro"], [data-tema="espejo"]) .lateral {
   background: rgba(255, 255, 255, 0.025);
-  border-right-color: rgba(255, 255, 255, 0.07);
+  border-right-color: rgba(255, 255, 255, 0.04);
   backdrop-filter: none;
+  /* Las filas, mas apagadas que fuera del lateral (usuario, 19-11: la abierta
+     salia «gris clara» y la quiere «de tipo oscuro»). La abierta sube 15 niveles
+     sobre el lateral (con el 9 %, 21: #303030 [medido en su captura]) y al pasar,
+     6: sin bajar tambien esta, las dos se confundian; con 13 y 7 aun se parecian
+     [visto, 19-11, una abierta y otra debajo al pasar]. */
+  --fila-encima: rgba(255, 255, 255, 0.025);
+  --fila-abierta: rgba(255, 255, 255, 0.065);
+  /* La fila de carpeta al pasar, entre las dos: con el 7,6 % de Claude Code
+     brillaba mas que la abierta (usuario, 19-11: «bájalo»). Sigue por encima de
+     la de una conversacion, que la carpeta tiene que encenderse. */
+  --carpeta-encima: rgba(255, 255, 255, 0.045);
+}
+
+/* La abierta no se apaga al pasar por ella: el paso de encima es mas tenue que
+   ella, y sin esto bajaba a el y parecia que dejaba de estar abierta. */
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .hilos li .hilo-abrir[aria-current="true"] {
+  background: var(--fila-abierta);
 }
 
 /* Encima de una imagen, el lateral vuelve a ser vidrio, gris, como en el de
@@ -5080,7 +5086,7 @@ svg {
 @media (min-width: 821px) {
   :root:is([data-tema="oscuro"], [data-tema="espejo"]):not([data-fondo="liso"]) .lateral {
     background: rgba(20, 20, 22, 0.6);
-    border-right-color: rgba(255, 255, 255, 0.08);
+    border-right-color: rgba(255, 255, 255, 0.04);
     backdrop-filter: blur(2px);
   }
 }
