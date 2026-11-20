@@ -533,7 +533,8 @@ lo estrecho, en el panel.
   condición de `anotar`, con prueba en `servidor.test.ts`.
 - **En la ventana no se pone nada que no funcione** (usuario, 24-09): de una
   maqueta se copia lo que tiene función de verdad; un botón que no haría nada se
-  deja fuera, ni apagado ni con "Próximamente".
+  deja fuera, ni apagado ni con "Próximamente". Excepción suya: «Complementos»,
+  bajo Buscar, lo quiso sin función (20-11, preguntado por esta regla).
 
 ## El piloto (`src/piloto/`)
 

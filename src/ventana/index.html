@@ -54,6 +54,20 @@
             <label class="solo-lector" for="buscar-hilos">Buscar conversaciones por el nombre</label>
             <input id="buscar-hilos" type="search" placeholder="Buscar conversaciones" autocomplete="off" spellcheck="false" />
           </div>
+          <!-- Complementos (usuario, 20-11): la fila, SIN funcion todavia y a
+               proposito. Se le pregunto por la regla de no poner nada que no
+               funcione (24-09) y eligio ponerla asi: no la quites por esa regla.
+               El icono: tres piezas en su sitio y la cuarta llegando, ladeada y
+               con relleno, que encaja en su hueco al pasar (estilo.css). -->
+          <button class="accion complementos" id="complementos" type="button">
+            <span class="fila-icono" aria-hidden="true"><svg class="icono-complementos" viewBox="0 0 16 16">
+              <rect x="2" y="2" width="5" height="5" rx="1.25" />
+              <rect x="2" y="9" width="5" height="5" rx="1.25" />
+              <rect x="9" y="9" width="5" height="5" rx="1.25" />
+              <rect class="complementos-pieza" x="9" y="2" width="5" height="5" rx="1.25" />
+            </svg></span>
+            <span class="accion-texto">Complementos</span>
+          </button>
         </div>
 
         <nav class="hilos" id="hilos" aria-label="Conversaciones de esta carpeta"></nav>

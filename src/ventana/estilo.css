@@ -513,6 +513,40 @@ svg {
   display: none;
 }
 
+/* Complementos (usuario, 20-11): la cuarta pieza llega ladeada, subida hacia
+   su esquina y con relleno, y al pasar (o con el foco) encaja en su hueco con
+   un rebote corto, como algo que hace clic. El ladeo va aqui y no en el SVG:
+   la geometria es la pieza ya encajada, y el estado de reposo es `transform`.
+   Los `px` de un `transform` en SVG son unidades de su `viewBox`. Con el
+   trazo de 1.6 de los demas, cuatro piezas pesaban mas que la lupa de encima
+   [visto, 20-11]: por eso 1.45. */
+.icono-complementos {
+  stroke-width: 1.45;
+}
+
+.complementos-pieza {
+  fill: currentColor;
+  fill-opacity: 0.28;
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: translate(0.6px, -0.6px) rotate(-18deg);
+  transition:
+    transform 340ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    fill-opacity 200ms ease;
+}
+
+.complementos:hover .complementos-pieza,
+.complementos:focus-visible .complementos-pieza {
+  transform: none;
+  fill-opacity: 0.45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .complementos-pieza {
+    transition: none;
+  }
+}
+
 .hilos {
   flex: 1;
   min-height: 0;
