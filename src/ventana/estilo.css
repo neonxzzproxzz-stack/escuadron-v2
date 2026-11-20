@@ -1009,23 +1009,47 @@ svg {
   flex: 1;
   min-width: 0;
   margin: 0;
-  font: 600 var(--t-cuerpo)/1.2 var(--letra);
+  font: 400 var(--t-cuerpo)/1.2 var(--letra);
   white-space: nowrap;
 }
 
+/* En el inicio, la barra vacia (usuario, 20-11): la carpeta ya esta en el chip de
+   la caja y en el lateral, y «Conversación nueva» no dice nada. El titulo sale con
+   el primer mensaje. Oculto y no quitado: la barra no cambia de alto. */
+.app[data-vista="inicio"] .barra-titulo {
+  visibility: hidden;
+}
+
+/* La carpeta, de donde cuelga, en gris y fina; la conversacion, lo que importa,
+   en blanco y negrita (usuario, 20-11). Antes, al reves y casi iguales (blanco y
+   blanco al 80 %, las dos en negrita): se leian como un solo bloque. Entre las dos,
+   «›» (index.html), que se lee «dentro de»; la raya de antes separaba. */
 #barra-carpeta {
   flex: none;
+  color: var(--tinta-2);
 }
 
 .barra-raya {
   flex: none;
-  color: var(--tinta-2);
+  color: var(--tinta-3);
 }
 
 #titulo {
   overflow: hidden;
-  color: var(--tinta-2);
+  color: var(--tinta);
+  font-weight: 600;
   text-overflow: ellipsis;
+}
+
+/* Con el lateral a la vista, solo el titulo (usuario, 20-11): la carpeta ya esta al
+   lado, encima de la conversacion resaltada. Plegado, vuelve: seria el unico sitio
+   que dice en que carpeta escribe y ejecuta el agente, y quitarla del todo lo
+   perdia. 821 es el corte de `estrecha` (ventana.ts): por debajo el lateral es un
+   cajon cerrado de salida y la carpeta se queda (bajo 561, la quita su @media). */
+@media (min-width: 821px) {
+  .app:not([data-plegado="si"]) :is(#barra-carpeta, .barra-raya) {
+    display: none;
+  }
 }
 
 .estado {
