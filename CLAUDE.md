@@ -217,7 +217,7 @@ node dist/piloto/cli.js <tarea> [--ensayo | --lista | --sonda]        piloto con
   `registro.1.log` en 1 MB), tapa la API key (≥8 chars) y `anotar` absorbe
   errores para no romper la sesión.
 - **En la ventana no se pone nada que no funcione** (sin botones muertos ni
-  "Próximamente").
+  "Próximamente"; excepción suya: «Complementos» bajo Buscar, 20-11).
 
 ## El piloto (`src/piloto/`)
 
