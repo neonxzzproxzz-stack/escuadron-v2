@@ -302,7 +302,7 @@ export class Caja {
   private vision: Vision | null = null;
   private readonly opcionesDeVision: OpcionesDeVision;
   private readonly esperaComando: number;
-  private readonly plazoGitMs: number;
+  readonly plazoGitMs: number;
 
   /**
    * Lo que el agente ha visto en esta sesion, y QUE PARTE.

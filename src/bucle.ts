@@ -33,6 +33,7 @@ import { ejecutarHerramienta, nombresParaElModelo, soloLee } from "./herramienta
 import { nombreDelPrograma } from "./comando.js";
 import { ErrorDeShell, analizar, literal } from "./shell.js";
 import type { Comando } from "./shell.js";
+import { leerMapa, mapaApagado, mapaParaElSistema } from "./mapa.js";
 import { leerNotas, paraElSistema } from "./notas.js";
 import type { FuenteDeOficio } from "./oficio/oficio.js";
 import { NOMBRE_REGLAS, leerReglas, reglaQueBloquea } from "./permisos.js";
@@ -1073,6 +1074,8 @@ export class Conversacion implements Motor {
   private readonly cambioDe = new WeakMap<Mensaje, CambioDeArchivo>();
   /** Cuando escribio la persona cada mensaje suyo (`EstadoDeConversacion.horas`), por el mensaje: `podar` no lo descuadra. */
   private readonly horaDe = new WeakMap<Mensaje, string>();
+  /** Foto resumida del proyecto y git al empezar el turno; vacia si no hay archivos ni repo o con ESCUADRON_SIN_MAPA=1. */
+  private mapa = "";
 
   constructor(
     readonly caja: Caja,
@@ -1382,6 +1385,7 @@ export class Conversacion implements Motor {
         // Detras de quien es y de sus reglas, y antes de las notas: lo aprendido no
         // pasa por encima de nada, y lo del proyecto sigue siendo lo ultimo que lee.
         this.oficio +
+        this.mapa +
         (this.notas ?? ""),
     };
   }
@@ -1476,6 +1480,10 @@ export class Conversacion implements Motor {
       this.oficio = cargado?.texto ?? "";
       if (cargado?.aviso) alEvento({ tipo: "aviso", texto: cargado.aviso });
     }
+
+    // Foto al empezar el turno: estable en todos los pasos del turno (no rompe el cache
+    // del prefijo) y al dia si entre turnos se crearon archivos o cambio git.
+    this.mapa = mapaApagado() ? "" : mapaParaElSistema(leerMapa(this.caja.raiz, this.caja.plazoGitMs));
 
     const enModoPlan = Boolean(opciones.soloPlan);
     this.sistemaDelTurno(maxPasos, enModoPlan, Boolean(opciones.permiso));
