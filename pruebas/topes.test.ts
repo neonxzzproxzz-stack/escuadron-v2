@@ -439,13 +439,37 @@ describe("un proveedor que rechaza el tope", () => {
   it("solo un 400 que nombra el tope", () => {
     const de = (estado: number, mensaje: string) =>
       APIError.generate(estado, { error: { message: mensaje } }, mensaje, new Headers());
+    const vllmContexto =
+      "'max_tokens' or 'max_completion_tokens' is too large: 8192. This model's maximum context length is 32768 tokens and your request has 28000 input tokens (8192 > 32768 - 28000).";
     expect(rechazaElTope(de(400, RECHAZO))).toBe(true);
     expect(rechazaElTope(de(400, "'max_tokens' or 'max_completion_tokens' is too large: 32768."))).toBe(true);
+    expect(rechazaElTope(de(400, vllmContexto))).toBe(false);
     expect(rechazaElTope(de(400, "Unsupported parameter: 'max_tokens' is not supported with this model."))).toBe(false);
     expect(rechazaElTope(de(400, "messages: field required"))).toBe(false);
     expect(rechazaElTope(de(500, RECHAZO))).toBe(false);
     expect(rechazaElTope(new Error(RECHAZO))).toBe(false);
   });
+
+  it("un 400 de vLLM/NVIDIA por contexto lleno aunque nombre max_tokens NO se reescribe como fallo del tope", async () => {
+    const vllmContexto =
+      "'max_tokens' or 'max_completion_tokens' is too large: 8192. This model's maximum context length is 32768 tokens and your request has 28000 input tokens (8192 > 32768 - 28000).";
+    await levantar(rechaza(vllmContexto));
+    const pedir = crearPedir({
+      apiKey: "x",
+      modelo: "m",
+      baseURL: url,
+      reintentos: 0,
+      maxTokens: 8_192,
+      comoBajarElTope: "BAJALO_EN_TOPES",
+    });
+    const error = await preguntar(pedir).then(
+      () => null,
+      (e: unknown) => e as Error,
+    );
+    expect(error).toBeInstanceOf(APIError);
+    expect(error?.message).toContain(vllmContexto);
+    expect(error?.message).not.toContain("BAJALO_EN_TOPES");
+  }, 20_000);
 
   it("donde bajarlo, segun de donde salga", () => {
     const deLaVariable = topeDeSalida({ modelo: NEMOTRON, baseURL: NVIDIA, entorno: { ESCUADRON_MAX_TOKENS: "16384" }, ruta: archivo });

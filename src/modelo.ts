@@ -326,6 +326,69 @@ export function rechazaElUso(error: unknown): boolean {
 }
 
 /**
+ * Limites por minuto o cuota: nunca son un contexto lleno, aunque mencionen
+ * `tokens` o `context`. Compactar ante un 429 o un limite de TPM no arregla
+ * nada y tiraria contexto util.
+ */
+const PATRON_TPM_O_CUOTA = /tokens?\s+per\s+min|rate.?limit|\btpm\b|quota/i;
+
+/**
+ * Frases con las que OpenAI, vLLM/NVIDIA, DeepSeek, OpenRouter, Anthropic y
+ * LiteLLM avisan de que los mensajes ya no caben en la ventana del modelo.
+ */
+const PATRON_CONTEXTO_LLENO =
+  /context_length_exceeded|context_window_exceeded|ContextWindowExceededError|maximum context length|context window.*exceed|exceeds? (?:the )?(?:model'?s |endpoint'?s )?(?:maximum )?(?:context|input|token)|prompt is too long|prompt_too_long|input (?:is too long|token count.*exceeds)|reduce the length of (?:the )?messages|too many tokens.*(?:context|limit|window)|maximum prompt length/i;
+
+/** Estados HTTP donde un rechazo puede ser por contexto lleno (nunca 401/402/403/404/429/5xx). */
+const ESTADOS_DE_CONTEXTO = new Set([400, 413, 422]);
+
+/**
+ * Si el proveedor rechazo la peticion porque el historial no cabe en la ventana
+ * del modelo (400, 413, 422 o un error dentro del stream SSE).
+ */
+export function esContextoLleno(error: unknown): boolean {
+  if (error instanceof APIError) {
+    if (error.status === undefined || !ESTADOS_DE_CONTEXTO.has(error.status)) return false;
+  } else if (!(error instanceof Error)) {
+    return false;
+  }
+  const mensaje = error instanceof Error ? error.message : "";
+  if (PATRON_TPM_O_CUOTA.test(mensaje)) return false;
+  if (error instanceof APIError) {
+    if (error.code === "context_length_exceeded" || error.code === "context_window_exceeded") return true;
+    if (error.status === 413) return true;
+  }
+  return PATRON_CONTEXTO_LLENO.test(mensaje);
+}
+
+const VENTANA_MIN_EN_ERROR = 4_096;
+const VENTANA_MAX_EN_ERROR = 10_000_000;
+
+const PATRONES_VENTANA_EN_ERROR = [
+  /maximum context length is (\d+)/i,
+  /Max Input Tokens\s*=\s*(\d+)/i,
+  />\s*(\d+)\s*maximum/i,
+  /tokens allowed \((\d+)\)/i,
+];
+
+/**
+ * La ventana total de tokens que declara el proveedor en un error de contexto
+ * lleno, o `null` si no la nombra o cae fuera de un rango creible.
+ */
+export function techoDeContextoEnError(error: unknown): number | null {
+  if (!(error instanceof Error)) return null;
+  for (const patron of PATRONES_VENTANA_EN_ERROR) {
+    const hallado = patron.exec(error.message);
+    if (!hallado) continue;
+    const tokens = Number(hallado[1]);
+    if (Number.isSafeInteger(tokens) && tokens >= VENTANA_MIN_EN_ERROR && tokens <= VENTANA_MAX_EN_ERROR) {
+      return tokens;
+    }
+  }
+  return null;
+}
+
+/**
  * Si el proveedor ha rechazado el TOPE de salida: un 400 que nombra `max_tokens`.
  * Con un tope por modelo es un fallo nuestro y se arregla bajandolo; no se
  * reintenta con otro valor a escondidas, se le dice a la persona donde (`crearPedir`).
@@ -334,8 +397,13 @@ export function rechazaElUso(error: unknown): boolean {
  * «Unsupported parameter: 'max_tokens' is not supported with this model. Use
  * 'max_completion_tokens' instead». Ahi bajar el tope no arregla nada, y decirlo
  * mandaria a la persona a tocar lo que no es: ese error llega como llega.
+ *
+ * Tambien fuera el 400 de vLLM/NVIDIA cuando `prompt_tokens + max_tokens` supera
+ * la ventana del modelo: nombra `max_tokens`, pero la causa es contexto lleno y
+ * el bucle tiene que compactar y reintentar en vez de culpar a `topes.json`.
  */
 export function rechazaElTope(error: unknown): boolean {
+  if (esContextoLleno(error)) return false;
   if (!(error instanceof APIError) || error.status !== 400) return false;
   return /max_tokens/i.test(error.message) && !/unsupported parameter/i.test(error.message);
 }

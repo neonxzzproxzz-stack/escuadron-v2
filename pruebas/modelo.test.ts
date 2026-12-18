@@ -19,9 +19,11 @@ import {
   MAX_TOKENS,
   SILENCIO_MAX,
   crearPedir,
+  esContextoLleno,
   esTransitorio,
   esperaPedida,
   rechazaElUso,
+  techoDeContextoEnError,
 } from "../src/modelo.js";
 import { esquemaParaElModelo, NOMBRES } from "../src/herramientas.js";
 import type { Evento } from "../src/eventos.js";
@@ -232,6 +234,101 @@ describe("rechazaElUso: solo cuando el 400 es por NUESTRO campo", () => {
     // Un 5xx se reintenta tal cual; apagar el contador ahi seria perder los
     // tokens del resto de la sesion por una caida pasajera.
     expect(rechazaElUso(new APIError(503, undefined, "stream_options upstream error", undefined))).toBe(false);
+  });
+});
+
+describe("esContextoLleno y techoDeContextoEnError", () => {
+  const de = (estado: number, mensaje: string, codigo?: string) =>
+    APIError.generate(
+      estado,
+      { error: { message: mensaje, ...(codigo ? { code: codigo } : {}) } },
+      mensaje,
+      new Headers(),
+    );
+
+  it("detecta 400, 413, 422 y errores mid-stream de OpenAI, vLLM/NVIDIA, DeepSeek, OpenRouter y LiteLLM", () => {
+    const positivos: Array<[string, unknown]> = [
+      [
+        "OpenAI code",
+        de(
+          400,
+          "This model's maximum context length is 128000 tokens. However, your messages resulted in 135000 tokens. Please reduce the length of the messages.",
+          "context_length_exceeded",
+        ),
+      ],
+      ["OpenAI code sin frase", de(400, "invalid request", "context_length_exceeded")],
+      ["context_window_exceeded code", de(400, "bad input", "context_window_exceeded")],
+      [
+        "vLLM / NVIDIA max_tokens + context",
+        de(
+          400,
+          "'max_tokens' or 'max_completion_tokens' is too large: 8192. This model's maximum context length is 32768 tokens and your request has 28000 input tokens (8192 > 32768 - 28000).",
+        ),
+      ],
+      [
+        "DeepSeek",
+        de(400, "This model's maximum context length is 65536 tokens. However, you requested 70000 tokens."),
+      ],
+      [
+        "OpenRouter / Anthropic",
+        de(400, "Provider returned error: prompt is too long: 210000 tokens > 200000 maximum"),
+      ],
+      ["LiteLLM", de(400, "litellm.ContextWindowExceededError: context window limit exceeded")],
+      ["HTTP 413", de(413, "Payload Too Large")],
+      ["HTTP 422", de(422, "Input token count exceeds the maximum number of tokens allowed (1048576).")],
+      ["NVIDIA Max Input Tokens", de(400, "Request exceeds the model's maximum input length (Max Input Tokens=32768)")],
+      ["Mid-stream SSE OpenRouter", new Error("prompt is too long: 205000 tokens > 200000 maximum")],
+      ["Mid-stream SSE vLLM", new Error("maximum context length is 65536 tokens")],
+    ];
+    for (const [etiqueta, error] of positivos) {
+      expect(esContextoLleno(error), etiqueta).toBe(true);
+    }
+  });
+
+  it("rechaza 429/TPM, cuotas, max_tokens puro y errores de red o permisos", () => {
+    const negativos: Array<[string, unknown]> = [
+      ["429 TPM", de(429, "Rate limit reached: Request too large for model (TPM limit exceeded, context window)")],
+      ["400 TPM", de(400, "Tokens per min (TPM): Limit 30000, Requested 45000. Exceeds maximum input tokens.")],
+      ["Mid-stream rate limit", new Error("Rate limit exceeded: too many tokens per minute")],
+      ["Mid-stream quota", new Error("Quota exceeded for maximum context requests")],
+      [
+        "max_tokens puro",
+        de(400, "max_tokens is too large: 16384. This model supports at most 4096 completion tokens, whereas you provided 16384."),
+      ],
+      ["401", de(401, "Invalid API key (maximum context length)")],
+      ["402", de(402, "Insufficient credits (prompt is too long)")],
+      ["403", de(403, "Forbidden (context_length_exceeded)", "context_length_exceeded")],
+      ["404", de(404, "Not found (prompt is too long)")],
+      ["500", de(500, "Internal error: maximum context length")],
+      ["503", de(503, "Service unavailable: prompt is too long")],
+      ["Error cualquiera", new Error("Connection error.")],
+      ["undefined", undefined],
+      ["null", null],
+    ];
+    for (const [etiqueta, error] of negativos) {
+      expect(esContextoLleno(error), etiqueta).toBe(false);
+    }
+  });
+
+  it("extrae la ventana real cuando el error la declara y descarta valores absurdos", () => {
+    expect(
+      techoDeContextoEnError(
+        de(
+          400,
+          "'max_tokens' or 'max_completion_tokens' is too large: 8192. This model's maximum context length is 32768 tokens and your request has 28000 input tokens.",
+        ),
+      ),
+    ).toBe(32_768);
+    expect(techoDeContextoEnError(de(400, "Input too big: Max Input Tokens=65536"))).toBe(65_536);
+    expect(techoDeContextoEnError(new Error("prompt is too long: 210000 tokens > 200000 maximum"))).toBe(200_000);
+    expect(
+      techoDeContextoEnError(de(422, "Input token count exceeds the maximum number of tokens allowed (1048576).")),
+    ).toBe(1_048_576);
+    // Fuera del rango [4_096, 10_000_000] se descarta.
+    expect(techoDeContextoEnError(de(400, "maximum context length is 512 tokens"))).toBeNull();
+    expect(techoDeContextoEnError(de(400, "maximum context length is 99999999 tokens"))).toBeNull();
+    expect(techoDeContextoEnError(new Error("sin numero"))).toBeNull();
+    expect(techoDeContextoEnError(null)).toBeNull();
   });
 });
 
