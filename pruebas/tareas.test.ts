@@ -562,3 +562,19 @@ describe("medir.js para lo de segundo plano de cada corrida", () => {
     expect(final.indexOf("await caja.pararSegundoPlano()")).toBeLessThan(final.indexOf("rm(dir"));
   });
 });
+
+describe("medir.js informa los toggles de Fase 2 y la columna %cache", () => {
+  const fuente = readFileSync(path.join(import.meta.dirname, "..", "medir.js"), "utf8");
+
+  it("la cabecera declara ESCUADRON_SIN_COMPACTAR, ESCUADRON_SIN_ESTANCAMIENTO y ESCUADRON_CONTEXTO", () => {
+    expect(fuente).toContain("ESCUADRON_SIN_COMPACTAR");
+    expect(fuente).toContain("ESCUADRON_SIN_ESTANCAMIENTO");
+    expect(fuente).toContain("ESCUADRON_CONTEXTO");
+  });
+
+  it("calcula y ensena %cache (cacheados / entrada, '-' si el proveedor no lo reporta) en filas y resumen", () => {
+    expect(fuente).toContain("%cache");
+    expect(fuente).toContain("cacheados");
+    expect(fuente).toMatch(/entrada/);
+  });
+});

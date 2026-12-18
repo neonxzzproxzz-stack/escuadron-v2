@@ -155,6 +155,11 @@ async function unaCorrida(tarea, pedir, almacenes, oficio) {
     const conUso = cierres.filter((e) => e.uso);
     const tokens = conUso.length ? conUso.reduce((suma, e) => suma + e.uso.total, 0) : null;
     const parcialUso = conUso.length > 0 && (conUso.length < cierres.length || conUso.some((e) => e.uso.parcial));
+    // %cache solo si el proveedor reporta `cacheados`; un hueco sigue siendo `-`, nunca 0%.
+    const conCache = conUso.filter((e) => typeof e.uso.cacheados === "number");
+    const entradaTotal = conUso.reduce((suma, e) => suma + e.uso.entrada, 0);
+    const cacheadosTotal = conCache.reduce((suma, e) => suma + e.uso.cacheados, 0);
+    const pctCache = conCache.length > 0 && entradaTotal > 0 ? Math.round((cacheadosTotal / entradaTotal) * 100) : null;
 
     const veredicto = tarea.juez(dir);
     // La tabla dice cuanto costo; que hizo y que leyo el modelo, solo los eventos.
@@ -166,6 +171,7 @@ async function unaCorrida(tarea, pedir, almacenes, oficio) {
     return {
       tokens,
       parcialUso,
+      pctCache,
       acerto: veredicto.acerto,
       cerro,
       pasos: cierres.reduce((suma, e) => suma + (e.pasosUsados ?? tarea.maxPasos), 0),
@@ -238,6 +244,11 @@ async function main() {
   console.log(`  ver_codigo: ${sinVision ? "APAGADO (ESCUADRON_SIN_VISION=1)" : "encendido"}  ·  errores tras editar: ${sinVision ? "APAGADOS (ESCUADRON_SIN_VISION=1)" : sinAviso ? "APAGADOS (ESCUADRON_SIN_AVISO=1)" : "encendidos"}`);
   // Y sin la zona tras editar, el resultado de `editar_archivo` es otro: otra tabla.
   console.log(`  zona tras editar: ${process.env.ESCUADRON_SIN_ZONA === "1" ? "APAGADA (ESCUADRON_SIN_ZONA=1)" : "encendida"}`);
+  // Fase 2 (contexto, auto-compactacion y estancamiento): medible A/B con toggles.
+  const compactar = process.env.ESCUADRON_SIN_COMPACTAR === "1" ? "APAGADA (ESCUADRON_SIN_COMPACTAR=1)" : "encendida";
+  const estancamiento = process.env.ESCUADRON_SIN_ESTANCAMIENTO === "1" ? "APAGADO (ESCUADRON_SIN_ESTANCAMIENTO=1)" : "encendido";
+  const contexto = process.env.ESCUADRON_CONTEXTO ? `${process.env.ESCUADRON_CONTEXTO} tokens (ESCUADRON_CONTEXTO)` : "auto";
+  console.log(`  compactar: ${compactar}  ·  estancamiento: ${estancamiento}  ·  contexto: ${contexto}`);
   // Las tablas de antes del 12-11 van sin marca: sus corridas no eran independientes.
   console.log("  marca por corrida: si (corridas independientes de la cache del proveedor)");
   // Con otro tope es otra tabla: caben otros archivos en una llamada, y se espera
@@ -248,8 +259,8 @@ async function main() {
   for (const tarea of tareas) {
     console.log(`\n  == ${tarea.nombre}: ${tarea.que}`);
     console.log(`     ${tarea.turnos.length} turno(s), tope ${tarea.maxPasos} pasos por turno\n`);
-    console.log("  #   acerto  cerro   pasos  toco   lotes  seg    tokens");
-    console.log("  ──────────────────────────────────────────────────────");
+    console.log("  #   acerto  cerro   pasos  toco   lotes  seg    tokens      %cache");
+    console.log("  ──────────────────────────────────────────────────────────────────");
 
     const corridas = [];
     for (let i = 1; i <= veces; i++) {
@@ -258,14 +269,16 @@ async function main() {
         r = await unaCorrida(tarea, pedir, almacenes, oficio);
       } catch (error) {
         r = { acerto: false, cerro: false, pasos: tarea.maxPasos * tarea.turnos.length, toco: 0, lotes: 0,
-              segundos: 0, herramientas: [], tokens: null, parcialUso: false,
+              segundos: 0, herramientas: [], tokens: null, parcialUso: false, pctCache: null,
               motivo: String(error.message).slice(0, 90) };
       }
       corridas.push(r);
+      const textoTokens = r.tokens === null ? "-" : r.tokens.toLocaleString("es") + (r.parcialUso ? "*" : "");
+      const textoCache = r.pctCache === null ? "-" : `${r.pctCache}%`;
       console.log(
         `  ${String(i).padEnd(4)}${(r.acerto ? "si" : "NO").padEnd(8)}${(r.cerro ? "si" : "NO").padEnd(8)}` +
         `${String(r.pasos).padEnd(7)}${String(r.toco).padEnd(7)}${String(r.lotes).padEnd(7)}` +
-        `${r.segundos.toFixed(0).padEnd(7)}${(r.tokens === null ? "-" : r.tokens.toLocaleString("es") + (r.parcialUso ? "*" : ""))}` +
+        `${r.segundos.toFixed(0).padEnd(7)}${textoTokens.padEnd(12)}${textoCache}` +
         (!r.acerto && r.motivo ? `   (${r.motivo})` : ""),
       );
     }
@@ -289,15 +302,18 @@ async function main() {
       lotes: corridas.reduce((suma, r) => suma + r.lotes, 0),
       tokens: mediana(corridas.filter((r) => r.tokens !== null).map((r) => r.tokens)),
       parcialUso: corridas.some((r) => r.parcialUso),
+      pctCache: mediana(corridas.filter((r) => r.pctCache !== null).map((r) => r.pctCache)),
     });
   }
 
   console.log("\n  == resumen\n");
-  console.log("  tarea      acierta  cierra   pasos(med)  seg(med)  lotes  tokens(med)");
+  console.log("  tarea      acierta  cierra   pasos(med)  seg(med)  lotes  tokens(med)  %cache");
   for (const r of resumen) {
+    const textoTokens = r.tokens === null ? "-" : r.tokens.toLocaleString("es") + (r.parcialUso ? "*" : "");
+    const textoCache = r.pctCache === null ? "-" : `${r.pctCache}%`;
     console.log(`  ${r.nombre.padEnd(11)}${`${r.aciertos}/${veces}`.padEnd(9)}${`${r.cierran}/${veces}`.padEnd(9)}` +
       `${String(r.pasos ?? "-").padEnd(12)}${String(r.segundos ?? "-").padEnd(10)}${String(r.lotes).padEnd(7)}` +
-      `${r.tokens === null ? "-" : r.tokens.toLocaleString("es") + (r.parcialUso ? "*" : "")}`);
+      `${textoTokens.padEnd(13)}${textoCache}`);
   }
   // La estrella no se explica sola, y una tabla que se copia al handoff tiene
   // que poder leerse sin el codigo al lado.
