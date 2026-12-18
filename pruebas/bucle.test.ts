@@ -4418,4 +4418,68 @@ describe("auto-compactacion iterativa y recuperacion ante contexto lleno", () =>
       else process.env["ESCUADRON_CONTEXTO"] = envAntes;
     }
   });
+
+  it("circuit-breaker proactivo: si resumir no logra ahorro suficiente, no vuelve a llamar al LLM de resumen en los pasos siguientes", async () => {
+    writeFileSync(path.join(banco.carpeta, "a.txt"), "corto a\n");
+    writeFileSync(path.join(banco.carpeta, "b.txt"), "corto b\n");
+    writeFileSync(path.join(banco.carpeta, "c.txt"), "corto c\n");
+    const envAntes = process.env["ESCUADRON_CONTEXTO"];
+    process.env["ESCUADRON_CONTEXTO"] = "16000";
+    try {
+      let llamadasDeResumen = 0;
+      let pasosNormales = 0;
+      const pedir: Pedir = async (mensajes) => {
+        if (mensajes.at(-1)?.content?.includes("COMPACTACIÓN DE CONTEXTO")) {
+          llamadasDeResumen++;
+          // Devuelve un resumen enorme (~7k chars) que NO ahorra 2.000 chars frente a los ~7.5k compactables.
+          return {
+            texto: "Resumen demasiado largo: " + "S".repeat(7_000),
+            llamadas: [],
+            uso: { entrada: 10_000, salida: 1_500, total: 11_500 },
+          };
+        }
+        pasosNormales++;
+        if (pasosNormales === 1) {
+          return {
+            texto: "Analisis inicial: " + "A".repeat(7_500),
+            llamadas: [llamada("leer_archivo", { ruta: "a.txt" })],
+            uso: { entrada: 2_000, salida: 50, total: 2_050 },
+          };
+        }
+        if (pasosNormales === 2) {
+          return {
+            texto: "",
+            llamadas: [llamada("leer_archivo", { ruta: "b.txt" })],
+            uso: { entrada: 12_000, salida: 40, total: 12_040 },
+          };
+        }
+        if (pasosNormales === 3) {
+          return {
+            texto: "",
+            llamadas: [llamada("leer_archivo", { ruta: "c.txt" })],
+            uso: { entrada: 12_100, salida: 40, total: 12_140 },
+          };
+        }
+        return {
+          texto: "Terminado sin martillear compactacion.",
+          llamadas: [],
+          uso: { entrada: 12_200, salida: 30, total: 12_230 },
+        };
+      };
+
+      const conversacion = new Conversacion(banco.caja, pedir, "m");
+      const salida = await conversacion.turno("lee a, b y c", {
+        maxPasos: 8,
+        alEvento: (e) => banco.eventos.push(e),
+      });
+
+      expect(salida).toBe("Terminado sin martillear compactacion.");
+      // Intento proactivo 1 en paso 3 fue rechazado -> paso 4 (sin crecimiento >= 4k) NO vuelve a llamar al LLM de resumen!
+      expect(llamadasDeResumen).toBe(1);
+      invariantes(conversacion);
+    } finally {
+      if (envAntes === undefined) delete process.env["ESCUADRON_CONTEXTO"];
+      else process.env["ESCUADRON_CONTEXTO"] = envAntes;
+    }
+  });
 });

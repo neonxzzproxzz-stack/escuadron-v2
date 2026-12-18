@@ -31,6 +31,14 @@ export const MIN_HISTORIAL_PARA_COMPACTAR = 6_000;
 export const AHORRO_MIN_PROACTIVO = 2_000;
 export const FACTOR_AHORRO_PROACTIVO = 0.2;
 
+/**
+ * Circuit-breaker proactivo (como Claude Code): tras rechazar un resumen
+ * proactivo por ahorro insuficiente, exige crecimiento real antes de volver a
+ * intentarlo y acota intentos fallidos por turno. Nunca bloquea el 400 reactivo.
+ */
+export const MAX_RECHAZOS_PROACTIVOS = 2;
+export const CRECIMIENTO_TRAS_RECHAZO_PROACTIVO = 4_000;
+
 const VENTANA_MIN = 4_096;
 const VENTANA_MAX = 10_000_000;
 const CHARS_POR_TOKEN_MIN = 2.0;
@@ -96,14 +104,28 @@ export function umbralDeTokens(ventanaTokens: number, maxTokensSalida: number): 
   return Math.max(VENTANA_MIN, Math.floor((ventanaTokens - maxTokensSalida) * 0.8));
 }
 
+/** Capacidad aproximada en caracteres de la ventana para decidir si la ultima tanda cabe por si sola. */
+export function capacidadDeVentana(presupuesto: PresupuestoDeContexto): number {
+  if (presupuesto.ventanaTokens === null) return LIMITE_HISTORIAL;
+  const umbral = umbralDeTokens(presupuesto.ventanaTokens, presupuesto.maxTokensSalida);
+  return Math.floor(umbral * densidadObservada(presupuesto.ultimoUso));
+}
+
 /**
  * Limite equivalente en caracteres para Nivel 1 (`encogerResultadosViejos`).
- * Si no se conoce la ventana del modelo, conserva `LIMITE_HISTORIAL` (240.000).
+ * Cuando ya hay `ultimoUso` real del proveedor (que incluye el peso de `tools`),
+ * alinea el limite con `umbral - ultimoUso.tokens` para que Nivel 1 recorte
+ * primero en vez de saltarse hacia Nivel 2.
  */
 export function limiteDeCaracteres(presupuesto: PresupuestoDeContexto): number {
   if (presupuesto.ventanaTokens === null) return LIMITE_HISTORIAL;
   const umbral = umbralDeTokens(presupuesto.ventanaTokens, presupuesto.maxTokensSalida);
-  return Math.floor(umbral * densidadObservada(presupuesto.ultimoUso));
+  const densidad = densidadObservada(presupuesto.ultimoUso);
+  if (presupuesto.ultimoUso !== null && presupuesto.ultimoUso.tokens > 0) {
+    const sobranteTokens = umbral - presupuesto.ultimoUso.tokens;
+    return Math.max(VENTANA_MIN, presupuesto.ultimoUso.charsVista + Math.floor(sobranteTokens * densidad));
+  }
+  return Math.floor(umbral * densidad);
 }
 
 /**

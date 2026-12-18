@@ -35,11 +35,14 @@ import {
 import {
   AHORRO_MIN_PROACTIVO,
   COLA_CALIENTE_CHARS,
+  CRECIMIENTO_TRAS_RECHAZO_PROACTIVO,
   FACTOR_AHORRO_PROACTIVO,
+  MAX_RECHAZOS_PROACTIVOS,
   MAX_RECUPERACIONES_CONTEXTO,
   MIN_HISTORIAL_PARA_COMPACTAR,
   TOPE_RESUMEN,
   armarResumenCompactado,
+  capacidadDeVentana,
   compactacionApagada,
   contextoConfigurado,
   excedePresupuesto,
@@ -1705,6 +1708,9 @@ export class Conversacion implements Motor {
     let planActualLineas: string[] = [];
     /** Cuantas veces se recupero de un error de contexto lleno en este turno. */
     let recuperacionesDeContexto = 0;
+    /** Circuit-breaker proactivo: evita llamar al LLM de resumen en cada paso tras un rechazo. */
+    let rechazosProactivos = 0;
+    let charsAlRechazarProactivo: number | null = null;
     /** Ver `CORTADAS_SEGUIDAS_MAX`. */
     let cortadasSeguidas = 0;
     /** Ver `VACIAS_SEGUIDAS_MAX`. */
@@ -1873,10 +1879,19 @@ export class Conversacion implements Motor {
       forzado: boolean,
     ): Promise<boolean> => {
       const minimo = this.compactacion !== null ? this.compactacion.desde : 1;
-      const limiteChars = limiteDeCaracteres(presupuestoActual());
+      const presupuesto = presupuestoActual();
+      const capacidad = capacidadDeVentana(presupuesto);
+      const tamanoActual = tamano(vistaActual);
       const tamanoSinSistema = tamano(vistaActual.slice(1));
-      if (!forzado && tamanoSinSistema < MIN_HISTORIAL_PARA_COMPACTAR) {
-        return false;
+      if (!forzado) {
+        if (tamanoSinSistema < MIN_HISTORIAL_PARA_COMPACTAR) return false;
+        if (rechazosProactivos >= MAX_RECHAZOS_PROACTIVOS) return false;
+        if (
+          charsAlRechazarProactivo !== null &&
+          tamanoActual < charsAlRechazarProactivo + CRECIMIENTO_TRAS_RECHAZO_PROACTIVO
+        ) {
+          return false;
+        }
       }
 
       // En modo proactivo (`!forzado`), conservar la ultima tanda de herramientas
@@ -1885,12 +1900,12 @@ export class Conversacion implements Motor {
       let maxFrontera = this.mensajes.length;
       if (!forzado) {
         const ultimaTanda = inicioDeUltimaTanda(this.mensajes, minimo);
-        if (ultimaTanda < this.mensajes.length && tamano(this.mensajes.slice(ultimaTanda)) <= limiteChars) {
+        if (ultimaTanda < this.mensajes.length && tamano(this.mensajes.slice(ultimaTanda)) <= capacidad) {
           maxFrontera = ultimaTanda;
         }
       }
 
-      const presupuestoCola = Math.min(COLA_CALIENTE_CHARS, Math.floor(limiteChars * 0.35));
+      const presupuestoCola = Math.min(COLA_CALIENTE_CHARS, Math.floor(capacidad * 0.35));
       let nuevaFrontera = Math.min(buscarFronteraDeCola(this.mensajes, presupuestoCola, minimo), maxFrontera);
       if (nuevaFrontera <= minimo && forzado) {
         nuevaFrontera = Math.min(buscarFronteraDeCola(this.mensajes, Math.floor(presupuestoCola / 2), minimo), maxFrontera);
@@ -1960,7 +1975,7 @@ export class Conversacion implements Motor {
       let candidato = construir(nuevaFrontera, cuerpoInicial);
       let nuevaVista = vistaParaElModelo(this.mensajes, candidato, texto);
 
-      if (tamano(nuevaVista) >= tamano(vistaActual) && nuevaFrontera < maxFrontera) {
+      if (tamano(nuevaVista) >= tamanoActual && nuevaFrontera < maxFrontera) {
         nuevaFrontera = maxFrontera;
         const cuerpoTotal =
           resumenCrudo ?? resumenMecanico(this.mensajes.slice(minimo, nuevaFrontera), texto, this.compactacion?.resumen);
@@ -1968,20 +1983,26 @@ export class Conversacion implements Motor {
         nuevaVista = vistaParaElModelo(this.mensajes, candidato, texto);
       }
 
-      const ahorro = tamano(vistaActual) - tamano(nuevaVista);
+      const ahorro = tamanoActual - tamano(nuevaVista);
       const ahorroMinimo = forzado
         ? 1
         : Math.max(AHORRO_MIN_PROACTIVO, Math.floor(tamanoSinSistema * FACTOR_AHORRO_PROACTIVO));
       if (ahorro < ahorroMinimo) {
+        if (!forzado) {
+          rechazosProactivos++;
+          charsAlRechazarProactivo = tamanoActual;
+        }
         return false;
       }
 
       this.compactacion = candidato;
       this.ultimoUsoEntrada = null;
+      rechazosProactivos = 0;
+      charsAlRechazarProactivo = null;
       this.caja.olvidarLeidosSalvo(rutasEnCola(this.mensajes.slice(nuevaFrontera)));
       alEvento({
         tipo: "aviso",
-        texto: `Contexto compactado (${tamano(vistaActual).toLocaleString("es")} → ${tamano(nuevaVista).toLocaleString("es")} caracteres).`,
+        texto: `Contexto compactado (${tamanoActual.toLocaleString("es")} → ${tamano(nuevaVista).toLocaleString("es")} caracteres).`,
       });
       return true;
     };

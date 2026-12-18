@@ -13,6 +13,7 @@ import {
   contextoConfigurado,
   excedePresupuesto,
   instruccionDeCompactacion,
+  limiteDeCaracteres,
   resumenMecanico,
   rutasEnCola,
   vistaParaElModelo,
@@ -181,6 +182,19 @@ describe("presupuesto y configuracion", () => {
     // Sin ventana conocida, mas de LIMITE_HISTORIAL -> true.
     const enorme = [sistema, user("x".repeat(LIMITE_HISTORIAL + 100))];
     expect(excedePresupuesto(enorme, { ventanaTokens: null, maxTokensSalida: 8_192, ultimoUso: null })).toBe(true);
+  });
+
+  it("limiteDeCaracteres descuenta el peso real de `tools` medido en ultimoUso para que Nivel 1 actue antes que Nivel 2", () => {
+    // Ventana 16.000 -> umbral = 6.246 tokens.
+    // Vista de 10.000 chars pero `ultimoUso.tokens = 7.500` (porque `tools` ocupan ~4.500 tokens).
+    // Con `umbral * 2.0 = 12.492`, Nivel 1 creia que sobraba sitio (> 10.000) y no recortaba nada.
+    const presupuesto = {
+      ventanaTokens: 16_000,
+      maxTokensSalida: 8_192,
+      ultimoUso: { tokens: 7_500, charsVista: 10_000 },
+    };
+    expect(limiteDeCaracteres(presupuesto)).toBeLessThan(10_000);
+    expect(limiteDeCaracteres(presupuesto)).toBeGreaterThanOrEqual(4_000);
   });
 
   it("ESCUADRON_SIN_COMPACTAR=1 apaga la compactacion", () => {
