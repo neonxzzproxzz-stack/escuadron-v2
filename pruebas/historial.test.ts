@@ -9,7 +9,16 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  LIMITE_HISTORIAL, RECIENTES_INTOCABLES, RESTO_DE_RESULTADO, encogerResultadosViejos, historialRoto, podar, tamano,
+  FACTOR_OBJETIVO_EPOCA,
+  LIMITE_HISTORIAL,
+  RECIENTES_INTOCABLES,
+  RESTO_DE_RESULTADO,
+  buscarFronteraDeCola,
+  encogerResultadosViejos,
+  esFronteraLimpia,
+  historialRoto,
+  podar,
+  tamano,
 } from "../src/historial.js";
 import type { Mensaje } from "../src/historial.js";
 import { delBucle, loEscribioElBucle, mensajeDe } from "../src/marcas.js";
@@ -424,5 +433,136 @@ describe("encogerResultadosViejos", () => {
 
       expect(mensajes[2]!.role === "assistant" && mensajes[2]!.tool_calls![0]!.function.arguments).toBe(cortados);
     });
+  });
+
+  describe("micro-compactacion por epocas con histeresis (KV-cache)", () => {
+    it("20 pasos con lecturas de 20k: muta el prefijo UNA sola vez por epoca y no en cada paso", () => {
+      // Con el recorte paso a paso de antes, al pasar el limite mutaba el prefijo
+      // en CADA paso siguiente, invalidando el 100 % del KV-cache del proveedor.
+      const mensajes: MensajeDelHistorial[] = [sistema, persona("analiza el repo")];
+      const limite = 120_000;
+      let mutaciones = 0;
+
+      for (let paso = 0; paso < 20; paso++) {
+        const id = `r${paso}`;
+        mensajes.push(pide(id), responde(id, "A".repeat(20_000)));
+        const antes = mensajes.map((m) => JSON.stringify(m));
+        const cambio = encogerResultadosViejos(mensajes, limite);
+        const prefijoCambio = antes.some((texto, idx) => texto !== JSON.stringify(mensajes[idx]));
+        expect(cambio).toBe(prefijoCambio);
+        if (prefijoCambio) {
+          mutaciones++;
+          // Al dispararse una epoca, baja hasta el objetivo (~65% del limite),
+          // dejando hueco para varios pasos seguidos sin volver a tocar el prefijo.
+          expect(tamano(mensajes)).toBeLessThanOrEqual(Math.floor(limite * FACTOR_OBJETIVO_EPOCA) + 25_000);
+        }
+        expect(historialRoto(mensajes)).toBe("");
+      }
+
+      // 20 lecturas de 20k = 400k totales. Sin histeresis serian ~15 mutaciones (una por paso);
+      // con epocas al 65% de 120k (salto de ~42k por epoca), deben ser muchas menos (<= 6).
+      expect(FACTOR_OBJETIVO_EPOCA).toBe(0.65);
+      expect(mutaciones).toBeGreaterThanOrEqual(2);
+      expect(mutaciones).toBeLessThanOrEqual(6);
+    });
+
+    it("Pasada 1 baja hasta objetivo respetando RECIENTES_INTOCABLES; Pasada 2 solo actua si sigue > limite", () => {
+      // 3 lecturas viejas + 3 recientes (6 mensajes recientes intocables) de 10k cada una = ~60k.
+      // Con limite = 50k y objetivo = 32.5k: Pasada 1 encoge las 3 viejas (~30k -> baja a ~31k <= objetivo)
+      // y deja las 3 recientes intactas sin entrar en Pasada 2.
+      const mensajes: MensajeDelHistorial[] = [
+        sistema,
+        persona("revisa"),
+        pide("v1"), responde("v1", "V".repeat(10_000)),
+        pide("v2"), responde("v2", "V".repeat(10_000)),
+        pide("v3"), responde("v3", "V".repeat(10_000)),
+        pide("r1"), responde("r1", "R".repeat(10_000)),
+        pide("r2"), responde("r2", "R".repeat(10_000)),
+        pide("r3"), responde("r3", "R".repeat(10_000)),
+      ];
+      const cambio = encogerResultadosViejos(mensajes, 50_000);
+      expect(cambio).toBe(true);
+      // Las 3 viejas se encogen en el mismo lote para alcanzar el objetivo (32.5k),
+      // no solo la primera (que habria bastado para bajar de 50k).
+      expect(mensajes[3]!.content).toContain("recortado");
+      expect(mensajes[5]!.content).toContain("recortado");
+      expect(mensajes[7]!.content).toContain("recortado");
+      // Las 3 recientes (ultimos 6 mensajes) permanecen intactas.
+      for (const idx of [9, 11, 13]) {
+        expect(mensajes[idx]!.content).not.toContain("recortado");
+      }
+      expect(historialRoto(mensajes)).toBe("");
+    });
+
+    it("devuelve false cuando ya cabe en el limite", () => {
+      const mensajes: MensajeDelHistorial[] = [sistema, persona("hola"), pide("a"), responde("a", "ok")];
+      expect(encogerResultadosViejos(mensajes, LIMITE_HISTORIAL)).toBe(false);
+    });
+  });
+});
+
+describe("esFronteraLimpia y buscarFronteraDeCola", () => {
+  const turnoConBatch = (): MensajeDelHistorial[] => [
+    sistema,
+    persona("encargo 1"),
+    pide("a", "b"),
+    responde("a", "X".repeat(10_000)),
+    responde("b", "Y".repeat(10_000)),
+    { role: "assistant", content: "listo 1" },
+    persona("encargo 2"),
+    pide("c"),
+    responde("c", "Z".repeat(8_000)),
+    { role: "assistant", content: "listo 2" },
+  ];
+
+  it("esFronteraLimpia acepta solo indices donde no queda ninguna llamada abierta ni empieza en tool", () => {
+    const m = turnoConBatch();
+    // 0: system -> false
+    expect(esFronteraLimpia(m, 0)).toBe(false);
+    // 1: user("encargo 1") -> true
+    expect(esFronteraLimpia(m, 1)).toBe(true);
+    // 2: assistant(tool_calls a,b) -> true
+    expect(esFronteraLimpia(m, 2)).toBe(true);
+    // 3: tool(a) -> false (dentro de la tanda)
+    expect(esFronteraLimpia(m, 3)).toBe(false);
+    // 4: tool(b) -> false (dentro de la tanda)
+    expect(esFronteraLimpia(m, 4)).toBe(false);
+    // 5: assistant("listo 1") -> true (tanda cerrada)
+    expect(esFronteraLimpia(m, 5)).toBe(true);
+    // 6: user("encargo 2") -> true
+    expect(esFronteraLimpia(m, 6)).toBe(true);
+    // 7: assistant(tool_call c) -> true
+    expect(esFronteraLimpia(m, 7)).toBe(true);
+    // 8: tool(c) -> false (dentro de la tanda)
+    expect(esFronteraLimpia(m, 8)).toBe(false);
+    // 9: assistant("listo 2") -> true
+    expect(esFronteraLimpia(m, 9)).toBe(true);
+    // 10: fin (cola vacia) -> true
+    expect(esFronteraLimpia(m, 10)).toBe(true);
+    // Fuera de rango o no entero -> false
+    expect(esFronteraLimpia(m, -1)).toBe(false);
+    expect(esFronteraLimpia(m, 11)).toBe(false);
+    expect(esFronteraLimpia(m, 2.5)).toBe(false);
+  });
+
+  it("buscarFronteraDeCola nunca parte una tanda tool_call/tool y siempre garantiza historialRoto === ''", () => {
+    const m = turnoConBatch();
+    for (const presupuesto of [0, 100, 5_000, 10_000, 15_000, 25_000, 100_000]) {
+      const desde = buscarFronteraDeCola(m, presupuesto);
+      expect(esFronteraLimpia(m, desde), `presupuesto=${presupuesto} desde=${desde}`).toBe(true);
+      const cola = m.slice(desde);
+      expect(tamano(cola), `presupuesto=${presupuesto}`).toBeLessThanOrEqual(presupuesto);
+      expect(historialRoto([m[0]!, ...cola]), `presupuesto=${presupuesto}`).toBe("");
+    }
+    // Con 15k caben encargo 2 + pide(c) + responde(c, 8k) + listo 2 (desde=5 o 6),
+    // pero NO responde(b, 10k) suelto porque partiria la tanda [2,3,4].
+    const desde15k = buscarFronteraDeCola(m, 15_000);
+    expect(desde15k).toBe(5);
+  });
+
+  it("buscarFronteraDeCola respeta el minimo y salta a la siguiente frontera limpia si minimo cae en medio de una tanda", () => {
+    const m = turnoConBatch();
+    expect(buscarFronteraDeCola(m, 100_000, 3)).toBe(5);
+    expect(buscarFronteraDeCola(m, 100_000, 6)).toBe(6);
   });
 });

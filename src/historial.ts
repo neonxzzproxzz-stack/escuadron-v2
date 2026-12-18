@@ -30,6 +30,14 @@ export type Mensaje =
 export const LIMITE_HISTORIAL = 240_000;
 
 /**
+ * A que fraccion del limite baja Pasada 1 cuando se dispara una epoca de
+ * micro-compactacion: en vez de recortar un mensaje viejo en cada paso (lo que
+ * invalida el KV-cache del proveedor en cada vuelta), se recorta un lote de una
+ * vez para ganar varios pasos seguidos con prefijo estable.
+ */
+export const FACTOR_OBJETIVO_EPOCA = 0.65;
+
+/**
  * Lo que queda de un resultado grande cuando hay que hacer sitio. Suficiente
  * para que el modelo reconozca de que iba --la cabecera de una lectura o el
  * codigo de salida de un comando van al principio-- y sepa si le hace falta
@@ -87,6 +95,83 @@ export function historialRoto(mensajes: Mensaje[]): string {
 }
 
 /**
+ * Si `indice` es un punto limpio donde cortar `mensajes` para empezar la cola
+ * activa de una vista compactada: nunca sobre `system` (`0`), nunca en medio de
+ * una tanda `tool_calls`/`tool` y nunca empezando en un `tool`.
+ */
+export function esFronteraLimpia(mensajes: Mensaje[], indice: number): boolean {
+  if (!Number.isInteger(indice) || indice < 1 || indice > mensajes.length) return false;
+  if (indice < mensajes.length) {
+    const siguiente = mensajes[indice]!;
+    if (siguiente.role === "tool" || siguiente.role === "system") return false;
+  }
+  let esperando: string[] = [];
+  for (let i = 0; i < indice; i++) {
+    const mensaje = mensajes[i]!;
+    if (mensaje.role === "assistant" && mensaje.tool_calls?.length) {
+      if (esperando.length) return false;
+      esperando = mensaje.tool_calls.map((llamada) => llamada.id);
+    } else if (mensaje.role === "tool") {
+      const donde = esperando.indexOf(mensaje.tool_call_id);
+      if (donde === -1) return false;
+      esperando.splice(donde, 1);
+    } else if (esperando.length) {
+      return false;
+    }
+  }
+  return esperando.length === 0;
+}
+
+/**
+ * Busca la frontera limpia mas temprana `>= minimo` tal que `mensajes.slice(desde)`
+ * quepa dentro de `presupuestoCola` caracteres. Nunca parte una tanda `tool_calls`/`tool`.
+ */
+export function buscarFronteraDeCola(
+  mensajes: Mensaje[],
+  presupuestoCola: number,
+  minimo = 1,
+): number {
+  const desdeMin = Math.max(1, Math.min(minimo, mensajes.length));
+  const limpias = new Array<boolean>(mensajes.length + 1).fill(false);
+  let esperando: string[] = [];
+  let valido = true;
+
+  for (let i = 0; i < mensajes.length; i++) {
+    const mensaje = mensajes[i]!;
+    if (i >= desdeMin && valido && esperando.length === 0 && mensaje.role !== "tool" && mensaje.role !== "system") {
+      limpias[i] = true;
+    }
+    if (!valido) continue;
+    if (mensaje.role === "assistant" && mensaje.tool_calls?.length) {
+      if (esperando.length) {
+        valido = false;
+      } else {
+        esperando = mensaje.tool_calls.map((llamada) => llamada.id);
+      }
+    } else if (mensaje.role === "tool") {
+      const donde = esperando.indexOf(mensaje.tool_call_id);
+      if (donde === -1) {
+        valido = false;
+      } else {
+        esperando.splice(donde, 1);
+      }
+    } else if (esperando.length) {
+      valido = false;
+    }
+  }
+  if (valido && esperando.length === 0) limpias[mensajes.length] = true;
+
+  let cola = 0;
+  let elegida = mensajes.length;
+  for (let i = mensajes.length - 1; i >= desdeMin; i--) {
+    cola += JSON.stringify(mensajes[i]).length;
+    if (cola > presupuestoCola) break;
+    if (limpias[i]) elegida = i;
+  }
+  return elegida;
+}
+
+/**
  * Tira turnos viejos ENTEROS si el historial se pasa del presupuesto.
  *
  * Se corta siempre en un mensaje de la PERSONA, nunca en medio de un turno.
@@ -129,13 +214,19 @@ export function podar(mensajes: MensajeDelHistorial[], limite: number): number {
 }
 
 /**
- * Hace sitio DENTRO del turno, encogiendo resultados viejos y grandes.
+ * Hace sitio DENTRO del turno, encogiendo resultados viejos y grandes por epocas.
  *
  * Hace falta porque `podar` solo puede correr entre turnos, y el historial
  * crece mientras el turno dura: leer un archivo de 2.000 lineas son ~116.000
  * caracteres, casi la mitad del presupuesto, en tres llamadas. Dos archivos
  * asi y la peticion se pasa del contexto del modelo; ese error NO es
  * transitorio, asi que el turno muere con lo escrito a medias en el disco.
+ *
+ * Con histeresis (`objetivo = limite * FACTOR_OBJETIVO_EPOCA`): al cruzar
+ * `limite`, Pasada 1 encoge en un solo lote lo viejo hasta bajar a `objetivo`
+ * para que los pasos siguientes conserven el prefijo en el KV-cache. Pasada 2
+ * solo corre si tras Pasada 1 sigue por encima de `limite`, y ahi para justo en
+ * `limite` para tocar lo minimo posible del contexto reciente.
  *
  * No se BORRA ningun mensaje, se recorta su contenido. Un `tool` que
  * desaparece deja su `tool_call` huerfano: el mismo 400 que `podar` lleva
@@ -153,15 +244,18 @@ export function podar(mensajes: MensajeDelHistorial[], limite: number): number {
 export function encogerResultadosViejos(
   mensajes: MensajeDelHistorial[],
   limite = LIMITE_HISTORIAL,
-): void {
+  objetivo = Math.floor(limite * FACTOR_OBJETIVO_EPOCA),
+): boolean {
   let queda = tamano(mensajes);
-  if (queda <= limite) return; // lo normal: no se paga nada
+  if (queda <= limite) return false; // lo normal: no se paga nada
 
-  // Primero lo viejo de verdad. Si con eso basta --y casi siempre basta-- el
-  // modelo conserva entero todo el contexto reciente.
+  // Primero lo viejo de verdad, bajando en un solo lote hasta `objetivo` para
+  // no volver a mutar el prefijo en cada paso siguiente.
   const recientes = mensajes.length - RECIENTES_INTOCABLES;
-  queda = encogerHasta(mensajes, queda, limite, recientes, recientes);
-  if (queda <= limite) return;
+  const metaPasada1 = Math.min(limite, Math.max(0, objetivo));
+  const pasada1 = encogerHasta(mensajes, queda, metaPasada1, recientes, recientes);
+  queda = pasada1.queda;
+  if (queda <= limite) return pasada1.cambio;
 
   // No basto: un solo archivo enorme puede llenar el presupuesto el. Entonces
   // se encoge tambien lo reciente, MENOS el ultimo resultado, que es el que el
@@ -174,17 +268,19 @@ export function encogerResultadosViejos(
     if (mensaje.role === "tool") ultimoResultado = i;
     if (mensaje.role === "assistant" && mensaje.tool_calls?.length) ultimaTanda = i;
   }
-  encogerHasta(mensajes, queda, limite, ultimoResultado, ultimaTanda);
+  const pasada2 = encogerHasta(mensajes, queda, limite, ultimoResultado, ultimaTanda);
+  return pasada1.cambio || pasada2.cambio;
 }
 
 /** Encoge los `tool` de antes de `hastaResultado` y las llamadas de antes de `hastaLlamada`, de lo mas viejo a lo nuevo. */
 function encogerHasta(
   mensajes: MensajeDelHistorial[],
   queda: number,
-  limite: number,
+  objetivo: number,
   hastaResultado: number,
   hastaLlamada: number,
-): number {
+): { queda: number; cambio: boolean } {
+  let cambio = false;
   for (let i = 1; i < Math.max(hastaResultado, hastaLlamada); i++) {
     const mensaje = mensajes[i]!;
     if (mensaje.role === "tool" && i < hastaResultado) {
@@ -198,6 +294,7 @@ function encogerHasta(
           `Si te hace falta entero, vuelve a pedirlo.]`,
       );
       queda -= contenido.length - mensaje.content.length;
+      cambio = true;
     } else if (mensaje.role === "assistant" && i < hastaLlamada && mensaje.tool_calls) {
       // En su sitio, sin sustituir la llamada: su id y su orden no cambian.
       for (const llamada of mensaje.tool_calls) {
@@ -206,13 +303,14 @@ function encogerHasta(
         // Como lo cuenta `tamano`: los argumentos van dentro del JSON como texto, escapados.
         queda -= JSON.stringify(llamada.function.arguments).length - JSON.stringify(encogidos).length;
         llamada.function.arguments = encogidos;
+        cambio = true;
       }
     } else {
       continue;
     }
-    if (queda <= limite) break;
+    if (queda <= objetivo) break;
   }
-  return queda;
+  return { queda, cambio };
 }
 
 /** Lo que queda de un texto escrito que ya no cabe. El archivo, como este ahora, esta en el disco. */
