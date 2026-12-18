@@ -113,13 +113,13 @@ export class Vision {
    * pida con `ver_codigo`, el fallo se le dice. Un archivo que no existe no tiene
    * errores. Cortar lanza, como siempre. Va por la misma cola que `pedir`.
    */
-  erroresDe(ruta: string, corte?: AbortSignal): Promise<Fallo[] | null> {
-    const turno = this.cola.then(() => this.erroresDeUno(ruta, corte));
+  erroresDe(ruta: string, corte?: AbortSignal, conDependientes = true): Promise<Fallo[] | null> {
+    const turno = this.cola.then(() => this.erroresDeUno(ruta, corte, conDependientes));
     this.cola = turno.catch(() => undefined);
     return turno;
   }
 
-  private async erroresDeUno(ruta: string, corte?: AbortSignal): Promise<Fallo[] | null> {
+  private async erroresDeUno(ruta: string, corte?: AbortSignal, conDependientes = true): Promise<Fallo[] | null> {
     const lenguaje = this.lenguajeDe(ruta);
     if (!lenguaje || esSecreto(ruta)) return null;
     if (corte?.aborted) throw new Error("Interrumpido por el usuario.");
@@ -128,7 +128,7 @@ export class Vision {
     if (!datos.isFile() || datos.size > TOPE_TAMANO) return null;
     const { porLenguaje } = this.archivos(ruta);
     try {
-      return await lenguaje.errores([conBarras(ruta)], porLenguaje.get(lenguaje)!, corte);
+      return await lenguaje.errores([conBarras(ruta)], porLenguaje.get(lenguaje)!, corte, conDependientes);
     } catch (error) {
       if (error instanceof FalloDeVision) return null;
       throw error;

@@ -161,7 +161,11 @@ function posiciones(texto: string, aguja: string, tope: number): number[] {
  * sustituciones hizo y los tramos que cambiaron, en el contenido nuevo. Si
  * falla, lanza y NADA se ha tocado.
  */
-export function aplicar(archivo: Archivo, edicion: Edicion): {
+export function aplicar(
+  archivo: Archivo,
+  edicion: Edicion,
+  tapar?: (linea: string) => string,
+): {
   contenido: string;
   veces: number;
   tramos: Tramo[];
@@ -182,7 +186,7 @@ export function aplicar(archivo: Archivo, edicion: Edicion): {
   const cuantas = cuentaApariciones(contenido, viejo);
 
   if (cuantas === 0) {
-    throw new EdicionImposible(pistaDeNoEncontrado(contenido, viejo));
+    throw new EdicionImposible(pistaDeNoEncontrado(contenido, viejo, tapar));
   }
   if (cuantas > 1 && !edicion.todas) {
     const lineas = dondeAparece(contenido, viejo, 6);
@@ -242,15 +246,198 @@ function textoExactoEquivalente(contenido: string, viejo: string): string | null
   return null;
 }
 
+const CONTEXTO_PISTA = 3;
+const TOPE_LINEAS_PISTA = 30;
+const TOPE_CARACTERES_PISTA = 3_000;
+/** Umbral de parecido (Dice sobre bigramas): por debajo no se pegan lineas al azar. */
+const PARECIDO_MINIMO = 0.65;
+
+/** Coeficiente de Dice sobre pares de caracteres contiguos: lineal, sin regex ni falsos positivos en cadenas cortas. */
+function parecidoDeLineas(a: string, b: string): number {
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return 0;
+  // Si los largos difieren demasiado, el maximo posible ya queda bajo el umbral.
+  const maxPosible = (2 * Math.min(a.length - 1, b.length - 1)) / (a.length - 1 + b.length - 1);
+  if (maxPosible < PARECIDO_MINIMO) return 0;
+  const pares = new Map<string, number>();
+  for (let i = 0; i < a.length - 1; i++) {
+    const par = a.slice(i, i + 2);
+    pares.set(par, (pares.get(par) ?? 0) + 1);
+  }
+  let comunes = 0;
+  for (let i = 0; i < b.length - 1; i++) {
+    const par = b.slice(i, i + 2);
+    const quedan = pares.get(par) ?? 0;
+    if (quedan > 0) {
+      comunes++;
+      pares.set(par, quedan - 1);
+    }
+  }
+  return (2 * comunes) / (a.length - 1 + b.length - 1);
+}
+
+/**
+ * Formatea las lineas reales del archivo (indices 0-based inclusive) con el mismo
+ * formato que `leer_archivo` y tope en los tres ejes: permite corregir la edicion
+ * en el paso siguiente sin gastar un paso extra releyendo el archivo.
+ */
+function bloqueDePista(
+  lineas: string[],
+  desde: number,
+  hasta: number,
+  tapar?: (linea: string) => string,
+): string {
+  const inicio = Math.max(0, desde);
+  const fin = Math.min(lineas.length - 1, hasta);
+  const salida: string[] = [];
+  let caracteres = 0;
+  let ultima = inicio - 1;
+
+  for (let i = inicio; i <= fin; i++) {
+    if (salida.length >= TOPE_LINEAS_PISTA) break;
+    let texto = lineas[i]!;
+    if (tapar) texto = tapar(texto);
+    if (texto.length > TOPE_LINEA_ZONA) {
+      texto = `${texto.slice(0, TOPE_LINEA_ZONA)} … (linea recortada; tenia ${texto.length} caracteres)`;
+    }
+    const fila = `${String(i + 1).padStart(5)}|${texto}`;
+    if (salida.length > 0 && caracteres + fila.length + 1 > TOPE_CARACTERES_PISTA) break;
+    salida.push(fila);
+    caracteres += fila.length + 1;
+    ultima = i;
+  }
+
+  if (ultima < fin) {
+    salida.push(
+      `... (recortado; usa leer_archivo con desde=${ultima + 2} hasta=${fin + 1} si necesitas mas)`,
+    );
+  }
+  return salida.join("\n");
+}
+
+/**
+ * Situa la zona mas parecida a `viejo` dentro de `lineas` cuando fallo el ajuste
+ * exacto, para devolverla en el propio error en vez de mandar a releer.
+ */
+function zonaMasParecida(
+  lineas: string[],
+  buscadas: string[],
+): { desde: number; hasta: number; aviso: string } | null {
+  const recortadas = lineas.map((l) => l.trim());
+  const primera = buscadas[0] ?? "";
+
+  // 1. La primera linea coincide exacta (sin sangria): si aparece varias veces,
+  // gana el sitio donde casan mas lineas de `viejo` detras.
+  if (primera.length > 3) {
+    let mejor = -1;
+    let mejorCoincidencias = -1;
+    for (let i = 0; i < recortadas.length; i++) {
+      if (recortadas[i] !== primera) continue;
+      let coinciden = 0;
+      for (let j = 0; j < buscadas.length && i + j < recortadas.length; j++) {
+        if (buscadas[j] && recortadas[i + j] === buscadas[j]) coinciden++;
+      }
+      if (coinciden > mejorCoincidencias) {
+        mejorCoincidencias = coinciden;
+        mejor = i;
+      }
+    }
+    if (mejor !== -1) {
+      return {
+        desde: mejor - CONTEXTO_PISTA,
+        hasta: mejor + Math.max(buscadas.length, 1) - 1 + CONTEXTO_PISTA,
+        aviso: `La linea ${mejor + 1} empieza igual, pero lo que sigue no coincide.`,
+      };
+    }
+  }
+
+  // 2. La primera linea fallo, pero otra linea distintiva del bloque si coincide.
+  if (buscadas.length > 1) {
+    const candidatos = new Map<number, number>();
+    for (let k = 1; k < buscadas.length; k++) {
+      const ancla = buscadas[k]!;
+      if (ancla.length <= 5) continue;
+      for (let i = 0; i < recortadas.length; i++) {
+        if (recortadas[i] !== ancla) continue;
+        const inicio = i - k;
+        if (candidatos.has(inicio)) continue;
+        let puntos = 0;
+        for (let j = 0; j < buscadas.length; j++) {
+          const fila = inicio + j;
+          if (fila >= 0 && fila < recortadas.length && buscadas[j] && recortadas[fila] === buscadas[j]) {
+            puntos += buscadas[j]!.length > 5 ? 2 : 1;
+          }
+        }
+        candidatos.set(inicio, puntos);
+      }
+    }
+    let mejorInicio = -1;
+    let mejorPuntos = 0;
+    for (const [inicio, puntos] of candidatos) {
+      if (puntos > mejorPuntos) {
+        mejorPuntos = puntos;
+        mejorInicio = inicio;
+      }
+    }
+    if (mejorPuntos > 0) {
+      const anclaLinea = Math.max(0, mejorInicio);
+      return {
+        desde: anclaLinea - CONTEXTO_PISTA,
+        hasta: anclaLinea + buscadas.length - 1 + CONTEXTO_PISTA,
+        aviso: `Lo mas parecido esta alrededor de la linea ${anclaLinea + 1}.`,
+      };
+    }
+  }
+
+  // 3. Ninguna linea exacta: busca la linea mas parecida a la mas larga de `viejo`
+  // (p. ej. una errata en un valor o nombre dentro de una sola linea).
+  let anclaIdx = -1;
+  let ancla = "";
+  for (let k = 0; k < buscadas.length; k++) {
+    if (buscadas[k]!.length > ancla.length) {
+      ancla = buscadas[k]!;
+      anclaIdx = k;
+    }
+  }
+  if (ancla.length >= 8) {
+    let mejorLinea = -1;
+    let mejorPuntaje = PARECIDO_MINIMO;
+    for (let i = 0; i < recortadas.length; i++) {
+      const candidata = recortadas[i]!;
+      if (candidata.length < 4) continue;
+      const puntaje = parecidoDeLineas(ancla, candidata);
+      if (puntaje >= mejorPuntaje) {
+        mejorPuntaje = puntaje;
+        mejorLinea = i;
+      }
+    }
+    if (mejorLinea !== -1) {
+      const inicio = Math.max(0, mejorLinea - anclaIdx);
+      return {
+        desde: inicio - CONTEXTO_PISTA,
+        hasta: inicio + buscadas.length - 1 + CONTEXTO_PISTA,
+        aviso: `Lo mas parecido esta alrededor de la linea ${mejorLinea + 1}.`,
+      };
+    }
+  }
+
+  return null;
+}
+
 /**
  * El error que ensena a arreglarlo. Contra un modelo a minutos por paso, un
  * "no encontrado" a secas es un paso tirado.
  */
-function pistaDeNoEncontrado(contenido: string, viejo: string): string {
+function pistaDeNoEncontrado(
+  contenido: string,
+  viejo: string,
+  tapar?: (linea: string) => string,
+): string {
   const base = "No se encontro `viejo` en el archivo. NO se ha tocado nada.";
 
   // El fallo mas comun con diferencia: la indentacion.
-  const sinSangria = viejo.split("\n").map((l) => l.trim()).join("\n");
+  const buscadas = viejo.split("\n").map((l) => l.trim());
+  const sinSangria = buscadas.join("\n");
   const contenidoSinSangria = contenido.split("\n").map((l) => l.trim()).join("\n");
   if (sinSangria && contenidoSinSangria.includes(sinSangria)) {
     // Y se le DA el texto, no se le manda a buscarlo. [medido, corriendo de
@@ -263,24 +450,23 @@ function pistaDeNoEncontrado(contenido: string, viejo: string): string {
     // sintaxis, "arreglarsela" es cambiar lo que el modelo pidio.
     const exacto = textoExactoEquivalente(contenido, viejo);
     if (exacto !== null) {
+      const visible = tapar ? exacto.split("\n").map(tapar).join("\n") : exacto;
       return `${base}\nEl texto esta, pero con OTRA indentacion. Este es el texto exacto ` +
         `del archivo: copialo tal cual entre las lineas de guiones, sin ellas.\n` +
-        `-----\n${exacto}\n-----`;
+        `-----\n${visible}\n-----`;
     }
     return `${base}\nEl texto SI esta, pero con otra indentacion. Vuelve a leer esa zona ` +
       `y copia el contenido que va DESPUES del \`|\`, con sus espacios.`;
   }
 
-  // La primera linea suele bastar para situarlo.
-  const primera = viejo.split("\n")[0]!.trim();
-  if (primera.length > 3) {
-    const lineas = contenido.split("\n");
-    for (let i = 0; i < lineas.length; i++) {
-      if (lineas[i]!.trim() === primera) {
-        return `${base}\nLa linea ${i + 1} empieza igual, pero lo que sigue no coincide. ` +
-          `Vuelve a leer esa zona con leer_archivo y copia el texto exacto.`;
-      }
-    }
+  const lineas = contenido.split("\n");
+  const cerca = zonaMasParecida(lineas, buscadas);
+  if (cerca !== null) {
+    const bloque = bloqueDePista(lineas, cerca.desde, cerca.hasta, tapar);
+    return (
+      `${base}\n${cerca.aviso} Esto es lo que hay ahora en esa zona ` +
+      `(copia el texto que va DESPUES del \`|\`, con sus espacios):\n${bloque}`
+    );
   }
   return `${base}\nVuelve a leer el archivo: puede que ya lo hayas cambiado.`;
 }

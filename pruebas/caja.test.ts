@@ -3034,6 +3034,96 @@ describe("editar: todo o nada, y por texto exacto", () => {
     expect(readFileSync(dentro("sangrado.ts"), "utf8")).toContain("return 1");
   });
 
+  describe("cuando `viejo` no coincide del todo, el error ensena el bloque real de esa zona", () => {
+    it("si la primera linea coincide pero lo que sigue no, devuelve las lineas reales con su numero", () => {
+      const lineas = [
+        "const a = 1;",
+        "function calcular(x: number) {",
+        "  const tasa = 0.21;",
+        "  return x * tasa;",
+        "}",
+        "const z = 9;",
+      ].join("\n") + "\n";
+      caja().escribirArchivo("zona.ts", lineas);
+      const salida = caja().editarArchivo("zona.ts", {
+        viejo: "function calcular(x: number) {\n  const tasa = 0.16;\n  return x * tasa;",
+        nuevo: "function calcular(x: number) {\n  const tasa = 0.25;\n  return x * tasa;",
+      }).texto;
+      expect(salida).toMatch(/^ERROR/);
+      expect(salida).toContain("La linea 2 empieza igual");
+      expect(salida).toContain("    2|function calcular(x: number) {");
+      expect(salida).toContain("    3|  const tasa = 0.21;");
+      expect(salida).toContain("    4|  return x * tasa;");
+    });
+
+    it("si la primera linea tiene un fallo pero otra linea distintiva coincide, situa y ensena la zona", () => {
+      const lineas = [
+        "const inicio = 0;",
+        "function procesarPedido(cliente: string) {",
+        "  const descuentoEspecial = 0.15;",
+        "  return cliente.toUpperCase() + descuentoEspecial;",
+        "}",
+      ].join("\n") + "\n";
+      caja().escribirArchivo("ancla.ts", lineas);
+      // La primera linea es mas larga y distinta: solo el ancla exacta en la segunda la situa.
+      const salida = caja().editarArchivo("ancla.ts", {
+        viejo: "// comentario largo que no existe en ninguna parte del archivo original\n  const descuentoEspecial = 0.15;",
+        nuevo: "// comentario nuevo\n  const descuentoEspecial = 0.2;",
+      }).texto;
+      expect(salida).toMatch(/^ERROR/);
+      expect(salida).toContain("    2|function procesarPedido(cliente: string) {");
+      expect(salida).toContain("    3|  const descuentoEspecial = 0.15;");
+    });
+
+    it("con una errata en una sola linea, ensena la linea mas parecida y su alrededor", () => {
+      const lineas = [
+        "export const MONEDA = 'COP';",
+        "export const IMPUESTO_VENTA = 0.19;",
+        "export const REDONDEO = 2;",
+      ].join("\n") + "\n";
+      caja().escribirArchivo("errata.ts", lineas);
+      const salida = caja().editarArchivo("errata.ts", {
+        viejo: "export const IMPUESTO_VENTA = 0.16;",
+        nuevo: "export const IMPUESTO_VENTA = 0.21;",
+      }).texto;
+      expect(salida).toMatch(/^ERROR/);
+      expect(salida).toContain("    2|export const IMPUESTO_VENTA = 0.19;");
+    });
+
+    it("con algo que no se parece a nada del archivo, no pega trozos al azar", () => {
+      caja().escribirArchivo("nada.ts", "const uno = 1;\nconst dos = 2;\n");
+      const salida = caja().editarArchivo("nada.ts", {
+        viejo: "export class FacturadorElectronicoInexistente {",
+        nuevo: "export class Otro {",
+      }).texto;
+      expect(salida).toMatch(/^ERROR/);
+      expect(salida).not.toContain("|const uno");
+      expect(salida).toContain("Vuelve a leer el archivo");
+    });
+
+    it("respeta los topes en los tres ejes (lineas, caracteres y largo de linea)", () => {
+      const bloque = Array.from({ length: 80 }, (_, i) => `const linea_${i} = "${"x".repeat(80)}";`);
+      bloque[10] = `const larguisima = "${"z".repeat(900)}";`;
+      caja().escribirArchivo("grande.ts", bloque.join("\n") + "\n");
+      const viejo = [bloque[10]!, ...bloque.slice(11, 60), "const noExiste = 0;"].join("\n");
+      const salida = caja().editarArchivo("grande.ts", { viejo, nuevo: "const y = 1;" }).texto;
+      expect(salida).toMatch(/^ERROR/);
+      expect(salida).toContain("linea recortada");
+      expect(salida.length).toBeLessThan(4_500);
+    });
+
+    it("en un archivo con nombre de secreto, la pista tapa los valores", () => {
+      caja().escribirArchivo(".env", "API_KEY=super-secreto-12345\nPUERTO=3000\n");
+      const salida = caja().editarArchivo(".env", {
+        viejo: "API_KEY=super-secreto-12345\nPUERTO=9999",
+        nuevo: "API_KEY=otro\nPUERTO=8080",
+      }).texto;
+      expect(salida).toMatch(/^ERROR/);
+      expect(salida).not.toContain("super-secreto-12345");
+      expect(salida).toContain("<oculto:");
+    });
+  });
+
   /**
    * [revision del 10-11, con el modelo de mentira] `viejo` igual a `nuevo` decia
    * «Editado app.ts: 1 sustitucion(es)» y reescribia el archivo: el modelo creia

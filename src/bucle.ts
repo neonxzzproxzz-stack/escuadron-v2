@@ -1928,9 +1928,82 @@ export class Conversacion implements Motor {
         return respuesta;
       };
 
-      for (const llamada of llamadas) {
+      /**
+       * Una llamada elegible para correr en paralelo con sus vecinas: solo lectura,
+       * argumentos JSON validos, no prohibida por `escuadron.json` y dentro de la
+       * carpeta (sin permiso temporal `estaVez`, que comparte estado en `Caja`).
+       */
+      type LecturaLista = {
+        llamada: LlamadaDeHerramienta;
+        nombre: string;
+        args: Record<string, unknown>;
+        fila: { nombre: string; pista: string; descripcion?: string };
+      };
+      const lecturaEnParalelo = (llamada: LlamadaDeHerramienta): LecturaLista | null => {
+        const nombre = llamada.function.name;
+        if (nombre === "plan" || nombre === "terminar" || !soloLee(nombre)) return null;
+        let args: unknown = {};
+        try {
+          args = JSON.parse(llamada.function.arguments || "{}");
+        } catch {
+          return null;
+        }
+        if (typeof args !== "object" || args === null || Array.isArray(args)) return null;
+        const crudos = args as Record<string, unknown>;
+        if (reglaQueBloquea(reglas, nombre, crudos) !== null) return null;
+        if (peticionDeFuera(this.caja, nombre, crudos) !== null) return null;
+        return {
+          llamada,
+          nombre,
+          args: crudos,
+          fila: { nombre, pista: pistaDe(crudos), ...descripcionDe(nombre, crudos) },
+        };
+      };
+
+      for (let indice = 0; indice < llamadas.length; indice++) {
         // Entre herramienta y herramienta: lo de detras del corte no se ejecuta.
         if (cortado()) break;
+
+        // Tanda contigua de 2+ herramientas de solo lectura: arrancan a la vez y sus
+        // eventos y respuestas salen en el orden original, siempre `herramienta` -> `resultado`.
+        const tanda: LecturaLista[] = [];
+        for (let fin = indice; fin < llamadas.length; fin++) {
+          const lista = lecturaEnParalelo(llamadas[fin]!);
+          if (lista === null) break;
+          tanda.push(lista);
+        }
+        if (tanda.length >= 2) {
+          alEvento({ tipo: "herramienta", paso, ...tanda[0]!.fila });
+          const promesas = tanda.map((item) =>
+            ejecutarHerramienta(this.caja, item.nombre, item.args, opciones.senal),
+          );
+          let interrumpida = false;
+          for (let k = 0; k < tanda.length; k++) {
+            const item = tanda[k]!;
+            if (k > 0) {
+              if (cortado()) {
+                interrumpida = true;
+                break;
+              }
+              alEvento({ tipo: "herramienta", paso, ...item.fila });
+            }
+            const resultado = await promesas[k]!;
+            alEvento({
+              tipo: "resultado",
+              paso,
+              nombre: item.nombre,
+              texto: resultado.texto,
+              datos: resultado.datos,
+            });
+            responder(item.llamada.id, resultado);
+          }
+          // Si se corto a mitad, esperar a que las lanzadas en paralelo suelten sus hilos/procesos.
+          if (interrumpida) await Promise.allSettled(promesas);
+          indice += tanda.length - 1;
+          continue;
+        }
+
+        const llamada = llamadas[indice]!;
         const nombre = llamada.function.name;
         /** Lo que el bucle no deja ejecutar: un ERROR, con su fila (la `herramienta` va delante). */
         const negar = (texto: string): void => {

@@ -582,6 +582,59 @@ describe("los errores tras editar, sin pedirlos: como un servidor de lenguaje", 
     expect(otro.caja.visionAbierta).toBe(false);
   }, LENTO);
 
+  it("cambiar una firma en a.ts avisa del error nuevo en b.ts, que lo importa", async () => {
+    const { caja } = proyecto({
+      "a.ts": "export function sumar(x: number): number { return x + 1; }\n",
+      "b.ts": 'import { sumar } from "./a.js";\nexport const total = sumar(2);\n',
+    });
+    const dicho = await editar(caja, "a.ts", "sumar(x: number)", "sumar(x: number, y: number)");
+    expect(dicho).toMatch(/^Editado a\.ts/);
+    expect(dicho).toContain("que antes no tenia");
+    expect(dicho).toContain("b.ts:2");
+    expect(dicho).toMatch(/TS2554/);
+  }, LENTO);
+
+  it("tambien pilla un error cruzado a traves de un re-export (a.ts -> index.ts -> c.ts)", async () => {
+    const { caja } = proyecto({
+      "a.ts": "export function precio(n: number): number { return n; }\n",
+      "index.ts": 'export { precio } from "./a.js";\n',
+      "c.ts": 'import { precio } from "./index.js";\nexport const p = precio(10);\n',
+    });
+    const dicho = await editar(caja, "a.ts", "precio(n: number)", "precio(n: number, moneda: string)");
+    expect(dicho).toMatch(/^Editado a\.ts/);
+    expect(dicho).toContain("c.ts:2");
+    expect(dicho).toMatch(/TS2554/);
+  }, LENTO);
+
+  it("en un archivo que importa el editado, un error que ya existia no se repite, pero el nuevo si sale", async () => {
+    const { caja } = proyecto({
+      "a.ts": "export function cobrar(n: number): number { return n; }\n",
+      "b.ts": [
+        'import { cobrar } from "./a.js";',
+        'export const viejoRoto: number = "no";',
+        "export const resultado = cobrar(5);",
+        "",
+      ].join("\n"),
+    });
+    const dicho = await editar(caja, "a.ts", "cobrar(n: number)", "cobrar(n: number, iva: number)");
+    expect(dicho).toContain("b.ts:3");
+    expect(dicho).toMatch(/TS2554/);
+    expect(dicho).not.toContain("b.ts:2");
+  }, LENTO);
+
+  it("editar sin romper a quien importa no ensena errores que ya tenian otros archivos", async () => {
+    const { caja } = proyecto({
+      "a.ts": "export function bien(n: number): number { return n + 1; }\n",
+      "b.ts": 'import { bien } from "./a.js";\nexport const malo: number = "x";\nexport const ok = bien(1);\n',
+      "ajeno.ts": 'export const otroMalo: number = "y";\n',
+    });
+    const dicho = await editar(caja, "a.ts", "n + 1", "n + 2");
+    expect(dicho).toMatch(/^Editado a\.ts/);
+    expect(dicho).not.toContain("b.ts");
+    expect(dicho).not.toContain("ajeno.ts");
+    expect(dicho).not.toContain("antes no tenia");
+  }, LENTO);
+
   it.skipIf(!HAY_PYTHON)("en Python, la sangria que rompe una edicion", async () => {
     const { caja } = proyecto({ "f.py": "def f():\n    x = 1\n    return x\n" });
     const dicho = await editar(caja, "f.py", "    return x", "      return x");

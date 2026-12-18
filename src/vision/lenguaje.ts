@@ -74,7 +74,7 @@ export interface Lenguaje {
   declaraciones(archivos: string[], parecidoA: string | null, corte?: AbortSignal): Promise<Leidas>;
   /** Los usos de UNA declaracion, mirando todo el `proyecto`. */
   usos(declaracion: Declaracion, proyecto: string[], corte?: AbortSignal): Promise<Uso[]>;
-  /** Los errores de `aMirar`; `proyecto` es lo que hace falta para entenderlos. */
-  errores(aMirar: string[], proyecto: string[], corte?: AbortSignal): Promise<Fallo[]>;
+  /** Los errores de `aMirar`; `proyecto` es lo que hace falta para entenderlos. Con `conDependientes`, mira tambien lo que importa `aMirar`. */
+  errores(aMirar: string[], proyecto: string[], corte?: AbortSignal, conDependientes?: boolean): Promise<Fallo[]>;
   cerrar(): void;
 }

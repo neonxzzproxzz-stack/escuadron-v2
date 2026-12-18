@@ -885,11 +885,12 @@ export class Caja {
         `editar de memoria cambia lo que no era.`);
     }
 
+    const tapar = lectura.esSecreto(ruta) ? lectura.ocultar : undefined;
     let archivo: edicion.Archivo;
     let hecho: ReturnType<typeof edicion.aplicar>;
     try {
       archivo = edicion.cargar(destino);
-      hecho = edicion.aplicar(archivo, cambio);
+      hecho = edicion.aplicar(archivo, cambio, tapar);
       edicion.guardar(destino, archivo, hecho.contenido);
     } catch (error) {
       if (error instanceof edicion.EdicionImposible) return fallido(`ERROR: ${error.message}`);
@@ -907,7 +908,7 @@ export class Caja {
     // `conErroresNuevos` quedan detras, que es lo que tiene que arreglar.
     const zona = edicion.zonaApagada()
       ? ""
-      : `\n${edicion.zona(ruta, hecho.contenido, hecho.tramos, lectura.esSecreto(ruta) ? lectura.ocultar : undefined)}`;
+      : `\n${edicion.zona(ruta, hecho.contenido, hecho.tramos, tapar)}`;
     // Sin «en N edicion(es)»: es siempre una. La primera linea, el recuento y la zona ya
     // los cuenta el diff de la ventana: no los repite debajo. El aviso y lo de fuera, si.
     return resultado(false, [
@@ -1089,9 +1090,9 @@ export class Caja {
    * Los errores de un archivo, como datos, para mirarlos tras editarlo
    * (`Vision.erroresDe`). La ruta pasa por `resolver`, como en `verCodigo`.
    */
-  erroresDe(ruta: string, corte?: AbortSignal): Promise<Fallo[] | null> {
+  erroresDe(ruta: string, corte?: AbortSignal, conDependientes = true): Promise<Fallo[] | null> {
     const destino = this.resolver(ruta);
-    return this.visionPara(destino).erroresDe(destino, corte);
+    return this.visionPara(destino).erroresDe(destino, corte, conDependientes);
   }
 
   /**

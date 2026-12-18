@@ -18,6 +18,8 @@
  *    `leer_archivo(desde:40, hasta:55)` ensena los alrededores.
  */
 
+import path from "node:path";
+
 import { z } from "zod";
 
 import { Caja, ESPERA_COMANDO, PERMITIDOS, PLAZO_MAXIMO, TOPE_SALIDA_COMANDO } from "./caja.js";
@@ -80,9 +82,9 @@ const cualquiera = (
 
 /** Lo que el modelo sabe de esto lo lee en el esquema de las dos que editan. */
 export const NOTA_TRAS_EDITAR =
-  "\nEn TypeScript, JavaScript y Python, si el cambio deja en ese archivo errores que antes no tenia " +
-  "(de sintaxis, y en TS y JS tambien de tipos), te los dice al final del resultado, sin correr nada. " +
-  "No sustituye a correrlo.";
+  "\nEn TypeScript, JavaScript y Python, si el cambio deja errores que antes no tenia " +
+  "(de sintaxis, y en TS y JS tambien de tipos en ese archivo y en los que lo importan), " +
+  "te los dice al final del resultado, sin correr nada. No sustituye a correrlo.";
 
 /**
  * Lo que trae el resultado de `editar_archivo` (`zona`, en `edicion.ts`), dicho en el
@@ -100,10 +102,25 @@ const PLAZO_FUERA =
 
 const TOPE_ERRORES_TRAS_EDITAR = 10;
 const TOPE_MENSAJE_TRAS_EDITAR = 300;
+const enWindows = process.platform === "win32";
 
-/** Los de `despues` que no estaban en `antes`, por codigo y texto: la linea se mueve al editar. */
-function nuevos(despues: Fallo[], antes: Fallo[]): Fallo[] {
-  const clave = (f: Fallo): string => `${f.codigo}|${f.texto}`;
+function claveArchivo(ruta: string): string {
+  const normalizada = path.resolve(ruta).split(path.sep).join("/");
+  return enWindows ? normalizada.toLowerCase() : normalizada;
+}
+
+/**
+ * Los de `despues` que no estaban en `antes`. En el archivo editado se compara por
+ * archivo, codigo y texto (sus lineas se mueven al editar); en otros archivos que lo
+ * importan, tambien por linea porque esos archivos no se tocaron.
+ */
+function nuevos(despues: Fallo[], antes: Fallo[], claveEditado: string | null): Fallo[] {
+  const clave = (f: Fallo): string => {
+    const archivo = claveArchivo(f.archivo);
+    return claveEditado !== null && archivo === claveEditado
+      ? `${archivo}|${f.codigo}|${f.texto}`
+      : `${archivo}|${f.linea}|${f.codigo}|${f.texto}`;
+  };
   const quedan = new Map<string, number>();
   for (const f of antes) quedan.set(clave(f), (quedan.get(clave(f)) ?? 0) + 1);
   return despues.filter((f) => {
@@ -115,13 +132,13 @@ function nuevos(despues: Fallo[], antes: Fallo[]): Fallo[] {
 }
 
 /**
- * Una edicion de TS, JS o Python, y despues los errores que ese archivo no tenia
- * antes, como hace un editor con su servidor de lenguaje (Claude Code los mete en
- * el contexto tras cada edicion). Un modelo flojo se olvida de pedir `ver_codigo`
- * -- es su fallo tipico --, y asi se entera en el resultado del paso que lo rompio,
- * no tres pasos despues al correrlo. Solo los NUEVOS y solo de ese archivo: los que
- * ya estaban lo mandarian a arreglar lo que nadie le pidio, y lo que rompe en otro
- * archivo es de `ver_codigo` (`referencias` antes de cambiar una firma).
+ * Una edicion de TS, JS o Python, y despues los errores que no estaban antes, como
+ * hace un editor con su servidor de lenguaje (Claude Code los mete en el contexto
+ * tras cada edicion). Un modelo flojo se olvida de pedir `ver_codigo` -- es su fallo
+ * tipico --, y asi se entera en el resultado del paso que lo rompio, no tres pasos
+ * despues al correrlo. En TS y JS mira tambien los archivos que importan el editado
+ * (directos y re-exports), y solo reporta los NUEVOS: los que ya estaban lo mandarian
+ * a arreglar lo que nadie le pidio.
  *
  * Cortar ANTES de editar lanza y no se toca nada. Cortar DESPUES no lanza: el cambio
  * ya esta en el disco, y un "ERROR" lo mandaria a repetirlo. Si la edicion fallo lo
@@ -134,9 +151,18 @@ async function conErroresNuevos(
   editar: () => Resultado,
 ): Promise<Resultado> {
   if (avisoApagado()) return editar();
+  // Un archivo recien creado no tenia dependientes con baseline `antes`: solo se mira el mismo.
+  let existia = false;
+  let claveEditado: string | null = null;
+  try {
+    existia = caja.existe(ruta);
+    claveEditado = claveArchivo(caja.resolver(ruta));
+  } catch {
+    existia = false;
+  }
   let antes: Fallo[] | null;
   try {
-    antes = await caja.erroresDe(ruta, corte);
+    antes = await caja.erroresDe(ruta, corte, existia);
   } catch (error) {
     if (corte?.aborted) throw error;
     // Una ruta que no vale: lo dice la propia edicion, con su texto de siempre.
@@ -147,22 +173,41 @@ async function conErroresNuevos(
   const detras = (texto: string): Resultado => conMas(resultado, [{ es: "texto", texto }]);
   let despues: Fallo[] | null;
   try {
-    despues = await caja.erroresDe(ruta, corte);
+    despues = await caja.erroresDe(ruta, corte, existia);
   } catch (error) {
     if (corte?.aborted) return detras("\n(El cambio esta hecho; se corto antes de mirar sus errores.)");
     return detras(`\n(El cambio esta hecho; sus errores no se pudieron mirar: ${(error as Error).message})`);
   }
-  const lista = despues === null ? [] : nuevos(despues, antes);
+  const lista = despues === null ? [] : nuevos(despues, antes, claveEditado);
   if (!lista.length) return resultado;
-  const lineas = lista
+
+  const esEditado = (f: Fallo): boolean => claveEditado !== null && claveArchivo(f.archivo) === claveEditado;
+  const etiqueta = (f: Fallo): string => {
+    if (esEditado(f)) return ruta;
+    const relativa = path.relative(caja.raiz, f.archivo).split(path.sep).join("/");
+    return relativa.startsWith("..") ? f.archivo.split(path.sep).join("/") : relativa;
+  };
+  // Primero los del archivo editado, luego los dependientes ordenados por ruta y linea.
+  const ordenados = [...lista].sort((a, b) => {
+    const da = esEditado(a) ? 0 : 1;
+    const db = esEditado(b) ? 0 : 1;
+    if (da !== db) return da - db;
+    const ra = etiqueta(a);
+    const rb = etiqueta(b);
+    return ra < rb ? -1 : ra > rb ? 1 : a.linea - b.linea;
+  });
+  const hayOtros = ordenados.some((f) => !esEditado(f));
+  const lineas = ordenados
     .slice(0, TOPE_ERRORES_TRAS_EDITAR)
-    .map((f) => `${ruta}:${f.linea}  ${f.codigo}: ${f.texto.slice(0, TOPE_MENSAJE_TRAS_EDITAR)}`);
-  const resto = lista.length - lineas.length;
-  return detras(
-    `\n\nTras este cambio, ${ruta} tiene ${lista.length} error(es) que antes no tenia, ` +
-      `vistos sin correr nada:\n${lineas.join("\n")}` +
-      (resto > 0 ? `\n...y ${resto} mas: \`ver_codigo\` con \`errores\` y esta \`ruta\`.` : ""),
-  );
+    .map((f) => `${etiqueta(f)}:${f.linea}  ${f.codigo}: ${f.texto.slice(0, TOPE_MENSAJE_TRAS_EDITAR)}`);
+  const resto = ordenados.length - lineas.length;
+  const cabecera = hayOtros
+    ? `\n\nTras este cambio, hay ${ordenados.length} error(es) que antes no tenia (incluye archivos que importan ${ruta}), vistos sin correr nada:`
+    : `\n\nTras este cambio, ${ruta} tiene ${ordenados.length} error(es) que antes no tenia, vistos sin correr nada:`;
+  const mas = resto > 0
+    ? `\n...y ${resto} mas: \`ver_codigo\` con \`errores\`${hayOtros ? "." : " y esta `ruta`."}`
+    : "";
+  return detras(`${cabecera}\n${lineas.join("\n")}${mas}`);
 }
 
 /**

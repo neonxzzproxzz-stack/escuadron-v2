@@ -3864,3 +3864,128 @@ describe("lo que el modelo esta escribiendo, para la linea de actividad", () => 
     ]);
   });
 });
+
+describe("herramientas de solo lectura en paralelo dentro de la misma respuesta", () => {
+  it("dos busquedas seguidas corren a la vez, conservando el orden de eventos y del historial", async () => {
+    writeFileSync(path.join(banco.carpeta, "uno.txt"), "alfa\n");
+    writeFileSync(path.join(banco.carpeta, "dos.txt"), "beta\n");
+
+    const original = banco.caja.buscar.bind(banco.caja);
+    let enVuelo = 0;
+    let maxEnVuelo = 0;
+    let soltar: (() => void) | null = null;
+    banco.caja.buscar = async (patron, opciones) => {
+      enVuelo++;
+      maxEnVuelo = Math.max(maxEnVuelo, enVuelo);
+      if (enVuelo >= 2) soltar?.();
+      else await new Promise<void>((r) => {
+        soltar = r;
+        // En codigo secuencial no llega la segunda: acaba pronto en rojo sin colgar.
+        setTimeout(r, 150);
+      });
+      try {
+        return await original(patron, opciones);
+      } finally {
+        enVuelo--;
+      }
+    };
+
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("buscar", { patron: "alfa" }), llamada("buscar", { patron: "beta" })]),
+      contesta("Listo."),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("busca los dos", { maxPasos: 5, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(maxEnVuelo).toBe(2);
+    expect(eventosRotos(banco.eventos)).toBe("");
+    expect(historialRoto(conversacion.estado()!.mensajes)).toBe("");
+    expect(deTipo(banco.eventos, "herramienta").map((h) => h.pista)).toEqual(["alfa", "beta"]);
+    const resultados = deTipo(banco.eventos, "resultado");
+    expect(resultados[0]?.texto).toContain("uno.txt");
+    expect(resultados[1]?.texto).toContain("dos.txt");
+  });
+
+  it("una escritura en medio parte la tanda: lo de despues espera a la escritura y luego va en paralelo", async () => {
+    writeFileSync(path.join(banco.carpeta, "base.txt"), "antes\n");
+    const orden: string[] = [];
+    const original = banco.caja.buscar.bind(banco.caja);
+    let enVueloDespues = 0;
+    let maxEnVueloDespues = 0;
+    let soltar: (() => void) | null = null;
+
+    banco.caja.buscar = async (patron, opciones) => {
+      orden.push(`buscar:${patron}`);
+      if (patron === "nuevo1" || patron === "nuevo2") {
+        enVueloDespues++;
+        maxEnVueloDespues = Math.max(maxEnVueloDespues, enVueloDespues);
+        if (enVueloDespues >= 2) soltar?.();
+        else await new Promise<void>((r) => {
+          soltar = r;
+          setTimeout(r, 150);
+        });
+        try {
+          return await original(patron, opciones);
+        } finally {
+          enVueloDespues--;
+        }
+      }
+      return original(patron, opciones);
+    };
+
+    const escribirOriginal = banco.caja.escribirArchivo.bind(banco.caja);
+    banco.caja.escribirArchivo = (ruta, contenido) => {
+      orden.push(`escribir:${ruta}`);
+      return escribirOriginal(ruta, contenido);
+    };
+
+    const modelo = new ModeloDeMentira(
+      contesta("", [
+        llamada("buscar", { patron: "antes" }),
+        llamada("escribir_archivo", { ruta: "creado.txt", contenido: "nuevo1\nnuevo2\n" }),
+        llamada("buscar", { patron: "nuevo1" }),
+        llamada("buscar", { patron: "nuevo2" }),
+      ]),
+      contesta("Listo."),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("crea y busca", { maxPasos: 5, alEvento: (e) => banco.eventos.push(e) });
+
+    expect(orden.slice(0, 2)).toEqual(["buscar:antes", "escribir:creado.txt"]);
+    expect(maxEnVueloDespues).toBe(2);
+    expect(eventosRotos(banco.eventos)).toBe("");
+    const resultados = deTipo(banco.eventos, "resultado");
+    expect(resultados[2]?.texto).toContain("creado.txt");
+    expect(resultados[3]?.texto).toContain("creado.txt");
+  });
+
+  it("cortar durante una tanda en paralelo deja eventos e historial sanos", async () => {
+    writeFileSync(path.join(banco.carpeta, "a.txt"), "uno\n");
+    writeFileSync(path.join(banco.carpeta, "b.txt"), "dos\n");
+    const control = new AbortController();
+
+    const original = banco.caja.buscar.bind(banco.caja);
+    banco.caja.buscar = async (patron, opciones) => {
+      await new Promise<void>((r) => setTimeout(r, 40));
+      return original(patron, opciones);
+    };
+
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("buscar", { patron: "uno" }), llamada("buscar", { patron: "dos" })]),
+      contesta("No llega."),
+    );
+    const conversacion = banco.conversacion(modelo);
+    await conversacion.turno("busca", {
+      maxPasos: 5,
+      senal: control.signal,
+      alEvento: (e) => {
+        banco.eventos.push(e);
+        if (e.tipo === "herramienta") setTimeout(() => control.abort(), 10);
+      },
+    });
+
+    expect(deTipo(banco.eventos, "cancelado")).toHaveLength(1);
+    expect(eventosRotos(banco.eventos)).toBe("");
+    expect(historialRoto(conversacion.estado()!.mensajes)).toBe("");
+  });
+});

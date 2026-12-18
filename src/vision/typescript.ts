@@ -60,7 +60,7 @@ interface DatosDelHilo {
 type PeticionAlHilo =
   | { id: number; op: "declaraciones"; archivos: string[]; parecidoA: string | null }
   | { id: number; op: "usos"; proyecto: string[]; archivo: string; pos: number }
-  | { id: number; op: "errores"; aMirar: string[]; proyecto: string[] };
+  | { id: number; op: "errores"; aMirar: string[]; proyecto: string[]; conDependientes?: boolean };
 
 /** Lo que se pide, sin el `id`: eso lo pone quien lo manda. */
 type Pedido =
@@ -245,9 +245,10 @@ function cuerpoDelHilo(ts: Ts, disco: Disco, rutas: Rutas, puerto: Puerto, datos
     return {};
   };
 
-  const servicio = (): ServicioTs => {
-    if (servicioAbierto) return servicioAbierto;
-    const opciones: import("typescript").CompilerOptions = {
+  let opcionesGuardadas: import("typescript").CompilerOptions | null = null;
+  const opcionesDeCompilacion = (): import("typescript").CompilerOptions => {
+    if (opcionesGuardadas !== null) return opcionesGuardadas;
+    opcionesGuardadas = {
       allowJs: true,
       checkJs: false,
       noEmit: true,
@@ -267,6 +268,28 @@ function cuerpoDelHilo(ts: Ts, disco: Disco, rutas: Rutas, puerto: Puerto, datos
       lib: ["lib.esnext.d.ts"],
       ...alias(),
     };
+    return opcionesGuardadas;
+  };
+
+  const hostDeResolucion: import("typescript").ModuleResolutionHost = {
+    fileExists: (f) => permitido(f) && disco.statSync(f, { throwIfNoEntry: false })?.isFile() === true,
+    readFile: leer,
+    directoryExists: (d) => permitido(d) && disco.statSync(d, { throwIfNoEntry: false })?.isDirectory() === true,
+    getCurrentDirectory: () => datos.raiz,
+    getDirectories: (d) => {
+      if (!permitido(d)) return [];
+      try {
+        return disco.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+      } catch {
+        return [];
+      }
+    },
+    useCaseSensitiveFileNames: () => !enWindows,
+  };
+
+  const servicio = (): ServicioTs => {
+    if (servicioAbierto) return servicioAbierto;
+    const opciones = opcionesDeCompilacion();
     servicioAbierto = ts.createLanguageService({
       getCompilationSettings: () => opciones,
       getScriptFileNames: () => archivosActuales,
@@ -278,19 +301,71 @@ function cuerpoDelHilo(ts: Ts, disco: Disco, rutas: Rutas, puerto: Puerto, datos
       getCurrentDirectory: () => datos.raiz,
       getDefaultLibFileName: (o) => ts.getDefaultLibFilePath(o),
       useCaseSensitiveFileNames: () => !enWindows,
-      fileExists: (f) => permitido(f) && disco.statSync(f, { throwIfNoEntry: false })?.isFile() === true,
+      fileExists: hostDeResolucion.fileExists,
       readFile: leer,
-      directoryExists: (d) => permitido(d) && disco.statSync(d, { throwIfNoEntry: false })?.isDirectory() === true,
-      getDirectories: (d) => {
-        if (!permitido(d)) return [];
-        try {
-          return disco.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
-        } catch {
-          return [];
-        }
-      },
+      directoryExists: hostDeResolucion.directoryExists,
+      getDirectories: hostDeResolucion.getDirectories,
     });
     return servicioAbierto;
+  };
+
+  /**
+   * Los archivos del proyecto que importa `f`, cacheados por su version: asi tras
+   * una edicion solo se vuelve a mirar el que cambio y se encuentran en milisegundos
+   * quienes dependen de el (directos y a traves de re-exports) para avisar de errores
+   * cruzados sin analizar un proyecto enorme entero.
+   */
+  const TOPE_DEPENDIENTES = 20;
+  const yaImportados = new Map<string, { version: string; destinos: string[] }>();
+
+  const importadosDe = (f: string): string[] => {
+    const actual = version(f);
+    const guardada = yaImportados.get(f);
+    if (guardada?.version === actual) return guardada.destinos;
+    const destinos: string[] = [];
+    const texto = leer(f);
+    if (texto !== undefined) {
+      const opciones = opcionesDeCompilacion();
+      const vistos = new Set<string>();
+      for (const imp of ts.preProcessFile(texto, true, true).importedFiles) {
+        const resuelto = ts.resolveModuleName(imp.fileName, f, opciones, hostDeResolucion).resolvedModule?.resolvedFileName;
+        if (!resuelto || !permitido(resuelto)) continue;
+        const k = clave(resuelto);
+        if (debajo(k, libreria) || vistos.has(k)) continue;
+        vistos.add(k);
+        destinos.push(k);
+      }
+    }
+    yaImportados.set(f, { version: actual, destinos });
+    return destinos;
+  };
+
+  const dependientesDe = (objetivos: string[], proyecto: string[]): string[] => {
+    const importadores = new Map<string, string[]>();
+    for (const f of proyecto) {
+      for (const destino of importadosDe(f)) {
+        const lista = importadores.get(destino);
+        if (lista) lista.push(f);
+        else importadores.set(destino, [f]);
+      }
+    }
+    const vistos = new Set<string>(objetivos.map(clave));
+    const cola: string[] = [...vistos];
+    const encontrados: string[] = [];
+    while (cola.length > 0 && encontrados.length < TOPE_DEPENDIENTES) {
+      const actual = cola.shift()!;
+      const quienes = importadores.get(actual);
+      if (!quienes) continue;
+      for (const candidato of quienes) {
+        const k = clave(candidato);
+        if (vistos.has(k)) continue;
+        vistos.add(k);
+        encontrados.push(candidato);
+        cola.push(k);
+        if (encontrados.length >= TOPE_DEPENDIENTES) break;
+      }
+    }
+    return encontrados;
   };
 
   const lineaDe = (f: string, pos: number): { numero: number; texto: string } => {
@@ -350,9 +425,11 @@ function cuerpoDelHilo(ts: Ts, disco: Disco, rutas: Rutas, puerto: Puerto, datos
       case "usos":
         archivosActuales = p.proyecto;
         return usos(p.archivo, p.pos);
-      case "errores":
+      case "errores": {
         archivosActuales = p.proyecto;
-        return errores(p.aMirar);
+        const aMirar = p.conDependientes ? [...p.aMirar, ...dependientesDe(p.aMirar, p.proyecto)] : p.aMirar;
+        return errores(aMirar);
+      }
     }
   };
 
@@ -411,8 +488,8 @@ export class VisionTs implements Lenguaje {
     return this.enviar({ op: "usos", proyecto, archivo: declaracion.archivo, pos: declaracion.pos }, corte);
   }
 
-  errores(aMirar: string[], proyecto: string[], corte?: AbortSignal): Promise<Fallo[]> {
-    return this.enviar({ op: "errores", aMirar, proyecto }, corte);
+  errores(aMirar: string[], proyecto: string[], corte?: AbortSignal, conDependientes?: boolean): Promise<Fallo[]> {
+    return this.enviar({ op: "errores", aMirar, proyecto, ...(conDependientes ? { conDependientes } : {}) }, corte);
   }
 
   private abrir(): Worker {
