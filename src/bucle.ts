@@ -24,6 +24,8 @@ import { alVacio, descripcionDeComando } from "./eventos.js";
 import { diferencia } from "./diferencia.js";
 import type { LlamadaDeHerramienta, Mensaje } from "./historial.js";
 import { LIMITE_HISTORIAL, encogerResultadosViejos, historialRoto, podar } from "./historial.js";
+import { DetectorDeEstancamiento, estancamientoApagado } from "./estancamiento.js";
+import type { LlamadaRegistrada } from "./estancamiento.js";
 import { anadir, copiaMarcada, delBucle, loEscribioElBucle, mensajeDe, quitarDelBucle, marcasRotas } from "./marcas.js";
 import type { MensajeDelHistorial, MensajeMarcado, Parte } from "./marcas.js";
 import type { Caja, RutaDeFuera } from "./caja.js";
@@ -688,6 +690,8 @@ export interface OpcionesDeTurno {
    * escritura atomica existe para que no haya "a medias".
    */
   senal?: AbortSignal;
+  /** Por defecto true (salvo ESCUADRON_SIN_ESTANCAMIENTO=1); false para escenarios de referencia fijos. */
+  estancamiento?: boolean;
 }
 
 /**
@@ -1629,6 +1633,7 @@ export class Conversacion implements Motor {
     let cortadasSeguidas = 0;
     /** Ver `VACIAS_SEGUIDAS_MAX`. */
     let vaciasSeguidas = 0;
+    const estancamiento = new DetectorDeEstancamiento();
 
     // El punto de retorno de ESTE turno. Se crea en diferido --justo antes del
     // primer cambio del disco-- y una sola vez. [medido, v1] Crearlo al empezar
@@ -1731,6 +1736,25 @@ export class Conversacion implements Motor {
           `Turno parado: ${VACIAS_SEGUIDAS_MAX} respuestas seguidas llegaron vacias, sin texto ni herramientas, ` +
           `aun pidiendole al modelo que siguiera. Eso suele ser el proveedor (saturado, o cortando sin ` +
           `decirlo), no el encargo: prueba otra vez en un rato, o con otro modelo.` +
+          (enCurso.pudoTocar ? " Lo que escribio antes sigue en el disco." : ""),
+        tocados: this.caja.listaTocados(),
+        pasosUsados: gastados,
+        ...gasto(),
+        ...deshacer(),
+      });
+      return null;
+    };
+
+    /**
+     * Para el turno en Fase 2 de estancamiento. Como `frenar` y `pararPorVacias`:
+     * no setea `this.corte = { como: "error", ... }` porque `TRAS_UN_CORTE.error`
+     * afirma un fallo de red/modelo, no una parada deliberada del bucle.
+     */
+    const pararPorEstancamiento = (motivo: string): null => {
+      alEvento({
+        tipo: "error",
+        texto:
+          `Turno parado por estancamiento: ${motivo}` +
           (enCurso.pudoTocar ? " Lo que escribio antes sigue en el disco." : ""),
         tocados: this.caja.listaTocados(),
         pasosUsados: gastados,
@@ -1927,6 +1951,8 @@ export class Conversacion implements Motor {
       const respondidas = new Set<string>();
       /** Lo que dijo el resultado de cada llamada de la tanda: `terminar` mira si algo fallo (`fallidasEn`). */
       const datosDeLaTanda = new Map<string, DatosDeResultado>();
+      /** Llamadas ejecutadas en este paso para el detector de estancamiento. */
+      const llamadasDelPaso: LlamadaRegistrada[] = [];
       /** Su mensaje `tool`, con los datos pegados (`resultado.ts`): un texto suelto no entra en el historial. */
       const responder = (id: string, de: Resultado): Mensaje => {
         respondidas.add(id);
@@ -2004,6 +2030,14 @@ export class Conversacion implements Motor {
               datos: resultado.datos,
             });
             responder(item.llamada.id, resultado);
+            llamadasDelPaso.push({
+              nombre: item.nombre,
+              args: item.llamada.function.arguments,
+              pista: item.fila.pista,
+              fallo: resultado.datos.fallo,
+              salida: resultado.texto,
+              mutacionExitosa: false,
+            });
           }
           // Si se corto a mitad, esperar a que las lanzadas en paralelo suelten sus hilos/procesos.
           if (interrumpida) await Promise.allSettled(promesas);
@@ -2013,12 +2047,6 @@ export class Conversacion implements Motor {
 
         const llamada = llamadas[indice]!;
         const nombre = llamada.function.name;
-        /** Lo que el bucle no deja ejecutar: un ERROR, con su fila (la `herramienta` va delante). */
-        const negar = (texto: string): void => {
-          const negado = fallido(texto);
-          alEvento({ tipo: "resultado", paso, nombre, texto: negado.texto, datos: negado.datos });
-          responder(llamada.id, negado);
-        };
         let args: unknown = {};
         let argsRotos = "";
         try {
@@ -2026,6 +2054,24 @@ export class Conversacion implements Motor {
         } catch (error) {
           argsRotos = (error as Error).message;
         }
+        const pistaNegada =
+          !argsRotos && typeof args === "object" && args !== null && !Array.isArray(args)
+            ? pistaDe(args as Record<string, unknown>)
+            : "";
+        /** Lo que el bucle no deja ejecutar: un ERROR, con su fila (la `herramienta` va delante). */
+        const negar = (texto: string): void => {
+          const negado = fallido(texto);
+          alEvento({ tipo: "resultado", paso, nombre, texto: negado.texto, datos: negado.datos });
+          responder(llamada.id, negado);
+          llamadasDelPaso.push({
+            nombre,
+            args: llamada.function.arguments,
+            pista: pistaNegada,
+            fallo: true,
+            salida: negado.texto,
+            mutacionExitosa: false,
+          });
+        };
 
         if (nombre === "plan") {
           const pasos = normalizarPlan((args as { pasos?: unknown }).pasos);
@@ -2047,6 +2093,14 @@ export class Conversacion implements Motor {
             );
           }
           responder(llamada.id, resultado);
+          llamadasDelPaso.push({
+            nombre,
+            args: llamada.function.arguments,
+            pista: "",
+            fallo: resultado.datos.fallo,
+            salida: resultado.texto,
+            mutacionExitosa: false,
+          });
           continue;
         }
 
@@ -2324,6 +2378,19 @@ export class Conversacion implements Motor {
 
         const respuesta = responder(llamada.id, resultado);
         if (cambio) this.cambioDe.set(respuesta, cambio);
+        const mutacionExitosa =
+          !datos.fallo &&
+          ((escribe && tocado !== null && tocado.antes !== tocado.despues) ||
+            nombre === "mover" ||
+            nombre === "borrar");
+        llamadasDelPaso.push({
+          nombre,
+          args: llamada.function.arguments,
+          pista,
+          fallo: datos.fallo,
+          salida: resultado.texto,
+          mutacionExitosa,
+        });
       }
 
       if (cerro !== null) {
@@ -2371,25 +2438,42 @@ export class Conversacion implements Motor {
       // y cada uno ya tiene su "llegaron cortados".
       if (cortadasSeguidas >= CORTADAS_SEGUIDAS_MAX) return frenar();
 
+      // Detector de estancamiento en 2 fases (con la tanda ya cerrada y todos
+      // sus `tool` puestos). Las notas del bucle de este paso se juntan en un
+      // solo mensaje `delBucle` para no meter nunca dos `user` seguidos.
+      let avisoDeEstancamiento: string | null = null;
+      if (opciones.estancamiento !== false && !estancamientoApagado() && llamadasDelPaso.length > 0) {
+        const decision = estancamiento.registrarPaso(llamadasDelPaso);
+        if (decision.accion === "parar") return pararPorEstancamiento(decision.motivo);
+        if (decision.accion === "avisar" && gastados < maxPasos) {
+          alEvento({ tipo: "aviso", texto: decision.aviso });
+          avisoDeEstancamiento = decision.paraElModelo;
+        }
+      }
+
       // Con la vuelta cerrada y todos los `tool` puestos, que es el unico
       // momento en el que tocar el historial es seguro.
       encogerResultadosViejos(this.mensajes);
 
       // El aviso va AQUI por lo mismo: un mensaje de usuario metido entre un
       // `tool_call` y su respuesta deja el historial invalido -> 400.
+      const notasDelPaso: string[] = [];
       const quedan = maxPasos - gastados;
       if (quedan > 0 && quedan <= umbralDeAviso(maxPasos) && !avisadoDelFinal) {
         avisadoDelFinal = true;
-        this.mensajes.push(
-          delBucle(
-            `${AVISO_DEL_FINAL}${quedan} pasos de ${maxPasos}. Cierra ya con \`terminar\`, ` +
-              `diciendo honestamente que hiciste y que queda pendiente. No empieces nada nuevo.`,
-          ),
+        notasDelPaso.push(
+          `${AVISO_DEL_FINAL}${quedan} pasos de ${maxPasos}. Cierra ya con \`terminar\`, ` +
+            `diciendo honestamente que hiciste y que queda pendiente. No empieces nada nuevo.`,
         );
         alEvento({
           tipo: "aviso",
           texto: `Quedan ${quedan} pasos de ${maxPasos}: se le ha pedido que cierre.`,
         });
+      }
+      if (avisoDeEstancamiento !== null) notasDelPaso.push(avisoDeEstancamiento);
+
+      if (notasDelPaso.length > 0) {
+        this.mensajes.push(delBucle(notasDelPaso.join("\n\n")));
       }
 
       if (gastados >= maxPasos) break;

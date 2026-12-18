@@ -3989,3 +3989,112 @@ describe("herramientas de solo lectura en paralelo dentro de la misma respuesta"
     expect(historialRoto(conversacion.estado()!.mensajes)).toBe("");
   });
 });
+
+describe("detector de estancamiento en el bucle", () => {
+  it("repeticion exacta 3x avisa (oculto en repasar) y si cambia cierra bien", async () => {
+    writeFileSync(path.join(banco.carpeta, "a.txt"), "hola mundo\n");
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("leer_archivo", { ruta: "a.txt" })]),
+      contesta("", [llamada("leer_archivo", { ruta: "a.txt" })]),
+      contesta("", [llamada("leer_archivo", { ruta: "a.txt" })]),
+      contesta("Listo, ya revise a.txt."),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("revisa a.txt", {
+      maxPasos: 10,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(salida).toBe("Listo, ya revise a.txt.");
+    const avisos = deTipo(banco.eventos, "aviso");
+    expect(avisos.some((a) => /estanc|repit/i.test(a.texto))).toBe(true);
+    // El mensaje inyectado va marcado como `delBucle`, asi que `repasar` no lo pinta como del usuario.
+    const repasados = repasar(conversacion.estado()!.mensajes);
+    const deUsuario = repasados.filter((e) => e.tipo === "usuario");
+    expect(deUsuario).toHaveLength(1);
+    expect(deUsuario[0]!.texto).toBe("revisa a.txt");
+    invariantes(conversacion);
+  });
+
+  it("si insiste 2 pasos tras el aviso para el turno limpio sin atribuirlo a un error de red", async () => {
+    writeFileSync(path.join(banco.carpeta, "a.txt"), "contenido\n");
+    const repetir = () => contesta("", [llamada("leer_archivo", { ruta: "a.txt" })]);
+    const modelo = new ModeloDeMentira(
+      repetir(),
+      repetir(),
+      repetir(), // aviso Fase 1
+      repetir(), // insiste 1
+      repetir(), // insiste 2 -> para Fase 2
+      contesta("Siguiente turno respondido."),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("mira a.txt", {
+      maxPasos: 12,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(salida).toBeNull();
+    expect(modelo.llamadas).toBe(5);
+    const errores = deTipo(banco.eventos, "error");
+    expect(errores).toHaveLength(1);
+    expect(errores[0]!.texto).toMatch(/estancamiento/i);
+    expect(errores[0]!.pasosUsados).toBe(5);
+    invariantes(conversacion);
+
+    // En el turno siguiente NO se pega `TRAS_UN_CORTE.error` (que afirma fallo de red/modelo).
+    const segundo = await conversacion.turno("continua con otro enfoque", {
+      maxPasos: 5,
+      alEvento: () => {},
+    });
+    expect(segundo).toBe("Siguiente turno respondido.");
+    const ultimoEnviado = modelo.vistos.at(-1)!;
+    const ultimoUser = ultimoEnviado.filter((m) => m.role === "user").at(-1)!;
+    expect(ultimoUser.content).not.toContain(TRAS_UN_CORTE.error);
+  });
+
+  it("ciclo legitimo editar -> correr(error) -> editar -> correr(error) no dispara estancamiento", async () => {
+    writeFileSync(path.join(banco.carpeta, "ok.js"), "process.exit(1);\n");
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("leer_archivo", { ruta: "ok.js" })]),
+      contesta("", [llamada("correr", { comando: "node ok.js" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "ok.js", viejo: "process.exit(1);", nuevo: "/* v1 */ process.exit(1);" })]),
+      contesta("", [llamada("correr", { comando: "node ok.js" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "ok.js", viejo: "/* v1 */ process.exit(1);", nuevo: "/* v2 */ process.exit(1);" })]),
+      contesta("", [llamada("correr", { comando: "node ok.js" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "ok.js", viejo: "/* v2 */ process.exit(1);", nuevo: "console.log('ok');" })]),
+      contesta("", [llamada("correr", { comando: "node ok.js" })]),
+      contesta("", [llamada("terminar", { resumen: "Arreglado." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("arregla ok.js", {
+      maxPasos: 15,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(salida).toBe("Arreglado.");
+    expect(deTipo(banco.eventos, "aviso").filter((a) => /estanc|repit/i.test(a.texto))).toEqual([]);
+    invariantes(conversacion);
+  });
+
+  it("ESCUADRON_SIN_ESTANCAMIENTO=1 apaga el detector para A/B", async () => {
+    writeFileSync(path.join(banco.carpeta, "a.txt"), "hola\n");
+    const antes = process.env["ESCUADRON_SIN_ESTANCAMIENTO"];
+    process.env["ESCUADRON_SIN_ESTANCAMIENTO"] = "1";
+    try {
+      const repetir = () => contesta("", [llamada("leer_archivo", { ruta: "a.txt" })]);
+      const modelo = new ModeloDeMentira(repetir(), repetir(), repetir(), repetir(), repetir(), contesta("Hecho."));
+      const conversacion = banco.conversacion(modelo);
+      const salida = await conversacion.turno("mira", {
+        maxPasos: 10,
+        alEvento: (e) => banco.eventos.push(e),
+      });
+      expect(salida).toBe("Hecho.");
+      expect(modelo.llamadas).toBe(6);
+      expect(deTipo(banco.eventos, "aviso")).toEqual([]);
+      invariantes(conversacion);
+    } finally {
+      if (antes === undefined) delete process.env["ESCUADRON_SIN_ESTANCAMIENTO"];
+      else process.env["ESCUADRON_SIN_ESTANCAMIENTO"] = antes;
+    }
+  });
+});
