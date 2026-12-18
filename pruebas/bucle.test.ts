@@ -4101,7 +4101,7 @@ describe("detector de estancamiento en el bucle", () => {
 
 describe("auto-compactacion iterativa y recuperacion ante contexto lleno", () => {
   it("reutiliza el prefijo cacheado al compactar (mismo system, sin trozo, tokens contados, AbortSignal) y olvida leidos fuera de cola", async () => {
-    writeFileSync(path.join(banco.carpeta, "viejo.txt"), "V".repeat(12_000));
+    writeFileSync(path.join(banco.carpeta, "viejo.txt"), `${"V".repeat(60)}\n`.repeat(120));
     writeFileSync(path.join(banco.carpeta, "reciente.txt"), "contenido corto\n");
 
     const envAntes = process.env["ESCUADRON_CONTEXTO"];
@@ -4117,7 +4117,7 @@ describe("auto-compactacion iterativa y recuperacion ante contexto lleno", () =>
         pasoMock++;
         if (pasoMock === 1) {
           return {
-            texto: "",
+            texto: "Notas largas del analisis inicial: " + "A".repeat(7_000),
             llamadas: [llamada("leer_archivo", { ruta: "viejo.txt" })],
             uso: { entrada: 1_500, salida: 50, total: 1_550 },
           };
@@ -4254,7 +4254,7 @@ describe("auto-compactacion iterativa y recuperacion ante contexto lleno", () =>
   });
 
   it("fallback resumenMecanico cuando la llamada de compactacion devuelve vacio o intenta llamar herramientas (sin ejecutarlas)", async () => {
-    writeFileSync(path.join(banco.carpeta, "grande.txt"), "G".repeat(35_000));
+    writeFileSync(path.join(banco.carpeta, "grande.txt"), `${"G".repeat(60)}\n`.repeat(400));
     const envAntes = process.env["ESCUADRON_CONTEXTO"];
     process.env["ESCUADRON_CONTEXTO"] = "16000";
     try {
@@ -4313,6 +4313,109 @@ describe("auto-compactacion iterativa y recuperacion ante contexto lleno", () =>
     } finally {
       if (antes === undefined) delete process.env["ESCUADRON_SIN_COMPACTAR"];
       else process.env["ESCUADRON_SIN_COMPACTAR"] = antes;
+    }
+  });
+
+  it("no compacta proactivamente por ahorros marginales (anti-thrashing cuando system+tools ya llenan el umbral)", async () => {
+    // [medido en vivo, OpenRouter z-ai/glm-5.3:free con ESCUADRON_CONTEXTO=16000]
+    // Sin umbral minimo de historial/ahorro, disparaba compactacion en cada paso
+    // ahorrando 92 caracteres (`9372 -> 9280`) y destruyendo el KV-cache.
+    writeFileSync(path.join(banco.carpeta, "corto.txt"), "linea 1\nlinea 2\n");
+    const envAntes = process.env["ESCUADRON_CONTEXTO"];
+    process.env["ESCUADRON_CONTEXTO"] = "16000";
+    try {
+      let llamadas = 0;
+      const pedir: Pedir = async () => {
+        llamadas++;
+        if (llamadas === 1) {
+          return {
+            texto: "",
+            llamadas: [llamada("leer_archivo", { ruta: "corto.txt" })],
+            // Simula tools+system ya superando el umbral (6.246 tokens) con historial muy corto.
+            uso: { entrada: 7_000, salida: 40, total: 7_040 },
+          };
+        }
+        return {
+          texto: "Leido sin compactar de balde.",
+          llamadas: [],
+          uso: { entrada: 7_050, salida: 30, total: 7_080 },
+        };
+      };
+
+      const conversacion = new Conversacion(banco.caja, pedir, "m");
+      const salida = await conversacion.turno("lee corto.txt", {
+        maxPasos: 6,
+        alEvento: (e) => banco.eventos.push(e),
+      });
+
+      expect(salida).toBe("Leido sin compactar de balde.");
+      // Solo las 2 llamadas normales: ninguna llamada extra de compactacion.
+      expect(llamadas).toBe(2);
+      expect(deTipo(banco.eventos, "aviso").some((a) => a.texto.includes("Contexto compactado"))).toBe(false);
+      invariantes(conversacion);
+    } finally {
+      if (envAntes === undefined) delete process.env["ESCUADRON_CONTEXTO"];
+      else process.env["ESCUADRON_CONTEXTO"] = envAntes;
+    }
+  });
+
+  it("en compactacion proactiva conserva intacta la ultima tanda de herramientas no leida si cabe en la ventana", async () => {
+    writeFileSync(path.join(banco.carpeta, "viejo.txt"), `${"V".repeat(60)}\n`.repeat(80));
+    writeFileSync(path.join(banco.carpeta, "reciente.txt"), `DATO_CLAVE_RECIENTE\n${`${"R".repeat(60)}\n`.repeat(95)}`);
+    const envAntes = process.env["ESCUADRON_CONTEXTO"];
+    process.env["ESCUADRON_CONTEXTO"] = "16000";
+    try {
+      const peticiones: Mensaje[][] = [];
+      let pasoMock = 0;
+      const pedir: Pedir = async (mensajes) => {
+        peticiones.push(structuredClone(mensajes));
+        pasoMock++;
+        if (pasoMock === 1) {
+          return {
+            texto: "Analisis previo extenso: " + "P".repeat(8_000),
+            llamadas: [llamada("leer_archivo", { ruta: "viejo.txt" })],
+            uso: { entrada: 1_500, salida: 40, total: 1_540 },
+          };
+        }
+        if (pasoMock === 2) {
+          return {
+            texto: "",
+            llamadas: [llamada("leer_archivo", { ruta: "reciente.txt" })],
+            uso: { entrada: 14_000, salida: 40, total: 14_040 },
+          };
+        }
+        if (pasoMock === 3) {
+          // Debe ser la llamada de compactacion (no un paso normal).
+          expect(mensajes.at(-1)?.content).toContain("COMPACTACIÓN DE CONTEXTO");
+          return {
+            texto: "## Objetivo y restricciones del usuario\nLeer.\n## Estado actual y siguiente paso concreto\nSeguir.",
+            llamadas: [],
+            uso: { entrada: 14_200, salida: 100, total: 14_300 },
+          };
+        }
+        return {
+          texto: "Vi DATO_CLAVE_RECIENTE.",
+          llamadas: [],
+          uso: { entrada: 5_000, salida: 30, total: 5_030 },
+        };
+      };
+
+      const conversacion = new Conversacion(banco.caja, pedir, "m");
+      const salida = await conversacion.turno("lee viejo y reciente", {
+        maxPasos: 6,
+        alEvento: (e) => banco.eventos.push(e),
+      });
+
+      expect(salida).toBe("Vi DATO_CLAVE_RECIENTE.");
+      expect(peticiones).toHaveLength(4);
+      // En la peticion posterior a compactar (indice 3), el resultado de `reciente.txt` sigue entero!
+      const vistaPostCompactar = peticiones[3]!;
+      expect(vistaPostCompactar.some((m) => m.role === "tool" && m.content.includes("DATO_CLAVE_RECIENTE"))).toBe(true);
+      expect(historialRoto(vistaPostCompactar)).toBe("");
+      invariantes(conversacion);
+    } finally {
+      if (envAntes === undefined) delete process.env["ESCUADRON_CONTEXTO"];
+      else process.env["ESCUADRON_CONTEXTO"] = envAntes;
     }
   });
 });

@@ -33,13 +33,17 @@ import {
   tamano,
 } from "./historial.js";
 import {
+  AHORRO_MIN_PROACTIVO,
   COLA_CALIENTE_CHARS,
+  FACTOR_AHORRO_PROACTIVO,
   MAX_RECUPERACIONES_CONTEXTO,
+  MIN_HISTORIAL_PARA_COMPACTAR,
   TOPE_RESUMEN,
   armarResumenCompactado,
   compactacionApagada,
   contextoConfigurado,
   excedePresupuesto,
+  inicioDeUltimaTanda,
   instruccionDeCompactacion,
   limiteDeCaracteres,
   resumenMecanico,
@@ -1870,16 +1874,34 @@ export class Conversacion implements Motor {
     ): Promise<boolean> => {
       const minimo = this.compactacion !== null ? this.compactacion.desde : 1;
       const limiteChars = limiteDeCaracteres(presupuestoActual());
-      const presupuestoCola = Math.min(COLA_CALIENTE_CHARS, Math.floor(limiteChars * 0.35));
+      const tamanoSinSistema = tamano(vistaActual.slice(1));
+      if (!forzado && tamanoSinSistema < MIN_HISTORIAL_PARA_COMPACTAR) {
+        return false;
+      }
 
-      let nuevaFrontera = buscarFronteraDeCola(this.mensajes, presupuestoCola, minimo);
+      // En modo proactivo (`!forzado`), conservar la ultima tanda de herramientas
+      // aun no leida por el modelo si cabe por si sola en la ventana: borrarla
+      // obligaba al modelo a releer el mismo archivo en bucle.
+      let maxFrontera = this.mensajes.length;
+      if (!forzado) {
+        const ultimaTanda = inicioDeUltimaTanda(this.mensajes, minimo);
+        if (ultimaTanda < this.mensajes.length && tamano(this.mensajes.slice(ultimaTanda)) <= limiteChars) {
+          maxFrontera = ultimaTanda;
+        }
+      }
+
+      const presupuestoCola = Math.min(COLA_CALIENTE_CHARS, Math.floor(limiteChars * 0.35));
+      let nuevaFrontera = Math.min(buscarFronteraDeCola(this.mensajes, presupuestoCola, minimo), maxFrontera);
       if (nuevaFrontera <= minimo && forzado) {
-        nuevaFrontera = buscarFronteraDeCola(this.mensajes, Math.floor(presupuestoCola / 2), minimo);
+        nuevaFrontera = Math.min(buscarFronteraDeCola(this.mensajes, Math.floor(presupuestoCola / 2), minimo), maxFrontera);
       }
       if (nuevaFrontera <= minimo) {
-        nuevaFrontera = this.mensajes.length;
+        nuevaFrontera = maxFrontera;
       }
-      if (nuevaFrontera <= minimo && this.compactacion !== null && nuevaFrontera === this.mensajes.length) {
+      if (nuevaFrontera <= minimo) {
+        return false;
+      }
+      if (!forzado && tamano(this.mensajes.slice(minimo, nuevaFrontera)) < AHORRO_MIN_PROACTIVO) {
         return false;
       }
 
@@ -1938,15 +1960,19 @@ export class Conversacion implements Motor {
       let candidato = construir(nuevaFrontera, cuerpoInicial);
       let nuevaVista = vistaParaElModelo(this.mensajes, candidato, texto);
 
-      if (tamano(nuevaVista) >= tamano(vistaActual) && nuevaFrontera < this.mensajes.length) {
-        nuevaFrontera = this.mensajes.length;
+      if (tamano(nuevaVista) >= tamano(vistaActual) && nuevaFrontera < maxFrontera) {
+        nuevaFrontera = maxFrontera;
         const cuerpoTotal =
           resumenCrudo ?? resumenMecanico(this.mensajes.slice(minimo, nuevaFrontera), texto, this.compactacion?.resumen);
         candidato = construir(nuevaFrontera, cuerpoTotal);
         nuevaVista = vistaParaElModelo(this.mensajes, candidato, texto);
       }
 
-      if (tamano(nuevaVista) >= tamano(vistaActual)) {
+      const ahorro = tamano(vistaActual) - tamano(nuevaVista);
+      const ahorroMinimo = forzado
+        ? 1
+        : Math.max(AHORRO_MIN_PROACTIVO, Math.floor(tamanoSinSistema * FACTOR_AHORRO_PROACTIVO));
+      if (ahorro < ahorroMinimo) {
         return false;
       }
 

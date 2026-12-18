@@ -20,6 +20,17 @@ export const COLA_CALIENTE_CHARS = 32_000;
 /** Maximo de recuperaciones reactivas ante contexto lleno por turno (anti-bucle). */
 export const MAX_RECUPERACIONES_CONTEXTO = 2;
 
+/**
+ * Minimo de caracteres de conversacion (sin `system`) para que la compactacion
+ * proactiva tenga sentido: por debajo, resumir no libera sitio real y solo
+ * quema una llamada extra rompiendo el KV-cache [medido en vivo, OpenRouter 18-12].
+ */
+export const MIN_HISTORIAL_PARA_COMPACTAR = 6_000;
+
+/** Ahorro minimo exigido en compactacion proactiva para no compactar por 90 chars. */
+export const AHORRO_MIN_PROACTIVO = 2_000;
+export const FACTOR_AHORRO_PROACTIVO = 0.2;
+
 const VENTANA_MIN = 4_096;
 const VENTANA_MAX = 10_000_000;
 const CHARS_POR_TOKEN_MIN = 2.0;
@@ -152,6 +163,25 @@ export function vistaParaElModelo(
     content: limpio ? `${compactacion.resumen}\n\nEncargo actual del usuario: ${limpio}` : compactacion.resumen,
   };
   return [sistema, puente, ...cola];
+}
+
+/**
+ * Indice donde empieza la ultima tanda `assistant(tool_calls) -> tool...` al
+ * final de `mensajes` (aun no leida por el modelo), o `mensajes.length` si no
+ * hay tanda abierta al final. La compactacion proactiva la conserva entera
+ * siempre que quepa en la ventana, para no borrar lo que el modelo acaba de leer.
+ */
+export function inicioDeUltimaTanda(mensajes: Mensaje[], minimo = 1): number {
+  let i = mensajes.length - 1;
+  // Saltar notas `delBucle` que el bucle mete justo tras la tanda `tool`.
+  while (i >= minimo && mensajes[i]!.role === "user") i--;
+  if (i < minimo || mensajes[i]!.role !== "tool") return mensajes.length;
+  while (i >= minimo && mensajes[i]!.role === "tool") i--;
+  if (i >= minimo) {
+    const apertura = mensajes[i]!;
+    if (apertura.role === "assistant" && apertura.tool_calls?.length) return i;
+  }
+  return mensajes.length;
 }
 
 /**
