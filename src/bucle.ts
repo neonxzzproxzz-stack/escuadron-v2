@@ -23,7 +23,31 @@ import type {
 import { alVacio, descripcionDeComando } from "./eventos.js";
 import { diferencia } from "./diferencia.js";
 import type { LlamadaDeHerramienta, Mensaje } from "./historial.js";
-import { LIMITE_HISTORIAL, encogerResultadosViejos, historialRoto, podar } from "./historial.js";
+import {
+  LIMITE_HISTORIAL,
+  buscarFronteraDeCola,
+  encogerResultadosViejos,
+  esFronteraLimpia,
+  historialRoto,
+  podar,
+  tamano,
+} from "./historial.js";
+import {
+  COLA_CALIENTE_CHARS,
+  MAX_RECUPERACIONES_CONTEXTO,
+  TOPE_RESUMEN,
+  armarResumenCompactado,
+  compactacionApagada,
+  contextoConfigurado,
+  excedePresupuesto,
+  instruccionDeCompactacion,
+  limiteDeCaracteres,
+  resumenMecanico,
+  rutasEnCola,
+  vistaParaElModelo,
+} from "./compactar.js";
+import type { EstadoDeCompactacion, PresupuestoDeContexto, UsoEntradaObservado } from "./compactar.js";
+import { MAX_TOKENS, esContextoLleno, techoDeContextoEnError } from "./modelo.js";
 import { DetectorDeEstancamiento, estancamientoApagado } from "./estancamiento.js";
 import type { LlamadaRegistrada } from "./estancamiento.js";
 import { anadir, copiaMarcada, delBucle, loEscribioElBucle, mensajeDe, quitarDelBucle, marcasRotas } from "./marcas.js";
@@ -692,6 +716,8 @@ export interface OpcionesDeTurno {
   senal?: AbortSignal;
   /** Por defecto true (salvo ESCUADRON_SIN_ESTANCAMIENTO=1); false para escenarios de referencia fijos. */
   estancamiento?: boolean;
+  /** Por defecto true (salvo ESCUADRON_SIN_COMPACTAR=1); false conserva `podar` puro para pruebas historicas. */
+  compactar?: boolean;
 }
 
 /**
@@ -996,6 +1022,11 @@ export interface EstadoDeConversacion {
    * escribio. Solo para la ventana: no llega al modelo. Desde el 18-11-2026.
    */
   horas?: Array<{ mensaje: number; cuando: string }>;
+  /**
+   * Checkpoint de auto-compactacion (indice 0-based sobre `mensajes` y resumen
+   * anclado). Opcional: hilos de versiones anteriores no lo traen.
+   */
+  compactacion?: EstadoDeCompactacion;
 }
 
 export class Conversacion implements Motor {
@@ -1080,6 +1111,12 @@ export class Conversacion implements Motor {
   private readonly horaDe = new WeakMap<Mensaje, string>();
   /** Foto resumida del proyecto y git al empezar el turno; vacia si no hay archivos ni repo o con ESCUADRON_SIN_MAPA=1. */
   private mapa = "";
+  /** Checkpoint de auto-compactacion en memoria (`desde` es indice 1-based en `this.mensajes`). */
+  private compactacion: EstadoDeCompactacion | null = null;
+  /** Ultimo uso real de entrada reportado por el proveedor para esta vista, para estimar densidad chars/token. */
+  private ultimoUsoEntrada: UsoEntradaObservado | null = null;
+  /** Ventana real de tokens aprendida de un error de contexto lleno del proveedor. */
+  private contextoDescubierto: number | null = null;
 
   constructor(
     readonly caja: Caja,
@@ -1125,6 +1162,8 @@ export class Conversacion implements Motor {
     // contestar tampoco cuenta. Antes de que nadie conteste no hay nada que avisar.
     this.modeloActual = modelo;
     this.pedir = pedir;
+    this.ultimoUsoEntrada = null;
+    this.contextoDescubierto = null;
   }
 
   /**
@@ -1270,6 +1309,12 @@ export class Conversacion implements Motor {
       const cuando = this.horaDe.get(mensaje);
       return cuando ? [{ mensaje: i, cuando }] : [];
     });
+    const compactacion =
+      this.compactacion !== null &&
+      this.compactacion.desde >= 1 &&
+      this.compactacion.desde <= this.mensajes.length
+        ? { desde: this.compactacion.desde - 1, resumen: this.compactacion.resumen }
+        : undefined;
     // Agotar los pasos va aparte de `corte` (ver `sinPasos`).
     const como = this.corte?.como ?? null;
     const corte = como === "usuario" || como === "error" ? como : null;
@@ -1287,6 +1332,7 @@ export class Conversacion implements Motor {
         ...(this.deshecho ? { deshecho: this.deshecho } : {}),
         ...(cambios.length ? { cambios } : {}),
         ...(horas.length ? { horas } : {}),
+        ...(compactacion ? { compactacion } : {}),
       }),
     };
   }
@@ -1305,6 +1351,21 @@ export class Conversacion implements Motor {
     if (roto) throw new Error(`el hilo no se puede retomar: ${roto}`);
     const copia = copiaMarcada(estado.mensajes);
     this.mensajes.push(...copia);
+    if (estado.compactacion) {
+      const { desde, resumen } = estado.compactacion;
+      if (
+        !Number.isInteger(desde) ||
+        desde < 0 ||
+        desde > copia.length ||
+        !resumen.trim() ||
+        resumen.length > TOPE_RESUMEN ||
+        !esFronteraLimpia(this.mensajes, desde + 1)
+      ) {
+        this.mensajes.splice(1);
+        throw new Error(`el hilo no se puede retomar: compactacion invalida (${desde})`);
+      }
+      this.compactacion = { desde: desde + 1, resumen };
+    }
     // Cada cambio, a su resultado; uno que no apunte a un `tool` no se toma (lo de disco no se da por bueno).
     for (const { mensaje, cambio } of estado.cambios ?? []) {
       const respuesta = copia[mensaje];
@@ -1549,8 +1610,15 @@ export class Conversacion implements Motor {
     // mensaje o se perdia, y el de un turno ya podado, bajo el de uno que sigue.
     // Su hora va con el mensaje (nuevo o juntado, que es el ultimo): asi `podar` no la mueve.
     this.horaDe.set(this.mensajes.at(-1)!, new Date().toISOString());
-    const quitados = podar(this.mensajes, LIMITE_HISTORIAL);
-    for (const de of this.puntosPropios.values()) de.mensaje -= quitados;
+    const compactacionActiva = opciones.compactar !== false && !compactacionApagada();
+    if (!compactacionActiva) {
+      const quitados = podar(this.mensajes, LIMITE_HISTORIAL);
+      for (const de of this.puntosPropios.values()) de.mensaje -= quitados;
+      if (this.compactacion !== null && quitados > 0) {
+        const ajustado = this.compactacion.desde - quitados;
+        this.compactacion = ajustado > 1 ? { ...this.compactacion, desde: ajustado } : null;
+      }
+    }
     // El mensaje del usuario de este turno, contado como en `estado` (sin el
     // sistema): de el colgara el punto. Siempre el ultimo, nuevo o juntado, y
     // `podar` no se lo lleva nunca; contado DESPUES de podar, que lo mueve.
@@ -1629,6 +1697,10 @@ export class Conversacion implements Motor {
     let ultimoPlan = "";
     /** Los pasos del ultimo plan que no estan hechos: frenan el cierre con texto. */
     let pendientesDelPlan: string[] = [];
+    /** Version legible del plan actual para el bloque verificado al compactar. */
+    let planActualLineas: string[] = [];
+    /** Cuantas veces se recupero de un error de contexto lleno en este turno. */
+    let recuperacionesDeContexto = 0;
     /** Ver `CORTADAS_SEGUIDAS_MAX`. */
     let cortadasSeguidas = 0;
     /** Ver `VACIAS_SEGUIDAS_MAX`. */
@@ -1764,6 +1836,130 @@ export class Conversacion implements Motor {
       return null;
     };
 
+    const presupuestoActual = (): PresupuestoDeContexto => ({
+      ventanaTokens: contextoConfigurado() ?? this.contextoDescubierto,
+      maxTokensSalida: MAX_TOKENS,
+      ultimoUso: this.ultimoUsoEntrada,
+    });
+
+    /**
+     * Nivel 1 (micro-compactacion por epocas) solo sobre la cola activa:
+     * evita encoger mensajes de la cola por culpa de turnos ya resumidos y
+     * mantiene intacto el transcript anterior para `repasar`.
+     */
+    const encogerActivo = (): boolean => {
+      const inicio = this.compactacion !== null ? this.compactacion.desde : 1;
+      const limiteTotal = limiteDeCaracteres(presupuestoActual());
+      const limiteActivo = Math.max(4_000, limiteTotal - (this.compactacion?.resumen.length ?? 0));
+      if (inicio <= 1) {
+        return encogerResultadosViejos(this.mensajes, limiteActivo);
+      }
+      const vistaMutable: MensajeDelHistorial[] = [this.mensajes[0]!, ...this.mensajes.slice(inicio)];
+      return encogerResultadosViejos(vistaMutable, limiteActivo);
+    };
+
+    /**
+     * Nivel 2 (auto-compactacion iterativa anclada): reutiliza el prefijo
+     * cacheado al pedir el resumen, cae a `resumenMecanico` si falla o intenta
+     * llamar herramientas, verifica progreso real y limpia `Caja.leidos`.
+     */
+    const compactarContexto = async (
+      pasoActual: number,
+      vistaActual: Mensaje[],
+      forzado: boolean,
+    ): Promise<boolean> => {
+      const minimo = this.compactacion !== null ? this.compactacion.desde : 1;
+      const limiteChars = limiteDeCaracteres(presupuestoActual());
+      const presupuestoCola = Math.min(COLA_CALIENTE_CHARS, Math.floor(limiteChars * 0.35));
+
+      let nuevaFrontera = buscarFronteraDeCola(this.mensajes, presupuestoCola, minimo);
+      if (nuevaFrontera <= minimo && forzado) {
+        nuevaFrontera = buscarFronteraDeCola(this.mensajes, Math.floor(presupuestoCola / 2), minimo);
+      }
+      if (nuevaFrontera <= minimo) {
+        nuevaFrontera = this.mensajes.length;
+      }
+      if (nuevaFrontera <= minimo && this.compactacion !== null && nuevaFrontera === this.mensajes.length) {
+        return false;
+      }
+
+      const instruccion = instruccionDeCompactacion(this.compactacion !== null);
+      const ultimoDeVista = vistaActual.at(-1);
+      const mensajesDeResumen: Mensaje[] =
+        ultimoDeVista !== undefined && ultimoDeVista.role === "user"
+          ? [...vistaActual.slice(0, -1), { role: "user", content: `${ultimoDeVista.content}\n\n${instruccion}` }]
+          : [...vistaActual, { role: "user", content: instruccion }];
+
+      // Suprime `trozo` y `preparando`: el resumen es interno y no sale como respuesta del asistente.
+      const alEventoSinTrozo: AlEvento = (evento) => {
+        if (evento.tipo === "trozo" || evento.tipo === "preparando") return;
+        alEvento(evento);
+      };
+
+      let resumenCrudo: string | null = null;
+      enCurso.pidiendo = true;
+      try {
+        const respResumen = await this.pedir(mensajesDeResumen, {
+          paso: pasoActual,
+          alEvento: alEventoSinTrozo,
+          conPermiso: Boolean(opciones.permiso),
+          ...(opciones.senal ? { senal: opciones.senal } : {}),
+        });
+        contador.anadir(respResumen.uso ?? null);
+        if (!respResumen.cortada && respResumen.llamadas.length === 0 && respResumen.texto.trim()) {
+          resumenCrudo = respResumen.texto.trim();
+        }
+      } catch {
+        if (cortado()) return false;
+      } finally {
+        enCurso.pidiendo = false;
+      }
+      if (cortado()) return false;
+
+      const leidosAntes = [...this.caja.leidos.keys()].map((abs) => {
+        const rel = path.relative(this.caja.raiz, abs);
+        return rel && !rel.startsWith("..") ? rel.replace(/\\/g, "/") : abs;
+      });
+      const estadoMaquina = {
+        planActual: planActualLineas,
+        tocadosEnTurno: this.caja.listaTocados(),
+        sinVerificar: [...sinVerificar],
+        ultimaFallida,
+        leidosAntes,
+      };
+
+      const construir = (frontera: number, cuerpo: string): EstadoDeCompactacion => ({
+        desde: frontera,
+        resumen: armarResumenCompactado(cuerpo, estadoMaquina),
+      });
+
+      const cuerpoInicial =
+        resumenCrudo ?? resumenMecanico(this.mensajes.slice(minimo, nuevaFrontera), texto, this.compactacion?.resumen);
+      let candidato = construir(nuevaFrontera, cuerpoInicial);
+      let nuevaVista = vistaParaElModelo(this.mensajes, candidato, texto);
+
+      if (tamano(nuevaVista) >= tamano(vistaActual) && nuevaFrontera < this.mensajes.length) {
+        nuevaFrontera = this.mensajes.length;
+        const cuerpoTotal =
+          resumenCrudo ?? resumenMecanico(this.mensajes.slice(minimo, nuevaFrontera), texto, this.compactacion?.resumen);
+        candidato = construir(nuevaFrontera, cuerpoTotal);
+        nuevaVista = vistaParaElModelo(this.mensajes, candidato, texto);
+      }
+
+      if (tamano(nuevaVista) >= tamano(vistaActual)) {
+        return false;
+      }
+
+      this.compactacion = candidato;
+      this.ultimoUsoEntrada = null;
+      this.caja.olvidarLeidosSalvo(rutasEnCola(this.mensajes.slice(nuevaFrontera)));
+      alEvento({
+        tipo: "aviso",
+        texto: `Contexto compactado (${tamano(vistaActual).toLocaleString("es")} → ${tamano(nuevaVista).toLocaleString("es")} caracteres).`,
+      });
+      return true;
+    };
+
     for (let vuelta = 0; vuelta < maxPasos + gratis; vuelta++) {
       if (cortado()) return cancelar(false);
       const paso = gastados + 1;
@@ -1785,34 +1981,78 @@ export class Conversacion implements Motor {
         }
         return alEvento(existsSync(real) ? evento : { ...evento, archivoNuevo: true });
       };
+
+      // Nivel 1 + Nivel 2 proactivo antes de pedir al modelo.
+      let paraElModelo: Mensaje[] = compactacionActiva
+        ? vistaParaElModelo(this.mensajes, this.compactacion, texto)
+        : this.mensajes;
+      if (compactacionActiva && excedePresupuesto(paraElModelo, presupuestoActual())) {
+        encogerActivo();
+        paraElModelo = vistaParaElModelo(this.mensajes, this.compactacion, texto);
+        if (excedePresupuesto(paraElModelo, presupuestoActual())) {
+          await compactarContexto(paso, paraElModelo, false);
+          if (cortado()) return cancelar(false);
+          paraElModelo = vistaParaElModelo(this.mensajes, this.compactacion, texto);
+        }
+      }
+
       // Mientras esto es true, lo que se lleve un Ctrl+C no entra en la cuenta:
       // el proveedor puede cobrar esta peticion y aun no ha dicho cuanto.
-      enCurso.pidiendo = true;
-      try {
-        respuesta = await this.pedir(this.mensajes, {
-          paso,
-          alEvento: conArchivoNuevo,
-          conPermiso: Boolean(opciones.permiso),
-          ...(opciones.senal ? { senal: opciones.senal } : {}),
-        });
-        // `null` no es cero: es "el proveedor no lo dijo", y el contador lo
-        // apunta como hueco en vez de sumarle un 0 que parece un dato.
-        contador.anadir(respuesta.uso ?? null);
-      } catch (error) {
-        // Cortar no es fallar: nada se rompio, la persona pidio parar.
-        if (cortado()) return cancelar(true);
-        this.corte = { como: "error", turno: { modelo: this.modelo, pudoTocar: enCurso.pudoTocar } };
-        // Lo escrito SIGUE en el disco aunque el API se caiga, asi que el punto
-        // viaja tambien aqui: es cuando mas falta hace el boton de deshacer.
-        alEvento({
-          tipo: "error",
-          texto: `${(error as Error).name}: ${(error as Error).message}`,
-          tocados: this.caja.listaTocados(),
-          ...deshacer(),
-        });
-        return null;
-      } finally {
-        enCurso.pidiendo = false;
+      for (;;) {
+        enCurso.pidiendo = true;
+        try {
+          respuesta = await this.pedir(paraElModelo, {
+            paso,
+            alEvento: conArchivoNuevo,
+            conPermiso: Boolean(opciones.permiso),
+            ...(opciones.senal ? { senal: opciones.senal } : {}),
+          });
+          // `null` no es cero: es "el proveedor no lo dijo", y el contador lo
+          // apunta como hueco en vez de sumarle un 0 que parece un dato.
+          contador.anadir(respuesta.uso ?? null);
+          if (respuesta.uso !== null && respuesta.uso !== undefined && respuesta.uso.entrada > 0) {
+            this.ultimoUsoEntrada = { tokens: respuesta.uso.entrada, charsVista: tamano(paraElModelo) };
+          }
+          break;
+        } catch (error) {
+          // Cortar no es fallar: nada se rompio, la persona pidio parar.
+          if (cortado()) return cancelar(true);
+          // Recuperacion reactiva ante contexto lleno: aprende la ventana real si
+          // el error la declara, compacta exigiendo progreso y reintenta (max. 2/turno).
+          if (
+            compactacionActiva &&
+            esContextoLleno(error) &&
+            recuperacionesDeContexto < MAX_RECUPERACIONES_CONTEXTO
+          ) {
+            const techo = techoDeContextoEnError(error);
+            if (techo !== null) {
+              this.contextoDescubierto =
+                this.contextoDescubierto === null ? techo : Math.min(this.contextoDescubierto, techo);
+            }
+            recuperacionesDeContexto++;
+            enCurso.pidiendo = false;
+            const antesChars = tamano(paraElModelo);
+            const compacto = await compactarContexto(paso, paraElModelo, true);
+            if (cortado()) return cancelar(false);
+            const nuevaVista = vistaParaElModelo(this.mensajes, this.compactacion, texto);
+            if (compacto && tamano(nuevaVista) < antesChars) {
+              paraElModelo = nuevaVista;
+              continue;
+            }
+          }
+          this.corte = { como: "error", turno: { modelo: this.modelo, pudoTocar: enCurso.pudoTocar } };
+          // Lo escrito SIGUE en el disco aunque el API se caiga, asi que el punto
+          // viaja tambien aqui: es cuando mas falta hace el boton de deshacer.
+          alEvento({
+            tipo: "error",
+            texto: `${(error as Error).name}: ${(error as Error).message}`,
+            tocados: this.caja.listaTocados(),
+            ...deshacer(),
+          });
+          return null;
+        } finally {
+          enCurso.pidiendo = false;
+        }
       }
       // La respuesta llego, pero la persona ya habia cortado: no se guarda ni se
       // ejecuta nada de ella. Lo que costo, si ya esta contado.
@@ -2083,6 +2323,7 @@ export class Conversacion implements Motor {
             planUtil ||= huella !== ultimoPlan;
             ultimoPlan = huella;
             pendientesDelPlan = pasos.filter((p) => p.estado !== "hecho").map((p) => p.texto);
+            planActualLineas = pasos.map((p) => `[${p.estado}] ${p.texto}`);
             alEvento({ tipo: "plan", paso, pasos });
             const hechos = pasos.filter((p) => p.estado === "hecho").length;
             resultado = bien(`Plan actualizado: ${hechos}/${pasos.length} pasos hechos.`);
@@ -2453,7 +2694,7 @@ export class Conversacion implements Motor {
 
       // Con la vuelta cerrada y todos los `tool` puestos, que es el unico
       // momento en el que tocar el historial es seguro.
-      encogerResultadosViejos(this.mensajes);
+      encogerActivo();
 
       // El aviso va AQUI por lo mismo: un mensaje de usuario metido entre un
       // `tool_call` y su respuesta deja el historial invalido -> 400.

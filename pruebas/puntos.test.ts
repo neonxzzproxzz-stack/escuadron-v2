@@ -1041,10 +1041,10 @@ describe("deshacer desde la conversacion, entre turnos", () => {
       const c = conRed(new ModeloDeMentira(
         escribe("a.md"), termina(), escribe("b.md"), termina(), escribe("c.md"), termina(),
       ), red);
-      await turnoDe(c, uno);
-      await turnoDe(c, dos);
+      await c.turno(uno, { maxPasos: 8, alEvento: (e) => banco.eventos.push(e), compactar: false });
+      await c.turno(dos, { maxPasos: 8, alEvento: (e) => banco.eventos.push(e), compactar: false });
       const antes = c.estado()!;
-      await turnoDe(c, tres);
+      await c.turno(tres, { maxPasos: 8, alEvento: (e) => banco.eventos.push(e), compactar: false });
       const despues = c.estado()!;
       const [p1, p2, p3] = puntos();
 

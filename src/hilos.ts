@@ -41,7 +41,8 @@ import path from "node:path";
 import { z } from "zod";
 
 import type { EstadoDeConversacion } from "./bucle.js";
-import { historialRoto } from "./historial.js";
+import { TOPE_RESUMEN } from "./compactar.js";
+import { esFronteraLimpia, historialRoto } from "./historial.js";
 import { marcaPorElTexto } from "./hilos-viejos.js";
 import { marcar, marcasParaGuardar, ponerMarcasGuardadas, marcasRotas } from "./marcas.js";
 import { datosParaGuardar, ponerDatos, ponerDatosGuardados, resultadosRotos } from "./resultado.js";
@@ -260,13 +261,34 @@ const HILO = z.object({
     marcas: z.array(MARCA).optional(),
     // Lo que dice cada resultado de si. Desde el 15-11-2026; como `marcas`.
     resultados: z.array(z.object({ mensaje: z.number().int().nonnegative(), datos: DATOS })).optional(),
+    // Checkpoint de auto-compactacion (indice 0-based sobre `mensajes`). Opcional: hilos viejos no lo traen.
+    compactacion: z
+      .object({
+        desde: z.number().int().min(0),
+        resumen: z.string().min(1).max(TOPE_RESUMEN),
+      })
+      .optional(),
   }),
 });
 
 /** El problema de un estado para volver al modelo, o "" si vale. */
 function estadoRoto(estado: EstadoDeConversacion): string {
   if (estado.mensajes[0]?.role !== "user") return "no empieza por un mensaje del usuario";
-  return historialRoto(estado.mensajes) || marcasRotas(estado.mensajes) || resultadosRotos(estado.mensajes);
+  const base = historialRoto(estado.mensajes) || marcasRotas(estado.mensajes) || resultadosRotos(estado.mensajes);
+  if (base) return base;
+  if (estado.compactacion) {
+    const { desde, resumen } = estado.compactacion;
+    if (!Number.isInteger(desde) || desde < 0 || desde > estado.mensajes.length) {
+      return `la compactacion apunta fuera del historial (${desde})`;
+    }
+    if (!resumen.trim() || resumen.length > TOPE_RESUMEN) {
+      return "el resumen de compactacion esta vacio o pasa del tope";
+    }
+    if (!esFronteraLimpia([{ role: "system", content: "" }, ...estado.mensajes], desde + 1)) {
+      return `la compactacion apunta a una frontera rota (${desde})`;
+    }
+  }
+  return "";
 }
 
 /**

@@ -52,7 +52,7 @@ export async function recorrer(caja: Caja): Promise<Recorrido> {
   let conversacion = new Conversacion(caja, pedir, "a");
   const turno = async (texto: string, opciones: Parameters<Conversacion["turno"]>[1] = {}): Promise<void> => {
     dichos.push(texto);
-    await conversacion.turno(texto, { maxPasos: 12, estancamiento: false, ...opciones });
+    await conversacion.turno(texto, { maxPasos: 12, estancamiento: false, compactar: false, ...opciones });
   };
 
   // 1. El encuadre, el plan pendiente, la llamada como texto, CORTADA, el empujon,

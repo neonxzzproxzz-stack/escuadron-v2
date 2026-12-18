@@ -1404,10 +1404,10 @@ describe("podar entre turnos no deja un turno a medias", () => {
     const modelo = new ModeloDeMentira(mirar(), mirar(), mirar(), contesta("Cierro: hice la mitad."), contesta("Sigo."));
     const conversacion = banco.conversacion(modelo);
     const alEvento = (e: Evento): void => void banco.eventos.push(e);
-    await conversacion.turno(`ENCARGO 1: ${"x".repeat(LIMITE_HISTORIAL)}`, { maxPasos: 4, alEvento });
+    await conversacion.turno(`ENCARGO 1: ${"x".repeat(LIMITE_HISTORIAL)}`, { maxPasos: 4, alEvento, compactar: false });
     expect(conversacion.mensajes.some((m) => m.role === "user" && m.content.startsWith("AVISO: te quedan"))).toBe(true);
 
-    await conversacion.turno("sigue", { maxPasos: 4, alEvento });
+    await conversacion.turno("sigue", { maxPasos: 4, alEvento, compactar: false });
 
     const visto = modelo.vistos.at(-1)!;
     expect(visto[1]).toEqual({ role: "user", content: "sigue" });
@@ -3717,7 +3717,7 @@ describe("lo que escribe, contado como un diff (el «Editó estilo.css +10 −13
     }
     const modelo = new ModeloDeMentira(...guion);
     const conversacion = banco.conversacion(modelo);
-    for (let i = 0; i < turnos; i++) await conversacion.turno(`crea f${i}.txt\n${relleno}`, { maxPasos: 8 });
+    for (let i = 0; i < turnos; i++) await conversacion.turno(`crea f${i}.txt\n${relleno}`, { maxPasos: 8, compactar: false });
     const estado = conversacion.estado()!;
     const quedan = estado.mensajes.filter((m) => m.role === "tool" && m.content.startsWith("Escrito ")).length;
     // Si no podo, lo de abajo no prueba nada: que lo diga, en vez de pasar en verde.
@@ -4095,6 +4095,224 @@ describe("detector de estancamiento en el bucle", () => {
     } finally {
       if (antes === undefined) delete process.env["ESCUADRON_SIN_ESTANCAMIENTO"];
       else process.env["ESCUADRON_SIN_ESTANCAMIENTO"] = antes;
+    }
+  });
+});
+
+describe("auto-compactacion iterativa y recuperacion ante contexto lleno", () => {
+  it("reutiliza el prefijo cacheado al compactar (mismo system, sin trozo, tokens contados, AbortSignal) y olvida leidos fuera de cola", async () => {
+    writeFileSync(path.join(banco.carpeta, "viejo.txt"), "V".repeat(12_000));
+    writeFileSync(path.join(banco.carpeta, "reciente.txt"), "contenido corto\n");
+
+    const envAntes = process.env["ESCUADRON_CONTEXTO"];
+    process.env["ESCUADRON_CONTEXTO"] = "16000";
+    try {
+      const senalesVistas: Array<AbortSignal | undefined> = [];
+      const peticiones: Mensaje[][] = [];
+      let pasoMock = 0;
+
+      const pedir: Pedir = async (mensajes, ctx) => {
+        peticiones.push(structuredClone(mensajes));
+        senalesVistas.push(ctx.senal);
+        pasoMock++;
+        if (pasoMock === 1) {
+          return {
+            texto: "",
+            llamadas: [llamada("leer_archivo", { ruta: "viejo.txt" })],
+            uso: { entrada: 1_500, salida: 50, total: 1_550 },
+          };
+        }
+        if (pasoMock === 2) {
+          return {
+            texto: "",
+            llamadas: [llamada("leer_archivo", { ruta: "reciente.txt" })],
+            uso: { entrada: 15_000, salida: 50, total: 15_050 },
+          };
+        }
+        if (pasoMock === 3) {
+          // Llamada de compactacion: emite un trozo que el bucle debe suprimir!
+          ctx.alEvento({ tipo: "trozo", paso: ctx.paso, texto: "TROZO_OCULTO_DE_RESUMEN" });
+          return {
+            texto: "## Objetivo y restricciones del usuario\nEditar archivos.\n## Estado actual y siguiente paso concreto\nSeguir.",
+            llamadas: [],
+            uso: { entrada: 15_500, salida: 200, total: 15_700 },
+          };
+        }
+        if (pasoMock === 4) {
+          // Intentar pisar `viejo.txt` tras compactar debe fallar porque se olvido de `Caja.leidos`.
+          return {
+            texto: "",
+            llamadas: [llamada("escribir_archivo", { ruta: "viejo.txt", contenido: "pisado" })],
+            uso: { entrada: 1_500, salida: 50, total: 1_550 },
+          };
+        }
+        return {
+          texto: "Terminado tras compactar.",
+          llamadas: [],
+          uso: { entrada: 1_600, salida: 40, total: 1_640 },
+        };
+      };
+
+      const control = new AbortController();
+      const conversacion = new Conversacion(banco.caja, pedir, "modelo-prueba");
+      const salida = await conversacion.turno("lee y edita", {
+        maxPasos: 10,
+        senal: control.signal,
+        alEvento: (e) => banco.eventos.push(e),
+      });
+
+      expect(salida).toBe("Terminado tras compactar.");
+      expect(peticiones.length).toBe(5);
+      // 1. La llamada de compactacion (indice 2) reutiliza EXACTAMENTE el mismo mensajes[0] (KV-cache).
+      expect(peticiones[2]![0]).toEqual(peticiones[1]![0]);
+      expect(peticiones[2]!.at(-1)!.role).toBe("user");
+      expect(peticiones[2]!.at(-1)!.content).toContain("COMPACTACIÓN DE CONTEXTO");
+      // 2. Su trozo fue suprimido: nunca llega al usuario como texto de respuesta.
+      expect(deTipo(banco.eventos, "trozo").some((t) => t.texto.includes("TROZO_OCULTO_DE_RESUMEN"))).toBe(false);
+      // 3. Sus tokens (15_700) se contaron en el total del turno.
+      const fin = deTipo(banco.eventos, "fin")[0]!;
+      expect(fin.uso?.total).toBe(1_550 + 15_050 + 15_700 + 1_550 + 1_640);
+      // 4. Paso la senal de aborto tambien a la llamada de compactacion.
+      expect(senalesVistas[2]).toBe(control.signal);
+      // 5. La vista tras compactar lleva el bloque verificado por la maquina y es valida.
+      const vistaCompactada = peticiones[3]!;
+      expect(historialRoto(vistaCompactada)).toBe("");
+      expect(vistaCompactada.some((m) => m.role === "user" && m.content.includes("Estado verificado por la máquina"))).toBe(true);
+      // 6. `viejo.txt` se olvido de `Caja.leidos`, asi que sobrescribirlo fue rechazado.
+      const resultadoEscribir = deTipo(banco.eventos, "resultado").find((r) => r.nombre === "escribir_archivo");
+      expect(resultadoEscribir?.datos.fallo).toBe(true);
+      // 7. El transcript completo en `estado()` y `repasar()` sigue 100 % intacto.
+      const estado = conversacion.estado()!;
+      expect(estado.compactacion).toBeDefined();
+      expect(estado.mensajes.some((m) => m.role === "tool" && m.content.includes("viejo.txt"))).toBe(true);
+      expect(repasar(estado.mensajes).filter((e) => e.tipo === "usuario").map((e) => e.texto)).toEqual(["lee y edita"]);
+      invariantes(conversacion);
+    } finally {
+      if (envAntes === undefined) delete process.env["ESCUADRON_CONTEXTO"];
+      else process.env["ESCUADRON_CONTEXTO"] = envAntes;
+    }
+  });
+
+  it("recuperacion reactiva ante 400 de vLLM: aprende la ventana, compacta, reintenta y logra cerrar", async () => {
+    writeFileSync(path.join(banco.carpeta, "a.txt"), "A".repeat(30_000));
+    writeFileSync(path.join(banco.carpeta, "b.txt"), "B".repeat(30_000));
+
+    let llamadasAlModelo = 0;
+    let disparo400 = false;
+    const peticiones: Mensaje[][] = [];
+    const pedir: Pedir = async (mensajes) => {
+      peticiones.push(structuredClone(mensajes));
+      llamadasAlModelo++;
+      if (llamadasAlModelo === 1) return contesta("", [llamada("leer_archivo", { ruta: "a.txt" })]);
+      if (llamadasAlModelo === 2) return contesta("", [llamada("leer_archivo", { ruta: "b.txt" })]);
+      if (llamadasAlModelo === 3 && !disparo400) {
+        disparo400 = true;
+        throw new Error(
+          "'max_tokens' or 'max_completion_tokens' is too large: 8192. This model's maximum context length is 32768 tokens and your request has 28000 input tokens.",
+        );
+      }
+      if (llamadasAlModelo === 4) {
+        // Llamada de compactacion disparada reactivamente.
+        return contesta("## Objetivo y restricciones del usuario\nLeer a y b.\n## Estado actual y siguiente paso concreto\nCerrar.");
+      }
+      return contesta("Recuperado tras 400.");
+    };
+
+    const conversacion = new Conversacion(banco.caja, pedir, "vllm-model");
+    const salida = await conversacion.turno("lee a y b", {
+      maxPasos: 8,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(salida).toBe("Recuperado tras 400.");
+    expect(disparo400).toBe(true);
+    // La vista reintentada (indice 4) es estrictamente mas pequena que la que dio 400 (indice 2).
+    expect(tamano(peticiones[4]!)).toBeLessThan(tamano(peticiones[2]!));
+    expect(historialRoto(peticiones[4]!)).toBe("");
+    invariantes(conversacion);
+  });
+
+  it("ante 400 persistente o sin progreso para limpio sin entrar en bucle infinito", async () => {
+    let llamadasAlModelo = 0;
+    const pedir: Pedir = async () => {
+      llamadasAlModelo++;
+      throw new Error("This model's maximum context length is 8192 tokens.");
+    };
+
+    const conversacion = new Conversacion(banco.caja, pedir, "modelo-chico");
+    const salida = await conversacion.turno("hola", {
+      maxPasos: 6,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(salida).toBeNull();
+    // Como compactar "hola" no achica la vista (`tamano(nuevaVista) < tamano(paraElModelo)` es falso),
+    // NO reintenta la peticion principal: solo la llamada original y el intento de resumen.
+    expect(llamadasAlModelo).toBe(2);
+    expect(deTipo(banco.eventos, "error")).toHaveLength(1);
+    invariantes(conversacion);
+  });
+
+  it("fallback resumenMecanico cuando la llamada de compactacion devuelve vacio o intenta llamar herramientas (sin ejecutarlas)", async () => {
+    writeFileSync(path.join(banco.carpeta, "grande.txt"), "G".repeat(35_000));
+    const envAntes = process.env["ESCUADRON_CONTEXTO"];
+    process.env["ESCUADRON_CONTEXTO"] = "16000";
+    try {
+      let llamadasAlModelo = 0;
+      const peticiones: Mensaje[][] = [];
+      const pedir: Pedir = async (mensajes) => {
+        peticiones.push(structuredClone(mensajes));
+        llamadasAlModelo++;
+        if (llamadasAlModelo === 1) {
+          return {
+            texto: "",
+            llamadas: [llamada("leer_archivo", { ruta: "grande.txt" })],
+            uso: { entrada: 12_000, salida: 30, total: 12_030 },
+          };
+        }
+        if (llamadasAlModelo === 2) {
+          // El modelo intenta llamar borrar durante la compactacion: NO debe ejecutarse!
+          return contesta("", [llamada("borrar", { ruta: "grande.txt" })]);
+        }
+        return contesta("Listo con resumen mecanico.");
+      };
+
+      const conversacion = new Conversacion(banco.caja, pedir, "m");
+      const salida = await conversacion.turno("lee grande.txt", {
+        maxPasos: 6,
+        alEvento: (e) => banco.eventos.push(e),
+      });
+
+      expect(salida).toBe("Listo con resumen mecanico.");
+      // `borrar` nunca se ejecuto: grande.txt sigue en disco!
+      expect(existsSync(path.join(banco.carpeta, "grande.txt"))).toBe(true);
+      expect(peticiones[2]!.some((m) => m.role === "user" && m.content.includes("grande.txt"))).toBe(true);
+      invariantes(conversacion);
+    } finally {
+      if (envAntes === undefined) delete process.env["ESCUADRON_CONTEXTO"];
+      else process.env["ESCUADRON_CONTEXTO"] = envAntes;
+    }
+  });
+
+  it("ESCUADRON_SIN_COMPACTAR=1 apaga la compactacion y no intercepta el 400", async () => {
+    const antes = process.env["ESCUADRON_SIN_COMPACTAR"];
+    process.env["ESCUADRON_SIN_COMPACTAR"] = "1";
+    try {
+      let llamadasAlModelo = 0;
+      const pedir: Pedir = async () => {
+        llamadasAlModelo++;
+        throw new Error("This model's maximum context length is 32768 tokens.");
+      };
+      const conversacion = new Conversacion(banco.caja, pedir, "m");
+      const salida = await conversacion.turno("hola", {
+        maxPasos: 4,
+        alEvento: (e) => banco.eventos.push(e),
+      });
+      expect(salida).toBeNull();
+      expect(llamadasAlModelo).toBe(1);
+    } finally {
+      if (antes === undefined) delete process.env["ESCUADRON_SIN_COMPACTAR"];
+      else process.env["ESCUADRON_SIN_COMPACTAR"] = antes;
     }
   });
 });

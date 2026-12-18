@@ -652,6 +652,26 @@ export class Caja {
     }
   }
 
+  /**
+   * Olvida de `leidos` todos los archivos que ya no estan en la cola activa tras
+   * una compactacion: asi el modelo no sobreescribe a ciegas un archivo que solo
+   * conserva como resumen.
+   */
+  olvidarLeidosSalvo(rutas: Iterable<string>): void {
+    const clave = (p: string): string => (process.platform === "win32" ? p.toLowerCase() : p);
+    const conservar = new Set<string>();
+    for (const ruta of rutas) {
+      try {
+        conservar.add(clave(this.resolver(ruta)));
+      } catch {
+        // Una ruta invalida o de fuera no se conserva.
+      }
+    }
+    for (const guardado of [...this.leidos.keys()]) {
+      if (!conservar.has(clave(guardado))) this.leidos.delete(guardado);
+    }
+  }
+
   // ── leer ───────────────────────────────────────────────────────────────────
 
   leerArchivo(

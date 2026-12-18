@@ -527,3 +527,45 @@ describe("la marca de cada mensaje del usuario", () => {
     }
   });
 });
+
+describe("compactacion guardada en el hilo", () => {
+  it("sobrevive a guardar y leer intacta, y un hilo viejo sin ella sigue valiendo", () => {
+    const mensajes = conversacion();
+    // En `conversacion()`: 0=user, 1=assistant(tool_calls), 2=tool, 3=assistant(texto).
+    // Frontera limpia en 3 (assistant) y en 4 (fin).
+    guardarHilo(
+      hilo({ estado: { mensajes, corte: null, compactacion: { desde: 3, resumen: "[Resumen guardado]" } } }),
+      carpeta,
+    );
+    const leido = leerHilo(ID, carpeta);
+    if (!("hilo" in leido)) throw new Error(leido.motivo);
+    expect(leido.hilo.estado.compactacion).toEqual({ desde: 3, resumen: "[Resumen guardado]" });
+    expect(leido.hilo.estado.mensajes).toHaveLength(mensajes.length);
+
+    // Retrocompatibilidad: sin campo compactacion.
+    guardarHilo(hilo({ estado: { mensajes, corte: null } }), carpeta);
+    const viejo = leerHilo(ID, carpeta);
+    if (!("hilo" in viejo)) throw new Error(viejo.motivo);
+    expect(viejo.hilo.estado.compactacion).toBeUndefined();
+  });
+
+  it("rechaza una compactacion manipulada (fuera de rango, en medio de una tanda tool_call/tool o demasiado larga)", () => {
+    const mensajes = conversacion();
+    mkdirSync(carpeta, { recursive: true });
+    for (const [motivo, compactacion] of [
+      ["indice negativo", { desde: -1, resumen: "ok" }],
+      ["fuera de rango", { desde: 99, resumen: "ok" }],
+      ["en medio de tanda tool_call/tool (indice 2 = tool)", { desde: 2, resumen: "ok" }],
+      ["resumen vacio", { desde: 3, resumen: "" }],
+      ["resumen inflado sobre TOPE_RESUMEN", { desde: 3, resumen: "x".repeat(12_001) }],
+    ] as const) {
+      writeFileSync(
+        path.join(carpeta, `${ID}.json`),
+        JSON.stringify({ ...hilo(), estado: { mensajes, corte: null, compactacion } }),
+        "utf8",
+      );
+      const leido = leerHilo(ID, carpeta);
+      expect("motivo" in leido && leido.motivo, motivo).toMatch(/no es un hilo valido|no se puede retomar/);
+    }
+  });
+});
