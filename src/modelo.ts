@@ -631,13 +631,27 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
   // Dos, porque `correr` no promete lo mismo si hay quien conteste (`herramientas.ts`).
   const herramientasConPermiso = esquemaParaElModelo(maxTokens, true);
   const herramientasSinNadie = esquemaParaElModelo(maxTokens, false);
+  const subconjuntos = new Map<string, ReturnType<typeof esquemaParaElModelo>>();
   // Se apaga sola si el proveedor no acepta `stream_options`, y se queda
   // apagada para el resto del proceso: volver a pedirlo en cada paso seria un
   // 400 por paso.
   let pedirUso = true;
 
-  return async (mensajes, { paso, alEvento, senal: corte, conPermiso }) => {
-    const herramientas = conPermiso ? herramientasConPermiso : herramientasSinNadie;
+  return async (mensajes, { paso, alEvento, senal: corte, conPermiso, herramientas: soloEstas }) => {
+    let herramientas: ReturnType<typeof esquemaParaElModelo> | null;
+    if (opciones.sinHerramientas || (soloEstas !== undefined && soloEstas.length === 0)) {
+      herramientas = null;
+    } else if (soloEstas !== undefined) {
+      const clave = `${conPermiso ? "1" : "0"}:${soloEstas.join(",")}`;
+      let cached = subconjuntos.get(clave);
+      if (!cached) {
+        cached = esquemaParaElModelo(maxTokens, Boolean(conPermiso), soloEstas);
+        subconjuntos.set(clave, cached);
+      }
+      herramientas = cached;
+    } else {
+      herramientas = conPermiso ? herramientasConPermiso : herramientasSinNadie;
+    }
     // Uno por `pedir`, hecho la primera vez. Si no se puede, se dice una vez: un
     // silencio de mas de 300 s se cortaria, y quien suba el tope tiene que saberlo.
     if (plazoDeFetch !== null && !despachador) {
@@ -710,7 +724,7 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
           {
             model: opciones.modelo,
             messages: mensajes as never,
-            ...(opciones.sinHerramientas ? {} : { tools: herramientas as never, tool_choice: "auto" as const }),
+            ...(herramientas === null ? {} : { tools: herramientas as never, tool_choice: "auto" as const }),
             temperature: opciones.temperatura ?? 0.4,
             max_tokens: maxTokens,
             stream: true,

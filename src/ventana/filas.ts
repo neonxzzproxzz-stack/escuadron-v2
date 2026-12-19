@@ -37,6 +37,7 @@ export const VERBOS: Record<string, Conjugacion> = {
   listar: { haciendo: "Listando", hecho: "Listado", fallido: "Listar" },
   memoria: { haciendo: "Actualizando memoria", hecho: "Actualizada memoria", fallido: "Actualizar memoria" },
   leer_url: { haciendo: "Consultando", hecho: "Consultado", fallido: "Consultar" },
+  explorar: { haciendo: "Explorando", hecho: "Explorado", fallido: "Explorar" },
   // Solo sale cuando el bucle lo frena (`frenoSinCorrer`): siempre fallido.
   terminar: { haciendo: "Terminando", hecho: "Terminado", fallido: "Terminar" },
 };

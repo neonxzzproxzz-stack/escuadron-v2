@@ -31,6 +31,7 @@ import { FIN_DEL_CONTENIDO, avisoSiDaOrdenes } from "./notas.js";
 import { conDelante, conMas, fallido, type Resultado } from "./resultado.js";
 import type { Fallo } from "./vision/lenguaje.js";
 import { avisoApagado, QUE_VER, visionApagada, type QueVer } from "./vision/vision.js";
+import { PROFUNDIDADES_EXPLORAR, explorarApagado } from "./subagente.js";
 import { TOPE_CARACTERES_WEB, webApagada } from "./web.js";
 
 export interface Herramienta {
@@ -628,6 +629,28 @@ export const HERRAMIENTAS = {
     soloLee: true,
   },
 
+  explorar: {
+    descripcion:
+      "Lanza un subagente de investigacion SOLO LECTURA con presupuesto propio y contexto descartable " +
+      "(usa `listar`, `buscar`, `leer_archivo` y `ver_codigo` en paralelo). Usala cuando necesites rastrear " +
+      "un bug o entender un subsistema a traves de muchos archivos sin llenar tu contexto principal: " +
+      "te devuelve solo un informe compacto con rutas, lineas exactas y simbolos. " +
+      "No la uses para leer 1-2 archivos concretos que ya conoces (para eso llama directo a `leer_archivo`). " +
+      "No cuenta como haber leido los archivos en tu sesion: antes de editar uno, leelo tu con `leer_archivo`.",
+    args: z.object({
+      pregunta: z.string().describe("pregunta concreta o bug a investigar en el proyecto"),
+      enfoque: z
+        .string()
+        .optional()
+        .describe("carpeta, archivos o simbolos sugeridos para empezar la investigacion"),
+      profundidad: z
+        .enum(PROFUNDIDADES_EXPLORAR)
+        .optional()
+        .describe('presupuesto de pasos del subagente: "rapida" (5), "normal" (8, por defecto), "profunda" (12)'),
+    }),
+    soloLee: true,
+  },
+
   terminar: {
     descripcion:
       "Llama a esto cuando el trabajo este hecho y VERIFICADO corriendo. Si escribiste " +
@@ -658,6 +681,7 @@ export function nombresParaElModelo(): NombreDeHerramienta[] {
     if (n === "ver_codigo" && visionApagada()) return false;
     if (n === "memoria" && memoriaApagada()) return false;
     if (n === "leer_url" && webApagada()) return false;
+    if (n === "explorar" && explorarApagado()) return false;
     return true;
   });
 }
@@ -674,14 +698,20 @@ export function soloLee(nombre: string): boolean {
  * `maxTokens` es obligatorio a proposito: tiene que ser el mismo que va en la
  * peticion, y un valor por defecto aqui seria una segunda cifra que mantener.
  * `conPermiso`, en cambio, sin decirlo es que no: lo que no se ha dicho que se puede
- * dar no se promete.
+ * dar no se promete. `soloNombres` permite acotar las herramientas (ej. subagente).
  */
-export function esquemaParaElModelo(maxTokens: number, conPermiso = false): Array<{
+export function esquemaParaElModelo(
+  maxTokens: number,
+  conPermiso = false,
+  soloNombres?: readonly NombreDeHerramienta[],
+): Array<{
   type: "function";
   function: { name: string; description: string; parameters: Record<string, unknown> };
 }> {
   const conAviso = !avisoApagado();
-  return nombresParaElModelo().map((nombre) => {
+  const activos = nombresParaElModelo();
+  const lista = soloNombres !== undefined ? soloNombres.filter((n) => activos.includes(n)) : activos;
+  return lista.map((nombre) => {
     const herramienta = HERRAMIENTAS[nombre] as Herramienta;
     const parametros = z.toJSONSchema(herramienta.args) as Record<string, unknown>;
     delete parametros["$schema"]; // la API no lo quiere y ocupa en cada llamada

@@ -63,6 +63,7 @@ import type { Caja, RutaDeFuera } from "./caja.js";
 import { PERMITIDOS, banderasDeCaja } from "./caja.js";
 import type { Motor } from "./motor.js";
 import { HERRAMIENTAS, ejecutarHerramienta, nombresParaElModelo, soloLee } from "./herramientas.js";
+import type { NombreDeHerramienta } from "./herramientas.js";
 import { nombreDelPrograma } from "./comando.js";
 import { ErrorDeShell, analizar, literal } from "./shell.js";
 import type { Comando } from "./shell.js";
@@ -81,6 +82,8 @@ import { visionApagada } from "./vision/vision.js";
 import type { RedDeSeguridad } from "./puntos.js";
 import { bien, fallido, mensajeDeResultado, resultado as resultadoDe, resultadosRotos } from "./resultado.js";
 import type { Resultado } from "./resultado.js";
+import { ejecutarExplorar, explorarApagado } from "./subagente.js";
+import type { ProfundidadDeExplorar } from "./subagente.js";
 import {
   comandoCumpleVerificacion,
   detectarBasuraAlCerrar,
@@ -191,7 +194,14 @@ export interface Respuesta {
  */
 export type Pedir = (
   mensajes: Mensaje[],
-  contexto: { paso: number; alEvento: AlEvento; senal?: AbortSignal; conPermiso?: boolean },
+  contexto: {
+    paso: number;
+    alEvento: AlEvento;
+    senal?: AbortSignal;
+    conPermiso?: boolean;
+    /** Subconjunto de herramientas a ofrecer en esta llamada (ej. subagente solo lectura o `[]` para sintesis). */
+    herramientas?: readonly NombreDeHerramienta[];
+  },
 ) => Promise<Respuesta>;
 
 /**
@@ -291,6 +301,7 @@ Como trabajas:
 - Para orientarte: \`listar\` te da el mapa y \`buscar\` te dice en que archivo y en que linea esta lo que buscas. Usalas ANTES de abrir archivos uno a uno; leer a ciegas se come tus pasos.
 - Con un archivo grande, pide \`leer_archivo\` con \`esquema: true\` antes de leerlo: te da el indice de lo que declara y en que linea, y vas directo al trozo que importa.
 - En TypeScript, JavaScript y Python tienes \`ver_codigo\`: donde se define un simbolo, quien lo usa y que errores hay sin correr nada. Antes de cambiar la firma de algo, mira sus \`referencias\`.
+- Para rastrear un bug o entender un subsistema a traves de muchos archivos sin llenar tu contexto, usa \`explorar\`: lanza un subagente solo lectura con contexto descartable y devuelve rutas y lineas exactas.
 - Antes de modificar algo, lo lees. No escribes sobre un archivo que no has visto.
 - Para cambiar un archivo que YA existe usas \`editar_archivo\`, nunca \`escribir_archivo\`. En \`editar_archivo\`, \`viejo\` es el texto EXACTO del archivo, con su indentacion. Si aparece mas de una vez, no se cambia nada: anade lineas de alrededor hasta que sea unico.
 - Antes de escribir, piensa que puede entrar mal: la lista vacia, el cero, el archivo que no esta. Codigo que solo aguanta el caso bonito no esta terminado.
@@ -305,13 +316,18 @@ No presumas de lo que no has mirado. No nombras un archivo ni un proyecto que no
 Cuando el trabajo este hecho y verificado corriendo, llamas a \`terminar\` con un resumen honesto de que hiciste y que comprobaste.`;
 
 /**
- * `SISTEMA`, sin la linea de `ver_codigo` con `ESCUADRON_SIN_VISION=1`: una herramienta
- * que no se ofrece no se nombra, o el modelo gasta pasos pidiendola. Se busca por su
- * nombre y no por el texto entero, para que cambiar la frase no la deje colgada.
+ * `SISTEMA`, sin las lineas de herramientas apagadas por variables de entorno
+ * (`ESCUADRON_SIN_VISION=1`, `ESCUADRON_SIN_EXPLORAR=1`): una herramienta que
+ * no se ofrece no se nombra, o el modelo gasta pasos pidiendola. Se busca por
+ * su nombre y no por el texto entero, para que cambiar la frase no la deje colgada.
  */
 function sistemaBase(): string {
-  if (!visionApagada()) return SISTEMA;
-  return SISTEMA.split("\n").filter((linea) => !linea.includes("`ver_codigo`")).join("\n");
+  const sinVision = visionApagada();
+  const sinExplorar = explorarApagado();
+  if (!sinVision && !sinExplorar) return SISTEMA;
+  return SISTEMA.split("\n")
+    .filter((linea) => (!sinVision || !linea.includes("`ver_codigo`")) && (!sinExplorar || !linea.includes("`explorar`")))
+    .join("\n");
 }
 
 /**
@@ -417,6 +433,7 @@ export function pistaDe(crudos: Record<string, unknown>): string {
       crudos["carpeta"] ??
       crudos["origen"] ??
       crudos["url"] ??
+      crudos["pregunta"] ??
       crudos["id"] ??
       "",
   );
@@ -2401,6 +2418,41 @@ export class Conversacion implements Motor {
         };
       };
 
+      /** Ejecuta el subagente de investigacion aislado `explorar` con control de corte y validacion. */
+      const correrExplorar = async (crudos: Record<string, unknown>): Promise<Resultado | null> => {
+        if (explorarApagado()) {
+          return fallido("ERROR: el subagente `explorar` esta desactivado en esta sesion.");
+        }
+        const revisado = HERRAMIENTAS.explorar.args.safeParse(crudos);
+        if (!revisado.success) {
+          const fallos = revisado.error.issues
+            .map((i) => `${i.path.join(".") || "(raiz)"}: ${i.message}`)
+            .join("; ");
+          return fallido(`ERROR: los argumentos de 'explorar' no valen -- ${fallos}.`);
+        }
+        const eArgs = revisado.data as {
+          pregunta: string;
+          enfoque?: string;
+          profundidad?: ProfundidadDeExplorar;
+        };
+        try {
+          return await ejecutarExplorar({
+            caja: this.caja,
+            pedir: this.pedir,
+            pregunta: eArgs.pregunta,
+            ...(eArgs.enfoque !== undefined ? { enfoque: eArgs.enfoque } : {}),
+            ...(eArgs.profundidad !== undefined ? { profundidad: eArgs.profundidad } : {}),
+            reglas,
+            mapa: this.mapa,
+            ...(opciones.senal ? { senal: opciones.senal } : {}),
+            contador,
+          });
+        } catch (error) {
+          if (cortado()) return null;
+          return fallido(`ERROR en 'explorar': ${(error as Error).message}`);
+        }
+      };
+
       for (let indice = 0; indice < llamadas.length; indice++) {
         // Entre herramienta y herramienta: lo de detras del corte no se ejecuta.
         if (cortado()) break;
@@ -2415,8 +2467,10 @@ export class Conversacion implements Motor {
         }
         if (tanda.length >= 2) {
           alEvento({ tipo: "herramienta", paso, ...tanda[0]!.fila });
-          const promesas = tanda.map((item) =>
-            ejecutarHerramienta(this.caja, item.nombre, item.args, opciones.senal),
+          const promesas: Array<Promise<Resultado | null>> = tanda.map((item) =>
+            item.nombre === "explorar"
+              ? correrExplorar(item.args)
+              : ejecutarHerramienta(this.caja, item.nombre, item.args, opciones.senal),
           );
           let interrumpida = false;
           for (let k = 0; k < tanda.length; k++) {
@@ -2429,6 +2483,10 @@ export class Conversacion implements Motor {
               alEvento({ tipo: "herramienta", paso, ...item.fila });
             }
             const resultado = await promesas[k]!;
+            if (resultado === null || cortado()) {
+              interrumpida = true;
+              break;
+            }
             alEvento({
               tipo: "resultado",
               paso,
@@ -2447,7 +2505,10 @@ export class Conversacion implements Motor {
             });
           }
           // Si se corto a mitad, esperar a que las lanzadas en paralelo suelten sus hilos/procesos.
-          if (interrumpida) await Promise.allSettled(promesas);
+          if (interrumpida) {
+            await Promise.allSettled(promesas);
+            break;
+          }
           indice += tanda.length - 1;
           continue;
         }
@@ -2777,6 +2838,29 @@ export class Conversacion implements Motor {
             pista,
             fallo: resWeb.datos.fallo,
             salida: resWeb.texto,
+            mutacionExitosa: false,
+          });
+          continue;
+        }
+
+        if (nombre === "explorar") {
+          alEvento({ tipo: "herramienta", paso, ...fila });
+          const resExplorar = await correrExplorar(crudos);
+          if (resExplorar === null || cortado()) break;
+          alEvento({
+            tipo: "resultado",
+            paso,
+            nombre,
+            texto: resExplorar.texto,
+            datos: resExplorar.datos,
+          });
+          responder(llamada.id, resExplorar);
+          llamadasDelPaso.push({
+            nombre,
+            args: llamada.function.arguments,
+            pista,
+            fallo: resExplorar.datos.fallo,
+            salida: resExplorar.texto,
             mutacionExitosa: false,
           });
           continue;

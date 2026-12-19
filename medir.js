@@ -249,6 +249,11 @@ async function main() {
   const estancamiento = process.env.ESCUADRON_SIN_ESTANCAMIENTO === "1" ? "APAGADO (ESCUADRON_SIN_ESTANCAMIENTO=1)" : "encendido";
   const contexto = process.env.ESCUADRON_CONTEXTO ? `${process.env.ESCUADRON_CONTEXTO} tokens (ESCUADRON_CONTEXTO)` : "auto";
   console.log(`  compactar: ${compactar}  ·  estancamiento: ${estancamiento}  ·  contexto: ${contexto}`);
+  // Fase 3 (explorar, memoria, leer_url, verificacion git): medible A/B con toggles.
+  const explorar = process.env.ESCUADRON_SIN_EXPLORAR === "1" ? "APAGADO (ESCUADRON_SIN_EXPLORAR=1)" : "encendido";
+  const memoria = process.env.ESCUADRON_SIN_MEMORIA === "1" ? "APAGADA (ESCUADRON_SIN_MEMORIA=1)" : "encendida";
+  const web = process.env.ESCUADRON_SIN_WEB === "1" ? "APAGADA (ESCUADRON_SIN_WEB=1)" : "encendida";
+  console.log(`  explorar: ${explorar}  ·  memoria: ${memoria}  ·  leer_url: ${web}`);
   // Las tablas de antes del 12-11 van sin marca: sus corridas no eran independientes.
   console.log("  marca por corrida: si (corridas independientes de la cache del proveedor)");
   // Con otro tope es otra tabla: caben otros archivos en una llamada, y se espera
