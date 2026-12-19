@@ -82,7 +82,7 @@ export class Vision {
     private readonly raiz: string,
     opciones: OpcionesDeVision = {},
   ) {
-    this.lenguajes = [new VisionTs(raiz, opciones), new VisionPython(opciones)];
+    this.lenguajes = [new VisionTs(raiz, opciones), new VisionPython(raiz, opciones)];
   }
 
   /** Si algun lenguaje tiene algo abierto: lo que gasta memoria. */
@@ -251,7 +251,6 @@ export class Vision {
     const buscado = simbolo!.trim().replace(/\(\)$/, "");
     const punto = buscado.lastIndexOf(".");
     const nombre = punto < 0 ? buscado : buscado.slice(punto + 1);
-    const de = punto < 0 ? null : buscado.slice(0, punto);
     const duenos = new Map<Declaracion, Lenguaje>();
     const rotos: Fallo[] = [];
     const parecidas = await this.enCada(c, async (l, suyos) => {
@@ -267,19 +266,42 @@ export class Vision {
           `${rotos.length > TOPE_ROTOS ? ` y ${rotos.length - TOPE_ROTOS} mas` : ""}. Mira \`errores\`.)`,
       );
     }
-    // `Clase.metodo` escoge el de esa clase, y `modulo.nombre` la suelta de ese
+    // `Clase.metodo` escoge el de esa clase, y `modulo.nombre` (o `pkg.mod.nombre`) la suelta de ese
     // archivo: sin esto, una funcion y un metodo que se llaman igual en el mismo
     // archivo no se podian separar [medido, 31-10: `get_event_loop` en asyncio].
-    const modulo = de?.split(".").pop();
-    const exactas = parecidas.filter(
-      (d) =>
-        d.nombre === nombre &&
-        (de === null ||
-          d.contenedor === de ||
-          d.contenedor.endsWith(`.${de}`) ||
-          (d.contenedor === "" && moduloDe(d.archivo) === modulo)) &&
-        (ruta === undefined || this.mismoArchivo(d.archivo, ruta)),
-    );
+    const coincideModulo = (archivo: string, prefijo: string): boolean => {
+      const modulos = modulosDe(archivo, this.raiz);
+      return modulos.includes(prefijo);
+    };
+    const filtrar = (busq: string, archivoFiltro: string | undefined, listaDecl: Declaracion[]): Declaracion[] => {
+      const p = busq.lastIndexOf(".");
+      const nom = p < 0 ? busq : busq.slice(p + 1);
+      const cont = p < 0 ? null : busq.slice(0, p);
+      return listaDecl.filter(
+        (d) =>
+          d.nombre === nom &&
+          (cont === null ||
+            d.contenedor === cont ||
+            d.contenedor.endsWith(`.${cont}`) ||
+            (d.contenedor === "" && coincideModulo(d.archivo, cont))) &&
+          (archivoFiltro === undefined || this.mismoArchivo(d.archivo, archivoFiltro)),
+      );
+    };
+    let exactas = filtrar(buscado, ruta, parecidas);
+    // Si se paso `ruta` y el simbolo no se declara alli, seguir imports locales (ej. `from pkg.mod import fn as aux`).
+    if (!exactas.length && ruta !== undefined) {
+      const langRuta = this.lenguajeDe(ruta);
+      if (langRuta?.resolverImport) {
+        const resuelto = await langRuta.resolverImport(conBarras(ruta), buscado, porLenguaje.get(langRuta)!, corte);
+        if (resuelto !== null) {
+          const destino = resuelto.archivo;
+          const nomReal = resuelto.simbolo.includes(".") ? resuelto.simbolo.split(".").pop()! : resuelto.simbolo;
+          const leidasDest = await langRuta.declaraciones([destino], nomReal.toLowerCase(), corte);
+          for (const d of leidasDest.declaraciones) duenos.set(d, langRuta);
+          exactas = filtrar(resuelto.simbolo, destino, leidasDest.declaraciones);
+        }
+      }
+    }
     if (!exactas.length) return this.noEncontrado(simbolo!, ruta, parecidas, cuantos);
 
     if (que === "definicion") {
@@ -391,10 +413,29 @@ export class Vision {
   }
 }
 
-/** El modulo de un archivo, como se escribe al importarlo: `eventos.py` es `eventos`; `pkg/__init__.py`, `pkg`. */
-function moduloDe(archivo: string): string {
-  const nombre = path.basename(archivo, path.extname(archivo));
-  return nombre === "__init__" || nombre === "index" ? path.basename(path.dirname(archivo)) : nombre;
+/**
+ * Los nombres de modulo que identifican a `archivo`: corto (`mod`) y punteado
+ * desde `raiz` (`pkg.mod`, y sin `src.` si vive bajo `src/`). `pkg/__init__.py`
+ * e `index.ts` nombran a su carpeta (`pkg`).
+ */
+function modulosDe(archivo: string, raiz: string): string[] {
+  const base = path.basename(archivo, path.extname(archivo));
+  const corto = base === "__init__" || base === "index" ? path.basename(path.dirname(archivo)) : base;
+  const rel = conBarras(path.relative(raiz, archivo));
+  const resultados = new Set<string>([corto]);
+  const agregar = (r: string): void => {
+    const sinExt = r.replace(/\.[^/.]+$/, "");
+    const partes = sinExt.split("/").filter(Boolean);
+    if (!partes.length) return;
+    const ultimo = partes.at(-1);
+    const limpios = ultimo === "__init__" || ultimo === "index" ? partes.slice(0, -1) : partes;
+    if (limpios.length) resultados.add(limpios.join("."));
+  };
+  if (!rel.startsWith("..")) {
+    agregar(rel);
+    if (rel.startsWith("src/")) agregar(rel.slice(4));
+  }
+  return [...resultados];
 }
 
 function nombreCompleto(d: Declaracion): string {

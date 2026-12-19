@@ -2908,6 +2908,55 @@ describe("esquema: el esqueleto antes que el cuerpo", () => {
     const salida = caja().leerArchivo("plano.txt", { esquema: true }).texto;
     expect(salida).toContain("no se le ve estructura");
   });
+
+  it("en Python usa el AST real: ignora falsas definiciones en docstrings, incluye decoradores y rangos desde-hasta", () => {
+    caja().escribirArchivo(
+      "servicio.py",
+      [
+        '"""Modulo de ejemplo.',
+        "def falsa_en_docstring():",
+        "    pass",
+        "class FalsaEnDocstring:",
+        "    pass",
+        '"""',
+        "import functools",
+        "",
+        "MAX_INTENTOS = 3",
+        "",
+        "@functools.cache",
+        "def calcular(x: int) -> int:",
+        "    return x * 2",
+        "",
+        "class Servicio:",
+        "    @staticmethod",
+        "    def correr(datos):",
+        "        return datos",
+        "",
+      ].join("\n"),
+    );
+    caja().leidos.clear();
+    const res = caja().leerArchivo("servicio.py", { esquema: true });
+    expect(res.datos.lectura).toBeUndefined();
+    expect(res.texto).toContain("esquema AST");
+    expect(res.texto).not.toContain("falsa_en_docstring");
+    expect(res.texto).not.toContain("FalsaEnDocstring");
+    // Decorador en linea 11 hasta return en linea 13 -> rango 11-13
+    expect(res.texto).toContain("11-13");
+    expect(res.texto).toContain("def calcular");
+    expect(res.texto).toContain("15-18");
+    expect(res.texto).toContain("class Servicio");
+    expect(res.texto).toContain("16-18");
+    expect(res.texto).toContain("def correr");
+    expect(res.texto).toContain("MAX_INTENTOS");
+  });
+
+  it("en Python con error de sintaxis cae al esquema de respaldo y avisa de la linea rota", () => {
+    caja().escribirArchivo("roto.py", "def bien():\n    return 1\n\ndef roto(:\n    pass\n");
+    caja().leidos.clear();
+    const res = caja().leerArchivo("roto.py", { esquema: true });
+    expect(res.texto).toContain("def bien");
+    expect(res.texto).toMatch(/sintaxis.*4|SyntaxError/i);
+  });
 });
 
 /**

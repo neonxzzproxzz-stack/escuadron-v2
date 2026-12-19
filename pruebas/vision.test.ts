@@ -380,9 +380,9 @@ describe.skipIf(!HAY_PYTHON)("python: el ast del interprete, no las letras", () 
     expect(dos).toContain("metodo Factura.total");
     const una = (await caja.verCodigo({ que: "referencias", simbolo: "Carrito.total" })).texto;
     expect(una).toContain("usa.py:4");
-    // A un metodo se llega por un punto: la variable `total` de usa.py no es un uso suyo.
-    // Son las dos `def total` y el `.total()`.
-    expect(una).toContain("3 referencia(s) en 2 archivo(s)");
+    // A un metodo se llega por un punto: la variable `total` de usa.py no es un uso suyo,
+    // y el `def total` de Factura tampoco se cuenta ya como referencia de Carrito.total.
+    expect(una).toContain("2 referencia(s) en 2 archivo(s)");
     // Sin tipos, `.total` puede ser el de Factura: eso se dice, no se esconde.
     expect(una).toContain("Factura.total");
   }, LENTO);
@@ -398,6 +398,91 @@ describe.skipIf(!HAY_PYTHON)("python: el ast del interprete, no las letras", () 
     const suelta = (await caja.verCodigo({ que: "referencias", simbolo: "eventos.bucle" })).texto;
     expect(suelta).toContain("`bucle` (funcion, eventos.py:6)");
     expect(suelta).toContain("usa.py:3");
+  }, LENTO);
+
+  it("imports locales: excluye archivos que NO importan el modulo (cero falsos positivos por homonimo)", async () => {
+    const { caja } = proyecto({
+      "pkg/__init__.py": "from .mod import calcular\n",
+      "pkg/mod.py": "def calcular(x):\n    return x + 1\n",
+      "otro/mod.py": "def calcular(x):\n    return x * 10\n",
+      "usa_pkg.py": "from pkg.mod import calcular\n\nr = calcular(5)\n",
+      "usa_alias.py": "from pkg.mod import calcular as calc\n\nr = calc(7)\n",
+      "usa_reexport.py": "from pkg import calcular\n\nr = calcular(9)\n",
+      "usa_modulo.py": "import pkg.mod as m\n\nr = m.calcular(11)\n",
+      "usa_otro.py": "from otro.mod import calcular\n\nr = calcular(99)\n",
+      "sin_import.py": "def local():\n    calcular = lambda v: v\n    return calcular(1)\n",
+    });
+
+    const refs = (await caja.verCodigo({ que: "referencias", simbolo: "calcular", ruta: "pkg/mod.py" })).texto;
+    const lineasRef = refs.split("\n").filter((l) => /^[^ ]+:\d+/.test(l)).join("\n");
+    expect(lineasRef).toContain("pkg/mod.py:1  [definicion]");
+    expect(lineasRef).toContain("pkg/__init__.py:1");
+    expect(lineasRef).toContain("usa_pkg.py:1");
+    expect(lineasRef).toContain("usa_pkg.py:3");
+    // Alias rastreado!
+    expect(lineasRef).toContain("usa_alias.py:1");
+    expect(lineasRef).toContain("usa_alias.py:3");
+    // Re-export via pkg/__init__.py rastreado!
+    expect(lineasRef).toContain("usa_reexport.py:1");
+    expect(lineasRef).toContain("usa_reexport.py:3");
+    // Acceso calificado via alias de modulo rastreado!
+    expect(lineasRef).toContain("usa_modulo.py:3");
+    // Homonimos de otros modulos y archivos sin importar pkg.mod EXCLUIDOS!
+    expect(lineasRef).not.toContain("otro/mod.py");
+    expect(lineasRef).not.toContain("usa_otro.py");
+    expect(lineasRef).not.toContain("sin_import.py");
+  }, LENTO);
+
+  it("imports relativos (`from .mod` y `from ..pkg`) y `definicion` siguiendo el import desde el archivo que lo usa", async () => {
+    const { caja } = proyecto({
+      "pkg/__init__.py": "",
+      "pkg/base.py": "def helper(n):\n    return n + 1\n",
+      "pkg/sub/__init__.py": "",
+      "pkg/sub/consumidor.py": "from ..base import helper as aux\n\nval = aux(3)\n",
+      "ajeno.py": "def helper(n):\n    return 0\n\nx = helper(1)\n",
+    });
+
+    // `definicion` pedida con `ruta` del consumidor y su alias local resuelve al archivo real!
+    const defPorAlias = (await caja.verCodigo({ que: "definicion", simbolo: "aux", ruta: "pkg/sub/consumidor.py" })).texto;
+    expect(defPorAlias).toContain("pkg/base.py:1-2  funcion helper");
+    expect(defPorAlias).not.toContain("ajeno.py");
+
+    // `definicion` con ruta de modulo punteada desambigua `pkg.base.helper` frente a `ajeno.helper`!
+    const defPorModulo = (await caja.verCodigo({ que: "definicion", simbolo: "pkg.base.helper" })).texto;
+    expect(defPorModulo).toContain("pkg/base.py:1-2  funcion helper");
+    expect(defPorModulo).not.toContain("ajeno.py");
+
+    // `referencias` sigue el import relativo y excluye `ajeno.py`
+    const refs = (await caja.verCodigo({ que: "referencias", simbolo: "pkg.base.helper" })).texto;
+    const lineasRef = refs.split("\n").filter((l) => /^[^ ]+:\d+/.test(l)).join("\n");
+    expect(lineasRef).toContain("pkg/sub/consumidor.py:1");
+    expect(lineasRef).toContain("pkg/sub/consumidor.py:3");
+    expect(lineasRef).not.toContain("ajeno.py");
+  }, LENTO);
+
+  it("en miembros de clase no cuenta el `def` ni `self.metodo` de una clase distinta que se llama igual", async () => {
+    const { caja } = proyecto({
+      "a.py": [
+        "class Carrito:",
+        "    def total(self):",
+        "        return 1",
+        "    def imprimir(self):",
+        "        return self.total()",
+        "",
+        "class Factura:",
+        "    def total(self):",
+        "        return 2",
+        "    def imprimir(self):",
+        "        return self.total()",
+        "",
+      ].join("\n"),
+    });
+    const refs = (await caja.verCodigo({ que: "referencias", simbolo: "Carrito.total" })).texto;
+    const lineasRef = refs.split("\n").filter((l) => /^a\.py:\d+/.test(l)).join("\n");
+    expect(lineasRef).toContain("a.py:2  [definicion]");
+    expect(lineasRef).toContain("a.py:5");
+    expect(lineasRef).not.toContain("a.py:8");
+    expect(lineasRef).not.toContain("a.py:11");
   }, LENTO);
 
   it("errores: la sangria rota de una edicion, y lo que solo ve el compilador", async () => {

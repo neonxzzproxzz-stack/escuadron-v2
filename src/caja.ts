@@ -43,6 +43,7 @@ import path from "node:path";
 import * as edicion from "./edicion.js";
 import * as lectura from "./lectura.js";
 import type { Fallo } from "./vision/lenguaje.js";
+import { esquemaPythonAst } from "./vision/python.js";
 import { Vision, visionApagada, type OpcionesDeVision, type QueVer } from "./vision/vision.js";
 import { carpetasDeProgramasDeUnix, comoLanzar, nombreDelPrograma, nuloDeWindows, resolverEjecutable } from "./comando.js";
 import { Ejecutor, INTERNOS, PLAZO_MAXIMO, Rechazo, type Preparado } from "./ejecutor.js";
@@ -676,7 +677,7 @@ export class Caja {
 
   leerArchivo(
     ruta: string,
-    opciones: { desde?: number; hasta?: number; esquema?: boolean } = {},
+    opciones: { desde?: number; hasta?: number; esquema?: boolean; sinApuntar?: boolean } = {},
   ): Resultado {
     // La salida entera de un comando de ESTA conversacion (paso A, 07-11): esta fuera
     // de la caja y es la unica excepcion, solo para leer. Escribir, editar, mover,
@@ -707,7 +708,7 @@ export class Caja {
     const secreto = lectura.esSecreto(ruta);
     if (secreto) lineas = lineas.map(lectura.ocultar);
 
-    if (opciones.esquema) return bien(this.esqueleto(ruta, lineas));
+    if (opciones.esquema) return bien(this.esqueleto(ruta, destino, lineas, secreto));
 
     // Pedir un archivo que no has visto y que NO CABE en una llamada es pedir
     // su indice, lo supieras o no.
@@ -733,7 +734,7 @@ export class Caja {
       lineas.reduce((suma, l) => suma + l.length + 6, 0) <= lectura.TOPE_CARACTERES_LECTURA;
 
     if (sinRango && !cabe && process.env["ESCUADRON_SIN_INDICE"] !== "1") {
-      const indice = this.esqueleto(ruta, lineas);
+      const indice = this.esqueleto(ruta, destino, lineas, secreto);
       // Si no tiene estructura --un log, un CSV-- el indice no sirve de nada y
       // devolverlo seria cambiar un gasto por una llamada inutil. Se cae al
       // contenido, que es lo que habia antes.
@@ -786,7 +787,8 @@ export class Caja {
     // le dejaria reescribirlo y escribiria los valores TAPADOS encima de las
     // claves de verdad -- una fuga no: algo peor, perderlas.
     // Una salida guardada tampoco: no hay nada que se pueda escribir encima de ella.
-    if (!secreto && salida === null) this.apuntarLeido(destino, arranque, ultima);
+    // `sinApuntar` (subagente `explorar`): no contamina `leidos` del agente principal.
+    if (!secreto && salida === null && !opciones.sinApuntar) this.apuntarLeido(destino, arranque, ultima);
 
     const avisoSecreto = secreto
       ? `(Este archivo guarda claves: los valores van TAPADOS, asi que no los has ` +
@@ -808,21 +810,49 @@ export class Caja {
   /**
    * El indice del archivo: que declara y en que linea.
    *
+   * En Python (`.py`/`.pyi`) usa `ast.parse` del interprete aislado en vez de
+   * regex: inmune a docstrings/cadenas multilinea, incluye decoradores y rangos
+   * `desde-hasta`. Si Python no esta o el archivo tiene error de sintaxis, cae
+   * al esquema por patrones avisando de la linea rota.
+   *
    * NO marca el archivo como leido, y eso no es un descuido. Ver los nombres
    * de las funciones no es haber visto el codigo: si esto abriera la puerta de
    * `editarArchivo`, el agente editaria de memoria un archivo del que solo
    * conoce el indice, que es justo lo que `leidos` impide.
    */
-  private esqueleto(ruta: string, lineas: string[]): string {
+  private esqueleto(ruta: string, destino: string, lineas: string[], secreto: boolean): string {
+    const extension = path.extname(ruta).toLowerCase();
+    let notaSintaxis = "";
+    if (!secreto && (extension === ".py" || extension === ".pyi")) {
+      const astRes = esquemaPythonAst(destino, this.opcionesDeVision);
+      if (astRes !== null && "filas" in astRes) {
+        if (!astRes.filas.length) {
+          return `${ruta}: ${lineas.length} lineas, y no se le ve estructura que resumir ` +
+            `(no hay clases ni funciones reconocibles). Leelo con \`leer_archivo\` normal, ` +
+            `o busca dentro con \`buscar\`.`;
+        }
+        const cuerpo = astRes.filas.map((f) => {
+          const rango = f.desde === f.hasta ? `${f.desde}` : `${f.desde}-${f.hasta}`;
+          return `${rango.padStart(9)}|${"  ".repeat(f.nivel)}${f.texto}`;
+        });
+        return `${ruta}: esquema AST, ${astRes.filas.length} definicion(es) de ${lineas.length} lineas (desde-hasta).\n` +
+          `${cuerpo.join("\n")}\n\nEsto es el indice, no el codigo. Para ver una parte, ` +
+          `\`leer_archivo\` con \`desde\` y \`hasta\` alrededor de su rango.`;
+      }
+      if (astRes !== null && "syntaxError" in astRes) {
+        const err = astRes.syntaxError;
+        notaSintaxis = `\n(Aviso: error de sintaxis Python en la linea ${err.linea} [${err.codigo}: ${err.texto}]; indice aproximado por patrones.)`;
+      }
+    }
     const filas = lectura.esquema(lineas, ruta);
     if (!filas.length) {
       return `${ruta}: ${lineas.length} lineas, y no se le ve estructura que resumir ` +
         `(no hay clases ni funciones reconocibles). Leelo con \`leer_archivo\` normal, ` +
-        `o busca dentro con \`buscar\`.`;
+        `o busca dentro con \`buscar\`.${notaSintaxis}`;
     }
     const cuerpo = filas.map(([numero, texto]) => `${String(numero).padStart(5)}|${texto}`);
     return `${ruta}: esquema, ${filas.length} definicion(es) de ${lineas.length} lineas.\n` +
-      `${cuerpo.join("\n")}\n\nEsto es el indice, no el codigo. Para ver una parte, ` +
+      `${cuerpo.join("\n")}${notaSintaxis}\n\nEsto es el indice, no el codigo. Para ver una parte, ` +
       `\`leer_archivo\` con \`desde\` y \`hasta\` alrededor de su linea.`;
   }
 
