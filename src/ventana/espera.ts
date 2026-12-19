@@ -131,6 +131,8 @@ export function queHace(nombre: string, pista: string, archivoNuevo = false, des
       return `Listando ${pista || "archivos"}`;
     case "ver_codigo":
       return "Analizando el código";
+    case "memoria":
+      return "Consultando memoria del proyecto";
     case "terminar":
       return "Terminando";
     default:

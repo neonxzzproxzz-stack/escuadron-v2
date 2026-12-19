@@ -26,6 +26,7 @@ import { Caja, ESPERA_COMANDO, PERMITIDOS, PLAZO_MAXIMO, TOPE_SALIDA_COMANDO } f
 import { zonaApagada } from "./edicion.js";
 import { EN_FONDO_MAX, INTERNOS } from "./ejecutor.js";
 import { TOPE_CARACTERES_LECTURA, TOPE_LINEAS_LECTURA } from "./lectura.js";
+import { CATEGORIAS_MEMORIA, MAX_NOTAS_MEMORIA, TOPE_TEXTO_NOTA, memoriaApagada } from "./memoria.js";
 import { FIN_DEL_CONTENIDO, avisoSiDaOrdenes } from "./notas.js";
 import { conDelante, conMas, fallido, type Resultado } from "./resultado.js";
 import type { Fallo } from "./vision/lenguaje.js";
@@ -568,6 +569,35 @@ export const HERRAMIENTAS = {
     ),
   },
 
+  memoria: {
+    descripcion:
+      "Guarda, actualiza, borra o lista notas persistentes sobre ESTE proyecto (fuera del repositorio, " +
+      `hasta ${MAX_NOTAS_MEMORIA} notas de ${TOPE_TEXTO_NOTA} caracteres). Usala cuando descubras comandos ` +
+      "verificados de build/test/tipos, trampas no obvias del proyecto o peculiaridades del entorno que " +
+      "ahorren tiempo en futuras sesiones. Actualiza o borra notas obsoletas si el codigo cambio. " +
+      "Nunca guardes claves ni secretos.",
+    args: z.object({
+      accion: z.enum(["listar", "guardar", "borrar"]).describe("que hacer con la memoria del proyecto"),
+      id: z
+        .string()
+        .optional()
+        .describe('slug corto en minusculas (ej: "test-cmd", "trampa-windows"); obligatorio en guardar y borrar'),
+      categoria: z
+        .enum(CATEGORIAS_MEMORIA)
+        .optional()
+        .describe("obligatorio en guardar: comando, trampa, arquitectura o entorno"),
+      texto: z
+        .string()
+        .optional()
+        .describe(`obligatorio en guardar: hecho concreto en una linea (max. ${TOPE_TEXTO_NOTA} caracteres)`),
+      ancla: z
+        .string()
+        .optional()
+        .describe("opcional en guardar: ruta relativa de un archivo clave para detectar si la nota caduca"),
+    }),
+    soloLee: true,
+  },
+
   terminar: {
     descripcion:
       "Llama a esto cuando el trabajo este hecho y VERIFICADO corriendo. Si escribiste " +
@@ -592,9 +622,13 @@ export type NombreDeHerramienta = keyof typeof HERRAMIENTAS;
  */
 export const NOMBRES = Object.keys(HERRAMIENTAS) as NombreDeHerramienta[];
 
-/** Las que se le ofrecen ahora: sin `ver_codigo` con `ESCUADRON_SIN_VISION=1`. */
+/** Las que se le ofrecen ahora, aplicando los toggles `ESCUADRON_SIN_*`. */
 export function nombresParaElModelo(): NombreDeHerramienta[] {
-  return visionApagada() ? NOMBRES.filter((n) => n !== "ver_codigo") : NOMBRES;
+  return NOMBRES.filter((n) => {
+    if (n === "ver_codigo" && visionApagada()) return false;
+    if (n === "memoria" && memoriaApagada()) return false;
+    return true;
+  });
 }
 
 export function soloLee(nombre: string): boolean {

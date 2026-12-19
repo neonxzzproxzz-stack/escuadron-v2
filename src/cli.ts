@@ -27,6 +27,7 @@ import { expandir, leerComando, noExiste, nombreInvocado } from "./comandos.js";
 import { Conversacion, MAX_PASOS } from "./bucle.js";
 import type { PeticionDePermiso } from "./bucle.js";
 import { crearPedir } from "./modelo.js";
+import { almacenDeMemoria, carpetaDeMemoria, olvidarMemoria } from "./memoria.js";
 import { fuenteDeOficio } from "./oficio/oficio.js";
 import { datosDelTurno, lineaDelPaso, resultadoEnPantalla } from "./pantalla.js";
 import { Puntos } from "./puntos.js";
@@ -456,10 +457,28 @@ async function main(): Promise<number> {
       seguir: { type: "boolean" },
       hilo: { type: "string" },
       hilos: { type: "boolean" },
+      memoria: { type: "boolean" },
+      "olvidar-memoria": { type: "boolean" },
       ayuda: { type: "boolean", short: "h" },
     },
   });
   const carpeta = path.resolve(values.dir ?? "trabajo");
+
+  if (values.memoria) {
+    console.log(`\n  ${almacenDeMemoria().listar(carpeta).replace(/\n/g, "\n  ")}`);
+    console.log(gris(`\n  guardada en ${carpetaDeMemoria()}\n`));
+    return 0;
+  }
+
+  if (values["olvidar-memoria"]) {
+    const borro = olvidarMemoria(carpeta);
+    console.log(
+      borro
+        ? verde(`\n  ✓ Memoria del proyecto borrada para ${carpeta}.\n`)
+        : gris(`\n  No habia memoria guardada para ${carpeta}.\n`),
+    );
+    return 0;
+  }
 
   // Deshacer y ver los puntos van en su propia ejecucion: la CLI es de un
   // turno, asi que el punto llega en OTRA llamada. Por eso el almacen sale de
@@ -636,7 +655,14 @@ async function main(): Promise<number> {
   // La red va aqui y no por defecto en `Conversacion`: las pruebas del bucle
   // no necesitan git, y crear repositorios de verdad en cada una seria lento y
   // ensuciaria la maquina.
-  const conversacion = new Conversacion(caja, pedir, modelo, new Puntos(caja.raiz), fuenteDeOficio());
+  const conversacion = new Conversacion(
+    caja,
+    pedir,
+    modelo,
+    new Puntos(caja.raiz),
+    fuenteDeOficio(),
+    almacenDeMemoria(),
+  );
   enMarcha = conversacion;
   const base = { maxPasos, ...(values.plan ? { soloPlan: true } : {}) };
   // En el chat se pregunta en la misma entrada, y solo con alguien delante. Un

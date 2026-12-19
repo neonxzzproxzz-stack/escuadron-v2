@@ -30,6 +30,7 @@ import { Conversacion, MAX_PASOS } from "./bucle.js";
 import type { Pedir } from "./bucle.js";
 import { Caja, faltaEnAnadidas } from "./caja.js";
 import { resolverEjecutable } from "./comando.js";
+import { almacenDeMemoria } from "./memoria.js";
 import { fuenteDeOficio } from "./oficio/oficio.js";
 import { listarModelos, puedeUsar } from "./modelos.js";
 import { Puntos } from "./puntos.js";
@@ -209,7 +210,16 @@ async function main(): Promise<number> {
     // Una conversacion nueva cada vez, sobre la caja de su carpeta: la caja es
     // la carpeta, y la conversacion es lo que se recuerda.
     crearSesion: (alEvento, elegido, donde) =>
-      new Sesion(new Conversacion(cajaDe(donde), pedirPara(elegido), elegido, new Puntos(cajaDe(donde).raiz), fuenteDeOficio()), {
+      new Sesion(
+        new Conversacion(
+          cajaDe(donde),
+          pedirPara(elegido),
+          elegido,
+          new Puntos(cajaDe(donde).raiz),
+          fuenteDeOficio(),
+          almacenDeMemoria(),
+        ),
+        {
         carpeta: donde,
         base,
         preguntar: true,

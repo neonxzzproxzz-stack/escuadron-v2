@@ -62,11 +62,13 @@ import type { MensajeDelHistorial, MensajeMarcado, Parte } from "./marcas.js";
 import type { Caja, RutaDeFuera } from "./caja.js";
 import { PERMITIDOS, banderasDeCaja } from "./caja.js";
 import type { Motor } from "./motor.js";
-import { ejecutarHerramienta, nombresParaElModelo, soloLee } from "./herramientas.js";
+import { HERRAMIENTAS, ejecutarHerramienta, nombresParaElModelo, soloLee } from "./herramientas.js";
 import { nombreDelPrograma } from "./comando.js";
 import { ErrorDeShell, analizar, literal } from "./shell.js";
 import type { Comando } from "./shell.js";
 import { leerMapa, mapaApagado, mapaParaElSistema } from "./mapa.js";
+import { esComandoRecordable, memoriaApagada } from "./memoria.js";
+import type { AlmacenDeMemoria, CategoriaDeMemoria } from "./memoria.js";
 import { leerNotas, paraElSistema } from "./notas.js";
 import type { FuenteDeOficio } from "./oficio/oficio.js";
 import { NOMBRE_REGLAS, leerReglas, reglaQueBloquea } from "./permisos.js";
@@ -391,11 +393,24 @@ function ejecutaCodigo(comando: Comando): boolean {
 
 /** Lo que se ensena junto al nombre de una herramienta: su ruta, su comando o su patron. */
 export function pistaDe(crudos: Record<string, unknown>): string {
-  const objeto = String(crudos["simbolo"] ?? crudos["ruta"] ?? crudos["comando"] ?? crudos["patron"] ?? crudos["carpeta"] ?? crudos["origen"] ?? "");
-  // `ver_codigo` hace cuatro cosas: sin el `que`, `errores` salia en blanco en la
-  // ventana y "sumar" no decia si se pidio su definicion o sus usos [visto, 31-10].
-  const que = typeof crudos["que"] === "string" ? crudos["que"] : "";
-  return [que, objeto].filter(Boolean).join(" ");
+  const objeto = String(
+    crudos["simbolo"] ??
+      crudos["ruta"] ??
+      crudos["comando"] ??
+      crudos["patron"] ??
+      crudos["carpeta"] ??
+      crudos["origen"] ??
+      crudos["id"] ??
+      "",
+  );
+  // `ver_codigo` hace cuatro cosas (`que`), y `memoria` tres (`accion`).
+  const prefijo =
+    typeof crudos["que"] === "string"
+      ? crudos["que"]
+      : typeof crudos["accion"] === "string"
+        ? crudos["accion"]
+        : "";
+  return [prefijo, objeto].filter(Boolean).join(" ");
 }
 
 /**
@@ -1123,6 +1138,8 @@ export class Conversacion implements Motor {
   private readonly cambioDe = new WeakMap<Mensaje, CambioDeArchivo>();
   /** Cuando escribio la persona cada mensaje suyo (`EstadoDeConversacion.horas`), por el mensaje: `podar` no lo descuadra. */
   private readonly horaDe = new WeakMap<Mensaje, string>();
+  /** Bloque de memoria persistente de este proyecto, cargado una vez por conversacion. null = sin cargar aun. */
+  private memoriaProyecto: string | null = null;
   /** Foto resumida del proyecto y git al empezar el turno; vacia si no hay archivos ni repo o con ESCUADRON_SIN_MAPA=1. */
   private mapa = "";
   /** Checkpoint de auto-compactacion en memoria (`desde` es indice 1-based en `this.mensajes`). */
@@ -1144,6 +1161,8 @@ export class Conversacion implements Motor {
     private readonly red: RedDeSeguridad | null = null,
     /** De donde sale el oficio. Sin esto no se lee nada: las pruebas no miran el disco de nadie. */
     private readonly fuenteDeOficio: FuenteDeOficio | null = null,
+    /** De donde sale la memoria persistente de este proyecto. Sin esto no se lee ni escribe disco. */
+    private readonly almacenDeMemoria: AlmacenDeMemoria | null = null,
   ) {
     this.mensajes = [{ role: "system", content: sistemaBase() }];
     // La app tiene una caja por carpeta y una conversacion nueva cada vez: lo que
@@ -1470,6 +1489,7 @@ export class Conversacion implements Motor {
         // Detras de quien es y de sus reglas, y antes de las notas: lo aprendido no
         // pasa por encima de nada, y lo del proyecto sigue siendo lo ultimo que lee.
         this.oficio +
+        (this.memoriaProyecto ?? "") +
         this.mapa +
         (this.notas ?? ""),
     };
@@ -1564,6 +1584,14 @@ export class Conversacion implements Motor {
       const cargado = this.fuenteDeOficio(this.modelo);
       this.oficio = cargado?.texto ?? "";
       if (cargado?.aviso) alEvento({ tipo: "aviso", texto: cargado.aviso });
+    }
+
+    // Memoria persistente de este proyecto (separada del oficio): una vez por
+    // conversacion (o refrescada entre turnos si se actualizo con `memoria`).
+    if (this.almacenDeMemoria && this.memoriaProyecto === null) {
+      const cargada = this.almacenDeMemoria.cargar(this.caja.raiz);
+      this.memoriaProyecto = cargada?.texto ?? "";
+      if (cargada?.aviso) alEvento({ tipo: "aviso", texto: cargada.aviso });
     }
 
     // Foto al empezar el turno: estable en todos los pasos del turno (no rompe el cache
@@ -1803,6 +1831,27 @@ export class Conversacion implements Motor {
           texto: `Al cerrar quedaron archivos temporales sin rastrear en git: ${lista}.`,
         });
       }
+    };
+
+    /**
+     * Aprendizaje pasivo al cerrar bien: si en este turno paso con salida 0 un
+     * comando estandar de verificacion/build del proyecto, lo apunta como origen
+     * `"automatico"` (sin pisar nunca una nota curada por el agente o el usuario).
+     */
+    const recordarVerificacion = (): void => {
+      if (!this.almacenDeMemoria || memoriaApagada() || !verificado.length) return;
+      const candidato =
+        (verificarProyecto !== null && verificado.some((c) => comandoCumpleVerificacion(c, verificarProyecto))
+          ? verificarProyecto
+          : null) ?? verificado.find(esComandoRecordable) ?? null;
+      if (candidato === null) return;
+      this.almacenDeMemoria.guardar(this.caja.raiz, {
+        id: "cmd-verificacion",
+        categoria: "comando",
+        texto: `Comando de verificacion comprobado: \`${candidato}\`.`,
+        origen: "automatico",
+      });
+      this.memoriaProyecto = null;
     };
 
     const cortado = (): boolean => opciones.senal?.aborted === true;
@@ -2247,6 +2296,7 @@ export class Conversacion implements Motor {
           if (freno === null) {
             const resumen = respuesta.texto.trim();
             avisarDelCierre();
+            recordarVerificacion();
             alEvento({
               tipo: "fin",
               resumen,
@@ -2311,7 +2361,7 @@ export class Conversacion implements Motor {
       };
       const lecturaEnParalelo = (llamada: LlamadaDeHerramienta): LecturaLista | null => {
         const nombre = llamada.function.name;
-        if (nombre === "plan" || nombre === "terminar" || !soloLee(nombre)) return null;
+        if (nombre === "plan" || nombre === "terminar" || nombre === "memoria" || !soloLee(nombre)) return null;
         let args: unknown = {};
         try {
           args = JSON.parse(llamada.function.arguments || "{}");
@@ -2539,6 +2589,87 @@ export class Conversacion implements Motor {
           continue;
         }
 
+        if (nombre === "memoria") {
+          alEvento({ tipo: "herramienta", paso, ...fila });
+          if (memoriaApagada() || this.almacenDeMemoria === null) {
+            negar("ERROR: la memoria persistente de proyecto no esta activa en esta sesion.");
+            continue;
+          }
+          const revisado = HERRAMIENTAS.memoria.args.safeParse(args);
+          if (!revisado.success) {
+            const fallos = revisado.error.issues
+              .map((i) => `${i.path.join(".") || "(raiz)"}: ${i.message}`)
+              .join("; ");
+            negar(`ERROR: los argumentos de 'memoria' no valen -- ${fallos}.`);
+            continue;
+          }
+          const mArgs = revisado.data as {
+            accion: "listar" | "guardar" | "borrar";
+            id?: string;
+            categoria?: CategoriaDeMemoria;
+            texto?: string;
+            ancla?: string;
+          };
+          if (opciones.soloPlan && mArgs.accion !== "listar") {
+            negar(
+              "ERROR: estas en MODO PLAN: solo puedes listar la memoria del proyecto (`accion: \"listar\"`), " +
+                "no guardar ni borrar notas.",
+            );
+            continue;
+          }
+          let resMemoria: Resultado;
+          if (mArgs.accion === "listar") {
+            resMemoria = bien(this.almacenDeMemoria.listar(this.caja.raiz));
+          } else if (mArgs.accion === "borrar") {
+            if (!mArgs.id) {
+              resMemoria = fallido("ERROR: `borrar` necesita `id`: el slug de la nota a eliminar.");
+            } else {
+              const borro = this.almacenDeMemoria.borrar(this.caja.raiz, mArgs.id);
+              if (borro) this.memoriaProyecto = null;
+              resMemoria = borro
+                ? bien(`Nota '${mArgs.id}' borrada de la memoria del proyecto.`)
+                : fallido(`ERROR: no existe ninguna nota con id '${mArgs.id}' en la memoria de este proyecto.`);
+            }
+          } else {
+            if (!mArgs.id || !mArgs.categoria || !mArgs.texto) {
+              resMemoria = fallido("ERROR: `guardar` necesita `id`, `categoria` y `texto`.");
+            } else {
+              const guardado = this.almacenDeMemoria.guardar(this.caja.raiz, {
+                id: mArgs.id,
+                categoria: mArgs.categoria,
+                texto: mArgs.texto,
+                ...(mArgs.ancla !== undefined ? { ancla: mArgs.ancla } : {}),
+                origen: "agente",
+              });
+              if ("error" in guardado) {
+                resMemoria = fallido(`ERROR: ${guardado.error}`);
+              } else {
+                this.memoriaProyecto = null;
+                resMemoria = bien(
+                  `Nota '${mArgs.id}' ${guardado.accion} en la memoria del proyecto (${guardado.total} nota(s) guardadas).`,
+                );
+              }
+            }
+          }
+          alEvento({
+            tipo: "resultado",
+            paso,
+            nombre,
+            texto: resMemoria.texto,
+            datos: resMemoria.datos,
+          });
+          responder(llamada.id, resMemoria);
+          llamadasDelPaso.push({
+            nombre,
+            args: llamada.function.arguments,
+            pista,
+            fallo: resMemoria.datos.fallo,
+            salida: resMemoria.texto,
+            mutacionExitosa: false,
+          });
+          continue;
+        }
+
         // Fuera de la carpeta de trabajo (usuario, 02-11): detras de las reglas del
         // proyecto, y delante de lo demas, porque sin este si no se toca nada. Sin
         // nadie que conteste se rechaza, como siempre se rechazo: el banco y el piloto
@@ -2752,6 +2883,7 @@ export class Conversacion implements Motor {
           if (!respondidas.has(llamada.id)) responder(llamada.id, bien("No ejecutado: el turno ya estaba cerrado."));
         }
         avisarDelCierre();
+        recordarVerificacion();
         alEvento({
           tipo: "fin",
           resumen: cerro,
