@@ -341,6 +341,13 @@ export type EventoDeSesion =
         aviso: string;
         comando?: string;
       };
+      /** Consulta web (`leer_url`): la URL exacta y el dominio aprobable para la conversacion. */
+      web?: {
+        url: string;
+        dominio: string;
+        guardable: boolean;
+        aviso: string;
+      };
     }
   /** Acabo un turno, salga como salga. `hilo` es su id si se pudo guardar. */
   | { tipo: "listo"; hilo: string | null }

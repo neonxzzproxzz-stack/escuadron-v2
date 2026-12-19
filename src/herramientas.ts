@@ -31,6 +31,7 @@ import { FIN_DEL_CONTENIDO, avisoSiDaOrdenes } from "./notas.js";
 import { conDelante, conMas, fallido, type Resultado } from "./resultado.js";
 import type { Fallo } from "./vision/lenguaje.js";
 import { avisoApagado, QUE_VER, visionApagada, type QueVer } from "./vision/vision.js";
+import { TOPE_CARACTERES_WEB, webApagada } from "./web.js";
 
 export interface Herramienta {
   /**
@@ -598,6 +599,35 @@ export const HERRAMIENTAS = {
     soloLee: true,
   },
 
+  leer_url: {
+    descripcion:
+      "Lee una pagina publica de internet por HTTP(S) GET (documentacion oficial, issues, especificaciones) " +
+      `y convierte el HTML en texto limpio (hasta ${TOPE_CARACTERES_WEB.toLocaleString("es")} caracteres por llamada, ` +
+      "paginable con `desde`). Solo sitios publicos (bloquea localhost e IPs privadas) y solo lectura. " +
+      "Antes de consultar un dominio nuevo, escuadron pide permiso al usuario por ti: llamala directamente sin pedir permiso en texto; " +
+      "si dice que no, no insistas.",
+    sinPermiso:
+      "Lee una pagina publica de internet por HTTP(S) GET. Requiere permiso del usuario; aqui nadie puede dar " +
+      "permiso web, asi que no la llames.",
+    args: z.object({
+      url: z.string().describe("URL completa http:// o https:// a consultar"),
+      desde: z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .describe("desplazamiento en caracteres para seguir leyendo una pagina larga (por defecto 0)"),
+      maxCaracteres: z
+        .number()
+        .int()
+        .min(100)
+        .max(TOPE_CARACTERES_WEB)
+        .optional()
+        .describe(`maximo de caracteres a devolver (por defecto y tope ${TOPE_CARACTERES_WEB})`),
+    }),
+    soloLee: true,
+  },
+
   terminar: {
     descripcion:
       "Llama a esto cuando el trabajo este hecho y VERIFICADO corriendo. Si escribiste " +
@@ -627,6 +657,7 @@ export function nombresParaElModelo(): NombreDeHerramienta[] {
   return NOMBRES.filter((n) => {
     if (n === "ver_codigo" && visionApagada()) return false;
     if (n === "memoria" && memoriaApagada()) return false;
+    if (n === "leer_url" && webApagada()) return false;
     return true;
   });
 }

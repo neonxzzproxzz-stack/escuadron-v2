@@ -244,7 +244,9 @@ function pintarSesion(evento: EventoDeSesion): void {
           ? preguntaDeCorrer(evento.detalle, evento.correr.programas, evento.correr.guardable, evento.correr.aviso)
           : evento.fuera
             ? preguntaDeFuera(evento.detalle, evento.fuera.carpetas, evento.fuera.guardable, evento.fuera.aviso, evento.fuera.comando)
-            : `\n   ? ¿Borrar ${evento.detalle}? [s/N] `,
+            : evento.web
+              ? preguntaDeWeb(evento.web.url, evento.web.dominio, evento.web.guardable, evento.web.aviso)
+              : `\n   ? ¿Borrar ${evento.detalle}? [s/N] `,
       );
       break;
     // La terminal no deshace asi (lo hace `--deshacer`, en otra ejecucion), pero
@@ -323,6 +325,11 @@ function preguntaDeCorrer(linea: string, programas: string[], guardable: boolean
   return `\n   ? ${aviso}\n     $ ${linea}\n     ¿Ejecutar? [s/N${siempre}] `;
 }
 
+function preguntaDeWeb(url: string, dominio: string, guardable: boolean, aviso: string): string {
+  const siempre = guardable ? `, siempre = y no volver a preguntar por ${dominio} en esta conversacion` : "";
+  return `\n   ? ${aviso}\n     GET ${url}\n     ¿Consultar? [s/N${siempre}] `;
+}
+
 /**
  * Pregunta en la terminal antes de borrar, o antes de una linea con programas de
  * fuera de la lista.
@@ -349,6 +356,12 @@ async function preguntarEnTerminal(peticion: PeticionDePermiso): Promise<Contest
     if (peticion.herramienta === "fuera") {
       const respuesta = (await lector.question(
         preguntaDeFuera(peticion.detalle, peticion.carpetas, peticion.guardable, peticion.aviso, peticion.comando),
+      )).trim();
+      return peticion.guardable && SIEMPRE.test(respuesta) ? "siempre" : SI.test(respuesta);
+    }
+    if (peticion.herramienta === "web") {
+      const respuesta = (await lector.question(
+        preguntaDeWeb(peticion.url, peticion.dominio, peticion.guardable, peticion.aviso),
       )).trim();
       return peticion.guardable && SIEMPRE.test(respuesta) ? "siempre" : SI.test(respuesta);
     }

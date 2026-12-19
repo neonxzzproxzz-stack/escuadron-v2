@@ -88,6 +88,7 @@ import {
   frenoSinVerificarProyecto,
   sinRastrearEnGit,
 } from "./verificacion.js";
+import { analizarUrl, leerUrl, webApagada } from "./web.js";
 
 export const MAX_PASOS = 24;
 /**
@@ -236,6 +237,16 @@ export type PeticionDePermiso =
       aviso: string;
       /** La linea, para quien pinta como en `borrar`. */
       detalle: string;
+    }
+  | {
+      herramienta: "web";
+      /** URL exacta solicitada por `leer_url`. */
+      url: string;
+      /** Dominio normalizado que se puede aprobar durante la conversacion. */
+      dominio: string;
+      guardable: boolean;
+      aviso: string;
+      detalle: string;
     };
 
 /**
@@ -248,7 +259,8 @@ export type Permiso = (peticion: PeticionDePermiso) => Promise<RespuestaDePermis
 /**
  * Lo que contesta la persona. `"siempre"`: en `correr`, no volver a preguntar por esos
  * programas en esta carpeta (lo guarda la sesion); en `fuera`, por esas carpetas en
- * esta conversacion (lo aprueba el bucle en la caja). En `borrar` es un si.
+ * esta conversacion (lo aprueba el bucle en la caja); en `web`, por ese dominio en esta
+ * conversacion. En `borrar` es un si.
  */
 export type RespuestaDePermiso = boolean | "siempre";
 
@@ -261,6 +273,10 @@ export const AVISO_FUERA_LEER = "Esto es fuera de la carpeta de trabajo: lo que 
 /** [usuario, 02-11] Lo que tiene que saber quien aprueba una linea de fuera de la lista. */
 export const AVISO_FUERA_DE_LA_CAJA =
   "Esto corre FUERA de la caja: puede tocar cualquier archivo del equipo y la red.";
+
+/** Lo que tiene que saber quien aprueba consultar una URL externa con `leer_url`. */
+export const AVISO_WEB =
+  "Esto consulta una pagina externa por GET (solo lectura): su texto limpio llega al modelo como dato externo.";
 
 export const SISTEMA = `Eres un ingeniero senior trabajando dentro de un proyecto real. Tienes herramientas: usalas cuando haya trabajo que hacer.
 
@@ -400,6 +416,7 @@ export function pistaDe(crudos: Record<string, unknown>): string {
       crudos["patron"] ??
       crudos["carpeta"] ??
       crudos["origen"] ??
+      crudos["url"] ??
       crudos["id"] ??
       "",
   );
@@ -1140,6 +1157,8 @@ export class Conversacion implements Motor {
   private readonly horaDe = new WeakMap<Mensaje, string>();
   /** Bloque de memoria persistente de este proyecto, cargado una vez por conversacion. null = sin cargar aun. */
   private memoriaProyecto: string | null = null;
+  /** Dominios aprobados con «siempre» para `leer_url` durante esta conversacion (no se persiste en disco). */
+  private readonly dominiosAprobados = new Set<string>();
   /** Foto resumida del proyecto y git al empezar el turno; vacia si no hay archivos ni repo o con ESCUADRON_SIN_MAPA=1. */
   private mapa = "";
   /** Checkpoint de auto-compactacion en memoria (`desde` es indice 1-based en `this.mensajes`). */
@@ -2361,7 +2380,9 @@ export class Conversacion implements Motor {
       };
       const lecturaEnParalelo = (llamada: LlamadaDeHerramienta): LecturaLista | null => {
         const nombre = llamada.function.name;
-        if (nombre === "plan" || nombre === "terminar" || nombre === "memoria" || !soloLee(nombre)) return null;
+        if (nombre === "plan" || nombre === "terminar" || nombre === "memoria" || nombre === "leer_url" || !soloLee(nombre)) {
+          return null;
+        }
         let args: unknown = {};
         try {
           args = JSON.parse(llamada.function.arguments || "{}");
@@ -2665,6 +2686,97 @@ export class Conversacion implements Motor {
             pista,
             fallo: resMemoria.datos.fallo,
             salida: resMemoria.texto,
+            mutacionExitosa: false,
+          });
+          continue;
+        }
+
+        if (nombre === "leer_url") {
+          if (webApagada()) {
+            alEvento({ tipo: "herramienta", paso, ...fila });
+            negar("ERROR: la lectura web (`leer_url`) esta desactivada en esta sesion.");
+            continue;
+          }
+          const revisado = HERRAMIENTAS.leer_url.args.safeParse(args);
+          if (!revisado.success) {
+            const fallos = revisado.error.issues
+              .map((i) => `${i.path.join(".") || "(raiz)"}: ${i.message}`)
+              .join("; ");
+            alEvento({ tipo: "herramienta", paso, ...fila });
+            negar(`ERROR: los argumentos de 'leer_url' no valen -- ${fallos}.`);
+            continue;
+          }
+          const wArgs = revisado.data as { url: string; desde?: number; maxCaracteres?: number };
+          let analizada: { url: URL; dominio: string };
+          try {
+            analizada = analizarUrl(wArgs.url);
+          } catch (error) {
+            alEvento({ tipo: "herramienta", paso, ...fila });
+            negar(`ERROR: ${(error as Error).message}`);
+            continue;
+          }
+          if (!opciones.permiso) {
+            alEvento({ tipo: "herramienta", paso, ...fila });
+            negar(
+              `ERROR: consultar ${analizada.url.href} requiere permiso del usuario, y aqui no hay nadie que lo de. ` +
+                `No insistas: trabaja con lo que hay en el proyecto o pideselo al usuario en tu resumen.`,
+            );
+            continue;
+          }
+          if (!this.dominiosAprobados.has(analizada.dominio)) {
+            let respuestaWeb: RespuestaDePermiso = false;
+            try {
+              respuestaWeb = await hastaElCorte(
+                opciones.permiso({
+                  herramienta: "web",
+                  url: analizada.url.href,
+                  dominio: analizada.dominio,
+                  guardable: true,
+                  aviso: AVISO_WEB,
+                  detalle: analizada.url.href,
+                }),
+                opciones.senal,
+              );
+            } catch (error) {
+              if (!cortado()) throw error;
+            }
+            if (cortado()) break;
+            if (respuestaWeb === false) {
+              alEvento({ tipo: "herramienta", paso, ...fila });
+              negar(
+                `ERROR: el usuario no ha dado permiso para consultar ${analizada.url.href}. ` +
+                  `No insistas ni lo intentes por otra via (tampoco con \`correr\`): sigue con lo que tienes.`,
+              );
+              continue;
+            }
+            if (respuestaWeb === "siempre") this.dominiosAprobados.add(analizada.dominio);
+          }
+          alEvento({ tipo: "herramienta", paso, ...fila });
+          let resWeb: Resultado;
+          try {
+            resWeb = await leerUrl(analizada.url.href, {
+              ...(wArgs.desde !== undefined ? { desde: wArgs.desde } : {}),
+              ...(wArgs.maxCaracteres !== undefined ? { maxCaracteres: wArgs.maxCaracteres } : {}),
+              ...(opciones.senal ? { corte: opciones.senal } : {}),
+            });
+          } catch (error) {
+            if (cortado()) break;
+            resWeb = fallido(`ERROR al consultar ${analizada.url.href}: ${(error as Error).message}`);
+          }
+          alEvento({
+            tipo: "resultado",
+            paso,
+            nombre,
+            texto: resWeb.texto,
+            datos: resWeb.datos,
+          });
+          responder(llamada.id, resWeb);
+          llamadasDelPaso.push({
+            nombre,
+            args: llamada.function.arguments,
+            pista,
+            fallo: resWeb.datos.fallo,
+            salida: resWeb.texto,
             mutacionExitosa: false,
           });
           continue;

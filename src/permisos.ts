@@ -145,7 +145,7 @@ export function sujetosDe(nombre: string, args: Record<string, unknown>): string
   // [medido, prueba vista en rojo] Sin `destino` en esta lista,
   // `mover(protegido/*)` deja pasar mover un archivo DENTRO de la carpeta
   // prohibida: la regla parecia puesta y no lo estaba.
-  return ["ruta", "origen", "destino"].map(texto).filter((s): s is string => s !== null);
+  return ["ruta", "origen", "destino", "url"].map(texto).filter((s): s is string => s !== null);
 }
 
 /** La regla que lo bloquea, tal y como la escribio el usuario, o null. */

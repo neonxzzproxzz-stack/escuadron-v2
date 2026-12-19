@@ -133,6 +133,8 @@ export function queHace(nombre: string, pista: string, archivoNuevo = false, des
       return "Analizando el código";
     case "memoria":
       return "Consultando memoria del proyecto";
+    case "leer_url":
+      return pista ? `Consultando ${patronCorto(pista)}` : "Consultando página web";
     case "terminar":
       return "Terminando";
     default:

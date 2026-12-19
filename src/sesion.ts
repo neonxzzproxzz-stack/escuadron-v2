@@ -327,7 +327,9 @@ export class Sesion<M extends Motor = Conversacion> {
    */
   private readonly preguntar: Pregunta = (peticion) => {
     if (this.cerrada) return Promise.resolve(false);
-    const guardable = (peticion.herramienta === "correr" || peticion.herramienta === "fuera") && peticion.guardable;
+    const guardable =
+      (peticion.herramienta === "correr" || peticion.herramienta === "fuera" || peticion.herramienta === "web") &&
+      peticion.guardable;
     if (peticion.herramienta === "correr") {
       this.opciones.alEvento({
         tipo: "permiso", detalle: peticion.comando, correr: { programas: peticion.programas, guardable, aviso: peticion.aviso },
@@ -340,6 +342,12 @@ export class Sesion<M extends Motor = Conversacion> {
           herramienta: peticion.nombre, rutas: peticion.rutas, carpetas: peticion.carpetas, guardable, aviso: peticion.aviso,
           ...(peticion.comando !== undefined ? { comando: peticion.comando } : {}),
         },
+      });
+    } else if (peticion.herramienta === "web") {
+      this.opciones.alEvento({
+        tipo: "permiso",
+        detalle: peticion.detalle,
+        web: { url: peticion.url, dominio: peticion.dominio, guardable, aviso: peticion.aviso },
       });
     } else {
       this.opciones.alEvento({ tipo: "permiso", detalle: peticion.detalle });
@@ -355,9 +363,8 @@ export class Sesion<M extends Motor = Conversacion> {
    */
   private conLoGuardado(pregunta: Pregunta): Permiso {
     return async (peticion) => {
-      // Fuera, «siempre» lo aprueba el bucle en la caja, solo para esta conversacion:
-      // no se guarda en disco. Borrar no tiene «siempre».
-      if (peticion.herramienta === "fuera") return await pregunta(peticion);
+      // Fuera y web: «siempre» lo aprueba el bucle solo para esta conversacion, sin guardar en disco.
+      if (peticion.herramienta === "fuera" || peticion.herramienta === "web") return await pregunta(peticion);
       if (peticion.herramienta !== "correr") return (await pregunta(peticion)) === true;
       const archivo = this.opciones.permisosGuardados ?? rutaDeAprobados();
       if (peticion.guardable) {

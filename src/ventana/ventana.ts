@@ -1429,6 +1429,57 @@ function preguntarFuera(fuera: {
   no.focus();
 }
 
+function preguntarWeb(web: { url: string; dominio: string; guardable: boolean; aviso: string }): void {
+  const caja = el("div", "pregunta pregunta-correr");
+  caja.setAttribute("role", "alertdialog");
+  caja.setAttribute("aria-label", "Pregunta antes de consultar una página web");
+  const cabecera = el("div", "pregunta-cabecera");
+  const rotulo = el("p", "pregunta-rotulo", "Permiso para consultar web");
+  const cerrar = el("button", "pregunta-icono pregunta-cerrar");
+  cerrar.setAttribute("aria-label", "No consultar");
+  cerrar.title = "No consultar";
+  cerrar.append(icono(...ICONOS.cerrar));
+  cabecera.append(rotulo, cerrar);
+
+  const aviso = el("p", "pregunta-aviso", web.aviso);
+  const linea = lineaCopiable(web.url, "Copiar la URL", "Copiada");
+
+  const botones = el("div", "pregunta-botones");
+  const si = el("button", "boton-ejecutar", "Consultar");
+  const siempre = web.guardable
+    ? el("button", "boton-sobrio boton-siempre", `Sí, y no volver a preguntar por ${web.dominio} en esta conversación`)
+    : null;
+  const no = el("button", "boton-sobrio boton-no", "No consultar");
+  const todos = [si, ...(siempre ? [siempre] : []), no, cerrar];
+  for (const boton of todos) boton.type = "button";
+  const contestar = (valor: boolean | "siempre"): void => {
+    for (const boton of todos) boton.disabled = true;
+    const frase =
+      valor === "siempre"
+        ? `Permitido; no vuelvo a preguntar por ${web.dominio} en esta conversación.`
+        : valor
+          ? "Consulta permitida."
+          : "No se consulta.";
+    caja.dataset["frase"] = frase;
+    llamar("/api/permiso", { si: valor }).then(
+      () => cerrarPregunta(caja, frase),
+      () => {
+        delete caja.dataset["frase"];
+        for (const boton of todos) boton.disabled = false;
+      },
+    );
+  };
+  si.addEventListener("click", () => contestar(true));
+  siempre?.addEventListener("click", () => contestar("siempre"));
+  no.addEventListener("click", () => contestar(false));
+  cerrar.addEventListener("click", () => contestar(false));
+  botones.append(si, ...(siempre ? [siempre] : []), no);
+  caja.append(cabecera, aviso, linea, botones);
+  turno.pregunta = caja;
+  anadir(caja);
+  no.focus();
+}
+
 function cerrarPregunta(caja: HTMLDivElement, frase: string): void {
   if (caja.dataset["contestada"] !== undefined) return;
   caja.dataset["contestada"] = "";
@@ -1995,6 +2046,7 @@ function pintar(evento: EventoDeVentana): void {
     case "permiso":
       if (evento.correr) preguntarCorrer(evento.detalle, evento.correr);
       else if (evento.fuera) preguntarFuera(evento.fuera);
+      else if (evento.web) preguntarWeb(evento.web);
       else preguntar(evento.detalle);
       break;
     case "listo":
