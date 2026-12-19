@@ -416,6 +416,8 @@ export interface FichaDeCarpeta {
   deshacer: string | null;
   /** El `deny` de su `escuadron.json`: lo unico que obedece de ese archivo. */
   prohibe: string[];
+  /** Comando de verificacion declarado en `escuadron.json` (`"verificar"`), si existe. */
+  verificar?: string;
   /**
    * Quien manda en esta conversacion, si no es la caja de escuadron: con
    * `"claude"`, la lleva Claude Code con sus propios permisos (plan del 16-11), y

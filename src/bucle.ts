@@ -79,6 +79,13 @@ import { visionApagada } from "./vision/vision.js";
 import type { RedDeSeguridad } from "./puntos.js";
 import { bien, fallido, mensajeDeResultado, resultado as resultadoDe, resultadosRotos } from "./resultado.js";
 import type { Resultado } from "./resultado.js";
+import {
+  comandoCumpleVerificacion,
+  detectarBasuraAlCerrar,
+  frenoPorBasuraGit,
+  frenoSinVerificarProyecto,
+  sinRastrearEnGit,
+} from "./verificacion.js";
 
 export const MAX_PASOS = 24;
 /**
@@ -1195,13 +1202,15 @@ export class Conversacion implements Motor {
    */
   ficha(aprobados: string[]): FichaDeCarpeta {
     const { raiz } = this.caja;
+    const reglas = leerReglas(raiz);
     return {
       raiz,
       programas: [...PERMITIDOS],
       aprobados,
       nodeEncerrado: banderasDeCaja(raiz).length > 0,
       deshacer: this.sinPuntos,
-      prohibe: leerReglas(raiz).deny,
+      prohibe: reglas.deny,
+      ...(reglas.verificar ? { verificar: reglas.verificar } : {}),
     };
   }
 
@@ -1454,6 +1463,10 @@ export class Conversacion implements Motor {
             `fuera del modo plan.`
           : "") +
         (conPermiso ? this.dondeEsta() : "") +
+        (!soloPlan && this.reglas !== null && this.reglas.verificar
+          ? `\n\nEste proyecto declara en \`${NOMBRE_REGLAS}\` su comando de verificacion: \`${this.reglas.verificar}\`. ` +
+            `Tras modificar archivos, correlo con \`correr\` y comprueba salida 0 antes de cerrar.`
+          : "") +
         // Detras de quien es y de sus reglas, y antes de las notas: lo aprendido no
         // pasa por encima de nada, y lo del proyecto sigue siendo lo ultimo que lee.
         this.oficio +
@@ -1679,6 +1692,12 @@ export class Conversacion implements Motor {
      */
     let ultimaFallida: CorridaFallida | null = null;
     let frenadoUnaVez = false;
+    /** Si el proyecto declara `"verificar"` en `escuadron.json` y tras tocar archivos aun no ha pasado con 0. */
+    const verificarProyecto = reglas.verificar ?? null;
+    let pendienteVerificarProyecto = false;
+    let frenadoPorProyecto = false;
+    let frenadoPorBasura = false;
+    const sinRastrearAlInicio = sinRastrearEnGit(this.caja.raiz, this.caja.plazoGitMs);
     /**
      * El freno de `terminar` junto a una herramienta que falla (`frenoTrasUnFallo`),
      * tambien de una vez. Aparte del de «sin correr» a proposito: con una sola marca,
@@ -1755,15 +1774,35 @@ export class Conversacion implements Motor {
       };
     };
 
+    const basuraNueva = (): string[] => {
+      if (sinRastrearAlInicio === null) return [];
+      const ahora = sinRastrearEnGit(this.caja.raiz, this.caja.plazoGitMs);
+      return detectarBasuraAlCerrar(sinRastrearAlInicio, ahora, this.caja.listaTocados()).basura;
+    };
+
     /**
-     * Justo antes de cada `fin`: si cierra con codigo sin ejecutar o con lo ultimo
-     * que corrio en fallo, la persona se entera por la maquina y no solo por el
-     * resumen del modelo (`avisoAlCerrar`). Un `aviso`, que ya pintan las dos caras
-     * y va a `registro.log`.
+     * Justo antes de cada `fin`: si cierra con codigo sin ejecutar, con lo ultimo
+     * que corrio en fallo, sin pasar el comando `"verificar"` del proyecto o con
+     * temporales nuevos en git, la persona se entera por la maquina y no solo por
+     * el resumen del modelo.
      */
     const avisarDelCierre = (): void => {
       const texto = avisoAlCerrar(sinVerificar, ultimaFallida);
       if (texto !== null) alEvento({ tipo: "aviso", texto });
+      if (verificarProyecto !== null && pendienteVerificarProyecto) {
+        alEvento({
+          tipo: "aviso",
+          texto: `El turno cierra sin pasar el comando de verificacion del proyecto («${verificarProyecto}»).`,
+        });
+      }
+      const basura = basuraNueva();
+      if (basura.length > 0) {
+        const lista = basura.slice(0, 8).join(", ") + (basura.length > 8 ? ` y ${basura.length - 8} mas` : "");
+        alEvento({
+          tipo: "aviso",
+          texto: `Al cerrar quedaron archivos temporales sin rastrear en git: ${lista}.`,
+        });
+      }
     };
 
     const cortado = (): boolean => opciones.senal?.aborted === true;
@@ -2191,9 +2230,19 @@ export class Conversacion implements Motor {
           let freno: string | null = null;
           if (pendientesDelPlan.length) {
             freno = planPendiente(pendientesDelPlan);
+          } else if (verificarProyecto !== null && pendienteVerificarProyecto && !frenadoPorProyecto && maxPasos - paso >= 2) {
+            frenadoPorProyecto = true;
+            frenadoUnaVez = true;
+            freno = frenoSinVerificarProyecto(verificarProyecto, ultimaFallida);
           } else if (sinVerificar.length && !frenadoUnaVez && maxPasos - paso >= 2) {
             frenadoUnaVez = true;
             freno = frenoSinCorrer(sinVerificar, ultimaFallida);
+          } else if (!frenadoPorBasura && maxPasos - paso >= 2) {
+            const basura = basuraNueva();
+            if (basura.length > 0) {
+              frenadoPorBasura = true;
+              freno = frenoPorBasuraGit(basura);
+            }
           }
           if (freno === null) {
             const resumen = respuesta.texto.trim();
@@ -2401,7 +2450,11 @@ export class Conversacion implements Motor {
           // ultimo mataria el turno sin cierre, y eso es peor. Si valen los dos,
           // rebota una vez: el de «sin correr», que ya dice que comando fallo.
           let freno: string | null = null;
-          if (sinVerificar.length && !frenadoUnaVez && maxPasos - paso >= 2) {
+          if (verificarProyecto !== null && pendienteVerificarProyecto && !frenadoPorProyecto && maxPasos - paso >= 2) {
+            frenadoPorProyecto = true;
+            frenadoUnaVez = true;
+            freno = frenoSinVerificarProyecto(verificarProyecto, ultimaFallida);
+          } else if (sinVerificar.length && !frenadoUnaVez && maxPasos - paso >= 2) {
             frenadoUnaVez = true;
             freno = frenoSinCorrer(sinVerificar, ultimaFallida);
           } else if (!frenadoTrasUnFallo && maxPasos - paso >= 2) {
@@ -2409,6 +2462,13 @@ export class Conversacion implements Motor {
             if (fallidas.length) {
               frenadoTrasUnFallo = true;
               freno = frenoTrasUnFallo(fallidas);
+            }
+          }
+          if (freno === null && !frenadoPorBasura && maxPasos - paso >= 2) {
+            const basura = basuraNueva();
+            if (basura.length > 0) {
+              frenadoPorBasura = true;
+              freno = frenoPorBasuraGit(basura);
             }
           }
           if (freno !== null) {
@@ -2652,16 +2712,20 @@ export class Conversacion implements Motor {
             if (!verificado.includes(comando)) verificado.push(comando);
             sinVerificar.length = 0;
             ultimaFallida = null;
+            if (verificarProyecto !== null && comandoCumpleVerificacion(comando, verificarProyecto)) {
+              pendienteVerificarProyecto = false;
+            }
           } else if (codigo !== null) {
             ultimaFallida = { comando, codigo };
           }
         } else if (
           (nombre === "escribir_archivo" || nombre === "editar_archivo") &&
-          !datos.fallo &&
-          esCodigo(ruta) &&
-          !sinVerificar.includes(ruta)
+          !datos.fallo
         ) {
-          sinVerificar.push(ruta);
+          if (esCodigo(ruta) && !sinVerificar.includes(ruta)) sinVerificar.push(ruta);
+          if (verificarProyecto !== null) pendienteVerificarProyecto = true;
+        } else if ((nombre === "mover" || nombre === "borrar") && !datos.fallo && verificarProyecto !== null) {
+          pendienteVerificarProyecto = true;
         }
 
         const respuesta = responder(llamada.id, resultado);

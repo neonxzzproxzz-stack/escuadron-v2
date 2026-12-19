@@ -22,6 +22,7 @@
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
+import { pareceInyeccion } from "./notas.js";
 import { comandosDe } from "./shell.js";
 
 /** En la raiz de la carpeta de trabajo, y solo ahi. Como las notas. */
@@ -29,6 +30,8 @@ export const NOMBRE_REGLAS = "escuadron.json";
 
 /** Un archivo de reglas no es un dataset: lo que pase de aqui no se lee. */
 const TOPE = 64 * 1024;
+/** Largo maximo del comando `verificar`: una orden de pruebas, nunca un guion gigante. */
+const TOPE_VERIFICAR = 200;
 
 export interface Reglas {
   /** Patrones `herramienta(patron)` que se rechazan. */
@@ -38,9 +41,26 @@ export interface Reglas {
    * avisar: un silencio haria creer al usuario que su regla esta puesta.
    */
   ignorado: string[];
+  /**
+   * Comando de verificacion declarado por el proyecto (ej. `"npm test"`).
+   * Solo RESTRINGE el cierre (recuerda correrlo antes de `terminar`); jamas
+   * se auto-ejecuta ni amplia la lista blanca de `correr`.
+   */
+  verificar?: string | null;
 }
 
-export const SIN_REGLAS: Reglas = { deny: [], ignorado: [] };
+export const SIN_REGLAS: Reglas = { deny: [], ignorado: [], verificar: null };
+
+function leerVerificar(crudo: unknown, deny: string[]): string | null {
+  if (typeof crudo !== "string") return null;
+  const cmd = crudo.trim();
+  if (!cmd || cmd.length > TOPE_VERIFICAR) return null;
+  if (/[\r\n\p{Cc}\p{Cf}]/u.test(cmd)) return null;
+  if (pareceInyeccion(cmd) !== null) return null;
+  // Si el propio `escuadron.json` prohibe ese comando en `deny`, no atrapar al agente.
+  if (reglaQueBloquea({ deny, ignorado: [], verificar: null }, "correr", { comando: cmd }) !== null) return null;
+  return cmd;
+}
 
 /**
  * Lee las reglas de la carpeta de trabajo. Nunca lanza.
@@ -66,17 +86,18 @@ export function leerReglas(raiz: string): Reglas {
     return SIN_REGLAS;
   }
 
-  const permisos = (leido as { permisos?: unknown } | null)?.permisos;
-  if (!permisos || typeof permisos !== "object") return SIN_REGLAS;
+  if (!leido || typeof leido !== "object") return SIN_REGLAS;
+  const raizObj = leido as Record<string, unknown>;
+  const permisos = raizObj["permisos"];
 
   const lista = (valor: unknown): string[] =>
     Array.isArray(valor) ? valor.filter((v): v is string => typeof v === "string" && v.trim() !== "") : [];
 
-  const suyo = permisos as Record<string, unknown>;
-  return {
-    deny: lista(suyo["deny"]),
-    ignorado: [...lista(suyo["allow"]), ...lista(suyo["ask"])],
-  };
+  const suyo = permisos && typeof permisos === "object" ? (permisos as Record<string, unknown>) : {};
+  const deny = lista(suyo["deny"]);
+  const ignorado = [...lista(suyo["allow"]), ...lista(suyo["ask"])];
+  const verificar = leerVerificar(raizObj["verificar"], deny);
+  return { deny, ignorado, verificar };
 }
 
 /** `correr(node *)` -> `{ herramienta: "correr", patron: "node *" }`. */
