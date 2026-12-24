@@ -21,7 +21,7 @@ import type { Pedir } from "../src/bucle.js";
 import { Caja } from "../src/caja.js";
 import type { Evento } from "../src/eventos.js";
 import { esquemaParaElModelo } from "../src/herramientas.js";
-import { ejecutarExplorar, herramientasDelSubagente } from "../src/subagente.js";
+import { TOPE_RESUMEN_EXPLORAR, ejecutarExplorar, herramientasDelSubagente, recortarInforme } from "../src/subagente.js";
 import { contesta, deTipo, llamada } from "./banco.js";
 
 const limpiar: string[] = [];
@@ -283,5 +283,37 @@ describe("subagente de investigacion aislado (`explorar`)", () => {
     });
     expect(res.texto).toContain("AVISO:");
     expect(res.texto).toContain("--- fin del contenido ---");
+  });
+
+  it("recorta informes mayores que TOPE_RESUMEN_EXPLORAR en salto de linea limpio dentro del ultimo 20%", async () => {
+    const primeraParte = "A".repeat(Math.floor(TOPE_RESUMEN_EXPLORAR * 0.85));
+    const lineaCompleta = "src/bucle.ts:120 — dato completo sin partir";
+    const lineaQueSeCorta = "src/otro.ts:999 — " + "Z".repeat(1_500);
+    const informeLargo = `${primeraParte}\n${lineaCompleta}\n${lineaQueSeCorta}`;
+
+    const recortado = recortarInforme(informeLargo, TOPE_RESUMEN_EXPLORAR);
+    expect(recortado).toContain(lineaCompleta);
+    expect(recortado).not.toContain("src/otro.ts:999");
+    expect(recortado).toContain(`[...informe recortado a ${TOPE_RESUMEN_EXPLORAR} caracteres.]`);
+
+    // Tambien a traves de ejecutarExplorar.
+    const { caja } = proyectoTemp({ "a.ts": "export const a = 1;\n" });
+    const pedir: Pedir = async () => contesta(informeLargo);
+    const res = await ejecutarExplorar({
+      caja,
+      pedir,
+      pregunta: "genera informe largo",
+      profundidad: "rapida",
+      reglas: { deny: [], ignorado: [], verificar: null },
+    });
+    expect(res.texto).toContain(lineaCompleta);
+    expect(res.texto).not.toContain("src/otro.ts:999");
+    expect(res.texto).toContain(`[...informe recortado a ${TOPE_RESUMEN_EXPLORAR} caracteres.]`);
+
+    // Sin salto de linea en el ultimo 20%, cae al corte duro en `tope`.
+    const sinSaltos = "B".repeat(TOPE_RESUMEN_EXPLORAR + 500);
+    expect(recortarInforme(sinSaltos, TOPE_RESUMEN_EXPLORAR)).toBe(
+      `${"B".repeat(TOPE_RESUMEN_EXPLORAR)}\n[...informe recortado a ${TOPE_RESUMEN_EXPLORAR} caracteres.]`,
+    );
   });
 });

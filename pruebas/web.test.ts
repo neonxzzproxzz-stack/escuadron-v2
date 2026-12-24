@@ -18,11 +18,12 @@ import { Conversacion } from "../src/bucle.js";
 import type { PeticionDePermiso } from "../src/bucle.js";
 import { Caja } from "../src/caja.js";
 import type { Evento } from "../src/eventos.js";
-import { esIpPrivada, htmlATexto, leerUrl, validarUrlPublica } from "../src/web.js";
+import { CACHE_WEB_MAX, esIpPrivada, htmlATexto, leerUrl, limpiarCacheWeb, validarUrlPublica } from "../src/web.js";
 import { contesta, deTipo, llamada, ModeloDeMentira } from "./banco.js";
 
 const limpiar: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
+  limpiarCacheWeb();
   while (limpiar.length) await limpiar.pop()!();
 });
 
@@ -157,6 +158,84 @@ describe("leerUrl contra servidor HTTP local de prueba", () => {
     expect(pagina1.texto).toContain("desde");
     const pagina2 = await leerUrl(`${base}/largo`, { permitirPrivadas: true, maxCaracteres: 200, desde: 250 });
     expect(pagina2.texto).toContain("MARCA_FINAL");
+  });
+
+  it("buscar encuentra texto en medio de un documento largo con offsets exactos y hasta 5 coincidencias no solapadas", async () => {
+    const relleno = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(30);
+    const partes = [
+      "<h1>Indice de API</h1><p>Resumen inicial de la documentacion oficial.</p>",
+      ...Array.from({ length: 7 }, (_, i) => `<p>${relleno} Seccion ${i}: usa <code>fs.WriteFileSync</code> aqui (${i}). ${relleno}</p>`),
+    ];
+    const base = await servidorMock((_req, res) => {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(`<html><body><main>${partes.join("\n")}</main></body></html>`);
+    });
+
+    const encontrado = await leerUrl(`${base}/fs.html`, {
+      permitirPrivadas: true,
+      buscar: "fs.writefilesync",
+    });
+    expect(encontrado.datos.fallo).toBe(false);
+    expect(encontrado.texto).toContain("5+ coincidencia(s)");
+    expect(encontrado.texto).toContain("fs.WriteFileSync");
+    expect(encontrado.texto).toContain("Hay mas coincidencias");
+
+    // Cada offset `desde` devuelto permite leer exactamente esa seccion con paginacion normal.
+    const coincidencia1 = /\[Coincidencia 1 · desde=(\d+)\]/.exec(encontrado.texto);
+    expect(coincidencia1).not.toBeNull();
+    const offset = Number(coincidencia1![1]);
+    expect(offset).toBeGreaterThan(0);
+
+    const alrededor = await leerUrl(`${base}/fs.html`, {
+      permitirPrivadas: true,
+      desde: offset,
+      maxCaracteres: 800,
+    });
+    expect(alrededor.datos.fallo).toBe(false);
+    expect(alrededor.texto).toContain("fs.WriteFileSync");
+  });
+
+  it("buscar sin coincidencias informa limpiamente sin fallar y muestra la cabecera inicial", async () => {
+    const base = await servidorMock((_req, res) => {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(
+        "<html><head><title>Guia Web</title></head><body><main><h1>Indice</h1><p>Solo tema A y tema B.</p></main></body></html>",
+      );
+    });
+
+    const sinHits = await leerUrl(`${base}/guia`, {
+      permitirPrivadas: true,
+      buscar: "noExisteNunca",
+    });
+    expect(sinHits.datos.fallo).toBe(false);
+    expect(sinHits.texto).toContain('No se encontraron coincidencias para "noExisteNunca"');
+    expect(sinHits.texto).toContain("# Guia Web");
+    expect(sinHits.texto).toContain("# Indice");
+  });
+
+  it("cachea por URL normalizada (1 sola peticion HTTP) y expulsa la mas antigua al superar el tope LRU", async () => {
+    const hits = new Map<string, number>();
+    const base = await servidorMock((req, res) => {
+      const ruta = req.url ?? "/";
+      hits.set(ruta, (hits.get(ruta) ?? 0) + 1);
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      res.end(`Cabecera de ${ruta}\n` + "x".repeat(400) + "\nCLAVE_INTERMEDIA\n" + "y".repeat(400));
+    });
+
+    const primera = await leerUrl(`${base}/pagina#ancla`, { permitirPrivadas: true, maxCaracteres: 150, desde: 0 });
+    const segunda = await leerUrl(`${base}/pagina`, { permitirPrivadas: true, buscar: "clave_intermedia" });
+    const tercera = await leerUrl(`${base}/pagina`, { permitirPrivadas: true, maxCaracteres: 200, desde: 350 });
+    expect(primera.datos.fallo).toBe(false);
+    expect(segunda.texto).toContain("CLAVE_INTERMEDIA");
+    expect(tercera.texto).toContain("CLAVE_INTERMEDIA");
+    expect(hits.get("/pagina")).toBe(1);
+
+    // Llenar mas alla de CACHE_WEB_MAX debe expulsar `/pagina` (la menos usada recientemente).
+    for (let i = 0; i < CACHE_WEB_MAX; i++) {
+      await leerUrl(`${base}/otra-${i}`, { permitirPrivadas: true });
+    }
+    await leerUrl(`${base}/pagina`, { permitirPrivadas: true });
+    expect(hits.get("/pagina")).toBe(2);
   });
 });
 

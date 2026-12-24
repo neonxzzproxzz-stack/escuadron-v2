@@ -80,6 +80,23 @@ describe("la linea de cada herramienta", () => {
     expect(partesDeLinea({ nombre: "listar", pista: "." }, "bien", false)).toEqual({ verbo: "Listado", objeto: "la carpeta", codigo: false });
     expect(partesDeLinea({ nombre: "listar", pista: "src" }, "bien", false).objeto).toBe("src");
   });
+
+  it("memoria formatea guardar, borrar y listar sin duplicar el verbo", () => {
+    expect(partesDeLinea({ nombre: "memoria", pista: "guardar npm-cmd-windows" }, "corriendo", false))
+      .toEqual({ verbo: "Guardando en memoria", objeto: "npm-cmd-windows", codigo: false });
+    expect(partesDeLinea({ nombre: "memoria", pista: "guardar npm-cmd-windows" }, "bien", false))
+      .toEqual({ verbo: "Guardado en memoria", objeto: "npm-cmd-windows", codigo: false });
+    expect(partesDeLinea({ nombre: "memoria", pista: "guardar npm-cmd-windows" }, "falla", false))
+      .toEqual({ verbo: "Guardar en memoria", objeto: "npm-cmd-windows", codigo: false });
+    expect(partesDeLinea({ nombre: "memoria", pista: "borrar viejo-dato" }, "bien", false))
+      .toEqual({ verbo: "Borrado de memoria", objeto: "viejo-dato", codigo: false });
+    expect(partesDeLinea({ nombre: "memoria", pista: "listar" }, "bien", false))
+      .toEqual({ verbo: "Consultada memoria", objeto: "", codigo: false });
+    expect(partesDeLinea({ nombre: "memoria", pista: "listar" }, "falla", false))
+      .toEqual({ verbo: "Consultar memoria", objeto: "", codigo: false });
+    expect(partesDeLinea({ nombre: "memoria", pista: "otra" }, "bien", false))
+      .toEqual({ verbo: "Actualizada memoria", objeto: "otra", codigo: false });
+  });
 });
 
 /**
@@ -288,6 +305,34 @@ describe("resumenDeRacha: las herramientas seguidas, en una frase", () => {
     ])).toBe("Hizo 2 búsquedas, listó src, analizó el código, movió a.txt, borró basura.txt y usó WebFetch");
     expect(dicho([pieza("buscar", "x".repeat(60)), pieza("listar", "")])).toBe(`Buscó «${"x".repeat(29)}…» y listó la carpeta`);
     expect(dicho([pieza("listar", "."), pieza("leer_archivo", "a.md"), pieza("leer_archivo", "b.md")])).toBe("Listó la carpeta y leyó 2 archivos");
+  });
+
+  it("explorar, leer_url y memoria producen frases naturales", () => {
+    expect(dicho([pieza("explorar", "como se cierra el turno")])).toBe("Exploró el proyecto");
+    expect(dicho([
+      pieza("explorar", "parte A"),
+      pieza("explorar", "parte B"),
+    ])).toBe("Hizo 2 exploraciones");
+    expect(dicho([pieza("leer_url", "https://nodejs.org/api/fs.html")])).toBe("Consultó nodejs.org");
+    // Misma URL paginada dos veces cuenta como una pagina.
+    expect(dicho([
+      pieza("leer_url", "https://nodejs.org/api/fs.html"),
+      pieza("leer_url", "https://nodejs.org/api/fs.html"),
+    ])).toBe("Consultó nodejs.org");
+    expect(dicho([
+      pieza("leer_url", "https://nodejs.org/api/fs.html"),
+      pieza("leer_url", "https://nodejs.org/api/path.html"),
+    ])).toBe("Consultó 2 páginas");
+    expect(dicho([pieza("leer_url", "no-es-url")])).toBe("Consultó no-es-url");
+    expect(dicho([pieza("memoria", "listar")])).toBe("Consultó la memoria");
+    expect(dicho([pieza("memoria", "listar"), pieza("memoria", "guardar npm-cmd-windows")])).toBe("Actualizó la memoria");
+    expect(dicho([pieza("memoria", "borrar viejo-dato")])).toBe("Actualizó la memoria");
+    expect(dicho([
+      pieza("explorar", "flujo"),
+      pieza("leer_url", "https://nodejs.org/api/fs.html"),
+      pieza("memoria", "guardar hallazgo"),
+    ])).toBe("Exploró el proyecto, consultó nodejs.org y actualizó la memoria");
+    expect(dicho([pieza("memoria", "listar", { estado: "falla" })])).toBe("Consultar memoria");
   });
 
   it("un `terminar` frenado no es trabajo: ni en la frase ni entre lo que fallo", () => {

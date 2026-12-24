@@ -2767,7 +2767,7 @@ export class Conversacion implements Motor {
             negar(`ERROR: los argumentos de 'leer_url' no valen -- ${fallos}.`);
             continue;
           }
-          const wArgs = revisado.data as { url: string; desde?: number; maxCaracteres?: number };
+          const wArgs = revisado.data as { url: string; buscar?: string; desde?: number; maxCaracteres?: number };
           let analizada: { url: URL; dominio: string };
           try {
             analizada = analizarUrl(wArgs.url);
@@ -2816,6 +2816,7 @@ export class Conversacion implements Motor {
           let resWeb: Resultado;
           try {
             resWeb = await leerUrl(analizada.url.href, {
+              ...(wArgs.buscar !== undefined ? { buscar: wArgs.buscar } : {}),
               ...(wArgs.desde !== undefined ? { desde: wArgs.desde } : {}),
               ...(wArgs.maxCaracteres !== undefined ? { maxCaracteres: wArgs.maxCaracteres } : {}),
               ...(opciones.senal ? { corte: opciones.senal } : {}),

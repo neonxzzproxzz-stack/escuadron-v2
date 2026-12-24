@@ -45,6 +45,34 @@ export const VERBOS: Record<string, Conjugacion> = {
 /** `escribir_archivo` donde no habia nada: crear, no escribir. */
 const CREAR: Conjugacion = { haciendo: "Creando", hecho: "Creado", fallido: "Crear" };
 
+/** Las tres acciones de `memoria`, para no repetir «Actualizada memoria guardar …». */
+const MEMORIA: Record<"guardar" | "borrar" | "listar", Conjugacion> = {
+  guardar: { haciendo: "Guardando en memoria", hecho: "Guardado en memoria", fallido: "Guardar en memoria" },
+  borrar: { haciendo: "Borrando de memoria", hecho: "Borrado de memoria", fallido: "Borrar de memoria" },
+  listar: { haciendo: "Consultando memoria", hecho: "Consultada memoria", fallido: "Consultar memoria" },
+};
+
+function accionDeMemoria(pista: string): { accion: "guardar" | "borrar" | "listar" | null; id: string } {
+  const limpia = pista.trim();
+  const espacio = limpia.indexOf(" ");
+  const cabeza = (espacio === -1 ? limpia : limpia.slice(0, espacio)).toLowerCase();
+  const resto = espacio === -1 ? "" : limpia.slice(espacio + 1).trim();
+  if (cabeza === "guardar" || cabeza === "borrar" || cabeza === "listar") {
+    return { accion: cabeza, id: resto };
+  }
+  return { accion: null, id: limpia };
+}
+
+/** El hostname de una URL para la frase del grupo; si no parsea, la pista tal cual. */
+function dominioDe(pista: string): string {
+  const limpia = pista.trim();
+  try {
+    return new URL(limpia).hostname || limpia;
+  } catch {
+    return limpia;
+  }
+}
+
 export type EstadoDeFila = "corriendo" | "bien" | "falla" | "sigue";
 
 /** `archivoNuevo`: lo que dijo el `herramienta`, o el `creado` del cambio al acabar. */
@@ -87,6 +115,12 @@ export function partesDeLinea(
   const { nombre, pista, descripcion } = herramienta;
   if (nombre === "correr") {
     return descripcion ? { verbo: null, objeto: descripcion, codigo: false } : { verbo: null, objeto: pista, codigo: true };
+  }
+  if (nombre === "memoria") {
+    const { accion, id } = accionDeMemoria(pista);
+    const conj = accion ? MEMORIA[accion] : VERBOS["memoria"]!;
+    const dicho = estado === "corriendo" ? conj.haciendo : estado === "falla" ? conj.fallido : conj.hecho;
+    return { verbo: dicho, objeto: accion === "listar" ? "" : id, codigo: false };
   }
   const objeto = nombre === "listar" ? carpetaDicha(pista) : pista;
   return { verbo: verbo(nombre, estado, nuevo), objeto, codigo: false };
@@ -240,6 +274,9 @@ type Hecho =
   | { es: "borrados"; rutas: string[] }
   | { es: "busquedas"; patrones: string[] }
   | { es: "analisis"; n: number }
+  | { es: "exploraciones"; n: number }
+  | { es: "paginas"; urls: string[] }
+  | { es: "memoria"; modificada: boolean }
   | { es: "escritos"; archivos: Map<string, { nuevo: boolean; anadidas: number; quitadas: number }> }
   | { es: "otras"; nombres: string[] };
 
@@ -293,6 +330,17 @@ export function resumenDeRacha(piezas: PiezaDeRacha[]): { tramos: TramoDeResumen
       case "ver_codigo":
         de("analisis", () => ({ es: "analisis", n: 0 })).n++;
         break;
+      case "explorar":
+        de("exploraciones", () => ({ es: "exploraciones", n: 0 })).n++;
+        break;
+      case "leer_url":
+        sinRepetir(de("paginas", () => ({ es: "paginas", urls: [] })).urls, p.pista);
+        break;
+      case "memoria": {
+        const mem = de("memoria", () => ({ es: "memoria", modificada: false }));
+        if (accionDeMemoria(p.pista).accion !== "listar") mem.modificada = true;
+        break;
+      }
       case "escribir_archivo":
       case "editar_archivo": {
         // Por archivo: el que se creo en esta racha sigue siendo «creado» aunque luego se edite.
@@ -338,6 +386,7 @@ const CON_ARCHIVO = new Set(["leer_archivo", "escribir_archivo", "editar_archivo
 function lineaSola(pieza: PiezaDeRacha): TramoDeResumen[] {
   const { verbo: conjugado, objeto } = partesDeLinea(pieza, pieza.estado, pieza.nuevo);
   if (!conjugado) return [texto(objeto)];
+  if (!objeto) return [texto(conjugado)];
   const lugar = CON_ARCHIVO.has(pieza.nombre)
     ? ruta(objeto)
     : texto(pieza.nombre === "buscar" ? `«${patronCorto(objeto)}»` : objeto);
@@ -398,6 +447,16 @@ function fraseDe(hecho: Hecho): TramoDeResumen[][] {
       ];
     case "analisis":
       return [[texto(hecho.n === 1 ? "analizó el código" : `analizó el código ${hecho.n} veces`)]];
+    case "exploraciones":
+      return [[texto(hecho.n === 1 ? "exploró el proyecto" : `hizo ${hecho.n} exploraciones`)]];
+    case "paginas":
+      return [
+        hecho.urls.length === 1
+          ? [texto(`consultó ${dominioDe(hecho.urls[0]!)}`)]
+          : [texto(`consultó ${hecho.urls.length} páginas`)],
+      ];
+    case "memoria":
+      return [[texto(hecho.modificada ? "actualizó la memoria" : "consultó la memoria")]];
     case "escritos":
       return escritos(hecho.archivos);
     case "otras":

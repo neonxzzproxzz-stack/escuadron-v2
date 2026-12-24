@@ -26,7 +26,7 @@ import {
 } from "./aspecto.js";
 import { actividadTras, textoDelTiempo, textoDelPaso } from "./espera.js";
 import type { Actividad } from "./espera.js";
-import { cuentas, filaAcabada, lineasLeidas, partesDeLinea, queCierra, resumenDeRacha, verbo } from "./filas.js";
+import { cuentas, filaAcabada, lineasLeidas, partesDeLinea, queCierra, resumenDeRacha } from "./filas.js";
 import type { PiezaDeRacha } from "./filas.js";
 import { excepcionesDe, filasDeLaFicha, haceCuanto } from "./inicio.js";
 import type { Excepcion, FilaDeFicha } from "./inicio.js";
@@ -955,7 +955,15 @@ const SIGNOS: Record<Signo, string> = { aviso: "!", punto: "↺", comando: "/", 
  * `trabajo`: va con lo que hace el turno y se pliega con sus herramientas (el punto).
  */
 function nota(frase: string, signo: Signo = "aviso", trabajo = false): HTMLSpanElement {
+  if (signo === "aviso" && !trabajo) {
+    let ultima = columna.lastElementChild;
+    if (ultima === lineaActividad) ultima = ultima.previousElementSibling;
+    if (ultima instanceof HTMLElement && ultima.dataset["notaAviso"] === frase) {
+      return ultima.querySelector<HTMLSpanElement>(".nota-cuerpo")!;
+    }
+  }
   const caja = el("div", "nota");
+  if (signo === "aviso" && !trabajo) caja.dataset["notaAviso"] = frase;
   const marca = el("span", "nota-signo", SIGNOS[signo]);
   marca.dataset["signo"] = signo;
   marca.setAttribute("aria-hidden", "true");
@@ -1518,7 +1526,14 @@ function marcar(caja: HTMLDetailsElement, estado: "bien" | "falla" | "sigue"): v
   }
   // Un comando no lleva verbo: dice lo que hace o es el comando.
   const rotulo = caja.querySelector(".herramienta-nombre");
-  if (rotulo) rotulo.textContent = verbo(caja.dataset["nombre"] ?? "", estado, caja.dataset["nuevo"] !== undefined);
+  if (rotulo) {
+    rotulo.textContent =
+      partesDeLinea(
+        { nombre: caja.dataset["nombre"] ?? "", pista: caja.dataset["ruta"] ?? "" },
+        estado,
+        caja.dataset["nuevo"] !== undefined,
+      ).verbo ?? "";
+  }
   // El resultado dice por que fallo («salida 2»); sin el (el turno se corto con ella
   // en marcha), al menos que fallo: antes lo decia la X roja.
   const meta = caja.querySelector<HTMLSpanElement>(".herramienta-meta")!;
@@ -1909,15 +1924,18 @@ function pintar(evento: EventoDeVentana): void {
       const partes = partesDeLinea(evento, "corriendo", evento.archivoNuevo === true);
       const resumen = el("summary");
       const linea = el("span", "herramienta-linea");
-      if (partes.verbo) linea.append(el("span", "herramienta-nombre", partes.verbo), " ");
-      const objeto = el("span", partes.codigo ? "herramienta-ruta es-comando" : "herramienta-ruta");
-      if (partes.codigo) {
-        const signo = el("span", "herramienta-signo", "$ ");
-        signo.setAttribute("aria-hidden", "true");
-        objeto.append(signo);
+      if (partes.verbo) linea.append(el("span", "herramienta-nombre", partes.verbo));
+      if (partes.objeto || partes.codigo) {
+        if (partes.verbo) linea.append(" ");
+        const objeto = el("span", partes.codigo ? "herramienta-ruta es-comando" : "herramienta-ruta");
+        if (partes.codigo) {
+          const signo = el("span", "herramienta-signo", "$ ");
+          signo.setAttribute("aria-hidden", "true");
+          objeto.append(signo);
+        }
+        objeto.append(partes.objeto);
+        linea.append(objeto);
       }
-      objeto.append(partes.objeto);
-      linea.append(objeto);
       // Detras del texto, al acabar: las cuentas (`ponerCuentas`) y como acabo.
       resumen.append(linea, el("span", "herramienta-meta"));
       // Como en Claude: el comando se copia desde su linea, con un boton que sale al

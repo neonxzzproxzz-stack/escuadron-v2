@@ -604,7 +604,9 @@ export const HERRAMIENTAS = {
     descripcion:
       "Lee una pagina publica de internet por HTTP(S) GET (documentacion oficial, issues, especificaciones) " +
       `y convierte el HTML en texto limpio (hasta ${TOPE_CARACTERES_WEB.toLocaleString("es")} caracteres por llamada, ` +
-      "paginable con `desde`). Solo sitios publicos (bloquea localhost e IPs privadas) y solo lectura. " +
+      "paginable con `desde`). En paginas largas usa `buscar` para saltar directo a los fragmentos relevantes " +
+      "sin recorrer toda la pagina (la descarga se cachea brevemente por URL). " +
+      "Solo sitios publicos (bloquea localhost e IPs privadas) y solo lectura. " +
       "Antes de consultar un dominio nuevo, escuadron pide permiso al usuario por ti: llamala directamente sin pedir permiso en texto; " +
       "si dice que no, no insistas.",
     sinPermiso:
@@ -612,6 +614,12 @@ export const HERRAMIENTAS = {
       "permiso web, asi que no la llames.",
     args: z.object({
       url: z.string().describe("URL completa http:// o https:// a consultar"),
+      buscar: z
+        .string()
+        .optional()
+        .describe(
+          "texto a buscar dentro de la pagina (insensible a mayusculas); devuelve hasta 5 coincidencias con contexto y su offset `desde`",
+        ),
       desde: z
         .number()
         .int()

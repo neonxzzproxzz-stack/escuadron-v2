@@ -16,8 +16,9 @@ ejecuta en la carpeta de trabajo. Reescritura del v1 (`..\escuadron`, Python).
 Dos caras sobre el mismo motor: la terminal (`src/cli.ts`) y la ventana
 (`src/app.ts` + `src/servidor.ts` + `src/ventana/`). Hoy, servidor local y Edge
 en modo app; la final, Electron. Todo en TypeScript, y la ventana en HTML y CSS
-sin depender de Edge, para que pase a Electron sin cambios. Tiene que caber en
-el equipo del usuario: 4 GB de RAM. **El aspecto es el de su maqueta (24-09)**:
+sin depender de Edge, para que pase a Electron sin cambios. Desde Fase 3 no se
+aplica el límite artificial de 4 GB de RAM (se mantiene ligero y con 0 dependencias
+de producción nuevas). **El aspecto es el de su maqueta (24-09)**:
 la ilustración de fondo, paneles de vidrio y el redactor como el de Claude
 (dónde trabaja en chips arriba, solo antes del primer mensaje [usuario, 28-09],
 ↵ dentro de la caja sin tecla rellena, el modelo abajo). En el tema oscuro, el
@@ -199,8 +200,8 @@ lo estrecho, en el panel.
   que llegar también a ella (`Sesion.renombrar`), o su guardado siguiente lo
   pisa; y eliminar el abierto obliga a cerrarlo (`/api/eliminar`) [medido,
   prueba en rojo, 29-09].
-- **`ver_codigo` (`src/vision/`) ve TS, JS y Python como su compilador, y tiene
-  que caber en 4 GB.** Cada lenguaje (`typescript.ts`, `python.ts`) solo devuelve
+- **`ver_codigo` (`src/vision/`) ve TS, JS y Python como su compilador.**
+  Cada lenguaje (`typescript.ts`, `python.ts`) solo devuelve
   datos; las reglas y el texto del modelo, una vez, en `vision.ts`: un lenguaje
   nuevo es lo que sabe leer, no otra copia de las reglas. **Tras editar o escribir
   uno de esos archivos, el resultado trae los errores que antes no tenía**
