@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { Conversacion } from "../src/bucle.js";
 import { Caja } from "../src/caja.js";
-import { TOPE_MAPA, leerMapa, mapaApagado, mapaParaElSistema } from "../src/mapa.js";
+import { TOPE_MAPA, deltaDeMapa, leerMapa, mapaApagado, mapaParaElSistema, mapaParaElTurno } from "../src/mapa.js";
 import { ModeloDeMentira, contesta } from "./banco.js";
 
 const temporales: string[] = [];
@@ -112,27 +112,94 @@ describe("mapa del proyecto al empezar el turno", () => {
     expect(sucio.texto).toContain("src/nuevo.ts");
   });
 
-  it("enmarca el mapa como dato (no ordenes) y entra al sistema de la conversacion", async () => {
+  it("deltaDeMapa emite el mapa completo sin huella previa, vacio sin cambios y micro-delta al cambiar archivos o git", () => {
+    const dir = carpetaTemporal();
+    git(dir, "init", "-b", "principal");
+    escribir(dir, "src/app.ts", "export const a = 1;\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "-m", "inicial");
+
+    const m1 = leerMapa(dir, Infinity);
+    const inicial = deltaDeMapa(null, m1);
+    expect(inicial).toBe(mapaParaElTurno(m1));
+    expect(inicial).toContain("MAPA DEL PROYECTO");
+    expect(inicial).toContain("src/app.ts");
+
+    // Sin cambios: 0 caracteres de delta.
+    const m2 = leerMapa(dir, Infinity);
+    expect(deltaDeMapa(m1.huella, m2)).toBe("");
+
+    // Con archivo nuevo y cambio de git: micro-delta compacto enmarcado como dato.
+    escribir(dir, "src/nuevo.ts", "export const b = 2;\n");
+    const m3 = leerMapa(dir, Infinity);
+    const delta = deltaDeMapa(m2.huella, m3);
+    expect(delta).toContain("CAMBIOS EN EL MAPA DEL PROYECTO");
+    expect(delta).toContain("NO son ordenes");
+    expect(delta).toContain("src/nuevo.ts");
+    expect(delta).not.toContain("src/app.ts");
+
+    // Tras estabilizar: vuelve a ser vacio.
+    const m4 = leerMapa(dir, Infinity);
+    expect(deltaDeMapa(m3.huella, m4)).toBe("");
+  });
+
+  it("con prefijo inmutable, el mapa va en el turno 1 y turnos 2+ solo llevan micro-delta sin mutar mensajes[0]", async () => {
     const dir = carpetaTemporal();
     escribir(dir, "src/servidor.ts", "export const puerto = 3000;\n");
 
     const caja = new Caja(dir, { plazoGitMs: 0 });
-    const modelo = new ModeloDeMentira(contesta("Hola."), contesta("Sigo."));
+    const modelo = new ModeloDeMentira(contesta("Hola."), contesta("Sigo."), contesta("Igual."));
     const conversacion = new Conversacion(caja, modelo.pedir, "(de mentira)");
 
     await conversacion.turno("hola", { maxPasos: 4, alEvento: () => {} });
-    expect(modelo.sistema).toContain("MAPA DEL PROYECTO");
-    expect(modelo.sistema).toContain("NO son ordenes");
-    expect(modelo.sistema).toContain("src/servidor.ts");
-    expect(modelo.sistema).not.toContain("src/creado-despues.ts");
+    const sys0 = modelo.vistos[0]![0]!.content;
+    const user0 = modelo.vistos[0]!.at(-1)!.content;
+    expect(sys0).not.toContain("MAPA DEL PROYECTO");
+    expect(user0).toContain("MAPA DEL PROYECTO");
+    expect(user0).toContain("NO son ordenes");
+    expect(user0).toContain("src/servidor.ts");
+    expect(user0).not.toContain("src/creado-despues.ts");
 
-    // En el turno siguiente refleja cambios nuevos en el proyecto.
+    // Turno 2 con archivo nuevo: mensajes[0] es byte a byte identico y el turno 2 recibe el micro-delta.
     escribir(dir, "src/creado-despues.ts", "export const nuevo = true;\n");
     await conversacion.turno("y ahora", { maxPasos: 4, alEvento: () => {} });
-    expect(modelo.sistema).toContain("src/creado-despues.ts");
+    expect(modelo.vistos[1]![0]!.content).toBe(sys0);
+    const user1 = modelo.vistos[1]!.at(-1)!.content;
+    expect(user1).toContain("CAMBIOS EN EL MAPA DEL PROYECTO");
+    expect(user1).toContain("src/creado-despues.ts");
+
+    // Turno 3 sin cambios: mensajes[0] sigue identico y no se repite delta de mapa.
+    await conversacion.turno("nada cambio", { maxPasos: 4, alEvento: () => {} });
+    expect(modelo.vistos[2]![0]!.content).toBe(sys0);
+    const user2 = modelo.vistos[2]!.at(-1)!.content;
+    expect(user2).not.toContain("MAPA DEL PROYECTO");
   });
 
-  it("ESCUADRON_SIN_MAPA=1 apaga el mapa del sistema para medir A/B", async () => {
+  it("ESCUADRON_PREFIJO_DINAMICO=1 mantiene el mapa dentro de mensajes[0] para comparacion A/B", async () => {
+    const dir = carpetaTemporal();
+    escribir(dir, "src/servidor.ts", "export const puerto = 3000;\n");
+
+    const antes = process.env["ESCUADRON_PREFIJO_DINAMICO"];
+    process.env["ESCUADRON_PREFIJO_DINAMICO"] = "1";
+    try {
+      const caja = new Caja(dir, { plazoGitMs: 0 });
+      const modelo = new ModeloDeMentira(contesta("Hola."), contesta("Sigo."));
+      const conversacion = new Conversacion(caja, modelo.pedir, "(de mentira)");
+
+      await conversacion.turno("hola", { maxPasos: 4, alEvento: () => {} });
+      expect(modelo.sistema).toContain("MAPA DEL PROYECTO");
+      expect(modelo.sistema).toContain("src/servidor.ts");
+
+      escribir(dir, "src/creado-despues.ts", "export const nuevo = true;\n");
+      await conversacion.turno("y ahora", { maxPasos: 4, alEvento: () => {} });
+      expect(modelo.sistema).toContain("src/creado-despues.ts");
+    } finally {
+      if (antes === undefined) delete process.env["ESCUADRON_PREFIJO_DINAMICO"];
+      else process.env["ESCUADRON_PREFIJO_DINAMICO"] = antes;
+    }
+  });
+
+  it("ESCUADRON_SIN_MAPA=1 apaga el mapa del turno y del sistema para medir A/B", async () => {
     const dir = carpetaTemporal();
     escribir(dir, "src/app.ts", "export const a = 1;\n");
 
@@ -143,7 +210,7 @@ describe("mapa del proyecto al empezar el turno", () => {
       const caja = new Caja(dir, { plazoGitMs: 0 });
       const modelo = new ModeloDeMentira(contesta("Hola."));
       await new Conversacion(caja, modelo.pedir, "(de mentira)").turno("hola", { maxPasos: 4, alEvento: () => {} });
-      expect(modelo.sistema).not.toContain("MAPA DEL PROYECTO");
+      expect(JSON.stringify(modelo.vistos)).not.toContain("MAPA DEL PROYECTO");
     } finally {
       if (antes === undefined) delete process.env["ESCUADRON_SIN_MAPA"];
       else process.env["ESCUADRON_SIN_MAPA"] = antes;

@@ -53,7 +53,7 @@ import {
   rutasEnCola,
   vistaParaElModelo,
 } from "./compactar.js";
-import type { EstadoDeCompactacion, PresupuestoDeContexto, UsoEntradaObservado } from "./compactar.js";
+import type { EstadoDeCompactacion, EstadoEfimeroDelTurno, PresupuestoDeContexto, UsoEntradaObservado } from "./compactar.js";
 import { MAX_TOKENS, esContextoLleno, techoDeContextoEnError } from "./modelo.js";
 import { DetectorDeEstancamiento, estancamientoApagado } from "./estancamiento.js";
 import type { LlamadaRegistrada } from "./estancamiento.js";
@@ -67,7 +67,8 @@ import type { NombreDeHerramienta } from "./herramientas.js";
 import { nombreDelPrograma } from "./comando.js";
 import { ErrorDeShell, analizar, literal } from "./shell.js";
 import type { Comando } from "./shell.js";
-import { leerMapa, mapaApagado, mapaParaElSistema } from "./mapa.js";
+import { deltaDeMapa, leerMapa, mapaApagado, mapaParaElSistema } from "./mapa.js";
+import type { HuellaDelMapa } from "./mapa.js";
 import { esComandoRecordable, memoriaApagada } from "./memoria.js";
 import type { AlmacenDeMemoria, CategoriaDeMemoria } from "./memoria.js";
 import { leerNotas, paraElSistema } from "./notas.js";
@@ -340,6 +341,36 @@ function sistemaBase(): string {
   return SISTEMA.split("\n")
     .filter((linea) => (!sinVision || !linea.includes("`ver_codigo`")) && (!sinExplorar || !linea.includes("`explorar`")))
     .join("\n");
+}
+
+/**
+ * `ESCUADRON_PREFIJO_DINAMICO=1` devuelve el modo legado (rehacer `mensajes[0]`
+ * con `soloPlan`, `maxPasos`, mapa y carpetas aprobadas en cada turno) para
+ * comparar `%cache` de turnos 2+ en `medir.js`.
+ */
+export function prefijoDinamico(): boolean {
+  return process.env["ESCUADRON_PREFIJO_DINAMICO"] === "1";
+}
+
+/**
+ * Bloque de estado dinamico del turno que va en el mensaje `user` (trozo
+ * `{ de: "bucle" }`) para mantener `mensajes[0]` 100 % inmutable entre turnos.
+ * Sin parentesis para no colisionar con `TRAS_UN_CORTE.*SinContestar`
+ * ("hasta el primer aviso entre parentesis").
+ */
+export function estadoDelTurno(maxPasos: number, soloPlan: boolean): string {
+  if (!soloPlan) {
+    return `Estado del turno: modo Auto. En este turno tienes ${maxPasos} pasos.`;
+  }
+  return (
+    `Estado del turno: MODO PLAN. En este turno tienes ${maxPasos} pasos.\n` +
+    `ESTAS EN MODO PLAN. Solo puedes leer, buscar y listar: escribir, editar, ` +
+    `mover, borrar y correr estan apagados y te los van a rechazar, asi que no los ` +
+    `intentes ni busques otra via. Estudia el proyecto lo que haga falta y cierra con ` +
+    `\`terminar\` explicando el plan que seguirias: los pasos en orden, que archivos ` +
+    `tocarias y como se comprobaria que funciona. El usuario lo ejecutara despues, ` +
+    `fuera del modo plan.`
+  );
 }
 
 /**
@@ -1278,6 +1309,14 @@ export class Conversacion implements Motor {
   private readonly dominiosAprobados = new Set<string>();
   /** Foto resumida del proyecto y git al empezar el turno; vacia si no hay archivos ni repo o con ESCUADRON_SIN_MAPA=1. */
   private mapa = "";
+  /** Huella del mapa enviada en el turno anterior para emitir solo micro-deltas en turnos 2+. */
+  private huellaMapa: HuellaDelMapa | null = null;
+  /** Modelo y permiso con los que se sello `mensajes[0]` en modo inmutable. */
+  private prefijoSellado: { modelo: string; conPermiso: boolean } | null = null;
+  /** Carpetas externas ya anunciadas en el bloque de turno (para no repetirlas ni mutar `mensajes[0]`). */
+  private readonly carpetasAnunciadas = new Set<string>();
+  /** Si la memoria del proyecto cambio en esta sesion y conviene refrescar `mensajes[0]` al compactar. */
+  private memoriaModificadaEnSesion = false;
   /** Checkpoint de auto-compactacion en memoria (`desde` es indice 1-based en `this.mensajes`). */
   private compactacion: EstadoDeCompactacion | null = null;
   /** Ultimo uso real de entrada reportado por el proveedor para esta vista, para estimar densidad chars/token. */
@@ -1563,6 +1602,12 @@ export class Conversacion implements Motor {
       if (estado.mensajes[mensaje]?.role === "user") this.puntosPropios.set(punto, { mensaje, antesDe });
     }
     this.deshecho = estado.deshecho ? structuredClone(estado.deshecho) : null;
+    // Sin huella persistida del proceso anterior: el primer turno retomado reinicia
+    // la huella del mapa limpiamente y sella su prefijo con el modelo vigente.
+    this.huellaMapa = null;
+    this.prefijoSellado = null;
+    this.carpetasAnunciadas.clear();
+    this.memoriaModificadaEnSesion = false;
   }
 
   /**
@@ -1588,7 +1633,72 @@ export class Conversacion implements Motor {
    * [medido por el usuario, 24 y 25-09] Sin esto Nemotron dijo ser "Claude 3.5
    * Sonnet de Anthropic" y luego "de NVIDIA", y GLM 5.3, "Claude".
    */
+  /**
+   * Prefijo 100 % inmutable para KV-Cache: se construye UNA sola vez al abrir
+   * el primer turno o al cambiar de modelo (y solo se refresca al compactar si
+   * la memoria del proyecto cambio en esta sesion). Todo lo que cambia entre
+   * turnos (`maxPasos`, `soloPlan`, mapa y `carpetasPermitidas`) va en el borde
+   * append-only del turno actual.
+   */
+  private sistemaInmutable(conPermiso: boolean): string {
+    return (
+      sistemaBase() +
+      // El nombre del agente, sin autor (usuario, 25-09-2026): preguntado como se
+      // llamaba y quien lo hizo, GLM contesto que no tenia nombre propio.
+      `\n\nTe llamas escuadron: eres un agente de codigo. El modelo que te mueve ahora es ` +
+      `\`${this.modelo}\`, el nombre con el que te llama la API. Si te preguntan como te ` +
+      `llamas, eres escuadron; si te preguntan que modelo eres, \`${this.modelo}\`. Si te ` +
+      `preguntan quien te hizo, di que eres escuadron movido por ese modelo, sin atribuir ` +
+      `escuadron a ninguna persona ni empresa y sin presentarte como producto de otra. El ` +
+      `usuario puede cambiar de modelo entre mensajes; si pasa, se te avisa en su mensaje.` +
+      `\n\nCada turno tiene un presupuesto de pasos (indicado en el mensaje del turno). ` +
+      `Cada llamada a una herramienta gasta uno. Un \`plan\` util no consume presupuesto ` +
+      `de pasos, pero no lo llames en tareas cortas ni suelto si no aporta. Varias ` +
+      `herramientas en la MISMA respuesta cuentan como un solo paso. Cuando te queden ` +
+      `pocos, cierra con \`terminar\` aunque no este todo hecho: un resumen honesto de ` +
+      `lo que hiciste y lo que falta vale mas que quedarse a medias sin decir nada.` +
+      (conPermiso ? this.dondeEsta(false) : "") +
+      (this.reglas !== null && this.reglas.verificar
+        ? `\n\nEste proyecto declara en \`${NOMBRE_REGLAS}\` su comando de verificacion: \`${this.reglas.verificar}\`. ` +
+          `Cuando modifiques archivos fuera del modo plan, correlo con \`correr\` y comprueba salida 0 antes de cerrar.`
+        : "") +
+      // Detras de quien es y de sus reglas, y antes de las notas: lo aprendido no
+      // pasa por encima de nada, y lo del proyecto sigue siendo lo ultimo que lee.
+      this.oficio +
+      (this.memoriaProyecto ?? "") +
+      (this.notas ?? "")
+    );
+  }
+
+  /**
+   * Refresca `memoriaProyecto` en `mensajes[0]` SOLO tras aceptar una compactacion
+   * cuando hubo cambios de memoria en esta sesion: asi una nota borrada no resucita
+   * cuando la compactacion recorta las llamadas `memoria`.
+   */
+  private refrescarSistemaTrasCompactar(conPermiso: boolean): void {
+    if (!this.memoriaModificadaEnSesion || !this.almacenDeMemoria) return;
+    const cargada = this.almacenDeMemoria.cargar(this.caja.raiz);
+    this.memoriaProyecto = cargada?.texto ?? "";
+    this.memoriaModificadaEnSesion = false;
+    this.mensajes[0] = { role: "system", content: this.sistemaInmutable(conPermiso) };
+    this.prefijoSellado = { modelo: this.modelo, conPermiso };
+  }
+
   private sistemaDelTurno(maxPasos: number, soloPlan: boolean, conPermiso = false): void {
+    if (!prefijoDinamico()) {
+      if (
+        this.prefijoSellado !== null &&
+        this.prefijoSellado.modelo === this.modelo &&
+        this.prefijoSellado.conPermiso === conPermiso
+      ) {
+        return;
+      }
+      this.mensajes[0] = { role: "system", content: this.sistemaInmutable(conPermiso) };
+      this.prefijoSellado = { modelo: this.modelo, conPermiso };
+      return;
+    }
+
+    this.prefijoSellado = null;
     this.mensajes[0] = {
       role: "system",
       content:
@@ -1602,11 +1712,11 @@ export class Conversacion implements Motor {
         `escuadron a ninguna persona ni empresa y sin presentarte como producto de otra. El ` +
         `usuario puede cambiar de modelo entre mensajes; si pasa, se te avisa en su mensaje.` +
         `\n\nEn este turno tienes ${maxPasos} pasos. Cada llamada a una herramienta ` +
-        `gasta uno, MENOS \`plan\`: mantener el plan al dia es gratis. Varias ` +
-        `herramientas en la MISMA respuesta cuentan como un solo paso. Cuando te ` +
-        `queden pocos, cierra con \`terminar\` aunque no este todo hecho: un resumen ` +
-        `honesto de lo que hiciste y lo que falta vale mas que quedarse a medias sin ` +
-        `decir nada.` +
+        `gasta uno. Un \`plan\` util no consume presupuesto de pasos, pero no lo llames ` +
+        `en tareas cortas ni suelto si no aporta. Varias herramientas en la MISMA respuesta ` +
+        `cuentan como un solo paso. Cuando te queden pocos, cierra con \`terminar\` aunque ` +
+        `no este todo hecho: un resumen honesto de lo que hiciste y lo que falta vale mas ` +
+        `que quedarse a medias sin decir nada.` +
         (soloPlan
           ? `\n\nESTAS EN MODO PLAN. Solo puedes leer, buscar y listar: escribir, editar, ` +
             `mover, borrar y correr estan apagados y te los van a rechazar, asi que no los ` +
@@ -1617,7 +1727,7 @@ export class Conversacion implements Motor {
             `tocarias y como se comprobaria que funciona. El usuario lo ejecutara despues, ` +
             `fuera del modo plan.`
           : "") +
-        (conPermiso ? this.dondeEsta() : "") +
+        (conPermiso ? this.dondeEsta(true) : "") +
         (!soloPlan && this.reglas !== null && this.reglas.verificar
           ? `\n\nEste proyecto declara en \`${NOMBRE_REGLAS}\` su comando de verificacion: \`${this.reglas.verificar}\`. ` +
             `Tras modificar archivos, correlo con \`correr\` y comprueba salida 0 antes de cerrar.`
@@ -1637,10 +1747,10 @@ export class Conversacion implements Motor {
    * y el modelo no sabia donde estaba su carpeta personal: cambia de un equipo a otro,
    * asi que va aqui y no en el esquema, que solo dice que se puede.
    */
-  private dondeEsta(): string {
+  private dondeEsta(incluirPermitidas: boolean): string {
     const casa = homedir();
     const descargas = ["Downloads", "Descargas"].find((d) => existsSync(path.join(casa, d)));
-    const permitidas = this.caja.carpetasPermitidas;
+    const permitidas = incluirPermitidas ? this.caja.carpetasPermitidas : [];
     return (
       `\n\nLa carpeta de trabajo es ${this.caja.raiz}. La carpeta personal del usuario es ${casa} (\`~\`)` +
       (descargas ? `, y sus Descargas estan en ${path.join(casa, descargas)}` : "") +
@@ -1730,12 +1840,41 @@ export class Conversacion implements Motor {
       if (cargada?.aviso) alEvento({ tipo: "aviso", texto: cargada.aviso });
     }
 
-    // Foto al empezar el turno: estable en todos los pasos del turno (no rompe el cache
-    // del prefijo) y al dia si entre turnos se crearon archivos o cambio git.
-    this.mapa = mapaApagado() ? "" : mapaParaElSistema(leerMapa(this.caja.raiz, this.caja.plazoGitMs));
+    // Foto al empezar el turno: en memoria siempre esta al dia (para `explorar`),
+    // y en modo inmutable solo el turno 1 lleva el mapa completo y turnos 2+
+    // reciben un micro-delta si cambio la huella respecto al turno anterior.
+    const dinamico = prefijoDinamico();
+    const conPermiso = Boolean(opciones.permiso);
+    const mapaLeido = mapaApagado() ? null : leerMapa(this.caja.raiz, this.caja.plazoGitMs);
+    this.mapa = mapaLeido !== null ? mapaParaElSistema(mapaLeido) : "";
 
     const enModoPlan = Boolean(opciones.soloPlan);
-    this.sistemaDelTurno(maxPasos, enModoPlan, Boolean(opciones.permiso));
+    this.sistemaDelTurno(maxPasos, enModoPlan, conPermiso);
+
+    const carpetasDelTurno = this.caja.carpetasPermitidas;
+    const estadoEfimero: EstadoEfimeroDelTurno | null = dinamico
+      ? null
+      : {
+          soloPlan: enModoPlan,
+          maxPasos,
+          ...(carpetasDelTurno.length > 0 ? { carpetasPermitidas: carpetasDelTurno } : {}),
+        };
+
+    const bloqueEstado = dinamico ? "" : `${estadoDelTurno(maxPasos, enModoPlan)}\n\n`;
+    let bloqueCarpetas = "";
+    if (!dinamico && carpetasDelTurno.length > 0) {
+      const nuevas = carpetasDelTurno.filter((c) => !this.carpetasAnunciadas.has(c));
+      if (nuevas.length > 0) {
+        for (const c of nuevas) this.carpetasAnunciadas.add(c);
+        bloqueCarpetas = `Carpetas externas aprobadas sin preguntar en esta conversacion: ${nuevas.join(", ")}.\n\n`;
+      }
+    }
+    let bloqueMapa = "";
+    if (!dinamico && mapaLeido !== null) {
+      const textoMapa = deltaDeMapa(this.huellaMapa, mapaLeido);
+      this.huellaMapa = mapaLeido.huella;
+      if (textoMapa) bloqueMapa = `${textoMapa}\n\n`;
+    }
 
     const primero = !this.empezada;
     // "Mensaje del usuario" y no "Tarea": la palabra que se elija aqui decide
@@ -1760,15 +1899,19 @@ export class Conversacion implements Motor {
       : "";
     // El de modelo va el PRIMERO: `retirarAvisoSinContestar` lo busca al principio de la nota.
     // Cada una, un trozo del bucle (`marcas.ts`): asi se quita al repintar, y la de modelo, sola.
-    const notas: Parte[] = [cambio, cambioDeModo, deshecho, corte].map((texto) => ({ de: "bucle", texto }));
+    // Estado del turno, carpetas externas nuevas y delta del mapa van siempre DETRAS de `cambio`.
+    const notas: Parte[] = [cambio, cambioDeModo, deshecho, corte, bloqueEstado, bloqueCarpetas, bloqueMapa].map(
+      (texto) => ({ de: "bucle", texto }),
+    );
     this.corte = null;
     this.ultimoModo = enModoPlan;
     this.deshecho = null;
     this.rescates.clear();
     if (primero) {
-      this.mensajes.push(
-        mensajeDe({ de: "bucle", texto: `Carpeta de trabajo: ${this.caja.raiz}\n\nMensaje del usuario: ` }, { de: "persona", texto }),
-      );
+      const apertura = dinamico
+        ? `Carpeta de trabajo: ${this.caja.raiz}\n\nMensaje del usuario: `
+        : `Carpeta de trabajo: ${this.caja.raiz}\n\n${bloqueEstado}${bloqueCarpetas}${bloqueMapa}Mensaje del usuario: `;
+      this.mensajes.push(mensajeDe({ de: "bucle", texto: apertura }, { de: "persona", texto }));
     } else if (juntado) {
       // El turno anterior murio antes de que el modelo contestara (un corte, un
       // fallo del proveedor): su mensaje se quedo el ultimo. Otro detras serian
@@ -1798,6 +1941,7 @@ export class Conversacion implements Motor {
     if (!compactacionActiva) {
       const quitados = podar(this.mensajes, LIMITE_HISTORIAL);
       for (const de of this.puntosPropios.values()) de.mensaje -= quitados;
+      if (quitados > 0) this.huellaMapa = null;
       if (this.compactacion !== null && quitados > 0) {
         const ajustado = this.compactacion.desde - quitados;
         this.compactacion = ajustado > 1 ? { ...this.compactacion, desde: ajustado } : null;
@@ -1989,7 +2133,8 @@ export class Conversacion implements Motor {
         texto: `Comando de verificacion comprobado: \`${candidato}\`.`,
         origen: "automatico",
       });
-      this.memoriaProyecto = null;
+      if (dinamico) this.memoriaProyecto = null;
+      else this.memoriaModificadaEnSesion = true;
     };
 
     const cortado = (): boolean => opciones.senal?.aborted === true;
@@ -2199,14 +2344,14 @@ export class Conversacion implements Motor {
       const cuerpoInicial =
         resumenCrudo ?? resumenMecanico(this.mensajes.slice(minimo, nuevaFrontera), texto, this.compactacion?.resumen);
       let candidato = construir(nuevaFrontera, cuerpoInicial);
-      let nuevaVista = vistaParaElModelo(this.mensajes, candidato, texto);
+      let nuevaVista = vistaParaElModelo(this.mensajes, candidato, texto, estadoEfimero);
 
       if (tamano(nuevaVista) >= tamanoActual && nuevaFrontera < maxFrontera) {
         nuevaFrontera = maxFrontera;
         const cuerpoTotal =
           resumenCrudo ?? resumenMecanico(this.mensajes.slice(minimo, nuevaFrontera), texto, this.compactacion?.resumen);
         candidato = construir(nuevaFrontera, cuerpoTotal);
-        nuevaVista = vistaParaElModelo(this.mensajes, candidato, texto);
+        nuevaVista = vistaParaElModelo(this.mensajes, candidato, texto, estadoEfimero);
       }
 
       const ahorro = tamanoActual - tamano(nuevaVista);
@@ -2222,6 +2367,10 @@ export class Conversacion implements Motor {
       }
 
       this.compactacion = candidato;
+      if (!dinamico) {
+        this.refrescarSistemaTrasCompactar(conPermiso);
+        nuevaVista = vistaParaElModelo(this.mensajes, this.compactacion, texto, estadoEfimero);
+      }
       this.ultimoUsoEntrada = null;
       rechazosProactivos = 0;
       charsAlRechazarProactivo = null;
@@ -2257,15 +2406,15 @@ export class Conversacion implements Motor {
 
       // Nivel 1 + Nivel 2 proactivo antes de pedir al modelo.
       let paraElModelo: Mensaje[] = compactacionActiva
-        ? vistaParaElModelo(this.mensajes, this.compactacion, texto)
+        ? vistaParaElModelo(this.mensajes, this.compactacion, texto, estadoEfimero)
         : this.mensajes;
       if (compactacionActiva && excedePresupuesto(paraElModelo, presupuestoActual())) {
         encogerActivo();
-        paraElModelo = vistaParaElModelo(this.mensajes, this.compactacion, texto);
+        paraElModelo = vistaParaElModelo(this.mensajes, this.compactacion, texto, estadoEfimero);
         if (excedePresupuesto(paraElModelo, presupuestoActual())) {
           await compactarContexto(paso, paraElModelo, false);
           if (cortado()) return cancelar(false);
-          paraElModelo = vistaParaElModelo(this.mensajes, this.compactacion, texto);
+          paraElModelo = vistaParaElModelo(this.mensajes, this.compactacion, texto, estadoEfimero);
         }
       }
 
@@ -2307,7 +2456,7 @@ export class Conversacion implements Motor {
             const antesChars = tamano(paraElModelo);
             const compacto = await compactarContexto(paso, paraElModelo, true);
             if (cortado()) return cancelar(false);
-            const nuevaVista = vistaParaElModelo(this.mensajes, this.compactacion, texto);
+            const nuevaVista = vistaParaElModelo(this.mensajes, this.compactacion, texto, estadoEfimero);
             if (compacto && tamano(nuevaVista) < antesChars) {
               paraElModelo = nuevaVista;
               continue;
@@ -2809,7 +2958,10 @@ export class Conversacion implements Motor {
               resMemoria = fallido("ERROR: `borrar` necesita `id`: el slug de la nota a eliminar.");
             } else {
               const borro = this.almacenDeMemoria.borrar(this.caja.raiz, mArgs.id);
-              if (borro) this.memoriaProyecto = null;
+              if (borro) {
+                if (dinamico) this.memoriaProyecto = null;
+                else this.memoriaModificadaEnSesion = true;
+              }
               resMemoria = borro
                 ? bien(`Nota '${mArgs.id}' borrada de la memoria del proyecto.`)
                 : fallido(`ERROR: no existe ninguna nota con id '${mArgs.id}' en la memoria de este proyecto.`);
@@ -2828,7 +2980,8 @@ export class Conversacion implements Motor {
               if ("error" in guardado) {
                 resMemoria = fallido(`ERROR: ${guardado.error}`);
               } else {
-                this.memoriaProyecto = null;
+                if (dinamico) this.memoriaProyecto = null;
+                else this.memoriaModificadaEnSesion = true;
                 resMemoria = bien(
                   `Nota '${mArgs.id}' ${guardado.accion} en la memoria del proyecto (${guardado.total} nota(s) guardadas).`,
                 );

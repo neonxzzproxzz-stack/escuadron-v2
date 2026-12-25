@@ -20,9 +20,11 @@ import {
   CORTADAS_SEGUIDAS_MAX,
   Conversacion,
   EMPUJE,
+  INICIO_DEL_CAMBIO,
   INICIO_DEL_MODO,
   TRAS_UN_CORTE,
   VACIAS_SEGUIDAS_MAX,
+  estadoDelTurno,
   normalizarPlan,
   notaDeCambioDeModelo,
   planesGratis,
@@ -35,6 +37,7 @@ import type { Pedir, PeticionDePermiso, Respuesta } from "../src/bucle.js";
 import type { Evento } from "../src/eventos.js";
 import type { Mensaje } from "../src/historial.js";
 import { delBucle, loEscribioElBucle, mensajeDe, marcasRotas } from "../src/marcas.js";
+import { almacenDeMemoria } from "../src/memoria.js";
 
 let banco: Banco;
 beforeEach(() => (banco = new Banco()));
@@ -167,7 +170,8 @@ describe("el modelo sabe de si mismo lo que necesita", () => {
     // Lo que no sabe de si mismo se lo inventa, siempre hacia arriba.
     const modelo = new ModeloDeMentira(contesta("Vale."));
     await banco.turno("hola", modelo, 24);
-    expect(modelo.sistema).toContain("En este turno tienes 24 pasos");
+    const primerUsuario = modelo.vistos[0]!.find((m) => m.role === "user")!;
+    expect(primerUsuario.content).toContain("En este turno tienes 24 pasos");
   });
 
   it("y que varias herramientas a la vez cuestan un solo paso", async () => {
@@ -259,7 +263,7 @@ describe("modo plan: mira pero no toca", () => {
     }
   });
 
-  it("y el modelo SABE que esta en modo plan, por el sistema", async () => {
+  it("y el modelo SABE que esta en modo plan, en el encabezado del turno", async () => {
     // Lo que se le oculte de sus limites se lo inventa, siempre hacia arriba:
     // sin esto gastaria el turno chocando con herramientas que no puede usar.
     const modelo = new ModeloDeMentira(contesta("", [llamada("terminar", { resumen: "Vale." })]));
@@ -269,7 +273,9 @@ describe("modo plan: mira pero no toca", () => {
       soloPlan: true,
       alEvento: (e) => banco.eventos.push(e),
     });
-    expect(modelo.sistema).toContain("MODO PLAN");
+    const primerUsuario = modelo.vistos[0]!.find((m) => m.role === "user")!;
+    expect(primerUsuario.content).toContain("MODO PLAN");
+    expect(modelo.sistema).not.toContain("ESTAS EN MODO PLAN");
   });
 
   it("y sin modo plan se escribe con normalidad", async () => {
@@ -1410,7 +1416,7 @@ describe("podar entre turnos no deja un turno a medias", () => {
     await conversacion.turno("sigue", { maxPasos: 4, alEvento, compactar: false });
 
     const visto = modelo.vistos.at(-1)!;
-    expect(visto[1]).toEqual({ role: "user", content: "sigue" });
+    expect(visto[1]).toEqual({ role: "user", content: `${estadoDelTurno(4, false)}\n\nsigue` });
     expect(visto.filter((m) => m.role === "user")).toHaveLength(1);
     invariantes(conversacion);
   });
@@ -2700,7 +2706,7 @@ describe("una conversacion se puede sacar y retomar en otra sesion (los hilos)",
     const visto = modelo.vistos[0]!;
     expect(visto.map((m) => m.role)).toEqual(["system", "user", "assistant", "user"]);
     expect(visto[2]?.content).toBe("Hola, dime.");
-    expect(visto[3]?.content).toBe("sigues?");
+    expect(visto[3]?.content).toBe(`${estadoDelTurno(8, false)}\n\nsigues?`);
     invariantes(segunda);
   });
 
@@ -2848,7 +2854,8 @@ describe("cambiar de modelo entre turnos (el selector de la ventana)", () => {
     expect(tras).toContain("`modelo-a`");
     expect(tras).toContain("`modelo-b`");
     expect(tras.endsWith("y ahora?")).toBe(true);
-    expect(ultimoDelUsuario(b, 1)).toBe("otra");
+    expect(ultimoDelUsuario(b, 1)).toBe(`${estadoDelTurno(8, false)}\n\notra`);
+    expect(ultimoDelUsuario(b, 1)).not.toContain(INICIO_DEL_CAMBIO);
     invariantes(conversacion);
   });
 
@@ -2864,7 +2871,7 @@ describe("cambiar de modelo entre turnos (el selector de la ventana)", () => {
 
     expect(a.llamadas).toBe(0);
     expect(JSON.stringify(b.vistos)).not.toContain("modelo-a");
-    expect(ultimoDelUsuario(b, 1)).toBe("sigues?");
+    expect(ultimoDelUsuario(b, 1)).toBe(`${estadoDelTurno(8, false)}\n\nsigues?`);
   });
 
   it("un hilo guardado recuerda quien lo escribio, y retomarlo con otro modelo lo dice", async () => {
@@ -2885,7 +2892,7 @@ describe("cambiar de modelo entre turnos (el selector de la ventana)", () => {
     const misma = new Conversacion(banco.caja, a2.pedir, "modelo-a");
     misma.retomar(estado);
     await misma.turno("sigues?", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
-    expect(ultimoDelUsuario(a2, 0)).toBe("sigues?");
+    expect(ultimoDelUsuario(a2, 0)).toBe(`${estadoDelTurno(8, false)}\n\nsigues?`);
   });
 
   // [visto en un hilo de verdad del usuario, 25-09-2026] GLM 5.3 -> glm-5.3-flash
@@ -3053,7 +3060,7 @@ describe("el aviso de un turno cortado dice de quien era y si llego a tocar algo
     // contesto que su "uno" lo habia escrito otro modelo. El aviso senala lo que
     // si ve: lo que recibio el otro, que es el principio de este mismo mensaje.
     expect(tras).not.toMatch(/turno anterior/i);
-    expect(tras.startsWith("y ahora?\n\n")).toBe(true);
+    expect(tras.startsWith(`${estadoDelTurno(8, false)}\n\ny ahora?\n\n`)).toBe(true);
     expect(tras).toMatch(/principio de este mensaje/);
     expect(tras).toMatch(/no llego a responder/);
     // Lo que pregunto la persona sigue entero, y el otro modelo no se nombra.
@@ -3076,7 +3083,7 @@ describe("el aviso de un turno cortado dice de quien era y si llego a tocar algo
     expect(tras).not.toContain(TRAS_UN_CORTE.usuario);
     expect(tras).not.toMatch(/llegaste a hacer|sigue en el disco/);
     expect(tras).not.toMatch(/turno anterior/i);
-    expect(tras.startsWith("y ahora?\n\n")).toBe(true);
+    expect(tras.startsWith(`${estadoDelTurno(8, false)}\n\ny ahora?\n\n`)).toBe(true);
     expect(tras).toMatch(/principio de este mensaje/);
     expect(tras).toMatch(/interrumpio antes de que contestara/);
     invariantes(conversacion);
@@ -3115,7 +3122,7 @@ describe("el aviso de un turno cortado dice de quien era y si llego a tocar algo
     // Lo ultimo del asistente ("dos") es de b, y el aviso de cambio lo dice justo
     // delante: aqui "el turno anterior no era tuyo" es verdad se lea como se lea.
     const tras = ultimoDelUsuario(a.vistos, 1);
-    expect(tras.startsWith(`y ahora?\n\n${notaDeCambioDeModelo("modelo-b", "modelo-a")}\n\n`)).toBe(true);
+    expect(tras.startsWith(`${estadoDelTurno(8, false)}\n\ny ahora?\n\n${notaDeCambioDeModelo("modelo-b", "modelo-a")}\n\n`)).toBe(true);
     expect(tras).toContain(TRAS_UN_CORTE.errorDeOtroSinTocar);
     invariantes(conversacion);
   });
@@ -3134,7 +3141,7 @@ describe("el aviso de un turno cortado dice de quien era y si llego a tocar algo
     // El de cambio va delante (nombra a c, que si contesto): por eso el del corte
     // cuenta "hasta el primer aviso", y lo primero sigue siendo lo que recibio b.
     const tras = ultimoDelUsuario(a.vistos, 1);
-    expect(tras.startsWith(`y ahora?\n\n${notaDeCambioDeModelo("modelo-c", "modelo-a")}\n\n`)).toBe(true);
+    expect(tras.startsWith(`${estadoDelTurno(8, false)}\n\ny ahora?\n\n${notaDeCambioDeModelo("modelo-c", "modelo-a")}\n\n`)).toBe(true);
     expect(tras).toMatch(/principio de este mensaje, hasta el primer aviso/);
     expect(tras).not.toMatch(/turno anterior/i);
     expect(JSON.stringify(a.vistos[1])).not.toContain("modelo-b");
@@ -3147,7 +3154,9 @@ describe("el aviso de un turno cortado dice de quien era y si llego a tocar algo
     const conversacion = new Conversacion(banco.caja, a.pedir, "modelo-a");
     expect(await turno(conversacion, "escribe a.txt")).toBeNull();
     await turno(conversacion, "sigue");
-    expect(ultimoDelUsuario(a.vistos, 2)).toBe(`${TRAS_UN_CORTE.error}\n\nsigue`);
+    const trasA = ultimoDelUsuario(a.vistos, 2);
+    expect(trasA.startsWith(`${TRAS_UN_CORTE.error}\n\n${estadoDelTurno(8, false)}\n\n`)).toBe(true);
+    expect(trasA.endsWith("\n\nsigue")).toBe(true);
 
     const control = new AbortController();
     const b = conGuion(control, escribe("b.txt"), "cortar", contesta("Vale."));
@@ -3155,7 +3164,9 @@ describe("el aviso de un turno cortado dice de quien era y si llego a tocar algo
     expect(await turno(cortada, "escribe b.txt", control.signal)).toBeNull();
     expect(deTipo(banco.eventos, "cancelado")[0]).toMatchObject({ pudoTocar: true });
     await turno(cortada, "sigue");
-    expect(ultimoDelUsuario(b.vistos, 2)).toBe(`${TRAS_UN_CORTE.usuario}\n\nsigue`);
+    const trasB = ultimoDelUsuario(b.vistos, 2);
+    expect(trasB.startsWith(`${TRAS_UN_CORTE.usuario}\n\n${estadoDelTurno(8, false)}\n\n`)).toBe(true);
+    expect(trasB.endsWith("\n\nsigue")).toBe(true);
     invariantes(cortada);
   });
 
@@ -3199,7 +3210,7 @@ describe("el aviso de un turno cortado dice de quien era y si llego a tocar algo
     const tras = ultimoDelUsuario(a2.vistos, 0);
     expect(tras).not.toContain(TRAS_UN_CORTE.error);
     expect(tras).not.toMatch(/turno anterior|sigue en el disco/i);
-    expect(tras.startsWith("y ahora?\n\n")).toBe(true);
+    expect(tras.startsWith(`${estadoDelTurno(8, false)}\n\ny ahora?\n\n`)).toBe(true);
     expect(tras).toMatch(/principio de este mensaje/);
     invariantes(misma);
 
@@ -3230,7 +3241,9 @@ describe("el aviso de un turno cortado dice de quien era y si llego a tocar algo
       }),
     );
     await turno(conversacion, "sigue");
-    expect(ultimoDelUsuario(a.vistos, 0)).toBe(`y ahora?\n\n${TRAS_UN_CORTE.error}\n\nMensaje nuevo del usuario: sigue`);
+    expect(ultimoDelUsuario(a.vistos, 0)).toBe(
+      `y ahora?\n\n${TRAS_UN_CORTE.error}\n\n${estadoDelTurno(8, false)}\n\nMensaje nuevo del usuario: sigue`,
+    );
     invariantes(conversacion);
   });
 });
@@ -3260,7 +3273,9 @@ describe("tras agotar los pasos, el turno siguiente lo sabe", () => {
 
     await turno(conversacion, "sigue");
 
-    expect(ultimoDelUsuario(modelo)).toBe(`${TRAS_UN_CORTE.pasos}\n\nsigue`);
+    const trasPasos = ultimoDelUsuario(modelo);
+    expect(trasPasos.startsWith(`${TRAS_UN_CORTE.pasos}\n\n${estadoDelTurno(4, false)}\n\n`)).toBe(true);
+    expect(trasPasos.endsWith("\n\nsigue")).toBe(true);
     expect(TRAS_UN_CORTE.pasos).toContain("se quedo sin pasos");
     expect(TRAS_UN_CORTE.pasos).toContain("sigue en el disco, sin cerrar ni verificar");
     expect(TRAS_UN_CORTE.pasos).toContain("no para este mensaje");
@@ -3278,7 +3293,7 @@ describe("tras agotar los pasos, el turno siguiente lo sabe", () => {
     const conversacion = banco.conversacion(modelo);
     await turno(conversacion, "mira que hay");
     await turno(conversacion, "sigue");
-    expect(ultimoDelUsuario(modelo)).toBe(`${TRAS_UN_CORTE.pasosSinTocar}\n\nsigue`);
+    expect(ultimoDelUsuario(modelo)).toBe(`${TRAS_UN_CORTE.pasosSinTocar}\n\n${estadoDelTurno(4, false)}\n\nsigue`);
     expect(TRAS_UN_CORTE.pasosSinTocar).toContain("No llegaste a tocar nada");
   });
 
@@ -3288,7 +3303,7 @@ describe("tras agotar los pasos, el turno siguiente lo sabe", () => {
     await turno(conversacion, "crea las notas");
     await turno(conversacion, "sigue");
     await turno(conversacion, "y ahora?");
-    expect(ultimoDelUsuario(modelo)).toBe("y ahora?");
+    expect(ultimoDelUsuario(modelo)).toBe(`${estadoDelTurno(4, false)}\n\ny ahora?`);
   });
 
   it("si el siguiente va con otro modelo, le dice que aquel turno no era suyo", async () => {
@@ -3298,7 +3313,11 @@ describe("tras agotar los pasos, el turno siguiente lo sabe", () => {
     const b = new ModeloDeMentira(contesta("Sigo yo."));
     conversacion.cambiarModelo("modelo-b", b.pedir);
     await turno(conversacion, "sigue");
-    expect(ultimoDelUsuario(b)).toBe(`${notaDeCambioDeModelo("modelo-a", "modelo-b")}\n\n${TRAS_UN_CORTE.pasosDeOtro}\n\nsigue`);
+    const trasOtro = ultimoDelUsuario(b);
+    expect(
+      trasOtro.startsWith(`${notaDeCambioDeModelo("modelo-a", "modelo-b")}\n\n${TRAS_UN_CORTE.pasosDeOtro}\n\n${estadoDelTurno(4, false)}\n\n`),
+    ).toBe(true);
+    expect(trasOtro.endsWith("\n\nsigue")).toBe(true);
   });
 
   it("vale tambien al retomar el hilo guardado, y al repintarlo no sale como escrito por la persona", async () => {
@@ -3317,7 +3336,9 @@ describe("tras agotar los pasos, el turno siguiente lo sabe", () => {
         .estado,
     );
     await turno(otra, "sigue");
-    expect(ultimoDelUsuario(modelo)).toBe(`${TRAS_UN_CORTE.pasos}\n\nsigue`);
+    const trasRetomar = ultimoDelUsuario(modelo);
+    expect(trasRetomar.startsWith(`${TRAS_UN_CORTE.pasos}\n\n${estadoDelTurno(4, false)}\n\n`)).toBe(true);
+    expect(trasRetomar.endsWith("\n\nsigue")).toBe(true);
 
     const escrito = repasar(otra.estado()!.mensajes).flatMap((e) => (e.tipo === "usuario" ? [e.texto] : []));
     expect(escrito).toEqual(["crea las notas", "sigue"]);
@@ -3328,8 +3349,8 @@ describe("cambiar de modo entre turnos (el selector Auto / Plan de la ventana)",
   /**
    * [usuario, 25-09-2026] Un selector «Auto / Plan» junto al del modelo, que se
    * cambia entre turnos; «Plan» es lo que hoy es `--plan`. El modo ya se decide
-   * por turno (`soloPlan` en `OpcionesDeTurno`) y el sistema se rehace en cada
-   * uno; lo nuevo es que cambie a mitad de conversacion. Como con el modelo
+   * por turno (`soloPlan` en `OpcionesDeTurno`) y con prefijo inmutable viaja en
+   * el encabezado de cada turno (sin invalidar `mensajes[0]`). Como con el modelo
    * (`notaDeCambioDeModelo`, medido por el usuario el 25-09), el historial
    * sigue diciendo lo de antes --"ERROR: estas en MODO PLAN", su propio "esto
    * es lo que haria"--, y sin aviso el modelo lo toma como vigente.
@@ -3345,14 +3366,15 @@ describe("cambiar de modo entre turnos (el selector Auto / Plan de la ventana)",
   const turno = (conversacion: Conversacion, texto: string, soloPlan: boolean): Promise<string | null> =>
     conversacion.turno(texto, { maxPasos: 8, soloPlan, alEvento: (e) => banco.eventos.push(e) });
 
-  it("el sistema de cada turno dice el modo de ESE turno", async () => {
+  it("el encabezado de cada turno dice el modo de ESE turno y mensajes[0] se mantiene identico", async () => {
     const modelo = new ModeloDeMentira(contesta("Te propongo esto."), contesta("Hecho."));
     const conversacion = banco.conversacion(modelo);
     await turno(conversacion, "como lo harias?", true);
     await turno(conversacion, "hazlo", false);
 
-    expect(sistemaDe(modelo, 0)).toContain("MODO PLAN");
-    expect(sistemaDe(modelo, 1)).not.toContain("MODO PLAN");
+    expect(sistemaDe(modelo, 0)).toBe(sistemaDe(modelo, 1));
+    expect(ultimoDelUsuario(modelo, 0)).toContain("MODO PLAN");
+    expect(ultimoDelUsuario(modelo, 1)).toContain("modo Auto");
     invariantes(conversacion);
   });
 
@@ -3367,7 +3389,7 @@ describe("cambiar de modo entre turnos (el selector Auto / Plan de la ventana)",
     expect(tras.startsWith(INICIO_DEL_MODO)).toBe(true);
     expect(tras).toMatch(/ya puedes escribir/);
     expect(tras.endsWith("hazlo")).toBe(true);
-    expect(ultimoDelUsuario(modelo, 2)).toBe("y lo otro");
+    expect(ultimoDelUsuario(modelo, 2)).toBe(`${estadoDelTurno(8, false)}\n\ny lo otro`);
   });
 
   it("de Auto a Plan tambien se dice, y los rechazos siguen", async () => {
@@ -3413,7 +3435,7 @@ describe("cambiar de modo entre turnos (el selector Auto / Plan de la ventana)",
     const misma = banco.conversacion(c);
     misma.retomar(estado);
     await turno(misma, "sigue", true);
-    expect(ultimoDelUsuario(c, 0)).toBe("sigue");
+    expect(ultimoDelUsuario(c, 0)).toBe(`${estadoDelTurno(8, true)}\n\nsigue`);
   });
 
   it("ni el sistema ni el rechazo hablan de `--plan`: en la ventana es un selector", async () => {
@@ -4546,5 +4568,231 @@ describe("auto-compactacion iterativa y recuperacion ante contexto lleno", () =>
       if (envAntes === undefined) delete process.env["ESCUADRON_CONTEXTO"];
       else process.env["ESCUADRON_CONTEXTO"] = envAntes;
     }
+  });
+});
+
+describe("Pilar 1: prefijo inmutable KV-Cache y estado dinamico en el borde del turno", () => {
+  it("mensajes[0] es byte a byte identico entre turnos aunque cambien modo, maxPasos, mapa, memoria y carpetas externas", async () => {
+    const dirMem = mkdtempSync(path.join(tmpdir(), "escuadron-p1-mem-"));
+    const externa = mkdtempSync(path.join(tmpdir(), "escuadron-p1-ext-"));
+    try {
+      writeFileSync(path.join(banco.carpeta, "escuadron.json"), JSON.stringify({ verificar: "node ok.js" }));
+      writeFileSync(path.join(banco.carpeta, "ok.js"), "console.log('ok');\n");
+      writeFileSync(path.join(externa, "nota.txt"), "fuera\n");
+
+      const almacen = almacenDeMemoria(dirMem);
+      const modelo = new ModeloDeMentira(
+        // Turno 1 (modo plan, 6 pasos)
+        contesta("Plan listo."),
+        // Turno 2 (modo auto, 24 pasos): guarda memoria + lee fuera con "siempre" + crea archivo
+        contesta("", [
+          llamada("memoria", { accion: "guardar", id: "regla-1", categoria: "trampa", texto: "Regla de prueba." }),
+          llamada("leer_archivo", { ruta: path.join(externa, "nota.txt") }),
+          llamada("escribir_archivo", { ruta: "nuevo.txt", contenido: "hola\n" }),
+        ]),
+        contesta("", [llamada("correr", { comando: "node ok.js" })]),
+        contesta("", [llamada("terminar", { resumen: "Hecho." })]),
+        // Turno 3 (modo auto, 12 pasos): ya tiene nueva carpeta aprobada, nuevo archivo y memoria modificada
+        contesta("Todo al dia."),
+      );
+
+      const conversacion = new Conversacion(banco.caja, modelo.pedir, "modelo-fijo", null, null, almacen);
+      await conversacion.turno("planifica", {
+        maxPasos: 6,
+        soloPlan: true,
+        permiso: async () => "siempre",
+        alEvento: (e) => banco.eventos.push(e),
+      });
+      await conversacion.turno("implementa", {
+        maxPasos: 24,
+        soloPlan: false,
+        permiso: async () => "siempre",
+        alEvento: (e) => banco.eventos.push(e),
+      });
+      await conversacion.turno("confirma", {
+        maxPasos: 12,
+        soloPlan: false,
+        permiso: async () => "siempre",
+        alEvento: (e) => banco.eventos.push(e),
+      });
+
+      expect(modelo.vistos.length).toBe(5);
+      const sys0 = modelo.vistos[0]![0]!.content;
+      for (let i = 1; i < modelo.vistos.length; i++) {
+        expect(modelo.vistos[i]![0]!.content).toBe(sys0);
+      }
+
+      // Redaccion alineada de `plan` y `reglas.verificar` invariante en mensajes[0].
+      expect(sys0).not.toContain("MENOS `plan`: mantener el plan al dia es gratis");
+      expect(sys0).toContain("Un `plan` util no consume presupuesto de pasos");
+      expect(sys0).toContain("fuera del modo plan");
+      expect(sys0).toContain("node ok.js");
+      expect(sys0).not.toContain(externa);
+
+      // Turno 1 lleva modo Plan + 6 pasos; Turno 2 lleva modo Auto + 24 pasos; Turno 3 anuncia la carpeta aprobada y el delta del mapa.
+      expect(modelo.vistos[0]!.at(-1)!.content).toContain("MODO PLAN");
+      expect(modelo.vistos[0]!.at(-1)!.content).toContain("6 pasos");
+      expect(modelo.vistos[1]!.at(-1)!.content).toContain("24 pasos");
+      const ultimoUser = modelo.vistos[4]!.at(-1)!.content;
+      expect(ultimoUser).toContain("12 pasos");
+      expect(ultimoUser).toContain(realpathSync(externa));
+      expect(ultimoUser).toContain("nuevo.txt");
+
+      // La carpeta aprobada NO se mete en el resultado `tool` (no contamina pantalla/filas).
+      const resultadosLeer = deTipo(banco.eventos, "resultado").filter((r) => r.nombre === "leer_archivo");
+      expect(resultadosLeer[0]?.texto).not.toContain("sin preguntar");
+
+      // `repasar` oculta todo el bloque de turno/mapa/carpetas y enseña solo lo que escribio la persona.
+      const escritos = repasar(conversacion.estado()!.mensajes)
+        .filter((e) => e.tipo === "usuario")
+        .map((e) => e.texto);
+      expect(escritos).toEqual(["planifica", "implementa", "confirma"]);
+      invariantes(conversacion);
+    } finally {
+      rmSync(dirMem, { recursive: true, force: true });
+      rmSync(externa, { recursive: true, force: true });
+    }
+  });
+
+  it("refresca memoriaProyecto en mensajes[0] solo al compactar para que no resuciten notas borradas", async () => {
+    const envAntes = process.env["ESCUADRON_CONTEXTO"];
+    const dirMem = mkdtempSync(path.join(tmpdir(), "escuadron-p1-memcomp-"));
+    try {
+      process.env["ESCUADRON_CONTEXTO"] = "16000";
+      writeFileSync(path.join(banco.carpeta, "grande.txt"), `${"L".repeat(60)}\n`.repeat(120));
+      writeFileSync(path.join(banco.carpeta, "corto.txt"), "ok\n");
+      const almacen = almacenDeMemoria(dirMem);
+      almacen.guardar(banco.carpeta, { id: "vieja", categoria: "trampa", texto: "Nota vieja a borrar." });
+
+      let pasoMock = 0;
+      const sistemas: string[] = [];
+      const pedir: Pedir = async (mensajes) => {
+        sistemas.push(String(mensajes[0]?.content ?? ""));
+        pasoMock++;
+        if (pasoMock === 1) {
+          return {
+            texto: "Analisis largo del paso 1: " + "A".repeat(7_000),
+            llamadas: [
+              llamada("memoria", { accion: "borrar", id: "vieja" }),
+              llamada("leer_archivo", { ruta: "grande.txt" }),
+            ],
+            uso: { entrada: 1_500, salida: 50, total: 1_550 },
+          };
+        }
+        if (pasoMock === 2) {
+          return {
+            texto: "",
+            llamadas: [llamada("leer_archivo", { ruta: "corto.txt" })],
+            uso: { entrada: 15_000, salida: 40, total: 15_040 },
+          };
+        }
+        if (pasoMock === 3) {
+          // Llamada de compactacion: aun reutiliza el mensajes[0] cacheado antes de compactar!
+          return {
+            texto: "## Objetivo y restricciones del usuario\nBorrar nota.\n## Estado actual y siguiente paso concreto\nCerrar.",
+            llamadas: [],
+            uso: { entrada: 15_200, salida: 100, total: 15_300 },
+          };
+        }
+        return { texto: "Listo tras compactar.", llamadas: [], uso: { entrada: 1_500, salida: 30, total: 1_530 } };
+      };
+
+      const conversacion = new Conversacion(banco.caja, pedir, "modelo-m", null, null, almacen);
+      await conversacion.turno("borra la nota vieja", { maxPasos: 8, alEvento: (e) => banco.eventos.push(e) });
+
+      expect(sistemas.length).toBe(4);
+      // Antes de compactar (pasos 0, 1 y la llamada de compactacion 2): mensajes[0] sigue cacheado con la nota inicial.
+      expect(sistemas[0]).toContain("Nota vieja a borrar.");
+      expect(sistemas[1]).toBe(sistemas[0]);
+      expect(sistemas[2]).toBe(sistemas[0]);
+      // Despues de compactar (paso 3): mensajes[0] se refresco y la nota borrada ya no resucita!
+      expect(sistemas[3]).not.toContain("Nota vieja a borrar.");
+      invariantes(conversacion);
+    } finally {
+      if (envAntes === undefined) delete process.env["ESCUADRON_CONTEXTO"];
+      else process.env["ESCUADRON_CONTEXTO"] = envAntes;
+      rmSync(dirMem, { recursive: true, force: true });
+    }
+  });
+
+  it("al compactar en modo Plan y seguir o retomar en modo Auto, la vista proyecta el modo y presupuesto vigentes sin congelarlos en resumen", async () => {
+    const envAntes = process.env["ESCUADRON_CONTEXTO"];
+    try {
+      process.env["ESCUADRON_CONTEXTO"] = "16000";
+      writeFileSync(path.join(banco.carpeta, "a.txt"), `${"A".repeat(60)}\n`.repeat(120));
+      writeFileSync(path.join(banco.carpeta, "b.txt"), "corto\n");
+
+      let pasoMock = 0;
+      const vistas: Mensaje[][] = [];
+      const pedir: Pedir = async (mensajes) => {
+        vistas.push(structuredClone(mensajes));
+        pasoMock++;
+        if (pasoMock === 1) {
+          return {
+            texto: "Estudio inicial largo: " + "P".repeat(7_000),
+            llamadas: [llamada("leer_archivo", { ruta: "a.txt" })],
+            uso: { entrada: 1_500, salida: 40, total: 1_540 },
+          };
+        }
+        if (pasoMock === 2) {
+          return {
+            texto: "",
+            llamadas: [llamada("leer_archivo", { ruta: "b.txt" })],
+            uso: { entrada: 15_000, salida: 40, total: 15_040 },
+          };
+        }
+        if (pasoMock === 3) {
+          // Llamada de compactacion durante Turno 1 (modo Plan, 6 pasos).
+          return {
+            texto: "## Objetivo y restricciones del usuario\nPlanificar.\n## Estado actual y siguiente paso concreto\nCerrar plan.",
+            llamadas: [],
+            uso: { entrada: 15_200, salida: 100, total: 15_300 },
+          };
+        }
+        return { texto: "Hecho.", llamadas: [], uso: { entrada: 1_500, salida: 30, total: 1_530 } };
+      };
+
+      const conversacion = new Conversacion(banco.caja, pedir, "modelo-m");
+      await conversacion.turno("haz plan", { maxPasos: 6, soloPlan: true, alEvento: (e) => banco.eventos.push(e) });
+
+      const estado = conversacion.estado()!;
+      expect(estado.compactacion).toBeDefined();
+      expect(estado.compactacion!.resumen).not.toContain("6 pasos");
+      expect(estado.compactacion!.resumen).not.toContain("MODO PLAN");
+
+      // Retomar en modo Auto con 24 pasos: la vista proyectada lleva Auto y 24 pasos, no Plan ni 6.
+      const otra = new Conversacion(banco.caja, pedir, "modelo-m");
+      otra.retomar(idaYVuelta({ version: 1, id: "20261225-000000-0001", carpeta: banco.carpeta, creado: "", actualizado: "", titulo: "", estado }).estado);
+      await otra.turno("ahora ejecuta", { maxPasos: 24, soloPlan: false, alEvento: (e) => banco.eventos.push(e) });
+
+      const vistaRetomada = vistas.at(-1)!;
+      expect(vistaRetomada[1]!.content).toContain("Auto");
+      expect(vistaRetomada[1]!.content).toContain("24 pasos");
+      expect(vistaRetomada[1]!.content).not.toContain("6 pasos");
+      invariantes(otra);
+    } finally {
+      if (envAntes === undefined) delete process.env["ESCUADRON_CONTEXTO"];
+      else process.env["ESCUADRON_CONTEXTO"] = envAntes;
+    }
+  });
+
+  it("cuando `podar` (compactar: false) elimina el Turno 1, el turno siguiente re-ancla el mapa del proyecto", async () => {
+    writeFileSync(path.join(banco.carpeta, "ancla.ts"), "export const x = 1;\n");
+    const uno = `uno ${"x".repeat(Math.round(LIMITE_HISTORIAL * 0.62))}`;
+    const dos = "dos";
+    const tres = `tres ${"z".repeat(Math.round(LIMITE_HISTORIAL * 0.42))}`;
+    const modelo = new ModeloDeMentira(contesta("1"), contesta("2"), contesta("3"), contesta("4"));
+    const conversacion = banco.conversacion(modelo);
+
+    await conversacion.turno(uno, { maxPasos: 8, compactar: false, alEvento: (e) => banco.eventos.push(e) });
+    await conversacion.turno(dos, { maxPasos: 8, compactar: false, alEvento: (e) => banco.eventos.push(e) });
+    await conversacion.turno(tres, { maxPasos: 8, compactar: false, alEvento: (e) => banco.eventos.push(e) });
+    await conversacion.turno("cuatro", { maxPasos: 8, compactar: false, alEvento: (e) => banco.eventos.push(e) });
+
+    // Turno 3 podo el Turno 1 -> Turno 4 re-ancla el mapa del proyecto con ancla.ts!
+    const user4 = modelo.vistos[3]!.at(-1)!.content;
+    expect(user4).toContain("MAPA DEL PROYECTO");
+    expect(user4).toContain("ancla.ts");
+    invariantes(conversacion);
   });
 });

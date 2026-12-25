@@ -152,6 +152,28 @@ export function excedePresupuesto(vista: Mensaje[], presupuesto: PresupuestoDeCo
 }
 
 /**
+ * Estado del turno vigente que se proyecta en caliente al compactar, sin
+ * guardarlo en `compactacion.resumen` (en disco podria quedar obsoleto si el
+ * turno siguiente cambia de modo o presupuesto).
+ */
+export interface EstadoEfimeroDelTurno {
+  soloPlan: boolean;
+  maxPasos: number;
+  carpetasPermitidas?: readonly string[];
+}
+
+function bloqueEfimeroDelTurno(estadoTurno: EstadoEfimeroDelTurno): string {
+  const modo = estadoTurno.soloPlan
+    ? "MODO PLAN (solo lectura: escribir, editar, mover, borrar y correr estan apagados)"
+    : "Auto (puedes leer, editar y correr herramientas)";
+  const lineas = [`Estado vigente de este turno: modo ${modo}. Presupuesto: ${estadoTurno.maxPasos} pasos.`];
+  if (estadoTurno.carpetasPermitidas && estadoTurno.carpetasPermitidas.length > 0) {
+    lineas.push(`Carpetas externas aprobadas sin preguntar: ${estadoTurno.carpetasPermitidas.join(", ")}.`);
+  }
+  return lineas.join("\n");
+}
+
+/**
  * Proyecta la vista que se envia al modelo sin mutar `mensajes`.
  *
  * Regla de frontera:
@@ -165,6 +187,7 @@ export function vistaParaElModelo(
   mensajes: Mensaje[],
   compactacion: EstadoDeCompactacion | null,
   encargoActual = "",
+  estadoTurno: EstadoEfimeroDelTurno | null = null,
 ): Mensaje[] {
   if (compactacion === null || compactacion.desde <= 1 || mensajes.length <= 1) {
     return mensajes;
@@ -175,15 +198,17 @@ export function vistaParaElModelo(
   }
   const sistema = mensajes[0]!;
   const cola = mensajes.slice(desde);
+  const resumenConEstado =
+    estadoTurno !== null ? `${compactacion.resumen}\n\n${bloqueEfimeroDelTurno(estadoTurno)}` : compactacion.resumen;
   const primero = cola[0];
   if (primero !== undefined && primero.role === "user") {
-    const prefijado: Mensaje = { role: "user", content: `${compactacion.resumen}\n\n${primero.content}` };
+    const prefijado: Mensaje = { role: "user", content: `${resumenConEstado}\n\n${primero.content}` };
     return [sistema, prefijado, ...cola.slice(1)];
   }
   const limpio = encargoActual.trim();
   const puente: Mensaje = {
     role: "user",
-    content: limpio ? `${compactacion.resumen}\n\nEncargo actual del usuario: ${limpio}` : compactacion.resumen,
+    content: limpio ? `${resumenConEstado}\n\nEncargo actual del usuario: ${limpio}` : resumenConEstado,
   };
   return [sistema, puente, ...cola];
 }

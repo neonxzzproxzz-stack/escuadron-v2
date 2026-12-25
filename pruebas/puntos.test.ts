@@ -44,6 +44,7 @@ import { eventosRotos } from "../src/eventos.js";
 import { guardarHilo, leerHilo } from "../src/hilos.js";
 import type { Hilo } from "../src/hilos.js";
 import { LIMITE_HISTORIAL, historialRoto } from "../src/historial.js";
+import { loQueEscribio } from "../src/marcas.js";
 import { Puntos, TOPE_DIFERENCIAS, describirCambios } from "../src/puntos.js";
 import type { Cambios, RedDeSeguridad } from "../src/puntos.js";
 import { repasar } from "../src/sesion.js";
@@ -893,10 +894,13 @@ describe("deshacer desde la conversacion, entre turnos", () => {
     await turnoDe(c, "otra");
 
     const avisado = vioEnLaLlamada(modelo, 2);
-    expect(avisado).toMatch(/^\(Deshacer: [^\n]*\)\n\ny ahora\?$/);
+    expect(avisado).toMatch(/^\(Deshacer: [^\n]*\)\n\n/);
+    expect(avisado.endsWith("\n\ny ahora?")).toBe(true);
     expect(avisado).toContain("nuevo.md");
     expect(avisado).toContain("crea nuevo.md");
-    expect(vioEnLaLlamada(modelo, 3)).toBe("otra");
+    const siguiente = vioEnLaLlamada(modelo, 3);
+    expect(siguiente).not.toContain("(Deshacer:");
+    expect(siguiente.endsWith("\n\notra")).toBe(true);
     expect(historialRoto(c.mensajes)).toBe("");
   });
 
@@ -916,7 +920,9 @@ describe("deshacer desde la conversacion, entre turnos", () => {
     // Un rescate se usa una vez. Antes del turno siguiente: ese ya los vacia todos.
     expect(c.volverA(vuelta.rescate)).toHaveProperty("motivo");
     await turnoDe(c, "y ahora?");
-    expect(vioEnLaLlamada(modelo, 2)).toBe("y ahora?");
+    const trasRehacer = vioEnLaLlamada(modelo, 2);
+    expect(trasRehacer).not.toContain("(Deshacer:");
+    expect(trasRehacer.endsWith("\n\ny ahora?")).toBe(true);
   });
 
   it("rehacer solo hasta el turno siguiente: despues, el rescate ya no vale", async () => {
@@ -986,7 +992,9 @@ describe("deshacer desde la conversacion, entre turnos", () => {
     ahora.retomar(antes.estado()!);
     await turnoDe(ahora, "y ahora?");
 
-    expect(vioEnLaLlamada(modelo, 0)).toMatch(/^\(Deshacer: [^\n]*nuevo\.md[^\n]*\)\n\ny ahora\?$/);
+    const retomado = vioEnLaLlamada(modelo, 0);
+    expect(retomado).toMatch(/^\(Deshacer: [^\n]*nuevo\.md[^\n]*\)\n\n/);
+    expect(retomado.endsWith("\n\ny ahora?")).toBe(true);
   });
 
   it("un punto guardado que no cuelga de un mensaje del usuario no se toma", async () => {
@@ -1051,9 +1059,10 @@ describe("deshacer desde la conversacion, entre turnos", () => {
       // Lo que se podo es lo que se cree, porque `tamano` cuenta tambien el
       // sistema: nada antes del tercero, y con el, el primero entero y nada mas.
       expect(antes.mensajes[0]).toMatchObject({ role: "user", content: expect.stringContaining("Mensaje del usuario: uno: crea a.md") });
-      expect(despues.mensajes[0]).toEqual({ role: "user", content: dos });
+      expect(despues.mensajes[0]).toMatchObject({ role: "user", content: expect.stringContaining(dos) });
+      expect(despues.mensajes[0]!.content!.endsWith(dos)).toBe(true);
       expect(despues.mensajes.some((m) => m.role === "user" && m.content.includes("uno: crea a.md"))).toBe(false);
-      expect(despues.mensajes.some((m) => m.role === "user" && m.content === tres)).toBe(true);
+      expect(despues.mensajes.some((m) => m.role === "user" && m.content.endsWith(tres))).toBe(true);
       expect(historialRoto(despues.mensajes)).toBe("");
       expect(puntos()).toHaveLength(3);
       return { c, antes, despues, p1: p1!, p2: p2!, p3: p3! };
@@ -1131,7 +1140,8 @@ describe("deshacer desde la conversacion, entre turnos", () => {
         expect(suyo?.role, punto).toBe("user");
         const vuelta = otra.volverA(punto);
         if (!("tipo" in vuelta) || vuelta.tipo !== "deshecho") throw new Error(`no volvio a ${punto}: ${JSON.stringify(vuelta)}`);
-        expect(String(suyo?.content).startsWith(vuelta.antesDe), `${punto}: "${vuelta.antesDe}"`).toBe(true);
+        const textoPersona = suyo?.role === "user" ? (loQueEscribio(suyo)[0] ?? "") : "";
+        expect(textoPersona.startsWith(vuelta.antesDe), `${punto}: "${vuelta.antesDe}"`).toBe(true);
         expect(vuelta.antesDe.slice(0, 20)).toBe(deQuien.get(punto)!.slice(0, 20));
       }
     });

@@ -86,6 +86,27 @@ describe("vistaParaElModelo", () => {
     expect(vista[1]!.content).toContain("encargo 2");
     expect(historialRoto(vista)).toBe("");
   });
+
+  it("inyecta modo y presupuesto efimeros en caliente al proyectar sin congelarlos en compactacion.resumen", () => {
+    const m = historialBase();
+    const comp = { desde: 5, resumen: "[RESUMEN PERSISTIDO]" };
+    const vistaPlan = vistaParaElModelo(m, comp, "encargo 2", { soloPlan: true, maxPasos: 6 });
+    const vistaAuto = vistaParaElModelo(m, comp, "encargo 2", {
+      soloPlan: false,
+      maxPasos: 24,
+      carpetasPermitidas: ["/externa"],
+    });
+
+    expect(comp.resumen).toBe("[RESUMEN PERSISTIDO]");
+    expect(vistaPlan[1]!.content).toContain("MODO PLAN");
+    expect(vistaPlan[1]!.content).toContain("6 pasos");
+    expect(vistaAuto[1]!.content).toContain("Auto");
+    expect(vistaAuto[1]!.content).toContain("24 pasos");
+    expect(vistaAuto[1]!.content).not.toContain("6 pasos");
+    expect(vistaAuto[1]!.content).toContain("/externa");
+    expect(historialRoto(vistaPlan)).toBe("");
+    expect(historialRoto(vistaAuto)).toBe("");
+  });
 });
 
 describe("plantillas, estado de maquina y resumen mecanico", () => {

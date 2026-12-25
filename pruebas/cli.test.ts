@@ -606,10 +606,12 @@ describe("el modo chat: varios mensajes, una conversacion", () => {
     expect(r.codigo, r.salida + r.errores).toBe(0);
     expect(vistas).toHaveLength(2);
     // La memoria del hilo: lo de antes viaja en la segunda peticion.
+    const primera = mensajesDe(vistas[0]);
     const segunda = mensajesDe(vistas[1]);
     expect(segunda.map((m) => m.role)).toEqual(["system", "user", "assistant", "user"]);
+    expect(segunda[0]?.content).toBe(primera[0]?.content);
     expect(segunda[2]?.content).toBe("Hola, dime.");
-    expect(segunda[3]?.content).toBe("sigues?");
+    expect(segunda[3]?.content).toBe("Estado del turno: modo Auto. En este turno tienes 24 pasos.\n\nsigues?");
     expect(r.salida).toContain("Sigo aqui.");
     // Repetir modelo, carpeta y programas en cada mensaje es ruido.
     expect(r.salida.split("puede correr:").length - 1).toBe(1);
@@ -700,7 +702,7 @@ describe("los hilos: la conversacion sobrevive a cerrar el programa", () => {
     const visto = mensajesDe(vistas[1]);
     expect(visto.map((m) => m.role)).toEqual(["system", "user", "assistant", "user"]);
     expect(visto[2]?.content).toBe("Hola, dime.");
-    expect(visto[3]?.content).toBe("sigues?");
+    expect(visto[3]?.content).toBe("Estado del turno: modo Auto. En este turno tienes 24 pasos.\n\nsigues?");
     // El mismo hilo, puesto al dia: no uno nuevo por cada vez que se retoma.
     expect(hilosGuardados()).toHaveLength(1);
   });
