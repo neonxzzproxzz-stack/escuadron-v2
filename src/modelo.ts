@@ -87,19 +87,42 @@ const MS_POR_TOKEN_CALLADO = 197_700 / 8_192;
 const HOLGURA_DEL_SILENCIO = 1.5;
 
 /**
+ * Techo por defecto del vigilante de silencio en el cuerpo del stream (10 min).
+ *
+ * [medido, 25-12-2026, directo desde Windows contra NVIDIA con `proxy-medida.mjs`]
+ * En 4 respuestas reales de `nvidia/nemotron-3.5-super-vl-120b-a12b` (hasta 43,7 s y
+ * 3.754 tokens de salida, `escribir_archivo` de 4.461 chars), NVIDIA envio **NINGUN
+ * comentario `:`** y el mayor hueco sin contenido fue de **11,5 s** (1,4–2,0 s en las
+ * cortas). Los `:` cada 15 s medidos el 14-11-2026 los inyectaba el proxy del contenedor:
+ * en Windows `silencioMax` es el unico detector de cuelgue real en el cuerpo. Acotar el
+ * default a 600 s evita esperas de 20–79 min; para proveedores extraordinariamente lentos
+ * sin streaming existe `ESCUADRON_SILENCIO_MAX` (en segundos, 1–7200).
+ */
+export const SILENCIO_TECHO = 600_000; // ms
+const SILENCIO_OVERRIDE_MAX_S = 7_200;
+
+/**
  * Cuanto puede callar el proveedor con ese tope: lo que tardaria en generar el
  * tope entero sin mandar nada, con la holgura de hoy, en segundos enteros (es lo
- * que lee la persona si corta) y nunca menos de `SILENCIO_MAX`. 16.384 son 594 s;
- * 32.768, 1.187 s; 131.072, 79 min.
+ * que lee la persona si corta), entre `SILENCIO_MAX` (300 s) y `SILENCIO_TECHO`
+ * (600 s). 8.192 son 300 s; 16.384, 594 s; 32.768+, 600 s.
  *
- * [SUPUESTO para otros proveedores y modelos] Sale de una sola medida, NVIDIA con
- * Nemotron ultra. Uno mas lento que retenga los argumentos igual necesitaria mas,
- * y se veria como cortes por silencio con un tope alto; uno que mande los trozos
- * segun salen no llega nunca a este plazo, porque cada trozo lo rearma.
+ * Si `ESCUADRON_SILENCIO_MAX` trae un numero valido en segundos (1–7200), manda
+ * sobre el calculo automatico.
  */
-export function silencioPara(maxTokens: number): number {
+export function silencioPara(
+  maxTokens: number,
+  entorno: Record<string, string | undefined> = process.env,
+): number {
+  const crudo = entorno["ESCUADRON_SILENCIO_MAX"]?.trim();
+  if (crudo) {
+    const seg = Number(crudo);
+    if (Number.isFinite(seg) && seg >= 1 && seg <= SILENCIO_OVERRIDE_MAX_S) {
+      return Math.round(seg) * 1_000;
+    }
+  }
   const enGenerarse = Math.ceil((maxTokens * MS_POR_TOKEN_CALLADO * HOLGURA_DEL_SILENCIO) / 1000) * 1000;
-  return Math.max(SILENCIO_MAX, enGenerarse);
+  return Math.min(SILENCIO_TECHO, Math.max(SILENCIO_MAX, enGenerarse));
 }
 
 /**
@@ -115,27 +138,22 @@ export const PLAZO_DE_NODE = 300_000; // ms
 
 /**
  * Plazo maximo esperando las cabeceras HTTP (TTFB), independiente del cuerpo del stream.
- * Aunque `silencioPara(32_768)` suba a ~20 min para el cuerpo, una conexion colgada
+ * Aunque `silencioPara(32_768)` suba a 10 min para el cuerpo, una conexion colgada
  * antes de devolver cabeceras HTTP 200 (cola muerta, TCP half-open) no tiene latidos
- * y no debe tardar 20 minutos en reintentarse.
+ * y no debe tardar 10 minutos en reintentarse.
  */
 export const CABECERA_MAX = SILENCIO_MAX; // ms
 
 /**
  * Lo minimo que se espera un LATIDO antes de dar la conexion por muerta.
  *
- * [medido, 14-11-2026, proxy contra NVIDIA, 7 respuestas de hasta 654 s] Mientras
- * calla, NVIDIA manda un comentario SSE `:` cada 15 s (de 14,94 a 15,07 s). El SDK
- * se los traga y el vigilante del silencio no los ve, pero son bytes: si dejan de
- * llegar, la conexion esta muerta. [usuario, 14-11-2026] se le fue la red; si eso
- * pasa a mitad de una respuesta, la conexion puede quedarse muerta sin un error, y
- * solo la cortaba el silencio: 300 s, o unos 20 min con un tope de 32.768.
- *
- * 60 s son cuatro latidos perdidos. Con un proveedor que lata mas despacio, el plazo
- * sube con el ritmo que se ve (`LATIDOS_PERDIDOS` veces el mayor hueco entre bytes);
- * con uno que no lata, este vigilante ni se arma. [SUPUESTO: que los `:` los ponga
- * NVIDIA y no el proxy del contenedor donde se midio; si no los manda, en el equipo
- * del usuario esto no se arma y queda lo de antes. Lo dice `proxy-medida.mjs`.]
+ * [medido, 14-11-2026, proxy de contenedor contra NVIDIA] Llegaba un comentario SSE `:`
+ * cada 15 s (14,94–15,07 s). [medido, 25-12-2026, directo desde Windows contra NVIDIA]
+ * Sin proxy intermedio NVIDIA envio 0 comentarios `:` en 4 respuestas (hasta 43,7 s):
+ * los `:` del 14-11 los ponia el proxy del contenedor. Este vigilante sigue siendo util
+ * con cualquier proveedor o proxy que si emita `:` (p. ej. proxies corporativos o
+ * proveedores SSE con keep-alive), y con los que no laten nunca se arma y queda
+ * `silencioPara` acotado a `SILENCIO_TECHO` (600 s).
  */
 export const LATIDO_MIN = 60_000; // ms
 const LATIDOS_PERDIDOS = 4;

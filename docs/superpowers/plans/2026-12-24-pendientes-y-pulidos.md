@@ -52,7 +52,7 @@ Proveedor: `https://integrate.api.nvidia.com/v1` (`ESCUADRON_SIN_OFICIO=1`).
 
 ---
 
-## 3. Prioridad Alta — Pulidos y arreglos con evidencia directa *(resuelto el 25-12-2026; solo queda medición en vivo 5B en Windows)*
+## 3. Prioridad Alta — Pulidos y arreglos con evidencia directa *(100 % RESUELTO el 25-12-2026)*
 
 1. ~~**Modelo por defecto caído (404) en `medir.js` y `afinar.js`**~~ — **RESUELTO (`2f0d95c`)**
    - Confirmado el 25-12-2026 con sonda de 1 token: `nvidia/nemotron-3-ultra-550b-a55b` devolvió `404` y `nvidia/nemotron-3.5-super-vl-120b-a12b` devolvió `200`.
@@ -71,9 +71,9 @@ Proveedor: `https://integrate.api.nvidia.com/v1` (`ESCUADRON_SIN_OFICIO=1`).
    - Descripción de `buscar` en `src/herramientas.ts` ahora sugiere `ver_codigo` dinámicamente solo cuando `!visionApagada()`.
    - Añadido `sugerirRutaCercana` en `src/caja.ts` para `leerArchivo`, `editarArchivo`, `verCodigo` y `resolver` (Windows): rechaza siempre sin auto-corregir y solo sugiere rutas existentes dentro de la caja.
 
-5. **Revisar `silencioPara(32_768) = 1.187 s` (~20 min)** — **Fase 5A RESUELTA (`d14d4d2`); Fase 5B pendiente en vivo desde Windows**
-   - **Hecho (5A):** separado `CABECERA_MAX = 300_000 ms` (TTFB/cabeceras) de `silencioMax` (cuerpo) en `despachadorConPlazo`, `timeout` de OpenAI y `vigilar()`, y reiniciado `ultimoByte` en `alAbrir` (`fetchConLatidos`) para que un prefill lento jamás infle `mayorHueco` del vigilante de latidos.
-   - **Pendiente (5B, con permiso del usuario):** correr `proxy-medida.mjs` directo desde Windows contra NVIDIA para confirmar si `:` cada 15 s lo envía NVIDIA o el proxy del contenedor.
+5. ~~**Revisar `silencioPara(32_768) = 1.187 s` (~20 min)**~~ — **RESUELTO (Fase 5A `d14d4d2` + Fase 5B)**
+   - **Fase 5A:** separado `CABECERA_MAX = 300_000 ms` (TTFB/cabeceras) de `silencioMax` (cuerpo) en `despachadorConPlazo`, `timeout` de OpenAI y `vigilar()`, y reiniciado `ultimoByte` en `alAbrir` (`fetchConLatidos`) para que un prefill lento jamás infle `mayorHueco` del vigilante de latidos.
+   - **Fase 5B (`[medido, 25-12-2026, directo desde Windows contra NVIDIA]`):** `proxy-medida.mjs` confirmó **Caso B** — 4 respuestas reales (`43,7 s` / 3.754 tokens de salida, `11,5 s`, `2,6 s`, `5,1 s`), **NINGÚN comentario `:`** y `mayorHueco` máximo de **11,5 s** (los `:` de noviembre los ponía el proxy del contenedor). Introducido `SILENCIO_TECHO = 600_000 ms` (10 min para `32_768+`, evitando esperas de 20–79 min) y escape hatch `ESCUADRON_SILENCIO_MAX` (en segundos, 1–7200).
 
 ---
 

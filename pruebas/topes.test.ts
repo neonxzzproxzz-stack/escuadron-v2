@@ -25,7 +25,7 @@ import { APIError } from "openai";
 import type { Pedir } from "../src/bucle.js";
 import { carpetaDeHilos } from "../src/hilos.js";
 import {
-  CABECERA_MAX, MAX_TOKENS, PLAZO_DE_NODE, SILENCIO_MAX, crearPedir, rechazaElTope, silencioPara,
+  CABECERA_MAX, MAX_TOKENS, PLAZO_DE_NODE, SILENCIO_MAX, SILENCIO_TECHO, crearPedir, rechazaElTope, silencioPara,
 } from "../src/modelo.js";
 import { rutaDelRecuerdo } from "../src/recuerdo.js";
 import { TOPE_MAX, TOPE_MIN, crearPedirPorModelo, leerTopes, lineaDelTope, rutaDeTopes, topeDeSalida } from "../src/topes.js";
@@ -217,19 +217,34 @@ describe("el vigilante del silencio sigue al tope", () => {
     for (const tope of [TOPE_MIN, 2_048, 4_096, 8_192]) expect(silencioPara(tope)).toBe(SILENCIO_MAX);
   });
 
-  it("nunca es menor que lo que tarda en generarse el tope entero, y crece con el", () => {
+  it("crece con el tope hasta SILENCIO_TECHO (600 s) y nunca baja de SILENCIO_MAX", () => {
+    // [medido, 25-12-2026, directo desde Windows contra NVIDIA] Sin proxy de contenedor
+    // no llegan comentarios `:`, asi que `silencioMax` es el unico detector de hang en el
+    // cuerpo: se acota por defecto a SILENCIO_TECHO (600 s = 10 min) para no esperar 20-79 min.
+    expect(SILENCIO_TECHO).toBe(600_000);
     let anterior = 0;
     for (let tope = TOPE_MIN; tope <= TOPE_MAX; tope += 1_024) {
-      const silencio = silencioPara(tope);
-      expect(silencio, String(tope)).toBeGreaterThanOrEqual(enGenerarse(tope));
+      const silencio = silencioPara(tope, {});
       expect(silencio, String(tope)).toBeGreaterThanOrEqual(SILENCIO_MAX);
+      expect(silencio, String(tope)).toBeLessThanOrEqual(SILENCIO_TECHO);
       expect(silencio, String(tope)).toBeGreaterThanOrEqual(anterior);
+      // Hasta 16.384 sigue cubriendo el peor caso sin streaming (197,7 s por cada 8.192).
+      if (tope <= 16_384) expect(silencio, String(tope)).toBeGreaterThanOrEqual(enGenerarse(tope));
       // En segundos enteros: es lo que lee la persona en el error.
       expect(silencio % 1_000, String(tope)).toBe(0);
       anterior = silencio;
     }
-    expect(silencioPara(16_384)).toBeGreaterThan(2 * 197_700);
-    expect(silencioPara(MAX_TOKENS)).toBeGreaterThan(4 * 197_700);
+    expect(silencioPara(16_384, {})).toBeGreaterThan(2 * 197_700);
+    expect(silencioPara(MAX_TOKENS, {})).toBe(SILENCIO_TECHO);
+    expect(silencioPara(TOPE_MAX, {})).toBe(SILENCIO_TECHO);
+  });
+
+  it("ESCUADRON_SILENCIO_MAX (en segundos) permite ajustar el techo para proveedores lentos e ignora basura", () => {
+    expect(silencioPara(MAX_TOKENS, { ESCUADRON_SILENCIO_MAX: "900" })).toBe(900_000);
+    expect(silencioPara(8_192, { ESCUADRON_SILENCIO_MAX: "120" })).toBe(120_000);
+    for (const basura of ["", "0", "-5", "abc", "Infinity", "999999"]) {
+      expect(silencioPara(MAX_TOKENS, { ESCUADRON_SILENCIO_MAX: basura }), basura).toBe(SILENCIO_TECHO);
+    }
   });
 });
 
