@@ -838,15 +838,47 @@ describe("repintar un hilo guardado: el cierre sale las mismas veces que en vivo
     expect(enVivo()).toEqual(alReabrir());
   });
 
-  // Guardian, y a proposito sin contar cuantas veces: [por lectura, 28-09] hoy
-  // sale DOS veces en vivo y al reabrir (el texto va en otra respuesta que la de
-  // `terminar`). Si un dia se arregla, que sea en las dos caras a la vez.
-  it("texto con herramientas y `terminar` con ese texto en la respuesta siguiente: igual en vivo y al reabrir", async () => {
+  // [bug (a) del handoff] Texto con herramientas seguido de `terminar` con ese mismo
+  // texto en el paso siguiente: sale UNA sola vez, en vivo y al reabrir.
+  it("texto con herramientas y `terminar` con ese texto en la respuesta siguiente: una sola vez, igual en vivo y al reabrir", async () => {
     await cierra(
       contesta("CIERRE-TRES: creado x.md", [llamada("escribir_archivo", { ruta: "x.md", contenido: "# x\n" })]),
       contesta("", [llamada("terminar", { resumen: "CIERRE-TRES: creado x.md" })]),
     );
+    expect(alReabrir()).toEqual(["CIERRE-TRES: creado x.md"]);
     expect(enVivo()).toEqual(alReabrir());
+  });
+
+  it("si hubo otro texto en medio antes de `terminar`, el resumen distinto al ultimo texto si sale", async () => {
+    await cierra(
+      contesta("Paso uno.", [llamada("escribir_archivo", { ruta: "x.md", contenido: "# x\n" })]),
+      contesta("Paso dos.", [llamada("leer_archivo", { ruta: "x.md" })]),
+      contesta("", [llamada("terminar", { resumen: "Paso uno." })]),
+    );
+    expect(alReabrir()).toEqual(["Paso uno.", "Paso dos.", "Paso uno."]);
+    expect(enVivo()).toEqual(alReabrir());
+  });
+
+  it("en un turno nuevo, un `terminar` con el mismo texto del turno anterior si sale", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("Listo.", [llamada("terminar", { resumen: "Listo." })]),
+      contesta("", [llamada("terminar", { resumen: "Listo." })]),
+    );
+    const s = sesion(modelo.pedir);
+    await s.turno("uno");
+    await s.turno("dos");
+    expect(alReabrir()).toEqual(["Listo.", "Listo."]);
+    expect(enVivo()).toEqual(alReabrir());
+  });
+
+  // [bug (c) del handoff] `terminar` sin `resumen` (o en blanco) no ensena `(sin resumen)` en vivo.
+  it.each([
+    ["sin campo resumen", {}],
+    ["resumen en blanco", { resumen: "   " }],
+  ])("`terminar` valido (%s): sin `(sin resumen)` en vivo e igual al reabrir", async (_, args) => {
+    await cierra(escribe(), contesta("", [llamada("terminar", args)]));
+    expect(enVivo()).toEqual([]);
+    expect(alReabrir()).toEqual(enVivo());
   });
 });
 
@@ -935,6 +967,28 @@ describe("repintar un hilo guardado: un `terminar` que no cerro sale como en viv
       { role: "tool", tool_call_id: "c1", content: "Turno cerrado." },
     ]));
     expect(repintado.flatMap((e) => (e.tipo === "textoFin" ? [e.texto] : []))).toEqual(["Hecho."]);
+  });
+
+  // [bug (c) del handoff] Un `terminar` con JSON cortado no cierra con `(sin resumen)`:
+  // se rechaza por argumentos cortados y al reabrir se pinta igual que en vivo.
+  it("`terminar` con JSON cortado no cierra y al reabrir sale la misma fila que en vivo", async () => {
+    const rota = {
+      id: "call_terminar_roto",
+      type: "function" as const,
+      function: { name: "terminar", arguments: '{"resumen": "Se corto antes de cerrar' },
+    };
+    await sesion(
+      new ModeloDeMentira(
+        contesta("", [llamada("escribir_archivo", { ruta: "x.md", contenido: "# x\n" })]),
+        contesta("", [rota]),
+        contesta("", [llamada("terminar", { resumen: "Creado x.md." })]),
+      ).pedir,
+    ).turno("hazlo");
+
+    expect(pintado(eventos)).toContain("fila: terminar argumentos cortados");
+    expect(pintado(eventos)).not.toContain("texto: (sin resumen)");
+    expect(pintado(eventos)).toContain("texto: Creado x.md.");
+    expect(alReabrir()).toEqual(pintado(eventos));
   });
 });
 

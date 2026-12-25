@@ -11,7 +11,15 @@
  * doble Ctrl+C para salir son de la terminal; los botones, de la ventana.
  */
 
-import { PISTA_DEL_FRENO, descripcionDe, normalizarPlan, pistaDe, resumenRepiteElTexto } from "./bucle.js";
+import {
+  PISTA_ARGS_CORTADOS,
+  PISTA_DEL_FRENO,
+  descripcionDe,
+  normalizarPlan,
+  pistaDe,
+  resumenDeTerminar,
+  resumenYaEnsenadoAlCerrar,
+} from "./bucle.js";
 import type {
   Conversacion, EstadoDeConversacion, OpcionesDeTurno, Permiso, PeticionDePermiso, RespuestaDePermiso, Vuelta,
 } from "./bucle.js";
@@ -477,34 +485,53 @@ export function repasar(
   /** Las llamadas que esperan su respuesta, para pintar cada una justo delante de ella. */
   const pendientes = new Map<string, { nombre: string; pista: string; descripcion?: string }>();
   /** Los `terminar` que esperan la suya: lo que recibieron dice si cerraron o se frenaron. */
-  const cierres = new Map<string, { resumen: string; texto: string | null }>();
+  const cierres = new Map<string, { resumen: string; texto: string | null; argsRotos: boolean }>();
+  /** Ultimo `textoFin` emitido en el turno actual, para la misma deduplicacion que en vivo (bug (a)). */
+  let ultimoTextoDelTurno: string | null = null;
   let abierto = false;
   for (const [i, mensaje] of mensajes.entries()) {
     if (mensaje.role === "user") {
       if (loEscribioElBucle(mensaje)) continue;
       if (abierto) eventos.push({ tipo: "listo", hilo: null });
+      ultimoTextoDelTurno = null;
       // La hora es la del ultimo que escribio (en uno juntado, el de despues).
       const escritos = loQueEscribio(mensaje);
       escritos.forEach((texto, j) => eventos.push(loDeLaPersona(texto, j === escritos.length - 1 ? horaEn.get(i) : undefined)));
       for (const { punto, mensaje: de } of puntos) if (de === i) eventos.push({ tipo: "punto", punto });
       abierto = true;
     } else if (mensaje.role === "assistant") {
-      if (mensaje.content?.trim()) eventos.push({ tipo: "textoFin", paso: 0, texto: mensaje.content.trim() });
+      const textoLimpio = mensaje.content?.trim() ?? "";
+      if (textoLimpio) {
+        ultimoTextoDelTurno = textoLimpio;
+        eventos.push({ tipo: "textoFin", paso: 0, texto: textoLimpio });
+      }
       for (const llamada of mensaje.tool_calls ?? []) {
         let args: Record<string, unknown> = {};
+        let argsRotos = false;
         try {
-          args = JSON.parse(llamada.function.arguments) as Record<string, unknown>;
+          const parsed: unknown = JSON.parse(llamada.function.arguments || "{}");
+          if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+            args = parsed as Record<string, unknown>;
+          }
         } catch {
-          // Unos argumentos cortados se pintan sin pista, como en vivo.
+          argsRotos = true;
         }
         const nombre = llamada.function.name;
         if (nombre === "plan") {
           const pasos = normalizarPlan(args["pasos"]);
           if (pasos) eventos.push({ tipo: "plan", paso: 0, pasos });
         } else if (nombre === "terminar") {
-          cierres.set(llamada.id, { resumen: String(args["resumen"] ?? "").trim(), texto: mensaje.content });
+          cierres.set(llamada.id, {
+            resumen: argsRotos ? "" : resumenDeTerminar(args).trim(),
+            texto: ultimoTextoDelTurno,
+            argsRotos,
+          });
         } else {
-          pendientes.set(llamada.id, { nombre, pista: pistaDe(args), ...descripcionDe(nombre, args) });
+          pendientes.set(llamada.id, {
+            nombre,
+            pista: argsRotos ? PISTA_ARGS_CORTADOS : pistaDe(args),
+            ...descripcionDe(nombre, args),
+          });
         }
       }
     } else if (mensaje.role === "tool") {
@@ -512,7 +539,7 @@ export function repasar(
       const cierre = cierres.get(mensaje.tool_call_id);
       if (cierre) {
         cierres.delete(mensaje.tool_call_id);
-        eventos.push(...loQuePintaUnTerminar(cierre.resumen, cierre.texto, mensaje.content, datos));
+        eventos.push(...loQuePintaUnTerminar(cierre.resumen, cierre.texto, cierre.argsRotos, mensaje.content, datos));
         continue;
       }
       const llamada = pendientes.get(mensaje.tool_call_id);
@@ -538,24 +565,26 @@ export function repasar(
 /**
  * Lo que se pinta de un `terminar` al reabrir, segun lo que dicen los datos de lo que
  * recibio, como en vivo:
- * - el que cerro el turno (`cierra`): su resumen, salvo que repita el texto de su
- *   misma respuesta, que ya salio arriba (`resumenYaEnsenado`, con la misma funcion);
- * - uno frenado (`fallo`): su fila con el freno, como la pinta el bucle;
+ * - el que cerro el turno (`cierra`): su resumen, salvo que este vacio o repita el
+ *   ultimo `textoFin` del turno (`resumenYaEnsenadoAlCerrar`, misma funcion que en vivo);
+ * - uno frenado o con JSON cortado (`fallo`): su fila con el freno o `argumentos cortados`,
+ *   como la pinta el bucle;
  * - el de detras de un cierre o de un corte («No ejecutado»): nada, en vivo tampoco.
  * Sale donde su respuesta, detras de lo demas de la tanda: en vivo, el cierre va el ultimo.
  */
 function loQuePintaUnTerminar(
   resumen: string,
   texto: string | null,
+  argsRotos: boolean,
   recibido: string,
   datos: DatosDeResultado,
 ): EventoDeSesion[] {
   if (datos.cierra) {
-    return resumen && !resumenRepiteElTexto(resumen, texto) ? [{ tipo: "textoFin", paso: 0, texto: resumen }] : [];
+    return !resumenYaEnsenadoAlCerrar(resumen, texto) ? [{ tipo: "textoFin", paso: 0, texto: resumen }] : [];
   }
   if (!datos.fallo) return [];
   return [
-    { tipo: "herramienta", paso: 0, nombre: "terminar", pista: PISTA_DEL_FRENO },
+    { tipo: "herramienta", paso: 0, nombre: "terminar", pista: argsRotos ? PISTA_ARGS_CORTADOS : PISTA_DEL_FRENO },
     { tipo: "resultado", paso: 0, nombre: "terminar", texto: recibido, datos },
   ];
 }

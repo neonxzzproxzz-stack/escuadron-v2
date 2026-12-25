@@ -1630,6 +1630,52 @@ describe("unos argumentos cortados no se ejecutan como `{}`", () => {
     expect(existsSync(path.join(banco.carpeta, "grande.js"))).toBe(false);
     invariantes(conversacion);
   });
+
+  it("`terminar` con JSON cortado no cierra con '(sin resumen)': se rechaza y deja reintentar", async () => {
+    const rota = {
+      id: "call_terminar_roto",
+      type: "function" as const,
+      function: { name: "terminar", arguments: '{"resumen": "Hecho y probado' },
+    };
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "x.md", contenido: "# x\n" })]),
+      contesta("", [rota]),
+      contesta("", [llamada("terminar", { resumen: "Creado x.md." })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("crea x.md", {
+      maxPasos: 8,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(salida).toBe("Creado x.md.");
+    expect(modelo.llamadas).toBe(3);
+    const filasTerminar = deTipo(banco.eventos, "herramienta").filter((e) => e.nombre === "terminar");
+    expect(filasTerminar).toHaveLength(1);
+    expect(filasTerminar[0]?.pista).toBe("argumentos cortados");
+    const resTerminar = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar");
+    expect(resTerminar[0]?.datos.fallo).toBe(true);
+    expect(resTerminar[0]?.texto).toContain("cortad");
+    invariantes(conversacion);
+  });
+
+  it("`terminar` valido sin `resumen` cierra sin inventar '(sin resumen)'", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "x.md", contenido: "# x\n" })]),
+      contesta("", [llamada("terminar", {})]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("crea x.md", {
+      maxPasos: 8,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(salida).toBe("");
+    const fin = deTipo(banco.eventos, "fin")[0]!;
+    expect(fin.resumen).toBe("");
+    expect(fin.resumenYaEnsenado).toBe(true);
+    invariantes(conversacion);
+  });
 });
 
 /** [usuario, 12-11] `editar_archivo` con `viejo` y `nuevo` sueltos, como la de Claude Code. */
