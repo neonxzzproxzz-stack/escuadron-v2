@@ -2788,7 +2788,11 @@ describe("un archivo que no cabe devuelve el INDICE, no 800 lineas de relleno", 
    * lo supieras o no. Y no se cierra ninguna puerta: `desde=1` da el contenido.
    */
   const largo = () => {
-    const lineas = Array.from({ length: 1_200 }, (_, i) => `export function f${i}() { return ${i} }`);
+    // 1.200 lineas (no cabe en 800) con ~60 funciones realistas (sin rebasar
+    // TOPE_FILAS_ESQUEMA = 120; el recorte por exceso de definiciones se prueba aparte).
+    const lineas = Array.from({ length: 1_200 }, (_, i) =>
+      i % 20 === 0 ? `export function f${i}() { return ${i} }` : `// linea de cuerpo ${i}`,
+    );
     // El cuerpo en su propia linea, como el codigo de verdad: asi el indice
     // ensena la declaracion y NO el cuerpo, que es justo lo que se prueba.
     lineas[600] = "export function elGrano() {";

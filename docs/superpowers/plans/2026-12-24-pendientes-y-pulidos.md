@@ -52,31 +52,28 @@ Proveedor: `https://integrate.api.nvidia.com/v1` (`ESCUADRON_SIN_OFICIO=1`).
 
 ---
 
-## 3. Prioridad Alta — Pulidos y arreglos con evidencia directa
+## 3. Prioridad Alta — Pulidos y arreglos con evidencia directa *(resuelto el 25-12-2026; solo queda medición en vivo 5B en Windows)*
 
-1. **Modelo por defecto caído (404) en `medir.js` y `afinar.js`**
-   - Archivos: `medir.js:218`, `afinar.js:74`.
-   - Problema: ambos usan `"nvidia/nemotron-3-ultra-550b-a55b"`, que hoy (24-12-2026) devolvió **404** en la cuenta probada (igual que ocurrió antes con `nemotron-3-super`).
-   - Acción: confirmar si es baja definitiva de NVIDIA o solo de esa cuenta; si es baja, cambiar el default (ej. `nvidia/nemotron-3.5-super-vl-120b-a12b` o probar `qwen/qwen4-35b-a3b`).
+1. ~~**Modelo por defecto caído (404) en `medir.js` y `afinar.js`**~~ — **RESUELTO (`2f0d95c`)**
+   - Confirmado el 25-12-2026 con sonda de 1 token: `nvidia/nemotron-3-ultra-550b-a55b` devolvió `404` y `nvidia/nemotron-3.5-super-vl-120b-a12b` devolvió `200`.
+   - Extraída fuente única en `banco/entorno.mjs` (`banco/entorno.d.mts`) con preflight 404 (`comprobarModeloDelBanco`, desactivable con `ESCUADRON_SIN_PREFLIGHT=1`), usada por `medir.js` y `afinar.js` (manteniendo `--ver`/`--olvidar` 100 % offline), y default actualizado a `nvidia/nemotron-3.5-super-vl-120b-a12b` + ejemplos en `CLAUDE.md`.
 
-2. **`esqueleto()` sin tope en los tres ejes (índice demasiado pesado)**
-   - Archivos: `src/caja.ts:823-857`, `src/lectura.ts:795-822`.
-   - Evidencia: en `edicion`, el índice automático de `src/tarifas.js` (2.118 líneas) devolvió **13.635 caracteres** sin ningún límite de entradas/caracteres/largo de línea (incumple la regla general de topes en tres ejes). Además `DEF_LLAVES` no incluye constantes numéricas (`const IVA = 0.19`), así que en ambos intentos el modelo tuvo que llamar `buscar("IVA")` justo después.
-   - Acción: poner tope al índice (ej. máx. líneas/caracteres con aviso de usar `buscar` o `desde`/`hasta`) y valorar incluir constantes exportadas/mayúsculas de nivel superior en `DEF_LLAVES`.
+2. ~~**`esqueleto()` sin tope en los tres ejes (índice demasiado pesado)**~~ — **RESUELTO (`d91ea09`)**
+   - Añadidos `TOPE_FILAS_ESQUEMA = 120`, `TOPE_CARACTERES_ESQUEMA = 6_000`, `TOPE_LINEA_ESQUEMA = 140` y `formatearEsquema` en `src/lectura.ts`, compartidos entre la rama regex y la rama Python AST de `Caja.esqueleto()` (`src/caja.ts`), eliminando el chequeo frágil por subcadena (`indice.vacio`).
+   - Añadida detección de constantes de nivel superior en `MAYUSCULAS` (`CONST_NIVEL_SUPERIOR`) en `esquema()` para lenguajes de llaves.
 
-3. **`node -c` engaña al freno de verificación de `terminar`**
-   - Archivo: `src/bucle.ts:143-155` (`NO_VERIFICAN`), `src/bucle.ts:412-424` (`ejecutaCodigo`).
-   - Evidencia: en `edicion` corrida 2, el modelo verificó con `node -c src/tarifas.js && echo "Sintaxis OK"` sin probar `precioConIva(100)`, y `ejecutaCodigo` lo dio por válido porque `-c` / `--check` no se filtran como chequeo solo de sintaxis.
-   - Acción: decidir si `node -c` / `node --check` (y `python -m py_compile` si aplica) deben marcarse como no-verificantes en `ejecutaCodigo`, con prueba TDD en `pruebas/bucle.test.ts` (cuidando no romper tareas donde solo se pida chequear sintaxis).
+3. ~~**`node -c` engaña al freno de verificación de `terminar`**~~ — **RESUELTO (`fe95417`)**
+   - Añadidos `esSoloSintaxis` y `clasificarVerificacion` en `src/bucle.ts` (`node -c`/`--check`, `python -m py_compile`/`compileall`, sin falsos positivos tras el script ni en `python -c` o `tsc`).
+   - `frenoSinCorrer` explica el comando concreto que solo comprobó sintaxis y permite cerrar en el segundo `terminar` si el encargo solo pedía revisar sintaxis.
 
-4. **Subutilización de `ver_codigo` en `firma` + errores menores de args**
-   - Evidencia en `firma` (diag con 8k y con 32k): teniendo `ver_codigo` disponible, el modelo llamó `buscar("formatearPrecio")` y leyó fragmentos manuales en lugar de `ver_codigo(referencias, formatearPrecio)`. Además en un paso mandó `leer_archivo` con ruta mal formada (`src/facturacion.ts>`, fallo=true).
-   - Acción: reforzar la pista en `buscar` (cuando devuelve un símbolo en `.ts/.js/.py` con muchas coincidencias) o ajustar `SISTEMA` para sugerir `ver_codigo` con `referencias` antes de cambiar firmas; y valorar probar si `firma` completa mejor al usar `ver_codigo`.
+4. ~~**Subutilización de `ver_codigo` en `firma` + errores menores de args**~~ — **RESUELTO (`cc52646`)**
+   - `formatear()` (`src/lectura.ts`) + `Caja.buscar()` añaden una línea de pista contextual hacia `ver_codigo(que: "referencias", simbolo: ...)` para identificadores en TS/JS/Python con recorte o `>= 4` coincidencias (respetando `ESCUADRON_SIN_VISION=1` y `regex: true`).
+   - Descripción de `buscar` en `src/herramientas.ts` ahora sugiere `ver_codigo` dinámicamente solo cuando `!visionApagada()`.
+   - Añadido `sugerirRutaCercana` en `src/caja.ts` para `leerArchivo`, `editarArchivo`, `verCodigo` y `resolver` (Windows): rechaza siempre sin auto-corregir y solo sugiere rutas existentes dentro de la caja.
 
-5. **Revisar `silencioPara(32_768) = 1.187 s` (~20 min)**
-   - Archivo: `src/modelo.ts:70-98`.
-   - Problema: con `MAX_TOKENS = 32_768`, el techo de silencio por defecto subió de `300 s` a **`1.187 s`**. Para modelos que *sí* hacen streaming de `reasoning_content` (como `nemotron-3.5-super-vl-120b-a12b`) no molesta salvo cuelgue real; para un proveedor que retenga toda la respuesta sin latidos, tardaría ~20 min en detectar un hang.
-   - Acción: comprobar en vivo si NVIDIA manda latidos `:` cada 15 s (como midió el repo en noviembre) con este modelo; si los manda, el vigilante de latidos ya corta rápido, y si no, evaluar si conviene ajustar `HOLGURA_DEL_SILENCIO` o medir tiempos reales.
+5. **Revisar `silencioPara(32_768) = 1.187 s` (~20 min)** — **Fase 5A RESUELTA (`d14d4d2`); Fase 5B pendiente en vivo desde Windows**
+   - **Hecho (5A):** separado `CABECERA_MAX = 300_000 ms` (TTFB/cabeceras) de `silencioMax` (cuerpo) en `despachadorConPlazo`, `timeout` de OpenAI y `vigilar()`, y reiniciado `ultimoByte` en `alAbrir` (`fetchConLatidos`) para que un prefill lento jamás infle `mayorHueco` del vigilante de latidos.
+   - **Pendiente (5B, con permiso del usuario):** correr `proxy-medida.mjs` directo desde Windows contra NVIDIA para confirmar si `:` cada 15 s lo envía NVIDIA o el proxy del contenedor.
 
 ---
 
