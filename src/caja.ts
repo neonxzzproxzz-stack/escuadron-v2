@@ -363,6 +363,24 @@ export class Caja {
   }
 
   /**
+   * Si `ruta` lleva puntuacion suelta al principio o al final que suele colarse del
+   * formato del modelo (`src/a.ts>`, `` `src/a.ts` ``, `src/a.ts,`), devuelve la ruta
+   * limpia SOLO si existe dentro de la carpeta de trabajo (o aprobadas) y es distinta.
+   * Nunca se usa para ejecutar en silencio: solo para sugerirla en el mensaje de ERROR.
+   */
+  private sugerirRutaCercana(ruta: string): string | null {
+    const limpia = ruta.trim().replace(/^[\s`'"]+/, "").replace(/[\s`'",;>)\]]+$/, "");
+    if (!limpia || limpia === ruta) return null;
+    try {
+      const destino = this.resolver(limpia);
+      if (!existsSync(destino)) return null;
+      return limpia;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Sin esto, una ruta con `..` escribe donde quiera del disco.
    *
    * Son dos comprobaciones y hacen falta las dos. La segunda sigue los enlaces,
@@ -377,8 +395,10 @@ export class Caja {
     const malo = process.platform === "win32" ? caracterQueWindowsNoAdmite(ruta) : null;
     if (malo !== null) {
       const visto = malo < " " ? `U+${malo.charCodeAt(0).toString(16).padStart(4, "0").toUpperCase()}` : malo;
+      const sug = this.sugerirRutaCercana(ruta);
+      const pista = sug !== null ? ` ¿Quisiste decir \`${sug}\`?` : "";
       throw new Error(
-        `Windows no admite el caracter \`${visto}\` en un nombre de archivo (\`${ruta}\`): usa otro nombre. ` +
+        `Windows no admite el caracter \`${visto}\` en un nombre de archivo (\`${ruta}\`): usa otro nombre.${pista} ` +
           `Tampoco valen < > : " | ? * ni los caracteres de control.`,
       );
     }
@@ -688,7 +708,14 @@ export class Caja {
         "las de los comandos de esta conversacion. Si te hace falta, vuelve a correr el comando.");
     }
     const destino = salida ?? this.resolver(ruta);
-    if (!existsSync(destino) || !statSync(destino).isFile()) return fallido(`ERROR: no existe ${ruta}`);
+    if (!existsSync(destino) || !statSync(destino).isFile()) {
+      const sug = this.sugerirRutaCercana(ruta);
+      return fallido(
+        sug !== null
+          ? `ERROR: no existe ${ruta} (¿quisiste decir \`${sug}\`? Revisa los caracteres sobrantes en la ruta).`
+          : `ERROR: no existe ${ruta}`,
+      );
+    }
 
     // Se pregunta ANTES de leer, y por eso solo mira los primeros 8 KB: cargar
     // 3 MB de binario en memoria para luego decidir que no servian es el gasto
@@ -938,7 +965,9 @@ export class Caja {
     this.ultimoCambio = null;
     const destino = this.resolver(ruta);
     if (!existsSync(destino) || !statSync(destino).isFile()) {
-      return fallido(`ERROR: no existe ${ruta}. Para crearlo desde cero usa escribir_archivo.`);
+      const sug = this.sugerirRutaCercana(ruta);
+      const pista = sug !== null ? ` ¿Quisiste decir \`${sug}\`? Revisa los caracteres sobrantes en la ruta.` : "";
+      return fallido(`ERROR: no existe ${ruta}.${pista} Para crearlo desde cero usa escribir_archivo.`);
     }
     if (!this.leidos.has(destino)) {
       return fallido(`ERROR: no has leido ${ruta} en esta sesion. Leelo primero con leer_archivo: ` +
@@ -1112,6 +1141,7 @@ export class Caja {
       // `en` con una ruta de fuera (`~/Downloads`, `C:/x/*.md`): se busca ALLI, y las
       // rutas salen absolutas para pasarlas tal cual a `leer_archivo`.
       const filtro = partirFiltro(opciones.en);
+      const sugerirVerCodigo = !visionApagada() && !opciones.regex;
       if (filtro) {
         // La real, como `listar`: [CI run 123] en Windows salia con el nombre corto.
         let base = rutaReal(this.resolver(filtro.base));
@@ -1120,12 +1150,12 @@ export class Caja {
           resto = path.basename(base);
           base = path.dirname(base);
         }
-        const donde = { ...opciones, en: resto || undefined, plazoGitMs: this.plazoGitMs };
+        const donde = { ...opciones, en: resto || undefined, plazoGitMs: this.plazoGitMs, sugerirVerCodigo };
         const resultado = await lectura.buscar(base, patron, donde);
         for (const c of resultado.coincidencias) c.ruta = path.join(base, c.ruta).split(path.sep).join("/");
         return bien(await lectura.formatear(resultado, patron, base, donde));
       }
-      const conPlazo = { ...opciones, plazoGitMs: this.plazoGitMs };
+      const conPlazo = { ...opciones, plazoGitMs: this.plazoGitMs, sugerirVerCodigo };
       const resultado = await lectura.buscar(this.raiz, patron, conPlazo);
       return bien(await lectura.formatear(resultado, patron, this.raiz, conPlazo));
     } catch (error) {
@@ -1143,6 +1173,14 @@ export class Caja {
     corte?: AbortSignal,
   ): Promise<Resultado> {
     const ruta = peticion.ruta === undefined ? undefined : this.resolver(peticion.ruta);
+    if (ruta !== undefined && !existsSync(ruta)) {
+      const sug = this.sugerirRutaCercana(peticion.ruta!);
+      if (sug !== null) {
+        return Promise.resolve(fallido(
+          `ERROR: no existe ${peticion.ruta} (¿quisiste decir \`${sug}\`? Revisa los caracteres sobrantes en la ruta).`,
+        ));
+      }
+    }
     return this.visionPara(ruta).pedir({ que: peticion.que, simbolo: peticion.simbolo, ruta }, corte);
   }
 

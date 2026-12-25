@@ -646,3 +646,59 @@ describe("esquema y formatearEsquema: topes en tres ejes y constantes de nivel s
   });
 });
 
+describe("formatear con sugerirVerCodigo: pista contextual para simbolos de codigo", () => {
+  cajaPorPrueba(SIN_GIT);
+
+  it("anade pista de ver_codigo cuando el patron es identificador y hay >= 6 coincidencias en TS/JS/Python", async () => {
+    const usos = Array.from({ length: 8 }, (_, i) => `const r${i} = formatearPrecio(${i});`).join("\n") + "\n";
+    mkdirSync(dentro("src"), { recursive: true });
+    writeFileSync(dentro("src/facturacion.ts"), usos, "utf8");
+    const res = await buscar(prueba.caja.raiz, "formatearPrecio", { plazoGitMs: SIN_GIT });
+    const texto = await formatear(res, "formatearPrecio", prueba.caja.raiz, {
+      plazoGitMs: SIN_GIT,
+      sugerirVerCodigo: true,
+    });
+    expect(texto).toContain("Pista: para ver TODAS las referencias reales de `formatearPrecio`");
+    expect(texto).toContain('`ver_codigo` con `que: "referencias", simbolo: "formatearPrecio"`');
+  });
+
+  it("NO anade pista si sugerirVerCodigo es false, el patron no es identificador, solo hay .md/.txt o hay < 4 sin recorte", async () => {
+    const usos = Array.from({ length: 8 }, (_, i) => `const r${i} = formatearPrecio(${i});`).join("\n") + "\n";
+    mkdirSync(dentro("src"), { recursive: true });
+    writeFileSync(dentro("src/facturacion.ts"), usos, "utf8");
+    writeFileSync(dentro("notas.md"), usos, "utf8");
+
+    const resTs = await buscar(prueba.caja.raiz, "formatearPrecio", { en: "src/*", plazoGitMs: SIN_GIT });
+    // 1. sugerirVerCodigo: false (ESCUADRON_SIN_VISION=1)
+    expect(await formatear(resTs, "formatearPrecio", prueba.caja.raiz, {
+      en: "src/*", plazoGitMs: SIN_GIT, sugerirVerCodigo: false,
+    })).not.toContain("ver_codigo");
+
+    // 2. patron no es identificador ("formatearPrecio(" y "hola mundo")
+    const resParen = await buscar(prueba.caja.raiz, "formatearPrecio(", { en: "src/*", plazoGitMs: SIN_GIT });
+    expect(await formatear(resParen, "formatearPrecio(", prueba.caja.raiz, {
+      en: "src/*", plazoGitMs: SIN_GIT, sugerirVerCodigo: true,
+    })).not.toContain("ver_codigo");
+
+    writeFileSync(dentro("src/saludo.ts"), Array.from({ length: 6 }, () => "// hola mundo").join("\n") + "\n", "utf8");
+    const resEspacio = await buscar(prueba.caja.raiz, "hola mundo", { en: "src/*", plazoGitMs: SIN_GIT });
+    expect(await formatear(resEspacio, "hola mundo", prueba.caja.raiz, {
+      en: "src/*", plazoGitMs: SIN_GIT, sugerirVerCodigo: true,
+    })).not.toContain("ver_codigo");
+
+    // 3. coincidencias solo en .md/.txt
+    const resMd = await buscar(prueba.caja.raiz, "formatearPrecio", { en: "*.md", plazoGitMs: SIN_GIT });
+    expect(await formatear(resMd, "formatearPrecio", prueba.caja.raiz, {
+      en: "*.md", plazoGitMs: SIN_GIT, sugerirVerCodigo: true,
+    })).not.toContain("ver_codigo");
+
+    // 4. < 4 coincidencias sin recorte
+    writeFileSync(dentro("src/pocos.ts"), "const a = pocoUsado(1);\nconst b = pocoUsado(2);\n", "utf8");
+    const resPocos = await buscar(prueba.caja.raiz, "pocoUsado", { plazoGitMs: SIN_GIT });
+    expect(await formatear(resPocos, "pocoUsado", prueba.caja.raiz, {
+      plazoGitMs: SIN_GIT, sugerirVerCodigo: true,
+    })).not.toContain("ver_codigo");
+  });
+});
+
+

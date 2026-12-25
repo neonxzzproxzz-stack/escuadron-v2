@@ -24,7 +24,7 @@ import {
   queHacerTrasElPlazo,
 } from "../src/ejecutor.js";
 import type { Evento } from "../src/eventos.js";
-import { HERRAMIENTAS, ejecutarHerramienta } from "../src/herramientas.js";
+import { HERRAMIENTAS, ejecutarHerramienta, esquemaParaElModelo } from "../src/herramientas.js";
 import { FIN_DEL_CONTENIDO } from "../src/notas.js";
 import { rutaParaElModelo } from "../src/salidas.js";
 import {
@@ -3001,6 +3001,56 @@ describe("esquema: el esqueleto antes que el cuerpo", () => {
     expect(res.texto).toContain('`buscar` con `en: "grande.py"`');
     expect(res.texto).not.toContain("calculo_180");
     expect(res.texto.length).toBeLessThanOrEqual(TOPE_CARACTERES_ESQUEMA + 900);
+  });
+});
+
+describe("pista de ver_codigo en buscar y sugerencias ante rutas mal formadas", () => {
+  it("con ESCUADRON_SIN_VISION=1 ni buscar ni su esquema mencionan ver_codigo; encendido si lo hacen", async () => {
+    const usos = Array.from({ length: 8 }, (_, i) => `const r${i} = formatearPrecio(${i});`).join("\n") + "\n";
+    caja().escribirArchivo("src/facturacion.ts", usos);
+
+    const anterior = process.env["ESCUADRON_SIN_VISION"];
+    try {
+      delete process.env["ESCUADRON_SIN_VISION"];
+      const conVision = (await caja().buscar("formatearPrecio")).texto;
+      expect(conVision).toContain("ver_codigo");
+      const esquemaConVision = esquemaParaElModelo(8_192).find((h) => h.function.name === "buscar")!;
+      expect(esquemaConVision.function.description).toContain("ver_codigo");
+
+      process.env["ESCUADRON_SIN_VISION"] = "1";
+      const sinVision = (await caja().buscar("formatearPrecio")).texto;
+      expect(sinVision).not.toContain("ver_codigo");
+      const esquemaSinVision = esquemaParaElModelo(8_192).find((h) => h.function.name === "buscar")!;
+      expect(esquemaSinVision.function.description).not.toContain("ver_codigo");
+    } finally {
+      if (anterior === undefined) delete process.env["ESCUADRON_SIN_VISION"];
+      else process.env["ESCUADRON_SIN_VISION"] = anterior;
+    }
+  });
+
+  it("leerArchivo y editarArchivo con puntuacion sobrante fallan (nunca corrigen en silencio) y sugieren la ruta valida", () => {
+    caja().escribirArchivo("src/facturacion.ts", "export const precio = 1;\n");
+    caja().leidos.clear();
+
+    const lectura = caja().leerArchivo("src/facturacion.ts>");
+    expect(lectura.datos.fallo).toBe(true);
+    expect(lectura.texto).toContain("ERROR:");
+    expect(lectura.texto).toContain("`src/facturacion.ts`");
+    expect(caja().leidos.size).toBe(0);
+
+    const edicionRes = caja().editarArchivo("src/facturacion.ts,", { viejo: "1", nuevo: "2" });
+    expect(edicionRes.datos.fallo).toBe(true);
+    expect(edicionRes.texto).toContain("`src/facturacion.ts`");
+  });
+
+  it("una ruta con puntuacion sobrante que apunta fuera de la caja falla SIN sugerir archivos externos", () => {
+    const fuera = path.resolve(caja().raiz, "..", "secreto-fuera-de-caja.txt");
+    writeFileSync(fuera, "confidencial\n", "utf8");
+    try {
+      expect(() => caja().leerArchivo("../secreto-fuera-de-caja.txt>")).toThrow();
+    } finally {
+      rmSync(fuera, { force: true });
+    }
   });
 });
 

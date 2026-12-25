@@ -613,13 +613,18 @@ function plural(cuantos: number, singular: string, muchos: string): string {
   return `${cuantos} ${cuantos === 1 ? singular : muchos}`;
 }
 
+const EXTENSIONES_CON_VISION = new Set([
+  ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".py", ".pyi",
+]);
+const IDENTIFICADOR_SIMBOLO = /^[A-Za-z_$][A-Za-z0-9_$]{1,}$/;
+
 /** El texto que se le devuelve al modelo, con diagnostico si no hay nada. */
 export async function formatear(
   resultado: Resultado,
   patron: string,
   raiz: string,
   // `plazoGitMs`, el de la busqueda: sin nada, repite la busqueda para dar pistas.
-  opciones: { en?: string; ignorarMayusculas?: boolean; plazoGitMs?: number } = {},
+  opciones: { en?: string; ignorarMayusculas?: boolean; plazoGitMs?: number; sugerirVerCodigo?: boolean } = {},
 ): Promise<string> {
   if (!resultado.coincidencias.length) return await porQueNoHayNada(resultado, patron, raiz, opciones);
 
@@ -634,12 +639,18 @@ export async function formatear(
     ` en ${plural(porArchivo.size, "archivo", "archivos")}`,
   ];
   const unSolo = resultado.topePorArchivo >= TOPE_COINCIDENCIAS;
+  let coincidenciasConVision = 0;
+  let archivoRecortado = false;
   for (const [ruta, lineas] of porArchivo) {
+    if (EXTENSIONES_CON_VISION.has(path.extname(ruta).toLowerCase())) {
+      coincidenciasConVision += lineas.length;
+    }
     partes.push(`\n${ruta}`);
     for (const c of lineas) partes.push(`${String(c.linea).padStart(6)}  ${c.texto}`);
     // Con la ruta tal cual: es lo que hay que poner en `en` (relativa, o absoluta si es de
     // fuera), y `en` toma los corchetes como texto. Sin decirlo, repetia la busqueda.
     if (!unSolo && lineas.length >= TOPE_POR_ARCHIVO) {
+      archivoRecortado = true;
       partes.push(`       (solo las primeras ${TOPE_POR_ARCHIVO} de este archivo; para verlas todas, \`buscar\` con \`en\`: "${ruta}")`);
     }
   }
@@ -658,6 +669,17 @@ export async function formatear(
   }
   const noMirado = loQueNoSeMiro(resultado);
   if (noMirado) partes.push(`\n${noMirado}`);
+  if (
+    opciones.sugerirVerCodigo === true &&
+    IDENTIFICADOR_SIMBOLO.test(patron) &&
+    coincidenciasConVision > 0 &&
+    (resultado.cortado || archivoRecortado || coincidenciasConVision >= 4)
+  ) {
+    partes.push(
+      `\nPista: para ver TODAS las referencias reales de \`${patron}\` (incluidos alias y llamadas indirectas, sin comentarios), ` +
+      `usa \`ver_codigo\` con \`que: "referencias", simbolo: "${patron}"\`.`,
+    );
+  }
   return partes.join("\n");
 }
 

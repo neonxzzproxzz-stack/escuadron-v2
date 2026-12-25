@@ -464,11 +464,15 @@ export const HERRAMIENTAS = {
   },
 
   buscar: {
-    descripcion:
+    descripcion: () =>
       "Busca un texto dentro de los archivos del proyecto y te dice en que archivo y en " +
       "que linea esta. Es la forma de orientarte: no abras archivos uno a uno a ver si " +
       "aciertas. El texto se busca TAL CUAL, asi que `saludar(` funciona sin escapar " +
-      "nada. Salta node_modules, .venv, .git, dist y los binarios.",
+      "nada. Salta node_modules, .venv, .git, dist y los binarios." +
+      (visionApagada()
+        ? ""
+        : " Para rastrear donde se define o quien usa un simbolo en TS/JS/Python " +
+          "(especialmente antes de cambiar una firma), usa `ver_codigo` en vez de `buscar`."),
     args: z.object({
       patron: z.string().describe("el texto a encontrar"),
       en: z
