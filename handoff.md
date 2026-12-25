@@ -1,5 +1,30 @@
 # Handoff — escuadron v2 (TypeScript)
 
+> **25-12 (2), nube (Linux), `master` (encima de `3ed0b04`; commits `397ddd9`, `3664fd2`, `637c0fe` y `165ec12` ya en `origin/master`; este handoff commiteado localmente sin subir): Fase 4 — Oleada 1 100 % completada y validada en vivo sobre las 10 tareas del Banco v2 (`medir.js`: 30/30 aciertan, 30/30 cierran).**
+>
+> - **Paso 0 (`397ddd9`):** arreglados los 3 sesgos de medición (`src/uso.ts` preserva `cacheados: 0`, `medir.js` y `src/oficio/corrida.ts` cuentan `charla` en `cierres`, `%cache` global y `2+` calculados sobre `conCache` en `banco/metricas.mjs`) y soporte multi-turno (`{ texto, soloPlan, maxPasos }`) sincronizado en `banco/tareas.*`, `medir.js`, `src/oficio/corrida.ts` y `pruebas/tareas.test.ts`.
+> - **Paso 1 — Pilar 1 (`3664fd2`):** prefijo 100 % inmutable en `mensajes[0]` para KV-Cache, mapa del proyecto completo en turno 1 y por delta en turnos 2+ (`src/mapa.ts`), estado efímero del turno (`soloPlan`, `maxPasos`, carpetas aprobadas) detrás de `cambio` en `{ de: "bucle" }` e inyectado en caliente en `vistaParaElModelo` al compactar (`src/compactar.ts`), toggle `ESCUADRON_PREFIJO_DINAMICO=1` y snapshots actualizados.
+> - **Paso 2 — Pilar 5C (`637c0fe`):** 4 nuevas tareas con jueces deterministas en el Banco v2 (`explorar-subsis`, `python-ast`, `ts-cruzado`, `cache-multiturno`) verificadas en `pruebas/tareas.test.ts`.
+> - **Paso 3 (`165ec12`):** compactado `CLAUDE.md` de **908 → 346 líneas** (≤400, reglas actualizadas a Fase 1–4) moviendo histórico y detalles `[medido]` a `docs/porque.md` (318 → 517 líneas).
+> - **Pruebas y compilación:** `npm run todo && npm run construir` en verde — **62/62 archivos, 1.841 pasan, 0 fallos, 7 saltadas** (`npm run tipos`, `ver_codigo` limpio y 3 deps de producción).
+> - **Banco v2 completo en vivo (`medir.js`, `N=3` por tarea, `nvidia/nemotron-3.5-super-vl-120b-a12b` vía `https://integrate.api.nvidia.com/v1`, sin oficio, prefijo inmutable, índice/visión/zona/compactar/estancamiento/explorar/memoria/web encendidos, `marca por corrida: sí`, tope `32.768` / silencio `600 s`, corrido en lotes secuenciales por límite de 10 min/comando del entorno):** **30/30 aciertan y 30/30 cierran.**
+>
+>   | Tarea | Acierta | Cierra | Pasos (med) | Seg (med) | Lotes | Tokens (med) | `%cache` | `%cache(2+)` | Notas de corridas |
+>   |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+>   | `lectura` | 3/3 | 3/3 | 5 | 17 | 3 | 50.636 | 53% | - | pasos: 5, 5, 5 |
+>   | `edicion` | 3/3 | 3/3 | 8 | 21 | 3 | 77.049 | 69% | - | pasos: 8, 8, 10 |
+>   | `turnos` | 3/3 | 3/3 | 6 | 40 | 0 | 47.954 | 48% | **54%** | pasos: 6, 6, 7; `%cache(2+)`: 53/54/56% (antes: 8 pasos / 64.151 tok) |
+>   | `firma` | 3/3 | 3/3 | 12 | 291 | 21 | 307.677 | 77% | - | pasos: 10, 12, 14; tokens: 212k, 308k, 367k |
+>   | `shell` | 3/3 | 3/3 | 11 | 138 | 7 | 98.097 | 60% | - | pasos: 11, 11, 16 |
+>   | `lentas` | 3/3 | 3/3 | 6 | 304 | 4 | 256.430 | 73% | - | pasos: 6, 6, 9; tokens: 254k, 256k, 415k |
+>   | `explorar-subsis` | 3/3 | 3/3 | 7 | 270 | 9 | 519.430 | 75% | - | pasos: 7, 7, 11; **pico de 1.205.005 tokens** en corrida #2 (referencia base para Pilar 4) |
+>   | `python-ast` | 3/3 | 3/3 | 4 | 52 | 6 | 45.039 | 43% | - | pasos: 4, 4, 4 |
+>   | `ts-cruzado` | 3/3 | 3/3 | 4 | 72 | 6 | 48.303 | 52% | - | pasos: 4, 4, 5 |
+>   | `cache-multiturno` | 3/3 | 3/3 | 7 | 142 | 9 | 92.742 | 59% | **66%** | pasos: 7, 7, 8; `%cache(2+)`: 61/66/67% |
+>
+> - **Sin demostrar aún:** A/B formal con `N >= 5` por brazo (`cache-multiturno` inmutable vs `ESCUADRON_PREFIJO_DINAMICO=1`).
+> - **Siguiente sesión (acordado con el usuario):** arrancar **Fase 4 — Oleada 2** de `docs/superpowers/specs/2026-12-25-fase-4-arquitectura-elite.md` (Paso 4: **Pilar 3** descomposición de `src/bucle.ts` en `sistema.ts`/`cierre.ts`/`puertas.ts`/`contexto.ts` + bugs `(a)` y `(c)` con paridad en `src/sesion.ts`; Paso 5: **Pilar 2** `leer_archivo(ruta, simbolo)` + `Vision` tibia + baseline único + *stale read*; Paso 6: **Pilar 4** `edicion.ts` N2 + poda local en `explorar` + `erroresDeCorrerRepetidos` + 4 patrones en `esquema()`).
+
 > **25-12, nube (Linux) + Windows directo, `master` (encima de `3b6a496`; commits `d91ea09`..`9a541ef` ya en `origin/master` y compilados en Windows): Plan de Prioridad Alta 100 % completado y validado en vivo (`edicion` + `firma` 4/4, más medición directa de latidos en Windows).**
 >
 > - **Bloque 1 (`d91ea09`, `src/lectura.ts`, `src/caja.ts`):** `TOPE_FILAS_ESQUEMA = 120`, `TOPE_CARACTERES_ESQUEMA = 6_000`, `TOPE_LINEA_ESQUEMA = 140` y `formatearEsquema` compartidos entre regex y Python AST (`indice.vacio` en vez de `.includes(...)`), más `CONST_NIVEL_SUPERIOR` en `esquema()`. **Medido en `edicion`:** el índice de `src/tarifas.js` bajó de `13.635` a **`5.104` chars (−63 %)**.
