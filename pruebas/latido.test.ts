@@ -176,4 +176,81 @@ describe("el vigilante de los latidos", () => {
     expect(respuesta.texto).toBe("hola");
     expect(peticiones).toBe(1);
   }, 20_000);
+
+  it("un prefill lento antes de las cabeceras NO infla mayorHueco del vigilante de latidos", async () => {
+    // Retrasa las cabeceras 500 ms y manda latidos `:` cada 50 ms antes de enmudecer.
+    // Sin reiniciar `ultimoByte` al llegar las cabeceras, el primer `:` veria un hueco
+    // de 500 ms y alargaria el corte a 4 * 500 = 2.000 ms (total > 2.600 ms).
+    // Reiniciandolo al abrir cabeceras, `mayorHueco` mide ~50 ms y corta en `latidoMinMs` (250 ms).
+    await levantar((_req, res, n) => {
+      if (n === 1) {
+        relojes.push(setTimeout(() => {
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.write(":\n\n");
+          latir(res, 50, 3, () => {});
+        }, 500));
+      } else {
+        empezar(res);
+        acabar(res);
+      }
+    });
+    const avisos: string[] = [];
+    const pedir = crearPedir({
+      apiKey: "x",
+      modelo: "m",
+      baseURL: url,
+      reintentos: 1,
+      esperaBaseMs: 1,
+      silencioMaxMs: 10_000,
+      latidoMinMs: 250,
+    });
+
+    const arranque = Date.now();
+    const respuesta = await pedir([{ role: "user", content: "hola" }], {
+      paso: 1,
+      alEvento: (e) => {
+        if (e.tipo === "aviso") avisos.push(e.texto);
+      },
+    });
+    const duracion = Date.now() - arranque;
+
+    expect(respuesta.texto).toBe("hola");
+    expect(peticiones).toBe(2);
+    expect(duracion).toBeLessThan(1_700);
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toContain("latido");
+  }, 20_000);
+
+  it("si nunca llegan cabeceras HTTP corta en cabeceraMaxMs sin esperar silencioMaxMs y reintenta", async () => {
+    await levantar((_req, res, n) => {
+      if (n === 1) return; // nunca responde cabeceras
+      empezar(res);
+      acabar(res);
+    });
+    const avisos: string[] = [];
+    const pedir = crearPedir({
+      apiKey: "x",
+      modelo: "m",
+      baseURL: url,
+      reintentos: 1,
+      esperaBaseMs: 1,
+      silencioMaxMs: 10_000,
+      cabeceraMaxMs: 300,
+    });
+
+    const arranque = Date.now();
+    const respuesta = await pedir([{ role: "user", content: "hola" }], {
+      paso: 1,
+      alEvento: (e) => {
+        if (e.tipo === "aviso") avisos.push(e.texto);
+      },
+    });
+
+    expect(respuesta.texto).toBe("hola");
+    expect(peticiones).toBe(2);
+    expect(Date.now() - arranque).toBeLessThan(2_500);
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toContain("reintento 1/1");
+  }, 20_000);
 });
+

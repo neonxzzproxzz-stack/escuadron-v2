@@ -114,6 +114,14 @@ export function silencioPara(maxTokens: number): number {
 export const PLAZO_DE_NODE = 300_000; // ms
 
 /**
+ * Plazo maximo esperando las cabeceras HTTP (TTFB), independiente del cuerpo del stream.
+ * Aunque `silencioPara(32_768)` suba a ~20 min para el cuerpo, una conexion colgada
+ * antes de devolver cabeceras HTTP 200 (cola muerta, TCP half-open) no tiene latidos
+ * y no debe tardar 20 minutos en reintentarse.
+ */
+export const CABECERA_MAX = SILENCIO_MAX; // ms
+
+/**
  * Lo minimo que se espera un LATIDO antes de dar la conexion por muerta.
  *
  * [medido, 14-11-2026, proxy contra NVIDIA, 7 respuestas de hasta 654 s] Mientras
@@ -132,20 +140,22 @@ export const PLAZO_DE_NODE = 300_000; // ms
 export const LATIDO_MIN = 60_000; // ms
 const LATIDOS_PERDIDOS = 4;
 
-/** Lo que `crearPedir` le cuelga a cada peticion para enterarse de cada trozo de bytes. */
+/** Lo que `crearPedir` le cuelga a cada peticion para enterarse de cabeceras y bytes. */
 interface ConLatidos {
+  alAbrir?: () => void;
   alLlegar?: (latido: boolean) => void;
 }
 
 /**
- * El `fetch` de siempre, que ademas avisa de cada trozo de BYTES de la respuesta y
- * de si traia un comentario SSE (una linea que empieza por `:`), que es lo que el
- * SDK no ensena. El `fetch` global se busca en cada llamada, no al cargar: asi lo
- * que lo sustituya (una prueba) sigue valiendo.
+ * El `fetch` de siempre, que ademas avisa al llegar las cabeceras (`alAbrir`) y de
+ * cada trozo de BYTES de la respuesta y de si traia un comentario SSE (una linea que
+ * empieza por `:`), que es lo que el SDK no ensena. El `fetch` global se busca en
+ * cada llamada, no al cargar: asi lo que lo sustituya (una prueba) sigue valiendo.
  */
 const fetchConLatidos = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
-  const { alLlegar, ...resto } = (init ?? {}) as RequestInit & ConLatidos;
+  const { alAbrir, alLlegar, ...resto } = (init ?? {}) as RequestInit & ConLatidos;
   const respuesta = await fetch(url, resto);
+  alAbrir?.();
   if (!alLlegar || !respuesta.body) return respuesta;
   const texto = new TextDecoder();
   // El ultimo caracter del trozo anterior: un `\n` y un `:` pueden llegar en dos.
@@ -176,14 +186,14 @@ const fetchConLatidos = async (url: string | URL | Request, init?: RequestInit):
  * que la de ese `fetch`: uno de otra version no se puede mezclar con el. Si un dia
  * Node deja de guardarlo ahi, se dice (ver `crearPedir`) y se sigue con el de 300 s.
  */
-async function despachadorConPlazo(ms: number): Promise<object | null> {
+async function despachadorConPlazo(headersMs: number, bodyMs: number): Promise<object | null> {
   const clave = Symbol.for("undici.globalDispatcher.1");
   const global = globalThis as unknown as Record<symbol, { constructor?: unknown } | undefined>;
   try {
     if (!global[clave]) await fetch("data:,");
     const Clase = global[clave]?.constructor;
     if (typeof Clase !== "function") return null;
-    return new (Clase as new (opciones: object) => object)({ headersTimeout: ms, bodyTimeout: ms });
+    return new (Clase as new (opciones: object) => object)({ headersTimeout: headersMs, bodyTimeout: bodyMs });
   } catch {
     return null;
   }
@@ -224,6 +234,7 @@ export interface OpcionesDeModelo {
   esperaBaseMs?: number;
   esperaMaxMs?: number;
   silencioMaxMs?: number;
+  cabeceraMaxMs?: number;
   latidoMinMs?: number;
   /**
    * Para preguntarle algo que se contesta con texto (`oficio/afinar.ts`). Sin
@@ -609,13 +620,18 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
   const maxTokens = opciones.maxTokens ?? MAX_TOKENS;
   // Del tope, para que nadie pueda subir uno sin el otro (ver `SILENCIO_MAX`).
   const silencioMax = opciones.silencioMaxMs ?? silencioPara(maxTokens);
+  // Cabeceras (TTFB) acotadas a CABECERA_MAX (300 s) aunque el cuerpo aguante mas.
+  const cabeceraMax = opciones.cabeceraMaxMs ?? Math.min(silencioMax, CABECERA_MAX);
   const esperaMax = opciones.esperaMaxMs ?? ESPERA_MAX_POR_PASO;
   const latidoMin = opciones.latidoMinMs ?? LATIDO_MIN;
   // Por encima de lo que aguanta el `fetch` de Node, uno propio que aguante mas
   // que el vigilante: el que corta y lo dice tiene que ser el. Con margen, porque
   // los dos relojes no arrancan a la vez. Por debajo, el de siempre: sin un tope
   // mayor, nada cambia.
-  const plazoDeFetch = silencioMax > PLAZO_DE_NODE ? silencioMax + 30_000 : null;
+  const plazoDeFetch =
+    silencioMax > PLAZO_DE_NODE || cabeceraMax > PLAZO_DE_NODE
+      ? { headersMs: cabeceraMax + 30_000, bodyMs: silencioMax + 30_000 }
+      : null;
   let despachador: Promise<object | null> | undefined;
 
   const cliente = new OpenAI({
@@ -631,7 +647,7 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
     // [medido, client.js:230] por defecto son 10 minutos. Y solo cubre hasta las
     // cabeceras: `fetchWithTimeout` hace `clearTimeout` en el `finally` del
     // fetch, asi que el cuerpo del stream no lo vigila. Eso lo hace `vigilar`.
-    timeout: silencioMax,
+    timeout: cabeceraMax,
   });
   // Dos, porque `correr` no promete lo mismo si hay quien conteste (`herramientas.ts`).
   const herramientasConPermiso = esquemaParaElModelo(maxTokens, true);
@@ -660,12 +676,12 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
     // Uno por `pedir`, hecho la primera vez. Si no se puede, se dice una vez: un
     // silencio de mas de 300 s se cortaria, y quien suba el tope tiene que saberlo.
     if (plazoDeFetch !== null && !despachador) {
-      despachador = despachadorConPlazo(plazoDeFetch);
+      despachador = despachadorConPlazo(plazoDeFetch.headersMs, plazoDeFetch.bodyMs);
       if (!(await despachador)) {
         alEvento({
           tipo: "aviso",
           texto:
-            `no se pudo dar al fetch de Node un plazo de ${segundos(plazoDeFetch)} s: si el proveedor calla mas de ` +
+            `no se pudo dar al fetch de Node un plazo de ${segundos(plazoDeFetch.bodyMs)} s: si el proveedor calla mas de ` +
             `${segundos(PLAZO_DE_NODE)} s, se cortara antes que los ${segundos(silencioMax)} s de este tope`,
         });
       }
@@ -683,28 +699,38 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
       // ensamblador tolera `choices: []`). `null` no es cero: es "el proveedor
       // no lo dijo", y se cuenta aparte. Ver `uso.ts`.
       let usoVisto: Uso | null = null;
-      // El vigilante del silencio: se rearma con CADA trozo, tambien los de
-      // razonamiento que el ensamblador ignora, y si salta corta la peticion.
+      // El vigilante del silencio: arranca en `cabeceraMax` hasta recibir las
+      // cabeceras HTTP y luego pasa a `silencioMax` para el cuerpo, rearmandose
+      // con CADA trozo (tambien los de razonamiento que el ensamblador ignora).
       const control = new AbortController();
       let callado = false;
+      let plazoVigilado = cabeceraMax;
       let reloj: NodeJS.Timeout | undefined;
-      const vigilar = (): void => {
+      const vigilar = (ms = silencioMax): void => {
         clearTimeout(reloj);
+        plazoVigilado = ms;
         reloj = setTimeout(() => {
           callado = true;
           control.abort();
-        }, silencioMax);
+        }, ms);
       };
       // El vigilante de los LATIDOS (ver `LATIDO_MIN`): mira BYTES, no trozos, y no
       // se arma hasta ver el primer latido; sin latidos, vale solo el del silencio.
-      // Su plazo cuenta los huecos desde el que acaba en ese primer latido, que
-      // es el ritmo del proveedor; los de antes son el modelo trabajando.
+      // `ultimoByte` se reinicia en `alAbrir` al llegar las cabeceras para que un
+      // prefill lento nunca infle `mayorHueco` del cuerpo del stream.
       let caida = false;
       let armado = false;
+      let esperandoCabeceras = true;
       let ultimoByte = Date.now();
       let mayorHueco = 0;
       let plazoDeLatido = latidoMin;
       let relojDeLatido: NodeJS.Timeout | undefined;
+      const alAbrir = (): void => {
+        if (!esperandoCabeceras) return;
+        esperandoCabeceras = false;
+        ultimoByte = Date.now();
+        vigilar(silencioMax);
+      };
       const alLlegar = (latido: boolean): void => {
         const ahora = Date.now();
         if (latido) armado = true;
@@ -724,7 +750,7 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
       corte?.addEventListener("abort", alCortar, { once: true });
 
       try {
-        vigilar();
+        vigilar(cabeceraMax);
         const flujo = await cliente.chat.completions.create(
           {
             model: opciones.modelo,
@@ -740,15 +766,16 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
             ...(pedirUso ? { stream_options: { include_usage: true } } : {}),
           },
           // `dispatcher` es de undici, no del `RequestInit` estandar que tipa el SDK, y
-          // `alLlegar` es de `fetchConLatidos`: el SDK pasa `fetchOptions` tal cual.
+          // `alAbrir`/`alLlegar` son de `fetchConLatidos`: el SDK pasa `fetchOptions` tal cual.
           {
             signal: control.signal,
-            fetchOptions: { ...(conPlazo ? { dispatcher: conPlazo } : {}), alLlegar } as never,
+            fetchOptions: { ...(conPlazo ? { dispatcher: conPlazo } : {}), alAbrir, alLlegar } as never,
           },
         );
+        alAbrir();
 
         for await (const trozo of flujo) {
-          vigilar();
+          vigilar(silencioMax);
           const suyo = deLaRespuesta((trozo as { usage?: unknown }).usage);
           if (suyo) usoVisto = suyo;
           const antes = ensamblador.pensado.length;
@@ -781,7 +808,7 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
         // dice nada. Se cambia por lo que paso de verdad, y con "timeout"
         // dentro para que `esTransitorio` lo reintente.
         const error = callado
-          ? new Error(`El proveedor lleva ${silencioMax / 1000} s sin mandar nada (timeout).`)
+          ? new Error(`El proveedor lleva ${plazoVigilado / 1000} s sin mandar nada (timeout).`)
           : caida
             ? new Error(
                 // Al segundo mas cercano: con NVIDIA, «60 s» y «15 s», no «61» y «16».

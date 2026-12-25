@@ -24,7 +24,9 @@ import { APIError } from "openai";
 
 import type { Pedir } from "../src/bucle.js";
 import { carpetaDeHilos } from "../src/hilos.js";
-import { MAX_TOKENS, PLAZO_DE_NODE, SILENCIO_MAX, crearPedir, rechazaElTope, silencioPara } from "../src/modelo.js";
+import {
+  CABECERA_MAX, MAX_TOKENS, PLAZO_DE_NODE, SILENCIO_MAX, crearPedir, rechazaElTope, silencioPara,
+} from "../src/modelo.js";
 import { rutaDelRecuerdo } from "../src/recuerdo.js";
 import { TOPE_MAX, TOPE_MIN, crearPedirPorModelo, leerTopes, lineaDelTope, rutaDeTopes, topeDeSalida } from "../src/topes.js";
 
@@ -322,7 +324,10 @@ describe("crearPedir: el silencio que aguanta sale del tope", () => {
     expect(vistos).toHaveLength(2);
     const opciones = opcionesDelDespachador(vistos[0]);
     expect(silencioPara(16_384)).toBeGreaterThan(PLAZO_DE_NODE);
-    expect(opciones?.["headersTimeout"]).toBeGreaterThan(silencioPara(16_384));
+    // Cabeceras (TTFB) van acotadas a CABECERA_MAX + holgura (330 s), no a los 10-20 min
+    // del cuerpo del stream: una cola muerta o TCP half-open antes de los headers no debe
+    // quedarse colgada 20 minutos sin reintentar.
+    expect(opciones?.["headersTimeout"]).toBe(CABECERA_MAX + 30_000);
     expect(opciones?.["bodyTimeout"]).toBeGreaterThan(silencioPara(16_384));
     // Uno por `pedir`, no uno por peticion.
     expect(vistos[1]).toBe(vistos[0]);
