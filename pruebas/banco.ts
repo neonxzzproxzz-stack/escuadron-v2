@@ -154,6 +154,7 @@ export class Banco {
   }
 
   cerrar(): void {
+    this.caja.cerrarVision();
     rmSync(this.carpeta, { recursive: true, force: true });
     rmSync(this.salidas, { recursive: true, force: true, maxRetries: 3 });
   }
@@ -182,6 +183,7 @@ export class CajaDePrueba {
   }
 
   cerrar(): void {
+    this.caja.cerrarVision();
     // `maxRetries`, como las otras suites: en Windows un hijo que acaba de morir
     // puede tener la carpeta tomada unos milisegundos (EPERM) [medido, CI run 67].
     rmSync(this.base, { recursive: true, force: true, maxRetries: 3 });

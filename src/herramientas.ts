@@ -71,8 +71,22 @@ export interface Herramienta {
    * Devuelve un `Resultado` (`resultado.ts`): el texto para el modelo y sus datos,
    * puestos por quien los sabe. Un texto suelto no compila.
    */
-  ejecutar?: (caja: Caja, args: never, corte?: AbortSignal, aprobados?: ReadonlySet<string>) => Resultado | Promise<Resultado>;
+  ejecutar?: (
+    caja: Caja,
+    args: never,
+    corte?: AbortSignal,
+    aprobados?: ReadonlySet<string>,
+    baselines?: BaselinesDeTanda,
+  ) => Resultado | Promise<Resultado>;
 }
+
+/** Baseline `antes` capturado una sola vez por archivo durante una misma tanda de ediciones. */
+export interface BaselineDeArchivo {
+  antes: Fallo[] | null;
+  existia: boolean;
+}
+
+export type BaselinesDeTanda = Map<string, BaselineDeArchivo>;
 
 /**
  * `corte` es el Ctrl+C del chat. Lo usan `correr`, `ver_codigo` y la mirada de
@@ -80,7 +94,13 @@ export interface Herramienta {
  * cortarla a medias es justo lo que la escritura atomica esta para impedir.
  */
 const cualquiera = (
-  f: (caja: Caja, args: never, corte?: AbortSignal, aprobados?: ReadonlySet<string>) => Resultado | Promise<Resultado>,
+  f: (
+    caja: Caja,
+    args: never,
+    corte?: AbortSignal,
+    aprobados?: ReadonlySet<string>,
+    baselines?: BaselinesDeTanda,
+  ) => Resultado | Promise<Resultado>,
 ) => f;
 
 /** Lo que el modelo sabe de esto lo lee en el esquema de las dos que editan. */
@@ -143,6 +163,10 @@ function nuevos(despues: Fallo[], antes: Fallo[], claveEditado: string | null): 
  * (directos y re-exports), y solo reporta los NUEVOS: los que ya estaban lo mandarian
  * a arreglar lo que nadie le pidio.
  *
+ * En una misma tanda con 2+ ediciones sobre el mismo archivo, `baselines` captura
+ * `antes` UNA sola vez antes de la primera edicion y lo reutiliza sin diferir
+ * `despues` (asi ninguna edicion fallida o cortada posterior hace perder diagnosticos).
+ *
  * Cortar ANTES de editar lanza y no se toca nada. Cortar DESPUES no lanza: el cambio
  * ya esta en el disco, y un "ERROR" lo mandaria a repetirlo. Si la edicion fallo lo
  * dicen sus datos, no su texto.
@@ -152,6 +176,7 @@ async function conErroresNuevos(
   ruta: string,
   corte: AbortSignal | undefined,
   editar: () => Resultado,
+  baselines?: BaselinesDeTanda,
 ): Promise<Resultado> {
   if (avisoApagado()) return editar();
   // Un archivo recien creado no tenia dependientes con baseline `antes`: solo se mira el mismo.
@@ -163,13 +188,22 @@ async function conErroresNuevos(
   } catch {
     existia = false;
   }
+  const guardado = claveEditado !== null && baselines !== undefined ? baselines.get(claveEditado) : undefined;
   let antes: Fallo[] | null;
-  try {
-    antes = await caja.erroresDe(ruta, corte, existia);
-  } catch (error) {
-    if (corte?.aborted) throw error;
-    // Una ruta que no vale: lo dice la propia edicion, con su texto de siempre.
-    antes = null;
+  if (guardado !== undefined) {
+    existia = guardado.existia;
+    antes = guardado.antes;
+  } else {
+    try {
+      antes = await caja.erroresDe(ruta, corte, existia);
+    } catch (error) {
+      if (corte?.aborted) throw error;
+      // Una ruta que no vale: lo dice la propia edicion, con su texto de siempre.
+      antes = null;
+    }
+    if (claveEditado !== null && baselines !== undefined) {
+      baselines.set(claveEditado, { antes, existia });
+    }
   }
   const resultado = editar();
   if (antes === null || resultado.datos.fallo) return resultado;
@@ -344,9 +378,9 @@ export const HERRAMIENTAS = {
       `Lee un archivo de texto con numeros de linea. Devuelve como mucho ` +
       `${TOPE_LINEAS_LECTURA} lineas y ${TOPE_CARACTERES_LECTURA.toLocaleString("es")} ` +
       `caracteres de golpe; si queda mas te dice cuanto y desde donde seguir.\n` +
-      "Si el archivo es grande pide primero `esquema: true`: te da el indice de lo que " +
-      "declara y en que linea, y vas directo al trozo que te interesa en vez de leerte " +
-      "800 lineas para encontrarlo.\n" +
+      "Si el archivo es grande pide primero `esquema: true` (el indice de lo que declara) " +
+      "o pasa `simbolo` (ej: `simbolo: \"miFuncion\"` o `\"Clase.metodo\"`) para leer directo " +
+      "esa declaracion con 2 lineas de contexto alrededor sin gastar un paso previo.\n" +
       "Puedes pedir VARIOS archivos en la misma respuesta: todas las herramientas que " +
       "llames a la vez cuestan UN solo paso.",
     args: z.object({
@@ -361,10 +395,32 @@ export const HERRAMIENTAS = {
           "linea, en vez del contenido. NO cuenta como haber leido el archivo: para " +
           "editarlo hay que leerlo de verdad. Por defecto false",
         ),
+      simbolo: z
+        .string()
+        .optional()
+        .describe(
+          'lee directamente la declaracion de ese simbolo dentro de `ruta` (ej: "sumar" o "Clase.metodo"). ' +
+          "No combinar con `desde`, `hasta` ni `esquema`.",
+        ),
     }),
     soloLee: true,
-    ejecutar: cualquiera((caja, a: { ruta: string; desde?: number; hasta?: number; esquema?: boolean }) =>
-      caja.leerArchivo(a.ruta, { desde: a.desde, hasta: a.hasta, esquema: a.esquema }),
+    ejecutar: cualquiera(
+      (
+        caja,
+        a: { ruta: string; desde?: number; hasta?: number; esquema?: boolean; simbolo?: string },
+        corte,
+      ) => {
+        if (a.simbolo !== undefined) {
+          if (a.esquema || a.desde !== undefined || a.hasta !== undefined) {
+            return fallido(
+              "ERROR: no combines `simbolo` con `esquema`, `desde` ni `hasta`. " +
+                "Usa solo `ruta` + `simbolo` para leer una declaracion concreta, o `desde`/`hasta` para un rango de lineas.",
+            );
+          }
+          return caja.leerSimbolo(a.ruta, a.simbolo, { corte });
+        }
+        return caja.leerArchivo(a.ruta, { desde: a.desde, hasta: a.hasta, esquema: a.esquema });
+      },
     ),
   },
 
@@ -395,8 +451,8 @@ export const HERRAMIENTAS = {
         ),
     }),
     soloLee: false,
-    ejecutar: cualquiera((caja, a: { ruta: string; contenido: string }, corte) =>
-      conErroresNuevos(caja, a.ruta, corte, () => caja.escribirArchivo(a.ruta, a.contenido)),
+    ejecutar: cualquiera((caja, a: { ruta: string; contenido: string }, corte, _aprobados, baselines) =>
+      conErroresNuevos(caja, a.ruta, corte, () => caja.escribirArchivo(a.ruta, a.contenido), baselines),
     ),
   },
 
@@ -423,9 +479,14 @@ export const HERRAMIENTAS = {
     soloLee: false,
     formaVieja: edicionesDeAntes,
     ejecutar: cualquiera(
-      (caja, a: { ruta: string; viejo: string; nuevo: string; todas?: boolean }, corte) =>
-        conErroresNuevos(caja, a.ruta, corte, () =>
-          caja.editarArchivo(a.ruta, { viejo: a.viejo, nuevo: a.nuevo, todas: a.todas })),
+      (caja, a: { ruta: string; viejo: string; nuevo: string; todas?: boolean }, corte, _aprobados, baselines) =>
+        conErroresNuevos(
+          caja,
+          a.ruta,
+          corte,
+          () => caja.editarArchivo(a.ruta, { viejo: a.viejo, nuevo: a.nuevo, todas: a.todas }),
+          baselines,
+        ),
     ),
   },
 
@@ -768,6 +829,8 @@ export async function ejecutarHerramienta(
   corte?: AbortSignal,
   /** Para `correr`: lo de fuera de la lista que la persona dejo correr en esta linea (ver el bucle). */
   aprobados?: ReadonlySet<string>,
+  /** Para tandas con 2+ ediciones al mismo archivo: baseline `antes` capturado una sola vez. */
+  baselines?: BaselinesDeTanda,
 ): Promise<Resultado> {
   const apagada = nombre === "ver_codigo" && visionApagada();
   const herramienta = apagada ? undefined : (HERRAMIENTAS[nombre as NombreDeHerramienta] as Herramienta | undefined);
@@ -800,7 +863,7 @@ export async function ejecutarHerramienta(
   try {
     // Todo lo que vuelve pasa por el marco: un README, la salida de un guion
     // que se descargo algo, un resultado de `buscar`. Es la misma puerta.
-    const crudo = await herramienta.ejecutar(caja, revisado.data as never, corte, aprobados);
+    const crudo = await herramienta.ejecutar(caja, revisado.data as never, corte, aprobados, baselines);
     const aviso = avisoSiDaOrdenes(crudo.texto);
     resultado = aviso
       ? conDelante([{ es: "marco", texto: aviso }], conMas(crudo, [{ es: "marco", texto: `\n${FIN_DEL_CONTENIDO}` }]))

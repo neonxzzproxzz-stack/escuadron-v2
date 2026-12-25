@@ -24,20 +24,23 @@ import { esquemaParaElModelo } from "../src/herramientas.js";
 import { TOPE_RESUMEN_EXPLORAR, ejecutarExplorar, herramientasDelSubagente, recortarInforme } from "../src/subagente.js";
 import { contesta, deTipo, llamada } from "./banco.js";
 
-const limpiar: string[] = [];
+const limpiar: Array<() => void> = [];
 afterEach(() => {
-  while (limpiar.length) rmSync(limpiar.pop()!, { recursive: true, force: true, maxRetries: 3 });
+  while (limpiar.length) limpiar.pop()!();
 });
 
 function proyectoTemp(archivos: Record<string, string>): { dir: string; caja: Caja } {
   const dir = mkdtempSync(path.join(tmpdir(), "escuadron-subagente-"));
-  limpiar.push(dir);
   for (const [rel, contenido] of Object.entries(archivos)) {
     const abs = path.join(dir, rel);
     mkdirSync(path.dirname(abs), { recursive: true });
     writeFileSync(abs, contenido, "utf8");
   }
   const caja = new Caja(dir);
+  limpiar.push(() => {
+    caja.cerrarVision();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  });
   return { dir, caja };
 }
 
@@ -315,5 +318,42 @@ describe("subagente de investigacion aislado (`explorar`)", () => {
     expect(recortarInforme(sinSaltos, TOPE_RESUMEN_EXPLORAR)).toBe(
       `${"B".repeat(TOPE_RESUMEN_EXPLORAR)}\n[...informe recortado a ${TOPE_RESUMEN_EXPLORAR} caracteres.]`,
     );
+  });
+
+  it("`leer_archivo` con `simbolo` dentro de `explorar` lee la funcion sin contaminar `Caja.leidos` del padre", async () => {
+    const { caja } = proyectoTemp({
+      "src/calc.ts": [
+        "export function primera() {",
+        "  return 1;",
+        "}",
+        "// relleno 1",
+        "// relleno 2",
+        "export function objetivo(x: number): number {",
+        "  return x * 42;",
+        "}",
+        "",
+      ].join("\n"),
+    });
+    let paso = 0;
+    let vioObjetivo = false;
+    const pedir: Pedir = async (mensajes) => {
+      paso++;
+      if (paso === 1) {
+        return contesta("", [llamada("leer_archivo", { ruta: "src/calc.ts", simbolo: "objetivo" })]);
+      }
+      const tool = mensajes.find((m) => m.role === "tool");
+      vioObjetivo = Boolean(tool?.content?.includes("return x * 42;") && !tool.content.includes("return 1;"));
+      return contesta("objetivo multiplica por 42.");
+    };
+    const res = await ejecutarExplorar({
+      caja,
+      pedir,
+      pregunta: "Que hace objetivo?",
+      profundidad: "rapida",
+      reglas: { deny: [], ignorado: [], verificar: null },
+    });
+    expect(res.datos.fallo).toBe(false);
+    expect(vioObjetivo).toBe(true);
+    expect(caja.leidos.size).toBe(0);
   });
 });

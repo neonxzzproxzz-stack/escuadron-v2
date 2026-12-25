@@ -33,6 +33,7 @@ import type {
   AlEvento, CambioDeArchivo, DatosDeResultado, EventoDeSesion, FichaDeCarpeta, ResumenDeCambios, UsoDelTurno,
 } from "./eventos.js";
 import { HERRAMIENTAS, ejecutarHerramienta, soloLee } from "./herramientas.js";
+import type { BaselinesDeTanda } from "./herramientas.js";
 import { LIMITE_HISTORIAL, esFronteraLimpia, historialRoto, podar, tamano } from "./historial.js";
 import type { Mensaje } from "./historial.js";
 import { leerMapa, mapaApagado, mapaParaElSistema } from "./mapa.js";
@@ -494,6 +495,7 @@ export class Conversacion implements Motor {
    */
   cerrar(): void {
     this.caja.reiniciarShell();
+    this.caja.cerrarVision();
   }
 
   /** Por que no se puede volver a ese punto ahora, o "" si se puede. */
@@ -751,14 +753,10 @@ export class Conversacion implements Motor {
       // el gasto del anterior como si fuera el de ahora.
       this.enCurso = null;
       this.retirarAvisoSinContestar();
-      // El analizador de `ver_codigo` se suelta al acabar, y no a los 60 s sin
-      // uso: desde que cada edicion de TS, JS o Python mira sus errores, se abre
-      // en casi todo turno que escribe codigo, y en 4 GB sus ~170 MB parados
-      // entre un mensaje y otro son los que le faltan a Edge. [medido, 31-10]
-      // Con cada prueba dejando el suyo vivo, tres suites pasaron de ~694 MB de
-      // pico a ~1065, y en el Windows del usuario la bateria dio un plazo agotado.
-      // El turno siguiente paga volver a abrirlo: segundos, frente a minutos por paso.
-      this.caja.cerrarVision();
+      // `Vision` se queda tibia entre turnos para evitar el cold start (~3,9 s) en el
+      // siguiente mensaje. Se cierra por inactividad (`reposoMs = 60_000`), al cerrar la
+      // conversacion (`Conversacion.cerrar()`), en `app.ts`/`cli.ts`/`medir.js`, en
+      // `pruebas/banco.ts` y en `process.on("exit")` del worker Python.
     }
   }
 
@@ -1429,6 +1427,8 @@ export class Conversacion implements Motor {
       const respondidas = new Set<string>();
       /** Lo que dijo el resultado de cada llamada de la tanda: `terminar` mira si algo fallo (`fallidasEn`). */
       const datosDeLaTanda = new Map<string, DatosDeResultado>();
+      /** Baseline `antes` de `conErroresNuevos` capturado una sola vez por archivo en esta tanda. */
+      const baselinesDeTanda: BaselinesDeTanda = new Map();
       /** Llamadas ejecutadas en este paso para el detector de estancamiento. */
       const llamadasDelPaso: LlamadaRegistrada[] = [];
       /** Su mensaje `tool`, con los datos pegados (`resultado.ts`): un texto suelto no entra en el historial. */
@@ -1511,7 +1511,7 @@ export class Conversacion implements Motor {
         }
         const pistaNegada =
           !argsRotos && typeof args === "object" && args !== null && !Array.isArray(args)
-            ? pistaDe(args as Record<string, unknown>)
+            ? pistaDe(args as Record<string, unknown>, nombre)
             : "";
         /** Lo que el bucle no deja ejecutar: un ERROR, con su fila (la `herramienta` va delante). */
         const negar = (textoError: string): void => {
@@ -1601,7 +1601,7 @@ export class Conversacion implements Motor {
           string,
           unknown
         >;
-        const pista = pistaDe(crudos);
+        const pista = pistaDe(crudos, nombre);
         // Lo que va en la fila de la ventana, sea cual sea la puerta que la niegue.
         const fila = { nombre, pista, ...descripcionDe(nombre, crudos) };
 
@@ -1771,7 +1771,11 @@ export class Conversacion implements Motor {
         enCurso.pudoTocar ||= !soloLee(nombre);
         // Uno de otra llamada no puede salir con esta (un `correr` no deja ninguno).
         if (escribe) this.caja.tomarCambio();
-        const resultado = await conEstaVez(() => ejecutarHerramienta(this.caja, nombre, args, opciones.senal, aprobados));
+        const resultado = await conEstaVez(() =>
+          ejecutarHerramienta(this.caja, nombre, args, opciones.senal, aprobados, baselinesDeTanda),
+        );
+        // Un comando arbitrario, mover o borrar puede cambiar otros archivos: invalida baselines de la tanda.
+        if (nombre === "correr" || nombre === "mover" || nombre === "borrar") baselinesDeTanda.clear();
         // Lo que dice el resultado de si, por sus datos: el texto es para el modelo.
         const { datos } = resultado;
         const tocado = escribe ? this.caja.tomarCambio() : null;

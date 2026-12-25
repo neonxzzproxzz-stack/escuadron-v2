@@ -756,7 +756,7 @@ describe("los errores tras editar, sin pedirlos: como un servidor de lenguaje", 
     expect(hecho).toContain("se corto antes de mirar");
   }, LENTO);
 
-  it("al acabar el turno se suelta el analizador: no se queda parado entre un mensaje y otro", async () => {
+  it("el analizador permanece tibio tras turno() y se cierra en conversacion.cerrar()", async () => {
     const { caja } = proyecto({ "a.ts": "export const n: number = 1;\n" });
     const modelo = new ModeloDeMentira(
       contesta("", [llamada("leer_archivo", { ruta: "a.ts" })]),
@@ -764,9 +764,12 @@ describe("los errores tras editar, sin pedirlos: como un servidor de lenguaje", 
       contesta("Hecho."),
     );
     const eventos: Evento[] = [];
-    await new Conversacion(caja, modelo.pedir, "(de mentira)").turno("cambia n", { alEvento: (e) => eventos.push(e) });
-    // Lo abrio la edicion, para mirar sus errores.
+    const conv = new Conversacion(caja, modelo.pedir, "(de mentira)");
+    await conv.turno("cambia n", { alEvento: (e) => eventos.push(e) });
+    // Lo abrio la edicion, para mirar sus errores, y queda tibio para el turno siguiente.
     expect(deTipo(eventos, "resultado").some((r) => r.texto.startsWith("Editado a.ts"))).toBe(true);
+    expect(caja.visionAbierta).toBe(true);
+    conv.cerrar();
     expect(caja.visionAbierta).toBe(false);
   }, LENTO);
 
@@ -823,6 +826,106 @@ describe("los errores tras editar, sin pedirlos: como un servidor de lenguaje", 
       else process.env["ESCUADRON_SIN_AVISO"] = antes;
     }
   }, LENTO);
+
+  it("en una tanda con varias ediciones al mismo archivo, captura el baseline `antes` una sola vez sin diferir diagnosticos", async () => {
+    const { caja } = proyecto({
+      "a.ts": "export const a: number = 1;\nexport const b: number = 2;\nexport const c: number = 3;\n",
+    });
+    const original = caja.erroresDe.bind(caja);
+    let llamadasErroresDe = 0;
+    caja.erroresDe = (ruta, corte, conDependientes) => {
+      llamadasErroresDe++;
+      return original(ruta, corte, conDependientes);
+    };
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("leer_archivo", { ruta: "a.ts" })]),
+      contesta("", [
+        llamada("editar_archivo", { ruta: "a.ts", viejo: "a: number = 1", nuevo: "a: number = 10" }),
+        llamada("editar_archivo", { ruta: "a.ts", viejo: "b: number = 2", nuevo: 'b: number = "roto"' }),
+        llamada("editar_archivo", { ruta: "a.ts", viejo: 'b: number = "roto"', nuevo: "b: number = 20" }),
+      ]),
+      contesta("Listo."),
+    );
+    const eventos: Evento[] = [];
+    const conv = new Conversacion(caja, modelo.pedir, "(de mentira)");
+    await conv.turno("edita a.ts en lote", { alEvento: (e) => eventos.push(e) });
+    conv.cerrar();
+
+    const resultadosEdit = deTipo(eventos, "resultado").filter((r) => r.nombre === "editar_archivo");
+    expect(resultadosEdit).toHaveLength(3);
+    expect(resultadosEdit[0]!.texto).not.toContain("TS2322");
+    expect(resultadosEdit[1]!.texto).toContain("TS2322");
+    expect(resultadosEdit[2]!.texto).not.toContain("TS2322");
+    // 1 baseline `antes` + 3 chequeos `despues` = 4 llamadas (antes eran 2 * 3 = 6).
+    expect(llamadasErroresDe).toBe(4);
+  }, LENTO);
+});
+
+describe("leer_archivo(ruta, simbolo) con Vision (Pilar 2)", () => {
+  it("lee una funcion/metodo concreto con contexto [desde-2, hasta+2], une sobrecargas TS y rechaza ambiguedad", async () => {
+    const { caja } = proyecto({
+      "mod.ts": [
+        "// cabecera",
+        "export const relleno = 0;",
+        "export function parsear(x: string): number;",
+        "export function parsear(x: number): string;",
+        "export function parsear(x: string | number): string | number {",
+        "  return typeof x === 'string' ? Number(x) : String(x);",
+        "}",
+        "",
+        "export class A {",
+        "  correr(): number {",
+        "    return 1;",
+        "  }",
+        "}",
+        "export class B {",
+        "  correr(): number {",
+        "    return 2;",
+        "  }",
+        "}",
+        "",
+      ].join("\n"),
+    });
+
+    // Sobrecargas TS unidas [min(desde), max(hasta)]
+    const sobrecarga = await ejecutarHerramienta(caja, "leer_archivo", { ruta: "mod.ts", simbolo: "parsear" });
+    expect(sobrecarga.datos.fallo).toBe(false);
+    expect(sobrecarga.texto).toContain("export function parsear(x: string): number;");
+    expect(sobrecarga.texto).toContain("return typeof x === 'string'");
+    expect(sobrecarga.datos.lectura).toBeDefined();
+    expect(caja.leidos.size).toBe(1);
+
+    // Ambiguedad entre dos clases distintas -> rechaza listando A.correr y B.correr
+    const ambiguo = await ejecutarHerramienta(caja, "leer_archivo", { ruta: "mod.ts", simbolo: "correr" });
+    expect(ambiguo.datos.fallo).toBe(true);
+    expect(ambiguo.texto).toContain("A.correr");
+    expect(ambiguo.texto).toContain("B.correr");
+
+    // Desambiguado con Clase.metodo -> lee solo B.correr
+    const metodo = await ejecutarHerramienta(caja, "leer_archivo", { ruta: "mod.ts", simbolo: "B.correr" });
+    expect(metodo.datos.fallo).toBe(false);
+    expect(metodo.texto).toContain("return 2;");
+    expect(metodo.texto).not.toContain("return 1;");
+  }, LENTO);
+
+  it.skipIf(!HAY_PYTHON)("NO sigue resolverImport a otro archivo: rechaza indicando la ruta destino para pasar puertas de seguridad", async () => {
+    const { caja } = proyecto({
+      "secreto_mod.py": "def oculta():\n    return 'NO_DEBE_LEERSE'\n",
+      "entrada.py": "from secreto_mod import oculta as alias_oculta\n\ndef local():\n    return alias_oculta()\n",
+    });
+
+    const res = await ejecutarHerramienta(caja, "leer_archivo", { ruta: "entrada.py", simbolo: "alias_oculta" });
+    expect(res.datos.fallo).toBe(true);
+    expect(res.texto).not.toContain("NO_DEBE_LEERSE");
+    expect(res.texto).toContain("secreto_mod.py");
+    expect(res.texto).toContain("oculta");
+  }, LENTO);
+
+  it("pistaDe prioriza ruta en leer_archivo y conserva simbolo en ver_codigo", () => {
+    expect(pistaDe({ ruta: "src/a.ts", simbolo: "foo" }, "leer_archivo")).toBe("src/a.ts");
+    expect(pistaDe({ que: "definicion", simbolo: "foo", ruta: "src/a.ts" }, "ver_codigo")).toBe("definicion foo");
+    expect(pistaDe({ que: "simbolos", ruta: "src/a.ts" }, "ver_codigo")).toBe("simbolos src/a.ts");
+  });
 });
 
 describe("la memoria", () => {
@@ -842,4 +945,49 @@ describe("la memoria", () => {
     expect(dicho).toContain("se corto");
     expect(caja.visionAbierta).toBe(false);
   }, LENTO);
+
+  it.skipIf(!HAY_PYTHON)("en reposo, VisionPython hace unref y mata el hijo al salir sin colgar 60 s", async () => {
+    const { raiz } = proyecto({ "a.py": "def saludar():\n    return 1\n" });
+    const { spawnSync } = await import("node:child_process");
+    const cargador = new URL("./desde-fuente.mjs", import.meta.url).href;
+    const visionMod = new URL("../src/vision/python.ts", import.meta.url).href;
+    const script = [
+      `import { VisionPython } from ${JSON.stringify(visionMod)};`,
+      `const vp = new VisionPython(${JSON.stringify(raiz)}, { reposoMs: 60_000 });`,
+      `const r = await vp.declaraciones([${JSON.stringify(path.join(raiz, "a.py").split(path.sep).join("/"))}], null);`,
+      `console.log(JSON.stringify({ n: r.declaraciones.length, abierta: vp.abierta }));`,
+    ].join("\n");
+    const inicio = Date.now();
+    const res = spawnSync(
+      process.execPath,
+      ["--experimental-transform-types", "--import", cargador, "--input-type=module", "-e", script],
+      { encoding: "utf8", timeout: 15_000, windowsHide: true },
+    );
+    const duracion = Date.now() - inicio;
+    expect(res.status, res.stderr).toBe(0);
+    expect(duracion).toBeLessThan(10_000);
+    expect(JSON.parse(res.stdout.trim())).toEqual({ n: 1, abierta: true });
+  }, LENTO);
+
+  it.skipIf(!HAY_PYTHON)("en proyecto mixto TS + Python, enCada recompone resultados y rotos en orden determinista y propaga AbortSignal", async () => {
+    const { caja } = proyecto({
+      "a.ts": "export function compartido() { return 1; }\n",
+      "b.py": "def compartido():\n    return 2\n",
+      "roto.py": "def mal(:\n    pass\n",
+    });
+    const res = await caja.verCodigo({ que: "definicion", simbolo: "compartido" });
+    expect(res.datos.fallo).toBe(false);
+    // TS va siempre primero en `enJuego`, luego Python, y el aviso de `roto.py` detras.
+    const posTs = res.texto.indexOf("a.ts:1");
+    const posPy = res.texto.indexOf("b.py:1");
+    expect(posTs).toBeGreaterThan(-1);
+    expect(posPy).toBeGreaterThan(posTs);
+    expect(res.texto).toContain("roto.py:1");
+
+    // AbortSignal ya cortado propaga error (no se traga como FalloDeVision).
+    const control = new AbortController();
+    control.abort();
+    await expect(caja.verCodigo({ que: "definicion", simbolo: "compartido" }, control.signal)).rejects.toThrow(/Interrumpido/);
+  }, LENTO);
 });
+

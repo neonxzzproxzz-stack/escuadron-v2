@@ -267,18 +267,20 @@ export function normalizarPlan(crudos: unknown): PasoDelPlan[] | null {
 }
 
 /** Lo que se ensena junto al nombre de una herramienta: su ruta, su comando o su patron. */
-export function pistaDe(crudos: Record<string, unknown>): string {
+export function pistaDe(crudos: Record<string, unknown>, nombre?: string): string {
   const objeto = String(
-    crudos["simbolo"] ??
-      crudos["ruta"] ??
-      crudos["comando"] ??
-      crudos["patron"] ??
-      crudos["carpeta"] ??
-      crudos["origen"] ??
-      crudos["url"] ??
-      crudos["pregunta"] ??
-      crudos["id"] ??
-      "",
+    nombre === "leer_archivo"
+      ? (crudos["ruta"] ?? crudos["simbolo"] ?? "")
+      : (crudos["simbolo"] ??
+          crudos["ruta"] ??
+          crudos["comando"] ??
+          crudos["patron"] ??
+          crudos["carpeta"] ??
+          crudos["origen"] ??
+          crudos["url"] ??
+          crudos["pregunta"] ??
+          crudos["id"] ??
+          ""),
   );
   // `ver_codigo` hace cuatro cosas (`que`), y `memoria` tres (`accion`).
   const prefijo =

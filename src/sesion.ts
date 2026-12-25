@@ -529,7 +529,7 @@ export function repasar(
         } else {
           pendientes.set(llamada.id, {
             nombre,
-            pista: argsRotos ? PISTA_ARGS_CORTADOS : pistaDe(args),
+            pista: argsRotos ? PISTA_ARGS_CORTADOS : pistaDe(args, nombre),
             ...descripcionDe(nombre, args),
           });
         }

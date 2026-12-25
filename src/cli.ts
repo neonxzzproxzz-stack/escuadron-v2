@@ -697,21 +697,25 @@ async function main(): Promise<number> {
     );
   }
 
-  if (chat) {
-    modoChat = true;
-    return chatear(sesion, tarea);
+  try {
+    if (chat) {
+      modoChat = true;
+      return await chatear(sesion, tarea);
+    }
+
+    // Un turno suelto: Ctrl+C sale por `process.exit`, y no a pelo: asi corren
+    // los `exit` que matan lo que `correr` hubiera dejado arrancado. En el chat,
+    // en cambio, corta el turno y no el programa (ver `chatear`).
+    process.on("SIGINT", () => salirPorCtrlC());
+    const resumen = await sesion.turno(tarea, process.stdin.isTTY ? preguntarEnTerminal : undefined);
+    pintarComoSeguir(sesion);
+
+    // El codigo de salida dice si cerro, no si "fue bien": un turno que se agota
+    // sin `terminar` dejo trabajo a medias y quien lo llame tiene que saberlo.
+    return resumen === null ? 1 : 0;
+  } finally {
+    caja.cerrarVision();
   }
-
-  // Un turno suelto: Ctrl+C sale por `process.exit`, y no a pelo: asi corren
-  // los `exit` que matan lo que `correr` hubiera dejado arrancado. En el chat,
-  // en cambio, corta el turno y no el programa (ver `chatear`).
-  process.on("SIGINT", () => salirPorCtrlC());
-  const resumen = await sesion.turno(tarea, process.stdin.isTTY ? preguntarEnTerminal : undefined);
-  pintarComoSeguir(sesion);
-
-  // El codigo de salida dice si cerro, no si "fue bien": un turno que se agota
-  // sin `terminar` dejo trabajo a medias y quien lo llame tiene que saberlo.
-  return resumen === null ? 1 : 0;
 }
 
 // `exitCode` y no `process.exit()`: se deja que el proceso termine solo.

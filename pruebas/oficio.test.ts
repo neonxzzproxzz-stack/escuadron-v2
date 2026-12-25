@@ -30,12 +30,14 @@ import {
 import { contesta, deTipo, ModeloDeMentira } from "./banco.js";
 
 const limpiar: string[] = [];
+const cajasAbiertas: Caja[] = [];
 function temporal(): string {
   const dir = mkdtempSync(path.join(tmpdir(), "escuadron-oficio-"));
   limpiar.push(dir);
   return dir;
 }
 afterEach(() => {
+  while (cajasAbiertas.length) cajasAbiertas.pop()!.cerrarVision();
   while (limpiar.length) rmSync(limpiar.pop()!, { recursive: true, force: true });
   delete process.env["ESCUADRON_SIN_OFICIO"];
 });
@@ -203,9 +205,11 @@ function existsNada(lista: unknown[]): boolean {
 describe("en la conversacion", () => {
   function conversar(fuente: ConstructorParameters<typeof Conversacion>[4]) {
     const carpeta = temporal();
+    const caja = new Caja(carpeta);
     const modelo = new ModeloDeMentira(contesta("uno"), contesta("dos"), contesta("tres"));
     const eventos: Evento[] = [];
-    const conversacion = new Conversacion(new Caja(carpeta), modelo.pedir, "modelo-a", null, fuente);
+    const conversacion = new Conversacion(caja, modelo.pedir, "modelo-a", null, fuente);
+    cajasAbiertas.push(caja);
     const turno = (texto: string) => conversacion.turno(texto, { alEvento: (e) => eventos.push(e) });
     return { conversacion, modelo, eventos, turno };
   }

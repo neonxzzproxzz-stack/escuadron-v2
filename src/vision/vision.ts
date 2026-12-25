@@ -74,9 +74,19 @@ interface Consulta {
   corte: AbortSignal | undefined;
 }
 
+export type ResultadoSimboloEnArchivo =
+  | { tipo: "encontrado"; desde: number; hasta: number; nombre: string }
+  | { tipo: "importado"; archivoRelativo: string; simbolo: string }
+  | { tipo: "ambiguo"; variantes: string[] }
+  | { tipo: "no_encontrado"; parecidos: string[] }
+  | { tipo: "roto"; error: Fallo }
+  | { tipo: "no_soportado" }
+  | { tipo: "fallo"; motivo: string };
+
 export class Vision {
   private readonly lenguajes: Lenguaje[];
-  private cola: Promise<unknown> = Promise.resolve();
+  /** Una cola por lenguaje: TS y Python corren en paralelo sin pisarse entre si ni mezclar IPC dentro de un mismo worker. */
+  private readonly colas = new Map<Lenguaje, Promise<unknown>>();
 
   constructor(
     private readonly raiz: string,
@@ -94,15 +104,21 @@ export class Vision {
     for (const lenguaje of this.lenguajes) lenguaje.cerrar();
   }
 
+  /** Serializa llamadas dentro de un mismo lenguaje para que ningun worker reciba dos peticiones solapadas. */
+  private encolar<T>(lenguaje: Lenguaje, hacer: () => Promise<T>): Promise<T> {
+    const previa = this.colas.get(lenguaje) ?? Promise.resolve();
+    const turno = previa.then(hacer);
+    this.colas.set(lenguaje, turno.catch(() => undefined));
+    return turno;
+  }
+
   /**
-   * Una a la vez y en orden: dos analizadores a la vez no caben en 4 GB. `corte`
-   * lanza, como todo lo que espera: la respuesta que no llega no se puede cobrar
-   * como si hubiera llegado.
+   * Consulta `ver_codigo`. Cada lenguaje corre en su propia cola determinista
+   * (`this.colas`), permitiendo que TS y Python trabajen en paralelo con orden
+   * fijo en resultados, `avisos` y `rotos`. `corte` lanza siempre.
    */
   pedir(peticion: PeticionDeVision, corte?: AbortSignal): Promise<Resultado> {
-    const turno = this.cola.then(() => this.atender(peticion, corte));
-    this.cola = turno.catch(() => undefined);
-    return turno;
+    return this.atender(peticion, corte);
   }
 
   /**
@@ -111,17 +127,128 @@ export class Vision {
    * otro lenguaje, nombre de secreto, demasiado grande, o el analizador falla (no hay
    * Python, el plazo). Lo que el modelo no pidio no se le llena de avisos; cuando lo
    * pida con `ver_codigo`, el fallo se le dice. Un archivo que no existe no tiene
-   * errores. Cortar lanza, como siempre. Va por la misma cola que `pedir`.
+   * errores. Cortar lanza, como siempre. Va por la cola de su lenguaje.
    */
   erroresDe(ruta: string, corte?: AbortSignal, conDependientes = true): Promise<Fallo[] | null> {
-    const turno = this.cola.then(() => this.erroresDeUno(ruta, corte, conDependientes));
-    this.cola = turno.catch(() => undefined);
-    return turno;
+    const lenguaje = this.lenguajeDe(ruta);
+    if (!lenguaje || esSecreto(ruta)) return Promise.resolve(null);
+    return this.encolar(lenguaje, () => this.erroresDeUno(ruta, lenguaje, corte, conDependientes));
   }
 
-  private async erroresDeUno(ruta: string, corte?: AbortSignal, conDependientes = true): Promise<Fallo[] | null> {
-    const lenguaje = this.lenguajeDe(ruta);
-    if (!lenguaje || esSecreto(ruta)) return null;
+  /**
+   * Localiza un simbolo ESTRICTAMENTE dentro de `rutaAbsoluta` para `leer_archivo(ruta, simbolo)`.
+   *
+   * Seguridad: nunca devuelve declaraciones de otro archivo (sin bypass de `deny` o caja
+   * via `resolverImport`). Si el simbolo es un import local definido en otro archivo, devuelve
+   * `{ tipo: "importado", archivoRelativo, simbolo }` para que el modelo llame a `leer_archivo`
+   * con esa ruta pasando todas las puertas de seguridad.
+   *
+   * Une sobrecargas con el mismo `(archivo, contenedor, nombre)` a `[min(desde), max(hasta)]`.
+   */
+  localizarSimboloEnArchivo(
+    rutaAbsoluta: string,
+    simbolo: string,
+    corte?: AbortSignal,
+  ): Promise<ResultadoSimboloEnArchivo> {
+    const lenguaje = this.lenguajeDe(rutaAbsoluta);
+    if (!lenguaje || esSecreto(rutaAbsoluta)) return Promise.resolve({ tipo: "no_soportado" });
+    if (corte?.aborted) return Promise.reject(new Error("Interrumpido por el usuario."));
+    const datos = statSync(rutaAbsoluta, { throwIfNoEntry: false });
+    if (!datos || !datos.isFile() || datos.size > TOPE_TAMANO) return Promise.resolve({ tipo: "no_soportado" });
+
+    return this.encolar(lenguaje, async (): Promise<ResultadoSimboloEnArchivo> => {
+      if (corte?.aborted) throw new Error("Interrumpido por el usuario.");
+      const buscado = simbolo.trim().replace(/\(\)$/, "");
+      if (!buscado) return { tipo: "no_encontrado", parecidos: [] };
+      const archivo = conBarras(rutaAbsoluta);
+      let leidas: { declaraciones: Declaracion[]; rotos: Fallo[] };
+      try {
+        leidas = await lenguaje.declaraciones([archivo], null, corte);
+      } catch (error) {
+        if (error instanceof FalloDeVision) return { tipo: "fallo", motivo: error.message };
+        throw error;
+      }
+      if (!leidas.declaraciones.length && leidas.rotos.length) {
+        return { tipo: "roto", error: leidas.rotos[0]! };
+      }
+
+      const locales = leidas.declaraciones.filter((d) => this.mismoArchivo(d.archivo, rutaAbsoluta));
+      const p = buscado.lastIndexOf(".");
+      const nom = p < 0 ? buscado : buscado.slice(p + 1);
+      const cont = p < 0 ? null : buscado.slice(0, p);
+      const exactas = locales.filter(
+        (d) =>
+          d.nombre === nom &&
+          (cont === null ||
+            d.contenedor === cont ||
+            d.contenedor.endsWith(`.${cont}`) ||
+            (d.contenedor === "" && modulosDe(d.archivo, this.raiz).includes(cont))),
+      );
+
+      if (exactas.length > 0) {
+        // Une sobrecargas del mismo simbolo `(archivo, contenedor, nombre)` a `[min(desde), max(hasta)]`.
+        const grupos = new Map<string, { desde: number; hasta: number; decl: Declaracion }>();
+        for (const d of exactas) {
+          const clave = `${d.contenedor}|${d.nombre}`;
+          const previo = grupos.get(clave);
+          if (previo === undefined) {
+            grupos.set(clave, { desde: d.desde, hasta: d.hasta, decl: d });
+          } else {
+            previo.desde = Math.min(previo.desde, d.desde);
+            previo.hasta = Math.max(previo.hasta, d.hasta);
+          }
+        }
+        if (grupos.size === 1) {
+          const unico = [...grupos.values()][0]!;
+          return {
+            tipo: "encontrado",
+            desde: unico.desde,
+            hasta: unico.hasta,
+            nombre: nombreCompleto(unico.decl),
+          };
+        }
+        const moduloCorto = modulosDe(rutaAbsoluta, this.raiz)[0] ?? "";
+        const variantes = [...grupos.values()].map((g) =>
+          g.decl.contenedor ? nombreCompleto(g.decl) : moduloCorto ? `${moduloCorto}.${g.decl.nombre}` : g.decl.nombre,
+        );
+        return { tipo: "ambiguo", variantes };
+      }
+
+      // No se declara aqui: si es un import local a otro archivo, NO lo leemos; avisamos donde esta.
+      if (lenguaje.resolverImport) {
+        try {
+          const { porLenguaje } = this.archivos(rutaAbsoluta);
+          const resuelto = await lenguaje.resolverImport(archivo, buscado, porLenguaje.get(lenguaje)!, corte);
+          if (resuelto !== null && !this.mismoArchivo(resuelto.archivo, rutaAbsoluta)) {
+            return {
+              tipo: "importado",
+              archivoRelativo: this.relativa(resuelto.archivo),
+              simbolo: resuelto.simbolo,
+            };
+          }
+        } catch (error) {
+          if (!(error instanceof FalloDeVision)) throw error;
+        }
+      }
+
+      const nomBajo = nom.toLowerCase();
+      const parecidos = new Set<string>();
+      for (const d of locales) {
+        if (d.nombre.toLowerCase().includes(nomBajo)) {
+          parecidos.add(nombreCompleto(d));
+          if (parecidos.size >= 10) break;
+        }
+      }
+      return { tipo: "no_encontrado", parecidos: [...parecidos] };
+    });
+  }
+
+  private async erroresDeUno(
+    ruta: string,
+    lenguaje: Lenguaje,
+    corte?: AbortSignal,
+    conDependientes = true,
+  ): Promise<Fallo[] | null> {
     if (corte?.aborted) throw new Error("Interrumpido por el usuario.");
     const datos = statSync(ruta, { throwIfNoEntry: false });
     if (!datos) return [];
@@ -211,20 +338,29 @@ export class Vision {
   }
 
   /**
-   * Lo mismo en cada lenguaje en juego. Con uno solo, su fallo es la respuesta;
-   * con varios, lo de los demas sale igual y se dice que parte no se miro.
+   * Lo mismo en cada lenguaje en juego, corriendo cada lenguaje en su cola y
+   * esperando todos con `Promise.allSettled` para recomponer resultados y avisos
+   * en el orden fijo de `c.enJuego`. Cualquier error distinto de `FalloDeVision`
+   * (ej. `AbortSignal`) se propaga siempre.
    */
   private async enCada<T>(c: Consulta, hacer: (l: Lenguaje, suyos: string[]) => Promise<T[]>): Promise<T[]> {
+    const resultados = await Promise.allSettled(
+      c.enJuego.map((lenguaje) => this.encolar(lenguaje, () => hacer(lenguaje, c.porLenguaje.get(lenguaje)!))),
+    );
     const juntos: T[] = [];
     const fallos: FalloDeVision[] = [];
-    for (const lenguaje of c.enJuego) {
-      try {
-        juntos.push(...(await hacer(lenguaje, c.porLenguaje.get(lenguaje)!)));
-      } catch (error) {
-        if (!(error instanceof FalloDeVision) || c.enJuego.length === 1) throw error;
-        fallos.push(error);
-        c.avisos.push(`(Los archivos de ${lenguaje.nombre} no se miraron: ${error.message})`);
+    for (let i = 0; i < resultados.length; i++) {
+      const res = resultados[i]!;
+      const lenguaje = c.enJuego[i]!;
+      if (res.status === "fulfilled") {
+        juntos.push(...res.value);
+        continue;
       }
+      const error: unknown = res.reason;
+      if (!(error instanceof FalloDeVision)) throw error;
+      if (c.enJuego.length === 1) throw error;
+      fallos.push(error);
+      c.avisos.push(`(Los archivos de ${lenguaje.nombre} no se miraron: ${error.message})`);
     }
     if (fallos.length === c.enJuego.length) throw fallos[0]!;
     return juntos;
@@ -235,7 +371,10 @@ export class Vision {
     const cuantos = enJuego.reduce((n, l) => n + porLenguaje.get(l)!.length, 0);
 
     if (que === "simbolos") {
-      const { declaraciones, rotos } = await enJuego[0]!.declaraciones([conBarras(ruta!)], null, corte);
+      const lenguaje = enJuego[0]!;
+      const { declaraciones, rotos } = await this.encolar(lenguaje, () =>
+        lenguaje.declaraciones([conBarras(ruta!)], null, corte),
+      );
       return this.simbolos(ruta!, declaraciones, rotos);
     }
 
@@ -251,14 +390,21 @@ export class Vision {
     const buscado = simbolo!.trim().replace(/\(\)$/, "");
     const punto = buscado.lastIndexOf(".");
     const nombre = punto < 0 ? buscado : buscado.slice(punto + 1);
+    const lotes = await this.enCada(c, async (l, suyos) => {
+      const leidas = await l.declaraciones(suyos, nombre.toLowerCase(), corte);
+      return [{ lenguaje: l, leidas }];
+    });
+    // Se recomponen `parecidas`, `duenos` y `rotos` en el orden determinista de `c.enJuego`.
     const duenos = new Map<Declaracion, Lenguaje>();
     const rotos: Fallo[] = [];
-    const parecidas = await this.enCada(c, async (l, suyos) => {
-      const leidas = await l.declaraciones(suyos, nombre.toLowerCase(), corte);
-      for (const d of leidas.declaraciones) duenos.set(d, l);
+    const parecidas: Declaracion[] = [];
+    for (const { lenguaje, leidas } of lotes) {
+      for (const d of leidas.declaraciones) {
+        duenos.set(d, lenguaje);
+        parecidas.push(d);
+      }
       rotos.push(...leidas.rotos);
-      return leidas.declaraciones;
-    });
+    }
     if (rotos.length) {
       const donde = rotos.slice(0, TOPE_ROTOS).map((r) => `${this.relativa(r.archivo)}:${r.linea}`);
       c.avisos.push(
@@ -292,11 +438,15 @@ export class Vision {
     if (!exactas.length && ruta !== undefined) {
       const langRuta = this.lenguajeDe(ruta);
       if (langRuta?.resolverImport) {
-        const resuelto = await langRuta.resolverImport(conBarras(ruta), buscado, porLenguaje.get(langRuta)!, corte);
+        const resuelto = await this.encolar(langRuta, () =>
+          langRuta.resolverImport!(conBarras(ruta), buscado, porLenguaje.get(langRuta)!, corte),
+        );
         if (resuelto !== null) {
           const destino = resuelto.archivo;
           const nomReal = resuelto.simbolo.includes(".") ? resuelto.simbolo.split(".").pop()! : resuelto.simbolo;
-          const leidasDest = await langRuta.declaraciones([destino], nomReal.toLowerCase(), corte);
+          const leidasDest = await this.encolar(langRuta, () =>
+            langRuta.declaraciones([destino], nomReal.toLowerCase(), corte),
+          );
           for (const d of leidasDest.declaraciones) duenos.set(d, langRuta);
           exactas = filtrar(resuelto.simbolo, destino, leidasDest.declaraciones);
         }
@@ -331,7 +481,7 @@ export class Vision {
     }
     const elegida = lista[0]!;
     const lenguaje = duenos.get(elegida)!;
-    const usos = await lenguaje.usos(elegida, porLenguaje.get(lenguaje)!, corte);
+    const usos = await this.encolar(lenguaje, () => lenguaje.usos(elegida, porLenguaje.get(lenguaje)!, corte));
     // Por nombre, lo que se llama igual se mezcla en los usos: se dice cual es.
     const homonimas = lenguaje.referenciasPorNombre
       ? parecidas.filter((d) => d.nombre === nombre && duenos.get(d) === lenguaje && !unicas.has(`${d.archivo}|${nombreCompleto(d)}`))

@@ -138,8 +138,9 @@ async function unaCorrida(tarea, pedir, almacenes, oficio) {
         : m.falloDelApi ? m.falloDelApi.texto.slice(0, 90) : veredicto.motivo.slice(0, 90),
     };
   } finally {
-    // Tambien si acabo por un error: lo de `&` muerto y esperado, y despues el borrado con
-    // reintentos, como en `correrEnCopia`: en Windows no se borra una carpeta con un proceso dentro.
+    // Tambien si acabo por un error: Vision y lo de `&` muertos y esperados, y despues el borrado
+    // con reintentos, como en `correrEnCopia`: en Windows no se borra una carpeta con un proceso dentro.
+    caja.cerrarVision();
     await caja.pararSegundoPlano();
     await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).catch(() => {});
   }

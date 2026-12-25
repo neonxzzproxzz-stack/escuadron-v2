@@ -22,7 +22,7 @@
  * `reposoMs`, al acabar el turno (`cerrar()`), o al cortar/pasarse de plazo.
  */
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -821,6 +821,37 @@ interface Pendiente {
   alCortar?: () => void;
 }
 
+/**
+ * Procesos worker de Python vivos ahora mismo. Si la CLI o la app salen por
+ * Ctrl+C (`process.exit(130)`) o cierre normal con un worker tibio en reposo,
+ * el `exit` los mata para no dejar `python.exe` huerfanos ni bloquear `rm(dir)`.
+ */
+const vivosPython = new Set<ChildProcess>();
+process.on("exit", () => {
+  for (const hijo of vivosPython) {
+    try {
+      hijo.kill("SIGKILL");
+    } catch {
+      // ya muerto
+    }
+  }
+  vivosPython.clear();
+});
+
+function soltarDelBucle(hijo: ChildProcess): void {
+  hijo.unref();
+  (hijo.stdin as { unref?: () => void } | null)?.unref?.();
+  (hijo.stdout as { unref?: () => void } | null)?.unref?.();
+  (hijo.stderr as { unref?: () => void } | null)?.unref?.();
+}
+
+function sujetarAlBucle(hijo: ChildProcess): void {
+  hijo.ref();
+  (hijo.stdin as { ref?: () => void } | null)?.ref?.();
+  (hijo.stdout as { ref?: () => void } | null)?.ref?.();
+  (hijo.stderr as { ref?: () => void } | null)?.ref?.();
+}
+
 export class VisionPython implements Lenguaje {
   readonly nombre = "Python";
   readonly extensiones: ReadonlySet<string> = new Set([".py", ".pyi"]);
@@ -830,7 +861,7 @@ export class VisionPython implements Lenguaje {
     "de una funcion): un nombre mal escrito o un tipo que no casa salen al correrlo.";
 
   private readonly raiz: string;
-  private hijo: ReturnType<typeof spawn> | null = null;
+  private hijo: ChildProcess | null = null;
   private interprete: string | null | undefined;
   private readonly plazoMs: number;
   private readonly reposoMs: number;
@@ -859,7 +890,10 @@ export class VisionPython implements Lenguaje {
     this.hijo = null;
     this.acumulado = "";
     this.erroresStderr = [];
-    if (hijo !== null) hijo.kill("SIGKILL");
+    if (hijo !== null) {
+      vivosPython.delete(hijo);
+      hijo.kill("SIGKILL");
+    }
   }
 
   declaraciones(archivos: string[], parecidoA: string | null, corte?: AbortSignal): Promise<Leidas> {
@@ -893,6 +927,8 @@ export class VisionPython implements Lenguaje {
 
   private programarReposo(): void {
     if (this.reposo !== null) clearTimeout(this.reposo);
+    // Mientras esta en reposo no sujeta el bucle de eventos de Node: asi la CLI no cuelga 60 s al terminar.
+    if (this.hijo !== null) soltarDelBucle(this.hijo);
     if (!Number.isFinite(this.reposoMs) || this.reposoMs <= 0) return;
     this.reposo = setTimeout(() => {
       if (this.pendiente === null) this.cerrar();
@@ -900,7 +936,7 @@ export class VisionPython implements Lenguaje {
     this.reposo.unref?.();
   }
 
-  private arrancar(python: string): ReturnType<typeof spawn> {
+  private arrancar(python: string): ChildProcess {
     const hijo = spawn(python, ["-I", "-S", "-B", "-X", "utf8", "-u", "-c", GUION], {
       cwd: AQUI,
       // Python en Windows no arranca sin SYSTEMROOT; lo demas sobra, y entre lo demas estan las claves.
@@ -908,6 +944,7 @@ export class VisionPython implements Lenguaje {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
+    vivosPython.add(hijo);
     this.hijo = hijo;
     this.acumulado = "";
     this.erroresStderr = [];
@@ -960,12 +997,14 @@ export class VisionPython implements Lenguaje {
     });
     hijo.stdin!.on("error", () => undefined);
     hijo.on("error", (error) => {
+      vivosPython.delete(hijo);
       if (this.hijo === hijo) this.cerrar();
       resolverPendiente((p) =>
         p.fallo(new FalloDeVision(`no pude arrancar Python (${python}): ${error.message}. ${PARA_LOS_PY}`)),
       );
     });
     hijo.on("close", (codigo) => {
+      vivosPython.delete(hijo);
       const stderrTexto = this.hijo === hijo ? Buffer.concat(this.erroresStderr).toString("utf8") : "";
       const resto = this.hijo === hijo ? this.acumulado.trim() : "";
       if (this.hijo === hijo) this.cerrar();
@@ -1008,6 +1047,8 @@ export class VisionPython implements Lenguaje {
     }
 
     const hijo = this.hijo ?? this.arrancar(python);
+    // Mientras hay una peticion en vuelo, el proceso y sus pipes mantienen vivo el bucle de eventos.
+    sujetarAlBucle(hijo);
 
     return new Promise<T>((listo, fallo) => {
       const cancelar = (error: Error): void => {

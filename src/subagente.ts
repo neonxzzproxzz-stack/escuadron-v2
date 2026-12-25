@@ -152,16 +152,29 @@ async function ejecutarLecturaAislada(
   let crudo: Resultado;
   try {
     if (nombre === "leer_archivo") {
-      const a = revisado.data as { ruta: string; desde?: number; hasta?: number; esquema?: boolean };
+      const a = revisado.data as { ruta: string; desde?: number; hasta?: number; esquema?: boolean; simbolo?: string };
       archivosMirados.add(a.ruta);
-      bitacora.push(`leer_archivo(${a.ruta}${a.desde !== undefined ? `:${a.desde}` : ""}${a.esquema ? ", esquema" : ""})`);
-      // CRITICO: `sinApuntar: true` impide que el padre crea haber leido el archivo.
-      crudo = caja.leerArchivo(a.ruta, {
-        desde: a.desde,
-        hasta: a.hasta,
-        esquema: a.esquema,
-        sinApuntar: true,
-      });
+      bitacora.push(
+        `leer_archivo(${a.ruta}${a.simbolo !== undefined ? `#${a.simbolo}` : a.desde !== undefined ? `:${a.desde}` : ""}${a.esquema ? ", esquema" : ""})`,
+      );
+      if (a.simbolo !== undefined) {
+        if (a.esquema || a.desde !== undefined || a.hasta !== undefined) {
+          return fallido(
+            "ERROR: no combines `simbolo` con `esquema`, `desde` ni `hasta`. " +
+              "Usa solo `ruta` + `simbolo` para leer una declaracion concreta, o `desde`/`hasta` para un rango de lineas.",
+          );
+        }
+        // CRITICO: `sinApuntar: true` impide que el padre crea haber leido el archivo.
+        crudo = await caja.leerSimbolo(a.ruta, a.simbolo, { sinApuntar: true, corte });
+      } else {
+        // CRITICO: `sinApuntar: true` impide que el padre crea haber leido el archivo.
+        crudo = caja.leerArchivo(a.ruta, {
+          desde: a.desde,
+          hasta: a.hasta,
+          esquema: a.esquema,
+          sinApuntar: true,
+        });
+      }
     } else if (nombre === "buscar") {
       const a = revisado.data as { patron: string; en?: string; regex?: boolean; ignorarMayusculas?: boolean };
       bitacora.push(`buscar("${a.patron}"${a.en ? ` en ${a.en}` : ""})`);

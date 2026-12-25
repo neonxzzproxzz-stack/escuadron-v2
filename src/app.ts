@@ -257,6 +257,7 @@ async function main(): Promise<number> {
     if (cerrando) return;
     cerrando = true;
     await servidor.cerrar();
+    for (const caja of cajas.values()) caja.cerrarVision();
   }
 
   // En la terminal, Ctrl+C cierra la app entera. Un segundo, si algo no suelta.

@@ -990,6 +990,20 @@ describe("repintar un hilo guardado: un `terminar` que no cerro sale como en viv
     expect(pintado(eventos)).toContain("texto: Creado x.md.");
     expect(alReabrir()).toEqual(pintado(eventos));
   });
+
+  it("`leer_archivo` con `simbolo` usa `ruta` como pista tanto en vivo como al reabrir", async () => {
+    writeFileSync(path.join(banco.carpeta, "a.ts"), "export function saludar() {\n  return 'hola';\n}\n", "utf8");
+    await sesion(
+      new ModeloDeMentira(
+        contesta("", [llamada("leer_archivo", { ruta: "a.ts", simbolo: "saludar" })]),
+        contesta("Ya lo vi."),
+      ).pedir,
+    ).turno("mira saludar");
+
+    expect(pintado(eventos)).toContain("fila: leer_archivo a.ts");
+    expect(pintado(eventos)).not.toContain("fila: leer_archivo saludar");
+    expect(alReabrir()).toEqual(pintado(eventos));
+  });
 });
 
 describe("el modo (Auto / Plan) se cambia entre turnos", () => {

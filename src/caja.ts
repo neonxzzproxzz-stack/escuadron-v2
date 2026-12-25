@@ -294,6 +294,12 @@ export interface RutaDeFuera {
  */
 export type PedidoDeFuera = { rutas: RutaDeFuera[]; carpetas: string[]; guardable: boolean } | { error: string };
 
+/** Tramos leidos de un archivo junto con su firma (`size:mtimeMs:ino`) para detectar cambios externos (stale read). */
+export interface RegistroDeLectura {
+  tramos: Tramo[];
+  firma: string;
+}
+
 export class Caja {
   readonly raiz: string;
   /** La raiz con los enlaces resueltos, para compararla con rutas reales. */
@@ -306,14 +312,16 @@ export class Caja {
   readonly plazoGitMs: number;
 
   /**
-   * Lo que el agente ha visto en esta sesion, y QUE PARTE.
+   * Lo que el agente ha visto en esta sesion, QUE PARTE y con QUE FIRMA en disco.
    *
    * Guarda tramos y no un simple "visto" porque antes guardaba lo segundo y se
    * colaba el caso peor: [medido en el v1] leidas 1 de 5.000 lineas,
    * `escribirArchivo` se llevo el archivo entero --de 163.892 caracteres a
    * 10-- sin protestar. Ver una linea no es haber visto el archivo.
+   * La firma (`size:mtimeMs:ino`) detecta modificaciones externas entre la lectura
+   * y la edicion/escritura (stale read).
    */
-  readonly leidos = new Map<string, Tramo[]>();
+  readonly leidos = new Map<string, RegistroDeLectura>();
 
   /** Lo que creo o piso un `>` en esta sesion: lo puede volver a pisar sin leerlo. */
   private readonly escritosPorElShell = new Set<string>();
@@ -635,36 +643,31 @@ export class Caja {
       .map((p) => (dentroDe(this.raiz, p) ? path.relative(this.raiz, p) : p).split(path.sep).join("/"));
   }
 
-  private apuntarLeido(destino: string, desde: number, hasta: number): void {
-    const tramos = this.leidos.get(destino) ?? [];
+  private apuntarLeido(destino: string, desde: number, hasta: number, firmaActual: string): void {
+    const previo = this.leidos.get(destino);
+    // Si la firma en disco cambio respecto a la guardada, se vacian los tramos anteriores
+    // para que `vistoEntero` nunca apruebe sobrescribir combinando mitades de versiones distintas.
+    const tramos: Tramo[] = previo !== undefined && previo.firma === firmaActual ? previo.tramos : [];
     tramos.push([desde, hasta]);
-    this.leidos.set(destino, tramos);
+    this.leidos.set(destino, { tramos, firma: firmaActual });
   }
 
   /**
-   * Si los tramos vistos cubren el archivo de la primera linea a la ultima.
-   *
-   * Se cuenta contra el archivo COMO ESTA AHORA, no como estaba al leerlo.
-   * Sale gratis una propiedad que no se busco: si algo lo hizo crecer por
-   * fuera --un `correr` suyo, el usuario-- deja de estar visto entero, que es
-   * exactamente lo que hay que hacer con un archivo que ya no es el que se
-   * miro.
+   * Si los tramos vistos cubren el archivo de la primera linea a la ultima
+   * y su firma en disco coincide con la ultima vista.
    */
   private vistoEntero(destino: string): boolean {
-    const tramos = this.leidos.get(destino);
-    if (!tramos) return false;
+    const registro = this.leidos.get(destino);
+    if (!registro) return false;
+    const firmaActual = firmaDeArchivo(destino);
+    if (firmaActual === null || registro.firma !== firmaActual) return false;
     let total: number;
     try {
       total = readFileSync(destino, "utf8").split(/\r?\n/).length;
     } catch {
       return false;
     }
-    let alcance = 0;
-    for (const [desde, hasta] of [...tramos].sort((a, b) => a[0] - b[0])) {
-      if (desde > alcance + 1) return false; // hay un hueco sin ver
-      alcance = Math.max(alcance, hasta);
-    }
-    return alcance >= total;
+    return tramosCubrenTotal(registro.tramos, total);
   }
 
   private olvidar(ido: string): void {
@@ -708,7 +711,8 @@ export class Caja {
         "las de los comandos de esta conversacion. Si te hace falta, vuelve a correr el comando.");
     }
     const destino = salida ?? this.resolver(ruta);
-    if (!existsSync(destino) || !statSync(destino).isFile()) {
+    const estado = statSync(destino, { throwIfNoEntry: false });
+    if (!estado || !estado.isFile()) {
       const sug = this.sugerirRutaCercana(ruta);
       return fallido(
         sug !== null
@@ -716,6 +720,7 @@ export class Caja {
           : `ERROR: no existe ${ruta}`,
       );
     }
+    const firmaActual = firmaDeEstado(estado);
 
     // Se pregunta ANTES de leer, y por eso solo mira los primeros 8 KB: cargar
     // 3 MB de binario en memoria para luego decidir que no servian es el gasto
@@ -815,7 +820,7 @@ export class Caja {
     // claves de verdad -- una fuga no: algo peor, perderlas.
     // Una salida guardada tampoco: no hay nada que se pueda escribir encima de ella.
     // `sinApuntar` (subagente `explorar`): no contamina `leidos` del agente principal.
-    if (!secreto && salida === null && !opciones.sinApuntar) this.apuntarLeido(destino, arranque, ultima);
+    if (!secreto && salida === null && !opciones.sinApuntar) this.apuntarLeido(destino, arranque, ultima, firmaActual);
 
     const avisoSecreto = secreto
       ? `(Este archivo guarda claves: los valores van TAPADOS, asi que no los has ` +
@@ -832,6 +837,111 @@ export class Caja {
 
     return resultado(false, [{ es: "texto", texto: `${avisoSecreto}${ruta}: lineas ${arranque}-${ultima} de ${total}\n` +
       cuerpo.join("\n") + cola }], { lectura: { desde: arranque, hasta: ultima, total } });
+  }
+
+  /**
+   * Lee directamente una declaracion concreta (`simbolo`) ESTRICTAMENTE dentro de `ruta`,
+   * ahorrando el paso `ver_codigo(definicion)` + `leer_archivo(desde, hasta)`.
+   *
+   * Seguridad: `ruta` es obligatoria y nunca sigue imports a otros archivos (0 bypass de
+   * `deny` o fuera de caja). Delega la lectura final `[desde - 2, hasta + 2]` a `leerArchivo`
+   * para heredar topes en 3 ejes, ocultacion de secretos, `datos.lectura` y `Caja.leidos`.
+   */
+  async leerSimbolo(
+    ruta: string,
+    simbolo: string,
+    opciones: { sinApuntar?: boolean; corte?: AbortSignal } = {},
+  ): Promise<Resultado> {
+    const limpio = simbolo.trim();
+    if (!limpio) {
+      return fallido(
+        "ERROR: `simbolo` no puede estar vacio. Indica el nombre del simbolo (o `Clase.metodo`) o quita `simbolo`.",
+      );
+    }
+    const salida = this.shell.salidaPropia(ruta);
+    if (salida === null && this.shell.esDeLasSalidas(ruta)) {
+      return fallido(
+        `ERROR: ${ruta} no es de esta conversacion (o ya se borro): de las salidas guardadas solo se leen ` +
+          "las de los comandos de esta conversacion. Si te hace falta, vuelve a correr el comando.",
+      );
+    }
+    const destino = salida ?? this.resolver(ruta);
+    const estado = statSync(destino, { throwIfNoEntry: false });
+    if (!estado || !estado.isFile()) {
+      const sug = this.sugerirRutaCercana(ruta);
+      return fallido(
+        sug !== null
+          ? `ERROR: no existe ${ruta} (¿quisiste decir \`${sug}\`? Revisa los caracteres sobrantes en la ruta).`
+          : `ERROR: no existe ${ruta}`,
+      );
+    }
+    const motivo = lectura.motivoNoTexto(destino);
+    if (motivo) {
+      return fallido(
+        `ERROR: no puedo leer ${ruta}: ${motivo}. Si buscas algo dentro, usa \`buscar\`; para ver que hay al lado, \`listar\`.`,
+      );
+    }
+    if (opciones.corte?.aborted) throw new Error("Interrumpido por el usuario.");
+
+    const secreto = lectura.esSecreto(ruta);
+    if (!secreto && !visionApagada() && salida === null) {
+      const hallazgo = await this.visionPara(destino).localizarSimboloEnArchivo(destino, limpio, opciones.corte);
+      if (hallazgo.tipo === "encontrado") {
+        return this.leerArchivo(ruta, {
+          desde: Math.max(1, hallazgo.desde - 2),
+          hasta: hallazgo.hasta + 2,
+          sinApuntar: opciones.sinApuntar,
+        });
+      }
+      if (hallazgo.tipo === "importado") {
+        return fallido(
+          `ERROR: \`${limpio}\` no se declara en ${ruta}, sino que se importa desde \`${hallazgo.archivoRelativo}\` ` +
+            `(como \`${hallazgo.simbolo}\`). Para leerlo, llama a \`leer_archivo\` con ` +
+            `\`ruta: "${hallazgo.archivoRelativo}"\` y \`simbolo: "${hallazgo.simbolo}"\`.`,
+        );
+      }
+      if (hallazgo.tipo === "ambiguo") {
+        return fallido(
+          `ERROR: \`${limpio}\` es ambiguo en ${ruta} (hay ${hallazgo.variantes.length} declaraciones distintas). ` +
+            `Especifica cual con \`simbolo\`: ${hallazgo.variantes.join(", ")}.`,
+        );
+      }
+      if (hallazgo.tipo === "roto") {
+        return fallido(
+          `ERROR: ${ruta} no se pudo analizar por un error de sintaxis (${hallazgo.error.codigo} en la linea ` +
+            `${hallazgo.error.linea}: ${hallazgo.error.texto}). Lee el trozo con \`desde\`/\`hasta\` o usa \`buscar\`.`,
+        );
+      }
+      if (hallazgo.tipo === "no_encontrado") {
+        const parecidos = hallazgo.parecidos.length ? ` Se parecen: ${hallazgo.parecidos.join(", ")}.` : "";
+        return fallido(
+          `ERROR: no encuentro ninguna declaracion de \`${limpio}\` en ${ruta}.${parecidos} ` +
+            "Usa `esquema: true` o `buscar` para localizarlo.",
+        );
+      }
+      // `no_soportado` o `fallo` de Vision: cae al fallback unificado de `lectura.esquema()`.
+    }
+
+    let lineas = readFileSync(destino, "utf8").split(/\r?\n/);
+    if (secreto) lineas = lineas.map(lectura.ocultar);
+    const encontrado = localizarSimboloPorEsquema(lineas, ruta, limpio);
+    if (encontrado.tipo === "encontrado") {
+      return this.leerArchivo(ruta, {
+        desde: Math.max(1, encontrado.desde - 2),
+        hasta: Math.min(lineas.length, encontrado.hasta + 2),
+        sinApuntar: opciones.sinApuntar,
+      });
+    }
+    if (encontrado.tipo === "ambiguo") {
+      return fallido(
+        `ERROR: \`${limpio}\` es ambiguo en ${ruta} (coincide en ${encontrado.variantes.join(", ")}). ` +
+          "Acota con `Clase.metodo`, `esquema: true` o `buscar`.",
+      );
+    }
+    return fallido(
+      `ERROR: no encuentro ninguna declaracion de \`${limpio}\` en ${ruta}. ` +
+        "Usa `esquema: true` o `buscar` para localizarlo.",
+    );
   }
 
   /**
@@ -924,13 +1034,23 @@ export class Caja {
   escribirArchivo(ruta: string, contenido: string): Resultado {
     this.ultimoCambio = null;
     const destino = this.resolver(ruta);
-    if (existsSync(destino) && !this.vistoEntero(destino)) {
-      const cuantas = readFileSync(destino, "utf8").split(/\r?\n/).length;
-      const visto = this.leidos.has(destino) ? "solo has visto una parte" : "no lo has leido";
-      return fallido(`ERROR: ${ruta} ya existe (${cuantas} lineas) y ${visto} en esta sesion. ` +
-        `Para cambiar un trozo usa editar_archivo, que es lo normal y no necesita esto; ` +
-        `si de verdad quieres reemplazarlo entero, leelo entero antes con leer_archivo ` +
-        `(por tramos vale: desde=1, luego desde=801, y asi).`);
+    if (existsSync(destino)) {
+      const registro = this.leidos.get(destino);
+      const firmaActual = firmaDeArchivo(destino);
+      if (registro !== undefined && firmaActual !== null && registro.firma !== firmaActual) {
+        return fallido(
+          `ERROR: ${ruta} cambio en disco desde la ultima vez que lo leiste. ` +
+            `Vuelve a leerlo con \`leer_archivo\` antes de sobrescribirlo para no pisar cambios externos.`,
+        );
+      }
+      if (!this.vistoEntero(destino)) {
+        const cuantas = readFileSync(destino, "utf8").split(/\r?\n/).length;
+        const visto = this.leidos.has(destino) ? "solo has visto una parte" : "no lo has leido";
+        return fallido(`ERROR: ${ruta} ya existe (${cuantas} lineas) y ${visto} en esta sesion. ` +
+          `Para cambiar un trozo usa editar_archivo, que es lo normal y no necesita esto; ` +
+          `si de verdad quieres reemplazarlo entero, leelo entero antes con leer_archivo ` +
+          `(por tramos vale: desde=1, luego desde=801, y asi).`);
+      }
     }
     // Lo que habia, para contar el cambio. Si no se deja leer, no se cuenta: un
     // null diria que lo creo, y no es verdad.
@@ -951,8 +1071,11 @@ export class Caja {
 
     if (antes !== undefined) this.ultimoCambio = { antes, despues: contenido };
     this.tocados.add(destino);
-    // Lo acaba de escribir: sabe que hay dentro, entero y sin huecos.
-    this.leidos.set(destino, [[1, Math.max(1, contenido.split("\n").length)]]);
+    // Lo acaba de escribir: sabe que hay dentro, entero y sin huecos, con la nueva firma en disco.
+    this.leidos.set(destino, {
+      tramos: [[1, Math.max(1, contenido.split(/\r?\n/).length)]],
+      firma: firmaDeArchivo(destino) ?? "",
+    });
     // La primera linea ya la cuenta el diff de la ventana; lo de fuera de la carpeta, no.
     return resultado(false, [
       { es: "loDiceElDiff", texto: `Escrito ${ruta} (${contenido.length} caracteres)` },
@@ -964,14 +1087,23 @@ export class Caja {
   editarArchivo(ruta: string, cambio: edicion.Edicion): Resultado {
     this.ultimoCambio = null;
     const destino = this.resolver(ruta);
-    if (!existsSync(destino) || !statSync(destino).isFile()) {
+    const estado = statSync(destino, { throwIfNoEntry: false });
+    if (!estado || !estado.isFile()) {
       const sug = this.sugerirRutaCercana(ruta);
       const pista = sug !== null ? ` ¿Quisiste decir \`${sug}\`? Revisa los caracteres sobrantes en la ruta.` : "";
       return fallido(`ERROR: no existe ${ruta}.${pista} Para crearlo desde cero usa escribir_archivo.`);
     }
-    if (!this.leidos.has(destino)) {
+    const registro = this.leidos.get(destino);
+    if (!registro) {
       return fallido(`ERROR: no has leido ${ruta} en esta sesion. Leelo primero con leer_archivo: ` +
         `editar de memoria cambia lo que no era.`);
+    }
+    const firmaActual = firmaDeEstado(estado);
+    if (registro.firma !== firmaActual) {
+      return fallido(
+        `ERROR: ${ruta} cambio en disco desde la ultima vez que lo leiste. ` +
+          `Vuelve a leerlo con \`leer_archivo\` antes de editarlo para no pisar cambios externos.`,
+      );
     }
 
     const tapar = lectura.esSecreto(ruta) ? lectura.ocultar : undefined;
@@ -985,6 +1117,22 @@ export class Caja {
       if (error instanceof edicion.EdicionImposible) return fallido(`ERROR: ${error.message}`);
       throw error;
     }
+
+    // Actualiza la firma tras guardar para no disparar falso stale read en la 2.a edicion
+    // consecutiva; conserva la condicion de visto entero o lectura parcial sin inflarla.
+    const lineasAntes = archivo.contenido.split("\n").length;
+    const lineasDespues = hecho.contenido.split("\n").length;
+    const vistoAntesEntero = tramosCubrenTotal(registro.tramos, lineasAntes);
+    const tramosNuevos: Tramo[] = vistoAntesEntero
+      ? [[1, Math.max(1, lineasDespues)]]
+      : registro.tramos.map(([d, h]) => [
+          d,
+          lineasDespues < lineasAntes ? Math.min(h, Math.max(d, lineasDespues - 1)) : h,
+        ]);
+    this.leidos.set(destino, {
+      tramos: tramosNuevos,
+      firma: firmaDeArchivo(destino) ?? firmaActual,
+    });
 
     // Los dos en LF y sin BOM (`edicion.cargar`): el diff ve lo que ve un editor.
     this.ultimoCambio = { antes: archivo.contenido, despues: hecho.contenido };
@@ -1034,29 +1182,35 @@ export class Caja {
     }
     // Un archivo de claves no lo ha visto (le llega tapado), y lo que mas suele
     // ignorar el `.gitignore` es justo eso: moverlo es perderlo de vista.
-    if (statSync(fuente).isFile() && lectura.esSecreto(origen)) return noSeTocaUnSecreto(origen);
+    const estadoFuente = statSync(fuente);
+    if (estadoFuente.isFile() && lectura.esSecreto(origen)) return noSeTocaUnSecreto(origen);
     if (existsSync(meta)) {
       return fallido(`ERROR: ${destino} ya existe y no lo piso. Elige otro nombre, o borralo ` +
         `antes con borrar si de verdad quieres reemplazarlo.`);
     }
-    if (statSync(fuente).isDirectory() && dentroDe(fuente, meta)) {
+    if (estadoFuente.isDirectory() && dentroDe(fuente, meta)) {
       return fallido(`ERROR: ${destino} esta dentro de ${origen}; una carpeta no se puede mover ` +
         `dentro de si misma.`);
     }
+    const firmaFuenteAntes = estadoFuente.isFile() ? firmaDeEstado(estadoFuente) : null;
 
     mkdirSync(path.dirname(meta), { recursive: true });
     renameSync(fuente, meta);
 
-    // La marca de leido viaja con el archivo: si no viajara, el agente que
-    // acaba de leer y mover se comeria un "no lo has leido" en la edicion
-    // siguiente -- un paso perdido por contabilidad nuestra, no por error suyo.
-    for (const [guardado, tramos] of [...this.leidos]) {
+    // La marca de leido (tramos y firma) viaja con el archivo: si no viajara, el agente
+    // que acaba de leer y mover se comeria un "no lo has leido" en la edicion siguiente.
+    // Si la firma ya estaba obsoleta antes de mover, no se refresca al destino.
+    for (const [guardado, registro] of [...this.leidos]) {
       if (guardado === fuente) {
         this.leidos.delete(guardado);
-        this.leidos.set(meta, tramos);
+        const firmaMeta =
+          firmaFuenteAntes !== null && registro.firma === firmaFuenteAntes
+            ? (firmaDeArchivo(meta) ?? registro.firma)
+            : registro.firma;
+        this.leidos.set(meta, { tramos: registro.tramos, firma: firmaMeta });
       } else if (guardado.startsWith(fuente + path.sep)) {
         this.leidos.delete(guardado);
-        this.leidos.set(path.join(meta, path.relative(fuente, guardado)), tramos);
+        this.leidos.set(path.join(meta, path.relative(fuente, guardado)), registro);
       }
     }
     this.tocados.add(fuente);
@@ -1718,3 +1872,149 @@ export function banderasDeCaja(raiz: string, versionNode = process.versions.node
   // Una bandera por carpeta: [medido, 02-11, Node v22.23] repetida, suma.
   return ["--permission", "--allow-fs-read=*", ...[raiz, ...otras].map((c) => `--allow-fs-write=${c}`)];
 }
+
+/** Firma de archivo para detectar cambios externos (stale read), mismo criterio que `src/hilos.ts`. */
+function firmaDeEstado(estado: { size: number; mtimeMs: number; ino: number }): string {
+  return `${estado.size}:${estado.mtimeMs}:${estado.ino}`;
+}
+
+function firmaDeArchivo(ruta: string): string | null {
+  const estado = statSync(ruta, { throwIfNoEntry: false });
+  return estado ? firmaDeEstado(estado) : null;
+}
+
+function tramosCubrenTotal(tramos: readonly Tramo[], total: number): boolean {
+  let alcance = 0;
+  for (const [desde, hasta] of [...tramos].sort((a, b) => a[0] - b[0])) {
+    if (desde > alcance + 1) return false; // hay un hueco sin ver
+    alcance = Math.max(alcance, hasta);
+  }
+  return alcance >= total;
+}
+
+const TOPE_LINEAS_SIMBOLO_FALLBACK = 120;
+
+function sangriaDe(linea: string): number {
+  let ancho = 0;
+  for (const ch of linea) {
+    if (ch === " ") ancho += 1;
+    else if (ch === "\t") ancho += 4;
+    else break;
+  }
+  return ancho;
+}
+
+/** Extrae el nombre declarado de una entrada devuelta por `lectura.esquema()` (codigo o Markdown). */
+function extraerNombreDeEsquema(texto: string, esMarkdown: boolean): { nombre: string; esContenedor: boolean } | null {
+  if (esMarkdown) {
+    const m = /^#{1,6}\s+(.+?)\s*#*$/.exec(texto);
+    return m ? { nombre: m[1]!.trim(), esContenedor: true } : null;
+  }
+  const contenedor = /\b(?:class|interface|type|enum|struct|trait|namespace|module|record)\s+([A-Za-z_$][\w$]*)/.exec(texto);
+  if (contenedor) return { nombre: contenedor[1]!, esContenedor: true };
+  const impl = /\bimpl(?:\s*<[^>]*>)?\s+(?:[A-Za-z_][\w:<>]*\s+for\s+)?([A-Za-z_][\w$]*)/.exec(texto);
+  if (impl) return { nombre: impl[1]!, esContenedor: true };
+  const goFunc = /\bfunc\s+(?:\([^)]*\)\s+)?([A-Za-z_][\w$]*)/.exec(texto);
+  if (goFunc) return { nombre: goFunc[1]!, esContenedor: false };
+  const fn = /\b(?:async\s+)?(?:function\s*\*?|def|fn)\s+([A-Za-z_$][\w$]*)/.exec(texto);
+  if (fn) return { nombre: fn[1]!, esContenedor: false };
+  const variable = /\b(?:const|let|var|readonly)\s+([A-Za-z_$][\w$]*)/.exec(texto);
+  if (variable) return { nombre: variable[1]!, esContenedor: false };
+  const constantePy = /^([A-Z][A-Z0-9_]*)\s*[:=]/.exec(texto);
+  if (constantePy) return { nombre: constantePy[1]!, esContenedor: false };
+  const metodo = /\b([A-Za-z_$][\w$]*)\s*\(/.exec(texto);
+  if (metodo) return { nombre: metodo[1]!, esContenedor: false };
+  return null;
+}
+
+type HallazgoEsquema =
+  | { tipo: "encontrado"; desde: number; hasta: number }
+  | { tipo: "ambiguo"; variantes: string[] }
+  | { tipo: "no_encontrado" };
+
+/**
+ * Fallback unificado sin `Vision` (Go, Rust, Markdown o `ESCUADRON_SIN_VISION=1`):
+ * busca coincidencia unica en `lectura.esquema()` y toma como `hasta` la linea
+ * anterior a la siguiente entrada de sangria menor o igual (con tope de 120 lineas).
+ */
+function localizarSimboloPorEsquema(lineas: string[], ruta: string, simbolo: string): HallazgoEsquema {
+  const entradas = lectura.esquema(lineas, ruta);
+  if (!entradas.length) return { tipo: "no_encontrado" };
+  const esMarkdown = /\.(md|markdown|mdx)$/i.test(ruta);
+  const buscado = esMarkdown ? simbolo.trim() : simbolo.trim().replace(/\(\)$/, "");
+  if (!buscado) return { tipo: "no_encontrado" };
+
+  interface EntradaAnalizada {
+    indice: number;
+    linea: number;
+    sangria: number;
+    nombre: string;
+    contenedor: string;
+  }
+
+  const pila: Array<{ sangria: number; nombre: string }> = [];
+  const analizadas: EntradaAnalizada[] = [];
+  for (let i = 0; i < entradas.length; i++) {
+    const [numLinea, texto] = entradas[i]!;
+    const sangria = sangriaDe(lineas[numLinea - 1] ?? "");
+    while (pila.length > 0 && pila[pila.length - 1]!.sangria >= sangria) pila.pop();
+    const extraido = extraerNombreDeEsquema(texto, esMarkdown);
+    if (extraido !== null) {
+      const contenedor = pila.map((p) => p.nombre).join(".");
+      analizadas.push({ indice: i, linea: numLinea, sangria, nombre: extraido.nombre, contenedor });
+      if (extraido.esContenedor) pila.push({ sangria, nombre: extraido.nombre });
+    }
+  }
+
+  const punto = esMarkdown ? -1 : buscado.lastIndexOf(".");
+  const nom = punto < 0 ? buscado : buscado.slice(punto + 1);
+  const cont = punto < 0 ? null : buscado.slice(0, punto);
+
+  let coincidencias = analizadas.filter((e) => {
+    if (esMarkdown) return e.nombre.toLowerCase() === nom.toLowerCase();
+    return (
+      e.nombre === nom &&
+      (cont === null || e.contenedor === cont || e.contenedor.endsWith(`.${cont}`))
+    );
+  });
+
+  if (!coincidencias.length && esMarkdown) {
+    coincidencias = analizadas.filter((e) => e.nombre.toLowerCase().includes(nom.toLowerCase()));
+  }
+  if (!coincidencias.length) return { tipo: "no_encontrado" };
+
+  // Agrupa sobrecargas consecutivas del mismo `(contenedor, nombre)`.
+  const grupos = new Map<string, EntradaAnalizada[]>();
+  for (const c of coincidencias) {
+    const clave = `${c.contenedor}|${c.nombre}`;
+    const lista = grupos.get(clave) ?? [];
+    lista.push(c);
+    grupos.set(clave, lista);
+  }
+  if (grupos.size > 1) {
+    const variantes = [...grupos.values()].map((g) => {
+      const primero = g[0]!;
+      const etiqueta = primero.contenedor ? `${primero.contenedor}.${primero.nombre}` : primero.nombre;
+      return `${etiqueta} (linea ${primero.linea})`;
+    });
+    return { tipo: "ambiguo", variantes };
+  }
+
+  const grupo = [...grupos.values()][0]!;
+  const primero = grupo[0]!;
+  const ultimo = grupo[grupo.length - 1]!;
+  const desde = primero.linea;
+  let hasta = lineas.length;
+  for (let j = ultimo.indice + 1; j < entradas.length; j++) {
+    const sigLinea = entradas[j]![0];
+    const sigSangria = sangriaDe(lineas[sigLinea - 1] ?? "");
+    if (sigSangria <= ultimo.sangria) {
+      hasta = sigLinea - 1;
+      break;
+    }
+  }
+  while (hasta > desde && !(lineas[hasta - 1] ?? "").trim()) hasta--;
+  const hastaTope = Math.min(hasta, desde + TOPE_LINEAS_SIMBOLO_FALLBACK - 1);
+  return { tipo: "encontrado", desde, hasta: Math.max(desde, hastaTope) };
+}
+

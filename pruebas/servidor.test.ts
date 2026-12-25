@@ -1175,6 +1175,7 @@ describe("elegir la carpeta desde la ventana", () => {
       // Y la caja de A vuelve sin trabajos: si se vuelve a ella, `jobs` no los ve.
       expect((await banco.caja.correr("jobs")).texto).not.toContain("[1]");
     } finally {
+      for (const c of cajas.values()) c.cerrarVision();
       // Lo mata y espera: en Windows, mientras muere tiene tomada la carpeta y el `rmSync` daba EPERM.
       if (sigueVivo(pid)) process.kill(pid);
       for (let i = 0; i < 50 && sigueVivo(pid); i++) await esperar(100);

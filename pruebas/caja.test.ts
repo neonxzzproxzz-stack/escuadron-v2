@@ -3287,6 +3287,7 @@ describe("editar: todo o nada, y por texto exacto", () => {
 
     it("con `viejo` igual a `nuevo`, lo dice y no toca el disco", () => {
       const fecha = conFechaVieja("app.ts");
+      caja().leerArchivo("app.ts"); // refresca la firma tras poner la fecha vieja de prueba
       caja().tocados.clear(); // el `beforeEach` lo escribio
       const salida = caja().editarArchivo("app.ts", { viejo: "const b = 2", nuevo: "const b = 2" }).texto;
       expect(salida).toMatch(/^ERROR/);
@@ -3299,10 +3300,11 @@ describe("editar: todo o nada, y por texto exacto", () => {
 
     it("tambien si solo cambia el final de linea, que el archivo no ve", () => {
       writeFileSync(dentro("windows.ts"), "uno\r\ndos\r\n", "utf8");
-      caja().leerArchivo("windows.ts");
       const fecha = conFechaVieja("windows.ts");
+      caja().leerArchivo("windows.ts");
       const salida = caja().editarArchivo("windows.ts", { viejo: "uno\r\ndos", nuevo: "uno\ndos" }).texto;
       expect(salida).toMatch(/^ERROR/);
+      expect(salida).toContain("No cambia nada");
       expect(statSync(dentro("windows.ts")).mtimeMs).toBe(fecha);
     });
   });
@@ -3902,3 +3904,154 @@ describe("fuera de la carpeta de trabajo, con permiso", () => {
     ]);
   });
 });
+
+describe("deteccion de lecturas obsoletas (stale read) en Caja.leidos", () => {
+  it("editarArchivo rechaza si el archivo cambio en disco tras leerlo (incluso con el mismo tamano)", () => {
+    writeFileSync(dentro("a.txt"), "hola mundo\n", "utf8");
+    caja().leerArchivo("a.txt");
+    // Mismo tamano, distinto contenido y mtime cambiado externamente.
+    const ruta = dentro("a.txt");
+    writeFileSync(ruta, "chau mundo\n", "utf8");
+    const nuevoTiempo = new Date(Date.now() + 5_000);
+    utimesSync(ruta, nuevoTiempo, nuevoTiempo);
+
+    const res = caja().editarArchivo("a.txt", { viejo: "mundo", nuevo: "gente" });
+    expect(res.datos.fallo).toBe(true);
+    expect(res.texto).toMatch(/cambio en disco|leer_archivo/i);
+    expect(readFileSync(ruta, "utf8")).toBe("chau mundo\n");
+
+    // Releer actualiza la firma y permite editar.
+    caja().leerArchivo("a.txt");
+    const ok = caja().editarArchivo("a.txt", { viejo: "chau", nuevo: "buen" });
+    expect(ok.datos.fallo).toBe(false);
+    expect(readFileSync(ruta, "utf8")).toBe("buen mundo\n");
+  });
+
+  it("dos editarArchivo consecutivos no disparan falso stale read", () => {
+    writeFileSync(dentro("seg.txt"), "uno\ndos\ntres\n", "utf8");
+    caja().leerArchivo("seg.txt");
+    expect(caja().editarArchivo("seg.txt", { viejo: "uno", nuevo: "UNO" }).datos.fallo).toBe(false);
+    expect(caja().editarArchivo("seg.txt", { viejo: "dos", nuevo: "DOS" }).datos.fallo).toBe(false);
+    expect(readFileSync(dentro("seg.txt"), "utf8")).toBe("UNO\nDOS\ntres\n");
+  });
+
+  it("escribirArchivo sobre archivo existente rechaza si cambio en disco desde que se leyo", () => {
+    writeFileSync(dentro("b.txt"), "linea 1\nlinea 2\n", "utf8");
+    caja().leerArchivo("b.txt");
+    const ruta = dentro("b.txt");
+    writeFileSync(ruta, "externo\nlinea 2\n", "utf8");
+    const futuro = new Date(Date.now() + 5_000);
+    utimesSync(ruta, futuro, futuro);
+
+    const res = caja().escribirArchivo("b.txt", "nuevo contenido\n");
+    expect(res.datos.fallo).toBe(true);
+    expect(res.texto).toMatch(/cambio en disco|leer_archivo/i);
+    expect(readFileSync(ruta, "utf8")).toBe("externo\nlinea 2\n");
+  });
+
+  it("apuntarLeido invalida tramos viejos si cambia la firma entre lecturas por tramos", () => {
+    const lineas = Array.from({ length: 20 }, (_, i) => `linea ${i + 1}`).join("\n");
+    const ruta = dentro("tramos.txt");
+    writeFileSync(ruta, lineas, "utf8");
+    // Lee primera mitad de version 1
+    caja().leerArchivo("tramos.txt", { desde: 1, hasta: 10 });
+    // Cambia en disco externamente (version 2)
+    writeFileSync(ruta, lineas.replace("linea 1\n", "CAMBIO!\n"), "utf8");
+    const futuro = new Date(Date.now() + 5_000);
+    utimesSync(ruta, futuro, futuro);
+    // Lee segunda mitad de version 2: NO debe combinarse con el tramo viejo [1,10] para aprobar escribirArchivo
+    caja().leerArchivo("tramos.txt", { desde: 11, hasta: 20 });
+
+    const res = caja().escribirArchivo("tramos.txt", "piso entero\n");
+    expect(res.datos.fallo).toBe(true);
+    expect(res.texto).toContain("solo has visto una parte");
+  });
+
+  it("mover migra tramos y firma, y permite editar el archivo movido sin falso stale read", () => {
+    writeFileSync(dentro("orig.txt"), "alfa\nbeta\n", "utf8");
+    caja().leerArchivo("orig.txt");
+    expect(caja().mover("orig.txt", "dest.txt").datos.fallo).toBe(false);
+    const edit = caja().editarArchivo("dest.txt", { viejo: "alfa", nuevo: "ALFA" });
+    expect(edit.datos.fallo).toBe(false);
+    expect(readFileSync(dentro("dest.txt"), "utf8")).toBe("ALFA\nbeta\n");
+  });
+});
+
+describe("leer_archivo con simbolo (validacion y fallback sin Vision)", () => {
+  it("rechaza combinar simbolo con desde, hasta o esquema", async () => {
+    writeFileSync(dentro("a.go"), "package main\nfunc hola() {}\n", "utf8");
+    for (const args of [
+      { ruta: "a.go", simbolo: "hola", desde: 1 },
+      { ruta: "a.go", simbolo: "hola", hasta: 2 },
+      { ruta: "a.go", simbolo: "hola", esquema: true },
+    ]) {
+      const res = await ejecutarHerramienta(caja(), "leer_archivo", args);
+      expect(res.datos.fallo).toBe(true);
+      expect(res.texto).toMatch(/simbolo/i);
+    }
+  });
+
+  it("lee un simbolo en Go y Rust usando el fallback de esquema() con tope y apunta lectura", async () => {
+    writeFileSync(
+      dentro("srv.go"),
+      [
+        "package main",
+        "",
+        "func primera() int {",
+        "  return 1",
+        "}",
+        "",
+        "func objetivo(x int) int {",
+        "  y := x * 2",
+        "  return y + 1",
+        "}",
+        "",
+        "func ultima() int {",
+        "  return 3",
+        "}",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const res = await ejecutarHerramienta(caja(), "leer_archivo", { ruta: "srv.go", simbolo: "objetivo" });
+    expect(res.datos.fallo).toBe(false);
+    expect(res.texto).toContain("func objetivo(x int) int");
+    expect(res.texto).toContain("return y + 1");
+    expect(res.texto).not.toContain("return 3");
+    expect(res.datos.lectura).toBeDefined();
+    expect(caja().leidos.size).toBe(1);
+  });
+
+  it("funciona tambien con ESCUADRON_SIN_VISION=1 usando el fallback de esquema()", async () => {
+    writeFileSync(
+      dentro("util.ts"),
+      [
+        "export function primera() {",
+        "  return 1;",
+        "}",
+        "// separador 1",
+        "// separador 2",
+        "",
+        "export function segunda() {",
+        "  return 2;",
+        "}",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const antes = process.env["ESCUADRON_SIN_VISION"];
+    process.env["ESCUADRON_SIN_VISION"] = "1";
+    try {
+      const res = await ejecutarHerramienta(caja(), "leer_archivo", { ruta: "util.ts", simbolo: "segunda" });
+      expect(res.datos.fallo).toBe(false);
+      expect(res.texto).toContain("export function segunda()");
+      expect(res.texto).toContain("return 2;");
+      expect(res.texto).not.toContain("return 1;");
+      expect(caja().visionAbierta).toBe(false);
+    } finally {
+      if (antes === undefined) delete process.env["ESCUADRON_SIN_VISION"];
+      else process.env["ESCUADRON_SIN_VISION"] = antes;
+    }
+  });
+});
+

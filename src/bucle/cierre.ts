@@ -307,7 +307,7 @@ export function fallidasEn(llamadas: LlamadaDeHerramienta[], datos: ReadonlyMap<
     if (nombre === "plan" || nombre === "terminar" || suyos === undefined || !suyos.fallo) return [];
     let pista = "";
     try {
-      pista = pistaDe(JSON.parse(llamada.function.arguments || "{}") as Record<string, unknown>);
+      pista = pistaDe(JSON.parse(llamada.function.arguments || "{}") as Record<string, unknown>, nombre);
     } catch {
       // Unos argumentos cortados: va el nombre solo.
     }

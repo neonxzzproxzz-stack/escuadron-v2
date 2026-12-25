@@ -256,7 +256,7 @@ export function lecturaEnParalelo(llamada: LlamadaDeHerramienta, caja: Caja, reg
     llamada,
     nombre,
     args: crudos,
-    fila: { nombre, pista: pistaDe(crudos), ...descripcionDe(nombre, crudos) },
+    fila: { nombre, pista: pistaDe(crudos, nombre), ...descripcionDe(nombre, crudos) },
   };
 }
 
