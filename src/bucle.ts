@@ -154,8 +154,9 @@ const NO_VERIFICAN = new Set([
  *
  * Estrecho a proposito: solo cuando TODOS los argumentos son de esta lista. Con un
  * guion delante (`node a.js --version`) la bandera es del guion y si se ejecuta;
- * `-e`, `-c` y `-m` ejecutan. Solo los interpretes: un programa de fuera aprobado
- * por la persona que sale con 0 abre el freno (usuario, 02-11).
+ * `-e`/`-p` en Node y `-c`/`-m <modulo>` en Python ejecutan (salvo los chequeos
+ * solo-sintaxis filtrados aparte en `esSoloSintaxis`). Solo los interpretes: un
+ * programa de fuera aprobado por la persona que sale con 0 abre el freno (usuario, 02-11).
  */
 const DE_NODE = new Set(["-v", "--version", "-h", "--help", "--v8-options"]);
 const DE_PYTHON = new Set(["-V", "-VV", "--version", "-h", "-?", "--help", "--help-env", "--help-xoptions", "--help-all"]);
@@ -165,6 +166,17 @@ const SOBRE_SI_MISMO: Readonly<Record<string, ReadonlySet<string>>> = {
   python3: DE_PYTHON,
   py: DE_PYTHON,
 };
+
+/** Opciones de Node que consumen el argumento siguiente (sin `=`) antes del guion. */
+const NODE_CON_VALOR = new Set([
+  "-r", "--require", "--import", "-C", "--conditions", "--env-file", "--env-file-if-exists",
+  "--loader", "--experimental-loader", "--input-type", "--title", "--redirect-warnings",
+  "--diagnostic-dir", "--cpu-prof-dir", "--heap-prof-dir",
+]);
+/** Opciones de Python que consumen el argumento siguiente (sin `=`) antes de `-m` o el guion. */
+const PYTHON_CON_VALOR = new Set(["-W", "-X", "--check-hash-based-pycs"]);
+/** Modulos de Python que solo compilan/parsean sintaxis sin ejecutar el programa. */
+const MODULOS_SOLO_SINTAXIS = new Set(["py_compile", "compileall"]);
 
 export interface Respuesta {
   texto: string;
@@ -393,27 +405,104 @@ export function esCodigo(ruta: string): boolean {
  * comprobado [medido, 31-10]. Lo de delante en la misma linea si cuenta
  * (`node servidor.js & node cliente.js`): el codigo es el suyo.
  */
-export function verificaAlgo(comando: string): boolean {
+export type ClaseVerificacion = "ejecuta" | "solo_sintaxis" | "no_verifica";
+
+/**
+ * Clasifica una linea de `correr` segun demuestre ejecucion real de codigo,
+ * compruebe solo la sintaxis (`node -c`/`--check`, `python -m py_compile`/`compileall`),
+ * o no verifique nada. Si en una misma linea en primer plano hay un chequeo de
+ * sintaxis y luego una ejecucion real (`node -c a.js && node a.js`), gana `"ejecuta"`.
+ */
+export function clasificarVerificacion(comando: string): ClaseVerificacion {
   try {
     const delante = analizar(comando).filter((cadena) => !cadena.fondo);
-    return delante.some((cadena) => cadena.tuberias.some((t) => t.comandos.some(ejecutaCodigo)));
+    let vioSoloSintaxis = false;
+    for (const cadena of delante) {
+      for (const tuberia of cadena.tuberias) {
+        for (const cmd of tuberia.comandos) {
+          if (ejecutaCodigo(cmd)) return "ejecuta";
+          if (esSoloSintaxis(cmd)) vioSoloSintaxis = true;
+        }
+      }
+    }
+    return vioSoloSintaxis ? "solo_sintaxis" : "no_verifica";
   } catch (error) {
-    if (error instanceof ErrorDeShell) return false;
+    if (error instanceof ErrorDeShell) return "no_verifica";
     throw error;
   }
 }
 
+export function verificaAlgo(comando: string): boolean {
+  return clasificarVerificacion(comando) === "ejecuta";
+}
+
 /**
- * Si ese comando de la linea ejecuta algo: ni es de mirar (`NO_VERIFICAN`) ni le
- * pregunta al interprete por si mismo (`SOBRE_SI_MISMO`). Uno con solo asignaciones
- * no ejecuta nada. Un argumento en una variable no se sabe cual es: cuenta como
- * ejecutar, como antes.
+ * Si un comando del interprete solo parsea/compila sintaxis sin ejecutar una linea
+ * del codigo (`node -c`/`--check`, `python -m py_compile`/`compileall`).
+ *
+ * Conservador: si aparece un argumento no literal (variable), `--`, `-e`/`-p` en
+ * Node, `-c` en Python o el primer argumento posicional (el guion del usuario),
+ * se detiene y devuelve `false` para no dar falsos positivos (`node a.js -c` o
+ * `python a.py -m py_compile` pasan la bandera al guion y SI verifican).
+ */
+function esSoloSintaxis(comando: Comando): boolean {
+  const programa = comando.palabras[0];
+  if (!programa) return false;
+  const nombre = nombreDelPrograma(literal(programa) ?? "");
+  const argumentos = comando.palabras.slice(1);
+
+  if (nombre === "node") {
+    for (let i = 0; i < argumentos.length; i++) {
+      const valor = literal(argumentos[i]!);
+      if (valor === null || valor === "--") return false;
+      if (valor === "-c" || valor === "--check") return true;
+      if (valor === "-e" || valor === "--eval" || valor === "-p" || valor === "--print") return false;
+      if (NODE_CON_VALOR.has(valor)) {
+        i++;
+        continue;
+      }
+      if (!valor.startsWith("-")) return false;
+    }
+    return false;
+  }
+
+  if (nombre === "python" || nombre === "python3" || nombre === "py") {
+    for (let i = 0; i < argumentos.length; i++) {
+      const valor = literal(argumentos[i]!);
+      if (valor === null || valor === "--") return false;
+      if (valor === "-m") {
+        const modulo = i + 1 < argumentos.length ? literal(argumentos[i + 1]!) : null;
+        return modulo !== null && MODULOS_SOLO_SINTAXIS.has(modulo);
+      }
+      if (valor.startsWith("-m") && valor.length > 2) {
+        return MODULOS_SOLO_SINTAXIS.has(valor.slice(2));
+      }
+      // En Python `-c` (o un grupo corto como `-Bc`) ejecuta codigo en linea.
+      if (valor.startsWith("-") && !valor.startsWith("--") && valor.includes("c")) return false;
+      if (PYTHON_CON_VALOR.has(valor)) {
+        i++;
+        continue;
+      }
+      if (!valor.startsWith("-")) return false;
+    }
+    return false;
+  }
+
+  return false;
+}
+
+/**
+ * Si ese comando de la linea ejecuta algo: ni es de mirar (`NO_VERIFICAN`), ni
+ * solo comprueba sintaxis (`esSoloSintaxis`), ni le pregunta al interprete por
+ * si mismo (`SOBRE_SI_MISMO`). Uno con solo asignaciones no ejecuta nada. Un
+ * argumento en una variable no se sabe cual es: cuenta como ejecutar, como antes.
  */
 function ejecutaCodigo(comando: Comando): boolean {
   const programa = comando.palabras[0];
   if (!programa) return false;
   const nombre = nombreDelPrograma(literal(programa) ?? "");
   if (NO_VERIFICAN.has(nombre)) return false;
+  if (esSoloSintaxis(comando)) return false;
   const banderas = SOBRE_SI_MISMO[nombre];
   const argumentos = comando.palabras.slice(1);
   if (!banderas || !argumentos.length) return true;
@@ -514,13 +603,24 @@ function enCorto(comando: string): string {
  * es la que se ha medido.
  */
 const PREFIJO_SIN_CORRER = "ERROR: todavia no. Escribiste ";
-function frenoSinCorrer(archivos: string[], fallida: CorridaFallida | null): string {
+function frenoSinCorrer(
+  archivos: string[],
+  fallida: CorridaFallida | null,
+  soloSintaxis: string | null = null,
+): string {
   const escritos = archivos.slice(0, 5).join(", ");
-  if (fallida) {
+  if (fallida !== null) {
     return (
       `${PREFIJO_SIN_CORRER}${escritos} y lo ultimo que corriste, \`${enCorto(fallida.comando)}\`, salio con ` +
       `codigo ${fallida.codigo}: eso es un fallo, no una comprobacion. Lee su salida, arregla la causa y vuelve a ` +
       "correrlo; si no lo vas a arreglar, tu resumen tiene que decir que falla y con que codigo."
+    );
+  }
+  if (soloSintaxis !== null) {
+    return (
+      `${PREFIJO_SIN_CORRER}${escritos}, pero \`${enCorto(soloSintaxis)}\` solo comprueba la sintaxis sin ejecutar el codigo. ` +
+      "Ejecutalo con `correr` (probando su salida o sus pruebas) y mira el codigo de salida; " +
+      "si el encargo solo pedia revisar sintaxis, vuelve a llamar a `terminar` explicandolo."
     );
   }
   return (
@@ -1755,6 +1855,8 @@ export class Conversacion implements Motor {
      * decia «no lo has ejecutado», y el cierre, nada.
      */
     let ultimaFallida: CorridaFallida | null = null;
+    /** Ultimo chequeo solo-sintaxis (`node -c`, `py_compile`) que salio con 0 tras escribir codigo. */
+    let ultimoSoloSintaxis: string | null = null;
     let frenadoUnaVez = false;
     /** Si el proyecto declara `"verificar"` en `escuadron.json` y tras tocar archivos aun no ha pasado con 0. */
     const verificarProyecto = reglas.verificar ?? null;
@@ -2321,7 +2423,7 @@ export class Conversacion implements Motor {
             freno = frenoSinVerificarProyecto(verificarProyecto, ultimaFallida);
           } else if (sinVerificar.length && !frenadoUnaVez && maxPasos - paso >= 2) {
             frenadoUnaVez = true;
-            freno = frenoSinCorrer(sinVerificar, ultimaFallida);
+            freno = frenoSinCorrer(sinVerificar, ultimaFallida, ultimoSoloSintaxis);
           } else if (!frenadoPorBasura && maxPasos - paso >= 2) {
             const basura = basuraNueva();
             if (basura.length > 0) {
@@ -2588,7 +2690,7 @@ export class Conversacion implements Motor {
             freno = frenoSinVerificarProyecto(verificarProyecto, ultimaFallida);
           } else if (sinVerificar.length && !frenadoUnaVez && maxPasos - paso >= 2) {
             frenadoUnaVez = true;
-            freno = frenoSinCorrer(sinVerificar, ultimaFallida);
+            freno = frenoSinCorrer(sinVerificar, ultimaFallida, ultimoSoloSintaxis);
           } else if (!frenadoTrasUnFallo && maxPasos - paso >= 2) {
             const fallidas = fallidasEn(llamadas, datosDeLaTanda);
             if (fallidas.length) {
@@ -3032,25 +3134,34 @@ export class Conversacion implements Motor {
         // `terminar` sin ejecutar una linea.
         const comando = String(crudos["comando"] ?? "");
         const ruta = String(crudos["ruta"] ?? "");
-        if (nombre === "correr" && verificaAlgo(comando)) {
+        if (nombre === "correr") {
+          const clase = clasificarVerificacion(comando);
           // Sin codigo no se apunta nada: lo que paso a segundo plano sigue corriendo,
           // y un `ERROR` (un rechazo, un corte) o una senal no dicen con cual acabo.
           const codigo = enSegundoPlano ? null : (datos.correr?.codigo ?? null);
-          if (codigo === 0) {
-            if (!verificado.includes(comando)) verificado.push(comando);
-            sinVerificar.length = 0;
-            ultimaFallida = null;
-            if (verificarProyecto !== null && comandoCumpleVerificacion(comando, verificarProyecto)) {
-              pendienteVerificarProyecto = false;
+          if (clase === "ejecuta") {
+            if (codigo === 0) {
+              if (!verificado.includes(comando)) verificado.push(comando);
+              sinVerificar.length = 0;
+              ultimaFallida = null;
+              ultimoSoloSintaxis = null;
+              if (verificarProyecto !== null && comandoCumpleVerificacion(comando, verificarProyecto)) {
+                pendienteVerificarProyecto = false;
+              }
+            } else if (codigo !== null) {
+              ultimaFallida = { comando, codigo };
             }
-          } else if (codigo !== null) {
-            ultimaFallida = { comando, codigo };
+          } else if (clase === "solo_sintaxis" && codigo === 0) {
+            ultimoSoloSintaxis = comando;
           }
         } else if (
           (nombre === "escribir_archivo" || nombre === "editar_archivo") &&
           !datos.fallo
         ) {
-          if (esCodigo(ruta) && !sinVerificar.includes(ruta)) sinVerificar.push(ruta);
+          if (esCodigo(ruta)) {
+            if (!sinVerificar.includes(ruta)) sinVerificar.push(ruta);
+            ultimoSoloSintaxis = null;
+          }
           if (verificarProyecto !== null) pendienteVerificarProyecto = true;
         } else if ((nombre === "mover" || nombre === "borrar") && !datos.fallo && verificarProyecto !== null) {
           pendienteVerificarProyecto = true;

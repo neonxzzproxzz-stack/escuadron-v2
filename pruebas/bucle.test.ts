@@ -2154,6 +2154,71 @@ describe("que cuenta como verificar", () => {
     expect(frenos[0]?.texto).toContain("no lo has ejecutado");
   }, 30_000);
 
+  it("chequeos solo de sintaxis (node -c/--check, python -m py_compile/compileall) no verifican", () => {
+    for (const linea of [
+      "node -c src/tarifas.js",
+      "node --check src/tarifas.js",
+      "node.exe -c a.js",
+      "node --experimental-strip-types -c a.ts",
+      'node -c src/tarifas.js && echo "Sintaxis OK"',
+      "python -m py_compile app.py",
+      "python3 -B -m py_compile app.py",
+      "py -3 -m py_compile app.py",
+      "python -mpy_compile app.py",
+      "python -m compileall src/",
+    ]) {
+      expect(verificaAlgo(linea), linea).toBe(false);
+    }
+  });
+
+  it("guardianes anti-falso-positivo: -c tras el script, cadenas con ejecucion real, python -c y tsc si verifican", () => {
+    for (const linea of [
+      "node a.js -c",
+      "node a.js --check",
+      "node -c a.js && node a.js",
+      'python -c "import app; assert app.ok()"',
+      "python -m pytest",
+      "python -m unittest",
+      "python a.py -m py_compile",
+      "npx tsc --noEmit",
+    ]) {
+      expect(verificaAlgo(linea), linea).toBe(true);
+    }
+  });
+
+  it("un `node -c` con codigo 0 rebota `terminar` explicando que solo comprueba sintaxis, y permite cerrar tras ejecutar o reconfirmar", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: "console.log('ok')\n" })]),
+      contesta("", [llamada("correr", { comando: "node -c a.js" })]),
+      contesta("", [llamada("terminar", { resumen: "Sintaxis revisada." })]),
+      contesta("", [llamada("correr", { comando: "node a.js" })]),
+      contesta("", [llamada("terminar", { resumen: "Hecho y ejecutado." })]),
+    );
+    await banco.turno("escribe a.js", modelo, 10);
+
+    const terminares = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar");
+    expect(terminares).toHaveLength(1);
+    expect(terminares[0]?.texto).toContain("a.js");
+    expect(terminares[0]?.texto).toContain("solo comprueba la sintaxis");
+    expect(terminares[0]?.texto).toContain("node -c a.js");
+    expect(deTipo(banco.eventos, "aviso").some((a) => a.texto.includes("sin comprobar"))).toBe(false);
+  }, 30_000);
+
+  it("si el encargo solo pedia sintaxis, un segundo `terminar` tras `node -c` cierra sin quedar atrapado", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: "export const x = 1;\n" })]),
+      contesta("", [llamada("correr", { comando: "node -c a.js" })]),
+      contesta("", [llamada("terminar", { resumen: "Sintaxis OK." })]),
+      contesta("", [llamada("terminar", { resumen: "El encargo solo pedia sintaxis; node -c salio con 0." })]),
+    );
+    const fin = await banco.turno("revisa sintaxis de a.js", modelo, 10);
+
+    expect(fin).toContain("sintaxis");
+    const terminares = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar");
+    expect(terminares).toHaveLength(1);
+    expect(terminares[0]?.texto).toContain("solo comprueba la sintaxis");
+  }, 30_000);
+
   it("un `correr` que acaba en ERROR no verifica, aunque lo impreso traiga «codigo de salida: 0»", async () => {
     // [visto al hacer el paso B, 02-11] El codigo se buscaba en TODO el texto: un
     // rechazo a media linea, con lo de antes ya corrido, abria el freno de `terminar`.
