@@ -27,7 +27,9 @@ import type { Evento } from "../src/eventos.js";
 import { HERRAMIENTAS, ejecutarHerramienta } from "../src/herramientas.js";
 import { FIN_DEL_CONTENIDO } from "../src/notas.js";
 import { rutaParaElModelo } from "../src/salidas.js";
-import { TOPE_CARACTERES_LECTURA, TOPE_LINEA_LECTURA } from "../src/lectura.js";
+import {
+  TOPE_CARACTERES_ESQUEMA, TOPE_CARACTERES_LECTURA, TOPE_FILAS_ESQUEMA, TOPE_LINEA_LECTURA,
+} from "../src/lectura.js";
 import * as edicion from "../src/edicion.js";
 
 /** Las lineas de un resultado que van como en `leer_archivo`: numero, `|` y el contenido. */
@@ -2956,6 +2958,49 @@ describe("esquema: el esqueleto antes que el cuerpo", () => {
     const res = caja().leerArchivo("roto.py", { esquema: true });
     expect(res.texto).toContain("def bien");
     expect(res.texto).toMatch(/sintaxis.*4|SyntaxError/i);
+  });
+
+  it("un archivo .js con 300 funciones acota el indice automatico y con esquema: true sin marcarlo como leido", () => {
+    const lineas: string[] = ["const RETENCION = 0.16;"];
+    for (let i = 1; i <= 300; i++) {
+      lineas.push(`export function tarifaZona${i}(base) {`);
+      lineas.push(`  return base * (1 + ${i} / 1000);`);
+      lineas.push(`}`);
+    }
+    caja().escribirArchivo("tarifas.js", lineas.join("\n") + "\n");
+    caja().leidos.clear();
+
+    const directo = caja().leerArchivo("tarifas.js");
+    const explicito = caja().leerArchivo("tarifas.js", { esquema: true });
+    for (const res of [directo, explicito]) {
+      expect(res.datos.lectura).toBeUndefined();
+      expect(res.texto.length).toBeLessThanOrEqual(TOPE_CARACTERES_ESQUEMA + 900);
+      expect(res.texto).toContain("RETENCION");
+      expect(res.texto).toContain(`${TOPE_FILAS_ESQUEMA} de 301 definicion(es)`);
+      expect(res.texto).toContain('`buscar` con `en: "tarifas.js"`');
+      expect(res.texto).not.toContain("tarifaZona250");
+    }
+    expect(caja().leidos.size).toBe(0);
+  });
+
+  it("un archivo .py con 200 def acota la rama Python AST y conserva rangos desde-hasta", () => {
+    const lineas: string[] = [];
+    for (let i = 1; i <= 200; i++) {
+      lineas.push(`def calculo_${i}(x):`);
+      lineas.push(`    return x + ${i}`);
+      lineas.push("");
+    }
+    caja().escribirArchivo("grande.py", lineas.join("\n"));
+    caja().leidos.clear();
+
+    const res = caja().leerArchivo("grande.py", { esquema: true });
+    expect(res.datos.lectura).toBeUndefined();
+    expect(res.texto).toContain("esquema AST");
+    expect(res.texto).toContain("1-2|def calculo_1");
+    expect(res.texto).toContain(`${TOPE_FILAS_ESQUEMA} de 200 definicion(es)`);
+    expect(res.texto).toContain('`buscar` con `en: "grande.py"`');
+    expect(res.texto).not.toContain("calculo_180");
+    expect(res.texto.length).toBeLessThanOrEqual(TOPE_CARACTERES_ESQUEMA + 900);
   });
 });
 

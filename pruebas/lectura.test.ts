@@ -18,7 +18,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 
 import { CajaDePrueba } from "./banco.js";
 import { Caja } from "../src/caja.js";
-import { TOPE_ARCHIVOS, TOPE_LINEA_REGEX, buscar, formatear } from "../src/lectura.js";
+import {
+  TOPE_ARCHIVOS, TOPE_CARACTERES_ESQUEMA, TOPE_FILAS_ESQUEMA, TOPE_LINEA_ESQUEMA, TOPE_LINEA_REGEX,
+  buscar, esquema, formatear, formatearEsquema,
+} from "../src/lectura.js";
 
 /*
  * Git, solo donde la prueba trata de git; y alli, sin plazo.
@@ -547,3 +550,99 @@ describe("buscar en un solo archivo lo ensena entero; en varios, dice como ver e
     }
   });
 });
+
+describe("esquema y formatearEsquema: topes en tres ejes y constantes de nivel superior", () => {
+  it("corta en TOPE_FILAS_ESQUEMA e incluye aviso accionable con buscar y desde", () => {
+    const filas = Array.from({ length: 200 }, (_, i) => ({
+      desde: i * 5 + 1,
+      margen: String(i * 5 + 1).padStart(5),
+      texto: `export function fn${i + 1}() {}`,
+    }));
+    const res = formatearEsquema(filas, {
+      ruta: "src/tarifas.js",
+      totalLineas: 1200,
+      etiqueta: "esquema",
+      pistaRango: "alrededor de su linea",
+    });
+    expect(res.vacio).toBe(false);
+    expect(res.recortado).toBe(true);
+    expect(res.mostradas).toBe(TOPE_FILAS_ESQUEMA);
+    expect(res.total).toBe(200);
+    expect(res.texto).toContain(`${TOPE_FILAS_ESQUEMA} de 200 definicion(es)`);
+    expect(res.texto).toContain(`y ${200 - TOPE_FILAS_ESQUEMA} definicion(es) mas`);
+    expect(res.texto).toContain('`buscar` con `en: "src/tarifas.js"`');
+    const ultimaEsperada = (TOPE_FILAS_ESQUEMA - 1) * 5 + 1;
+    expect(res.texto).toContain(`hasta la linea ${ultimaEsperada} de 1200`);
+    expect(res.texto).toContain(`\`desde: ${ultimaEsperada + 1}\``);
+  });
+
+  it("corta en TOPE_CARACTERES_ESQUEMA antes de alcanzar TOPE_FILAS_ESQUEMA y mete siempre al menos la primera fila", () => {
+    const textoLargo = "export function " + "a".repeat(120) + "() {}";
+    const filas = Array.from({ length: 100 }, (_, i) => ({
+      desde: i + 1,
+      margen: String(i + 1).padStart(5),
+      texto: textoLargo,
+    }));
+    const res = formatearEsquema(filas, {
+      ruta: "src/largo.ts",
+      totalLineas: 500,
+      etiqueta: "esquema",
+      pistaRango: "alrededor de su linea",
+    });
+    expect(res.recortado).toBe(true);
+    expect(res.mostradas).toBeLessThan(100);
+    expect(res.mostradas).toBeGreaterThan(0);
+    // Primera fila entra siempre aunque el tope de caracteres sea diminuto.
+    const diminuto = formatearEsquema(filas.slice(0, 3), {
+      ruta: "src/largo.ts",
+      totalLineas: 10,
+      etiqueta: "esquema",
+      pistaRango: "alrededor de su linea",
+      topeCaracteres: 10,
+    });
+    expect(diminuto.mostradas).toBe(1);
+    expect(diminuto.recortado).toBe(true);
+    expect(diminuto.texto).toContain("1|");
+    expect(TOPE_CARACTERES_ESQUEMA).toBe(6_000);
+  });
+
+  it("recorta lineas que superan TOPE_LINEA_ESQUEMA con puntos suspensivos sin descartar la definicion", () => {
+    const firmaLarga = "export function procesar(" + "param: string, ".repeat(20) + "): void {";
+    const res = formatearEsquema(
+      [{ desde: 10, margen: "   10", texto: firmaLarga }],
+      {
+        ruta: "src/firma.ts",
+        totalLineas: 50,
+        etiqueta: "esquema",
+        pistaRango: "alrededor de su linea",
+      },
+    );
+    expect(res.mostradas).toBe(1);
+    expect(res.recortado).toBe(false);
+    const lineaDef = res.texto.split("\n").find((l) => l.startsWith("   10|"))!;
+    expect(lineaDef).toBeDefined();
+    expect(lineaDef.endsWith(" …")).toBe(true);
+    expect(lineaDef.slice("   10|".length).length).toBe(TOPE_LINEA_ESQUEMA + 2);
+  });
+
+  it("esquema() incluye constantes de nivel superior en MAYUSCULAS e ignora locales y de una sola letra", () => {
+    const codigo = [
+      "const IVA = 0.16;",
+      "export const MAX_TOKENS = 32_768;",
+      "export const MAPA: Record<string, number> = {};",
+      "const X = 1;",
+      "function calcular() {",
+      "  const LOCAL = 1;",
+      "  return IVA + LOCAL;",
+      "}",
+    ];
+    const encontradas = esquema(codigo, "src/tarifas.ts").map(([, texto]) => texto);
+    expect(encontradas).toContain("const IVA = 0.16;");
+    expect(encontradas).toContain("export const MAX_TOKENS = 32_768;");
+    expect(encontradas).toContain("export const MAPA: Record<string, number> = {};");
+    expect(encontradas).toContain("function calcular() {");
+    expect(encontradas).not.toContain("  const LOCAL = 1;");
+    expect(encontradas).not.toContain("const X = 1;");
+  });
+});
+

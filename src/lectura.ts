@@ -52,6 +52,9 @@ export const TOPE_POR_ARCHIVO = 6;
 export const TOPE_LINEA_BUSQUEDA = 200;
 export const TOPE_ARCHIVOS = 4_000;
 export const TOPE_LISTADO = 250;
+export const TOPE_FILAS_ESQUEMA = 120;
+export const TOPE_CARACTERES_ESQUEMA = 6_000;
+export const TOPE_LINEA_ESQUEMA = 140;
 
 // ── Que no se mira ───────────────────────────────────────────────────────────
 
@@ -804,6 +807,106 @@ const DEF_LLAVES = new RegExp(
   "|(public|private|protected|internal|static|final|abstract)[\\w\\s<>,\\[\\]]*\\s\\w+\\s*\\(" +
   ")",
 );
+/** Constantes de modulo en MAYUSCULAS (sin sangria, para no recoger locales dentro de funciones). */
+const CONST_NIVEL_SUPERIOR = /^(?:export\s+)?(?:const|readonly)\s+[A-Z][A-Z0-9_]+\s*(?::[^=]+)?=/;
+
+export interface FilaDeEsquema {
+  /** Linea de inicio (para saber hasta que linea llego el indice al recortar). */
+  desde: number;
+  /** Etiqueta izquierda ya construida: "   42" o "    11-13". */
+  margen: string;
+  /** Sangria estructural (ej. "  " para metodos en AST Python; "" en regex). */
+  sangria?: string;
+  /** Texto de la declaracion (sin recortar; `formatearEsquema` aplica `TOPE_LINEA_ESQUEMA`). */
+  texto: string;
+}
+
+export interface ResultadoEsquemaFormateado {
+  texto: string;
+  vacio: boolean;
+  recortado: boolean;
+  mostradas: number;
+  total: number;
+}
+
+/**
+ * Formatea y acota el esquema de un archivo en los tres ejes (filas, caracteres
+ * totales y largo de linea). Una sola fuente de verdad compartida entre el esquema
+ * por patrones y el esquema AST de Python.
+ */
+export function formatearEsquema(
+  filas: readonly FilaDeEsquema[],
+  opciones: {
+    ruta: string;
+    totalLineas: number;
+    etiqueta: "esquema" | "esquema AST";
+    pistaRango: string;
+    nota?: string;
+    topeFilas?: number;
+    topeCaracteres?: number;
+    topeLinea?: number;
+  },
+): ResultadoEsquemaFormateado {
+  const nota = opciones.nota ?? "";
+  if (filas.length === 0) {
+    return {
+      texto:
+        `${opciones.ruta}: ${opciones.totalLineas} lineas, y no se le ve estructura que resumir ` +
+        `(no hay clases ni funciones reconocibles). Leelo con \`leer_archivo\` normal, ` +
+        `o busca dentro con \`buscar\`.${nota}`,
+      vacio: true,
+      recortado: false,
+      mostradas: 0,
+      total: 0,
+    };
+  }
+
+  const topeFilas = opciones.topeFilas ?? TOPE_FILAS_ESQUEMA;
+  const topeCaracteres = opciones.topeCaracteres ?? TOPE_CARACTERES_ESQUEMA;
+  const topeLinea = opciones.topeLinea ?? TOPE_LINEA_ESQUEMA;
+  const cuerpo: string[] = [];
+  let gastado = 0;
+
+  for (const fila of filas) {
+    const texto = fila.texto.length > topeLinea
+      ? `${fila.texto.slice(0, topeLinea)} …`
+      : fila.texto;
+    const sangria = fila.sangria ?? "";
+    const linea = `${fila.margen}|${sangria}${texto}`;
+    if (cuerpo.length > 0 && (cuerpo.length >= topeFilas || gastado + linea.length + 1 > topeCaracteres)) {
+      break;
+    }
+    cuerpo.push(linea);
+    gastado += linea.length + 1;
+  }
+
+  const mostradas = cuerpo.length;
+  const recortado = mostradas < filas.length;
+  const sufijoAst = opciones.etiqueta === "esquema AST" ? " (desde-hasta)" : "";
+  const cabecera = recortado
+    ? `${opciones.ruta}: ${opciones.etiqueta}, ${mostradas} de ${filas.length} definicion(es) (archivo de ${opciones.totalLineas} lineas)${sufijoAst}.`
+    : `${opciones.ruta}: ${opciones.etiqueta}, ${filas.length} definicion(es) de ${opciones.totalLineas} lineas${sufijoAst}.`;
+
+  let colaRecorte = "";
+  if (recortado) {
+    const ultimaLinea = filas[mostradas - 1]!.desde;
+    const faltan = filas.length - mostradas;
+    colaRecorte =
+      `\n... y ${faltan} definicion(es) mas (mostradas ${mostradas} de ${filas.length}, hasta la linea ${ultimaLinea} de ${opciones.totalLineas}).\n` +
+      `Para localizar un simbolo concreto usa \`buscar\` con \`en: "${opciones.ruta}"\`, o \`leer_archivo\` con \`desde: ${ultimaLinea + 1}\`.`;
+  }
+
+  return {
+    texto:
+      `${cabecera}\n${cuerpo.join("\n")}${colaRecorte}${nota}\n\n` +
+      `Esto es el indice, no el codigo. Para ver una parte, ` +
+      `\`leer_archivo\` con \`desde\` y \`hasta\` ${opciones.pistaRango}.`,
+    vacio: false,
+    recortado,
+    mostradas,
+    total: filas.length,
+  };
+}
 
 export function esquema(lineas: string[], ruta: string): Array<[number, string]> {
   const extension = path.extname(ruta).toLowerCase();
@@ -816,7 +919,10 @@ export function esquema(lineas: string[], ruta: string): Array<[number, string]>
   for (let numero = 1; numero <= lineas.length; numero++) {
     const linea = lineas[numero - 1]!;
     if (linea.length > TOPE_LINEA_BUSQUEDA * 4) continue; // minificada: no declara nada legible
-    if (patron.test(linea)) encontradas.push([numero, linea.trimEnd()]);
+    const coincide = patron === DEF_LLAVES
+      ? patron.test(linea) || CONST_NIVEL_SUPERIOR.test(linea)
+      : patron.test(linea);
+    if (coincide) encontradas.push([numero, linea.trimEnd()]);
   }
   return encontradas;
 }

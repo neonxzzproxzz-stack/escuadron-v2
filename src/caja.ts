@@ -708,7 +708,7 @@ export class Caja {
     const secreto = lectura.esSecreto(ruta);
     if (secreto) lineas = lineas.map(lectura.ocultar);
 
-    if (opciones.esquema) return bien(this.esqueleto(ruta, destino, lineas, secreto));
+    if (opciones.esquema) return bien(this.esqueleto(ruta, destino, lineas, secreto).texto);
 
     // Pedir un archivo que no has visto y que NO CABE en una llamada es pedir
     // su indice, lo supieras o no.
@@ -738,12 +738,12 @@ export class Caja {
       // Si no tiene estructura --un log, un CSV-- el indice no sirve de nada y
       // devolverlo seria cambiar un gasto por una llamada inutil. Se cae al
       // contenido, que es lo que habia antes.
-      if (!indice.includes("no se le ve estructura")) {
+      if (!indice.vacio) {
         return bien(
           `${ruta} son ${total} lineas: no cabe en una llamada, asi que esto es su ` +
           `INDICE, no su contenido. Ve directo a lo que te interese con \`desde\` y ` +
           `\`hasta\` alrededor de su linea; si de verdad lo quieres entero, empieza ` +
-          `por \`desde: 1\`.\n\n${indice}`,
+          `por \`desde: 1\`.\n\n${indice.texto}`,
         );
       }
     }
@@ -820,40 +820,50 @@ export class Caja {
    * `editarArchivo`, el agente editaria de memoria un archivo del que solo
    * conoce el indice, que es justo lo que `leidos` impide.
    */
-  private esqueleto(ruta: string, destino: string, lineas: string[], secreto: boolean): string {
+  private esqueleto(
+    ruta: string,
+    destino: string,
+    lineas: string[],
+    secreto: boolean,
+  ): lectura.ResultadoEsquemaFormateado {
     const extension = path.extname(ruta).toLowerCase();
     let notaSintaxis = "";
     if (!secreto && (extension === ".py" || extension === ".pyi")) {
       const astRes = esquemaPythonAst(destino, this.opcionesDeVision);
       if (astRes !== null && "filas" in astRes) {
-        if (!astRes.filas.length) {
-          return `${ruta}: ${lineas.length} lineas, y no se le ve estructura que resumir ` +
-            `(no hay clases ni funciones reconocibles). Leelo con \`leer_archivo\` normal, ` +
-            `o busca dentro con \`buscar\`.`;
-        }
-        const cuerpo = astRes.filas.map((f) => {
+        const filasAst: lectura.FilaDeEsquema[] = astRes.filas.map((f) => {
           const rango = f.desde === f.hasta ? `${f.desde}` : `${f.desde}-${f.hasta}`;
-          return `${rango.padStart(9)}|${"  ".repeat(f.nivel)}${f.texto}`;
+          return {
+            desde: f.desde,
+            margen: rango.padStart(9),
+            sangria: "  ".repeat(f.nivel),
+            texto: f.texto,
+          };
         });
-        return `${ruta}: esquema AST, ${astRes.filas.length} definicion(es) de ${lineas.length} lineas (desde-hasta).\n` +
-          `${cuerpo.join("\n")}\n\nEsto es el indice, no el codigo. Para ver una parte, ` +
-          `\`leer_archivo\` con \`desde\` y \`hasta\` alrededor de su rango.`;
+        return lectura.formatearEsquema(filasAst, {
+          ruta,
+          totalLineas: lineas.length,
+          etiqueta: "esquema AST",
+          pistaRango: "alrededor de su rango",
+        });
       }
       if (astRes !== null && "syntaxError" in astRes) {
         const err = astRes.syntaxError;
         notaSintaxis = `\n(Aviso: error de sintaxis Python en la linea ${err.linea} [${err.codigo}: ${err.texto}]; indice aproximado por patrones.)`;
       }
     }
-    const filas = lectura.esquema(lineas, ruta);
-    if (!filas.length) {
-      return `${ruta}: ${lineas.length} lineas, y no se le ve estructura que resumir ` +
-        `(no hay clases ni funciones reconocibles). Leelo con \`leer_archivo\` normal, ` +
-        `o busca dentro con \`buscar\`.${notaSintaxis}`;
-    }
-    const cuerpo = filas.map(([numero, texto]) => `${String(numero).padStart(5)}|${texto}`);
-    return `${ruta}: esquema, ${filas.length} definicion(es) de ${lineas.length} lineas.\n` +
-      `${cuerpo.join("\n")}${notaSintaxis}\n\nEsto es el indice, no el codigo. Para ver una parte, ` +
-      `\`leer_archivo\` con \`desde\` y \`hasta\` alrededor de su linea.`;
+    const filasRegex: lectura.FilaDeEsquema[] = lectura.esquema(lineas, ruta).map(([numero, texto]) => ({
+      desde: numero,
+      margen: String(numero).padStart(5),
+      texto,
+    }));
+    return lectura.formatearEsquema(filasRegex, {
+      ruta,
+      totalLineas: lineas.length,
+      etiqueta: "esquema",
+      pistaRango: "alrededor de su linea",
+      nota: notaSintaxis,
+    });
   }
 
   // ── escribir y editar ──────────────────────────────────────────────────────
