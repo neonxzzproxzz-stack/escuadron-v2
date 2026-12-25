@@ -30,3 +30,4 @@ export const TAREAS: Tarea[];
 export function archivosDe(carpeta: string, base?: string): string[];
 export function textoDeTurno(turno: TurnoDeTarea): string;
 export function normalizarTurno(turno: TurnoDeTarea, maxPasosPorDefecto: number): TurnoNormalizado;
+export function buscarPython(): string | null;

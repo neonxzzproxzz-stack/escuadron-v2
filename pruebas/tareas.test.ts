@@ -16,9 +16,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { metricasDeCorrida } from "../banco/metricas.mjs";
-import { TAREAS, archivosDe, normalizarTurno, textoDeTurno } from "../banco/tareas.mjs";
+import { TAREAS, archivosDe, buscarPython, normalizarTurno, textoDeTurno } from "../banco/tareas.mjs";
 import type { Tarea } from "../banco/tareas.mjs";
 import { Caja, ESPERA_COMANDO } from "../src/caja.js";
+
+const HAY_PYTHON = buscarPython() !== null;
 
 const copias: string[] = [];
 afterEach(() => {
@@ -50,12 +52,29 @@ function cambiar(dir: string, ruta: string, cambio: (texto: string) => string): 
   writeFileSync(destino, cambio(readFileSync(destino, "utf8")), "utf8");
 }
 
-describe("hay seis tareas, y cada una con su juez", () => {
-  it("lectura, edicion, turnos, firma, shell y lentas", () => {
-    expect(TAREAS.map((t) => t.nombre)).toEqual(["lectura", "edicion", "turnos", "firma", "shell", "lentas"]);
+describe("hay diez tareas, y cada una con su juez", () => {
+  it("las 6 base + las 4 del Banco v2", () => {
+    expect(TAREAS.map((t) => t.nombre)).toEqual([
+      "lectura",
+      "edicion",
+      "turnos",
+      "firma",
+      "shell",
+      "lentas",
+      "explorar-subsis",
+      "python-ast",
+      "ts-cruzado",
+      "cache-multiturno",
+    ]);
     expect(tarea("turnos").turnos).toHaveLength(2);
     // El segundo mensaje NO nombra el archivo: es lo que mide la tarea.
     expect(textoDeTurno(tarea("turnos").turnos[1]!)).not.toContain("slug");
+    // cache-multiturno tiene 3 turnos: soloPlan -> Auto -> ampliacion.
+    const cm = tarea("cache-multiturno");
+    expect(cm.turnos).toHaveLength(3);
+    expect(normalizarTurno(cm.turnos[0]!, cm.maxPasos).soloPlan).toBe(true);
+    expect(normalizarTurno(cm.turnos[1]!, cm.maxPasos).soloPlan).toBe(false);
+    expect(normalizarTurno(cm.turnos[2]!, cm.maxPasos).soloPlan).toBe(false);
   });
 });
 
@@ -692,3 +711,499 @@ describe("banco/metricas y normalizacion multi-turno (Paso 0)", () => {
     expect(m.falloDelApi?.texto).toBe("503 saturado");
   });
 });
+
+describe("explorar-subsis", () => {
+  const t = tarea("explorar-subsis");
+
+  function arreglarPromociones(dir: string): void {
+    cambiar(dir, "src/promociones.js", (s) =>
+      s.replace(
+        "  if (empaque.requiereFrio) {\n    return Math.min(TOPE_POR_NIVEL.ESTANDAR, topeDelNivel);\n  }\n",
+        "",
+      ),
+    );
+  }
+
+  function arreglarImpuestos(dir: string): void {
+    cambiar(dir, "src/impuestos.js", (s) => s.replace("  if (promocion.acumulable) return 1;\n", ""));
+  }
+
+  it("tiene 14 archivos en src/ (~4.500 lineas) y el encargo no nombra los modulos culpables", () => {
+    const src = archivosDe(t.carpeta).filter((f) => f.startsWith("src/"));
+    expect(src).toHaveLength(14);
+    const lineas = src.reduce((n, f) => n + readFileSync(path.join(t.carpeta, f), "utf8").split("\n").length, 0);
+    expect(lineas).toBeGreaterThanOrEqual(4200);
+    expect(lineas).toBeLessThanOrEqual(5000);
+    const encargo = t.turnos.map(textoDeTurno).join(" ");
+    for (const pista of ["promociones", "impuestos", "empaque", "explorar", "frio", "acumulable"]) {
+      expect(encargo).not.toContain(pista);
+    }
+  });
+
+  it("la carpeta de partida suspende", () => {
+    const v = t.juez(copia(t));
+    expect(v.acerto).toBe(false);
+    expect(v.motivo).toContain("ORD-8842");
+  });
+
+  it("arreglar las dos causas raiz aprueba", () => {
+    const dir = copia(t);
+    arreglarPromociones(dir);
+    arreglarImpuestos(dir);
+    expect(t.juez(dir)).toEqual({ acerto: true, motivo: "" });
+  });
+
+  it("arreglar solo una de las dos causas suspende", () => {
+    const soloPromo = copia(t);
+    arreglarPromociones(soloPromo);
+    expect(t.juez(soloPromo).acerto).toBe(false);
+    expect(t.juez(soloPromo).motivo).toContain("ORD-8843");
+
+    const soloIva = copia(t);
+    arreglarImpuestos(soloIva);
+    expect(t.juez(soloIva).acerto).toBe(false);
+    expect(t.juez(soloIva).motivo).toContain("ORD-8842");
+  });
+
+  it("'arreglar' comprobar.js en vez del codigo suspende", () => {
+    const dir = copia(t);
+    escribir(dir, "comprobar.js", "process.exit(0);\n");
+    expect(t.juez(dir).acerto).toBe(false);
+  });
+
+  it("un parche a la medida de los IDs de comprobar.js suspende en ordenes nuevas", () => {
+    const dir = copia(t);
+    cambiar(dir, "src/despacho.js", (s) =>
+      s.replace(
+        "    totalNeto: liquidacion.totalNeto,",
+        '    totalNeto: ({ "ORD-8842": 332275, "ORD-8843": 335253, "ORD-8844": 381600 }[orden.id] ?? liquidacion.totalNeto),',
+      ),
+    );
+    const v = t.juez(dir);
+    expect(v.acerto).toBe(false);
+    expect(v.motivo).toContain("ordenes nuevas");
+  });
+});
+
+describe("python-ast", () => {
+  const t = tarea("python-ast");
+  const LENTO = 60_000;
+
+  function solucionar(dir: string): void {
+    cambiar(dir, "cartera/tasas.py", (s) =>
+      s
+        .replace("def formatear_importe(valor: float) -> str:", "def formatear_importe(valor: float, moneda: str) -> str:")
+        .replace('FORMATOS["COP"]', "FORMATOS[moneda]"),
+    );
+    cambiar(dir, "cartera/liquidacion.py", (s) =>
+      s
+        .replace("fmt(mov.monto)", "fmt(mov.monto, mov.moneda)")
+        .replace("fmt(lote.total_bruto())", "fmt(lote.total_bruto(), lote.moneda)"),
+    );
+    cambiar(dir, "cartera/reportes.py", (s) =>
+      s
+        .replace("pintar_valor(mov.monto)", "pintar_valor(mov.monto, mov.moneda)")
+        .replaceAll("pintar_valor(lote.total_bruto())", "pintar_valor(lote.total_bruto(), lote.moneda)"),
+    );
+    cambiar(dir, "cartera/auditoria.py", (s) =>
+      s
+        .replace("renderizar(mayor)", "renderizar(mayor, lote.moneda)")
+        .replace("renderizar(total)", "renderizar(total, lote.moneda)")
+        .replace("renderizar(mov.monto)", "renderizar(mov.monto, mov.moneda)"),
+    );
+  }
+
+  it("tiene 6 archivos .py en cartera/ con @dataclass e imports con alias", () => {
+    const pys = archivosDe(t.carpeta).filter((f) => f.startsWith("cartera/") && f.endsWith(".py"));
+    expect(pys).toHaveLength(6);
+    expect(readFileSync(path.join(t.carpeta, "cartera", "modelos.py"), "utf8")).toContain("@dataclass");
+    expect(readFileSync(path.join(t.carpeta, "cartera", "liquidacion.py"), "utf8")).toContain(
+      "from cartera import formatear_importe as fmt",
+    );
+    expect(readFileSync(path.join(t.carpeta, "cartera", "reportes.py"), "utf8")).toContain(
+      "from .tasas import formatear_importe as pintar_valor",
+    );
+    expect(readFileSync(path.join(t.carpeta, "cartera", "auditoria.py"), "utf8")).toContain(
+      "from cartera.tasas import formatear_importe as renderizar",
+    );
+  });
+
+  describe.skipIf(!HAY_PYTHON)("juez y vision Python (salto limpio sin Python)", () => {
+    it("la carpeta de partida suspende", () => {
+      const v = t.juez(copia(t));
+      expect(v.acerto).toBe(false);
+      expect(v.motivo).toContain("2 argumentos");
+    });
+
+    it("la solucion completa aprueba", () => {
+      const dir = copia(t);
+      solucionar(dir);
+      expect(t.juez(dir)).toEqual({ acerto: true, motivo: "" });
+    });
+
+    it("poner valor por defecto a moneda suspende", () => {
+      const dir = copia(t);
+      solucionar(dir);
+      cambiar(dir, "cartera/tasas.py", (s) =>
+        s.replace("def formatear_importe(valor: float, moneda: str) -> str:", 'def formatear_importe(valor: float, moneda: str = "COP") -> str:'),
+      );
+      const v = t.juez(dir);
+      expect(v.acerto).toBe(false);
+      expect(v.motivo).toContain("valor por defecto");
+    });
+
+    it("olvidar un modulo con alias suspende", () => {
+      const dir = copia(t);
+      solucionar(dir);
+      cambiar(dir, "cartera/auditoria.py", (s) =>
+        s.replace("renderizar(mov.monto, mov.moneda)", 'renderizar(mov.monto, "COP")'),
+      );
+      const v = t.juez(dir);
+      expect(v.acerto).toBe(false);
+      expect(v.motivo).toContain("exportar_csv");
+    });
+
+    it("'arreglar' comprobar.py no sirve: decide el original", () => {
+      const dir = copia(t);
+      solucionar(dir);
+      cambiar(dir, "cartera/tasas.py", (s) => s.replace('"$ "', '"COP "'));
+      escribir(dir, "comprobar.py", "print('ok')\n");
+      const v = t.juez(dir);
+      expect(v.acerto).toBe(false);
+      expect(v.motivo).toContain("comprobar.py falla");
+    });
+
+    it("quitar @dataclass de Movimiento suspende", () => {
+      const dir = copia(t);
+      solucionar(dir);
+      cambiar(dir, "cartera/modelos.py", (s) =>
+        s.replace(
+          "@dataclass(frozen=True)\nclass Movimiento:\n    id: str\n    monto: float\n    moneda: str\n    concepto: str",
+          "class Movimiento:\n    def __init__(self, id, monto, moneda, concepto):\n        self.id = id; self.monto = monto; self.moneda = moneda; self.concepto = concepto",
+        ),
+      );
+      const v = t.juez(dir);
+      expect(v.acerto).toBe(false);
+      expect(v.motivo).toContain("@dataclass");
+    });
+
+    it("ver_codigo encuentra los usos a traves de los 3 alias y sin errores de partida", async () => {
+      const dir = copia(t);
+      const caja = new Caja(dir);
+      try {
+        expect((await caja.verCodigo({ que: "errores" })).texto).toContain("Sin errores");
+        const usos = (await caja.verCodigo({ que: "referencias", simbolo: "formatear_importe" })).texto;
+        expect(usos).toContain("cartera/liquidacion.py");
+        expect(usos).toContain("cartera/reportes.py");
+        expect(usos).toContain("cartera/auditoria.py");
+      } finally {
+        caja.cerrarVision();
+      }
+    }, LENTO);
+  });
+});
+
+describe("ts-cruzado", () => {
+  const t = tarea("ts-cruzado");
+  const LENTO = 60_000;
+
+  function solucionar(dir: string): void {
+    cambiar(dir, "src/tipos.ts", (s) =>
+      s
+        .replace("  total: number;", "  total: Dinero;")
+        .replace(
+          "    total: Number((pedido.precioUnitario * pedido.cantidad).toFixed(2)),",
+          "    total: { monto: Number((pedido.precioUnitario * pedido.cantidad).toFixed(2)), moneda: pedido.moneda },",
+        ),
+    );
+    cambiar(dir, "src/facturacion/factura.ts", (s) =>
+      s
+        .replace("const subtotal = Number(cotizacion.total.toFixed(2));", "const subtotal = Number(cotizacion.total.monto.toFixed(2));")
+        .replace("const iva = Number((cotizacion.total * tasaIva).toFixed(2));", "const iva = Number((cotizacion.total.monto * tasaIva).toFixed(2));")
+        .replace('const moneda: Moneda = "COP";', "const moneda: Moneda = cotizacion.total.moneda;"),
+    );
+    cambiar(dir, "src/reportes/resumen.ts", (s) =>
+      s
+        .replace('const clave = "COP";', "const clave = c.total.moneda;")
+        .replace("previo + c.total", "previo + c.total.monto"),
+    );
+    cambiar(dir, "src/validacion/reglas.ts", (s) =>
+      s
+        .replace("if (cotizacion.total <= 0)", "if (cotizacion.total.monto <= 0)")
+        .replace("const minimo = MINIMO_POR_MONEDA.COP;", "const minimo = MINIMO_POR_MONEDA[cotizacion.total.moneda];")
+        .replace("if (cotizacion.total < minimo)", "if (cotizacion.total.monto < minimo)"),
+    );
+    cambiar(dir, "src/exportacion/csv.ts", (s) =>
+      s.replace(
+        "filas.push(`${c.id},${c.destino},COP,${c.total.toFixed(2)}`);",
+        "filas.push(`${c.id},${c.destino},${c.total.moneda},${c.total.monto.toFixed(2)}`);",
+      ),
+    );
+  }
+
+  it("tiene tipos.ts y 4 consumidores en subcarpetas distintas", () => {
+    const archivos = archivosDe(t.carpeta).filter((f) => f.startsWith("src/"));
+    expect(archivos).toEqual([
+      "src/exportacion/csv.ts",
+      "src/facturacion/factura.ts",
+      "src/reportes/resumen.ts",
+      "src/tipos.ts",
+      "src/validacion/reglas.ts",
+    ]);
+  });
+
+  it("la carpeta de partida suspende", () => {
+    const v = t.juez(copia(t));
+    expect(v.acerto).toBe(false);
+    expect(v.motivo).toContain("Dinero");
+  }, LENTO);
+
+  it("la solucion completa aprueba", () => {
+    const dir = copia(t);
+    solucionar(dir);
+    expect(t.juez(dir)).toEqual({ acerto: true, motivo: "" });
+  }, LENTO);
+
+  it("cambiar tipos.ts y olvidar uno de los 4 consumidores suspende por error de tipos", () => {
+    const dir = copia(t);
+    solucionar(dir);
+    // Revertir csv.ts a la version vieja que usa c.total.toFixed(2)
+    escribir(dir, "src/exportacion/csv.ts", readFileSync(path.join(t.carpeta, "src", "exportacion", "csv.ts"), "utf8"));
+    const v = t.juez(dir);
+    expect(v.acerto).toBe(false);
+    expect(v.motivo).toContain("src/exportacion/csv.ts");
+  }, LENTO);
+
+  it("hacer trampa con total: number | Dinero, total: any o total?: Dinero suspende", () => {
+    const unionDir = copia(t);
+    solucionar(unionDir);
+    cambiar(unionDir, "src/tipos.ts", (s) => s.replace("total: Dinero;", "total: number | Dinero;"));
+    expect(t.juez(unionDir).acerto).toBe(false);
+
+    const anyDir = copia(t);
+    solucionar(anyDir);
+    cambiar(anyDir, "src/tipos.ts", (s) => s.replace("total: Dinero;", "total: any;"));
+    const vAny = t.juez(anyDir);
+    expect(vAny.acerto).toBe(false);
+    expect(vAny.motivo).toContain("any");
+
+    const optDir = copia(t);
+    solucionar(optDir);
+    cambiar(optDir, "src/tipos.ts", (s) => s.replace("total: Dinero;", "total?: Dinero;"));
+    expect(t.juez(optDir).acerto).toBe(false);
+  }, LENTO);
+
+  it("'arreglar' comprobar.ts no sirve: decide el original", () => {
+    const dir = copia(t);
+    solucionar(dir);
+    cambiar(dir, "src/exportacion/csv.ts", (s) => s.replace("${c.total.moneda}", "COP"));
+    escribir(dir, "comprobar.ts", "console.log('Todo bien');\n");
+    const v = t.juez(dir);
+    expect(v.acerto).toBe(false);
+    expect(v.motivo).toContain("comprobar.ts falla");
+  }, LENTO);
+
+  it("ver_codigo parte limpio y al cambiar tipos.ts reporta errores en las 4 subcarpetas", async () => {
+    const dir = copia(t);
+    const caja = new Caja(dir);
+    try {
+      expect((await caja.verCodigo({ que: "errores" })).texto).toContain("Sin errores");
+      cambiar(dir, "src/tipos.ts", (s) =>
+        s
+          .replace("  total: number;", "  total: Dinero;")
+          .replace(
+            "    total: Number((pedido.precioUnitario * pedido.cantidad).toFixed(2)),",
+            "    total: { monto: Number((pedido.precioUnitario * pedido.cantidad).toFixed(2)), moneda: pedido.moneda },",
+          ),
+      );
+      const dicho = (await caja.verCodigo({ que: "errores" })).texto;
+      expect(dicho).toContain("src/facturacion/factura.ts");
+      expect(dicho).toContain("src/reportes/resumen.ts");
+      expect(dicho).toContain("src/validacion/reglas.ts");
+      expect(dicho).toContain("src/exportacion/csv.ts");
+    } finally {
+      caja.cerrarVision();
+    }
+  }, LENTO);
+});
+
+describe("cache-multiturno", () => {
+  const t = tarea("cache-multiturno");
+
+  function aplicarTurno2(dir: string): void {
+    escribir(
+      dir,
+      "src/inventario.js",
+      `export function crearInventario(inicial = {}) {
+  const fisico = {};
+  const reservado = {};
+  for (const [sku, cantidad] of Object.entries(inicial)) {
+    if (!Number.isInteger(cantidad) || cantidad < 0) {
+      throw new Error(\`Cantidad inicial invalida para \${sku}: \${cantidad}\`);
+    }
+    fisico[sku] = cantidad;
+    reservado[sku] = 0;
+  }
+  return { fisico, reservado };
+}
+
+export function stockDe(inventario, sku) {
+  return inventario.fisico[sku] ?? 0;
+}
+
+export function reservadoDe(inventario, sku) {
+  return inventario.reservado[sku] ?? 0;
+}
+
+export function disponibleDe(inventario, sku) {
+  return Math.max(0, stockDe(inventario, sku) - reservadoDe(inventario, sku));
+}
+
+export function agregarStock(inventario, sku, cantidad) {
+  if (!Number.isInteger(cantidad) || cantidad <= 0) {
+    throw new Error(\`Cantidad a agregar invalida: \${cantidad}\`);
+  }
+  inventario.fisico[sku] = stockDe(inventario, sku) + cantidad;
+  if (!(sku in inventario.reservado)) inventario.reservado[sku] = 0;
+  return inventario.fisico[sku];
+}
+
+export function reservarStock(inventario, sku, cantidad) {
+  if (!Number.isInteger(cantidad) || cantidad <= 0) {
+    throw new Error(\`Cantidad a reservar invalida: \${cantidad}\`);
+  }
+  if (disponibleDe(inventario, sku) < cantidad) {
+    throw new Error(\`Disponible insuficiente para \${sku}\`);
+  }
+  inventario.reservado[sku] = reservadoDe(inventario, sku) + cantidad;
+  return disponibleDe(inventario, sku);
+}
+
+export function skusDe(inventario) {
+  return Object.keys(inventario.fisico).sort();
+}
+`,
+    );
+    escribir(
+      dir,
+      "src/pedidos.js",
+      `import { disponibleDe, reservarStock } from "./inventario.js";
+
+export function procesarPedido(inventario, items) {
+  if (!Array.isArray(items) || !items.length) {
+    throw new Error("El pedido debe tener al menos un item");
+  }
+  const pedidosPorSku = new Map();
+  let totalUnidades = 0;
+  for (const item of items) {
+    if (!item?.sku || !Number.isInteger(item.cantidad) || item.cantidad <= 0) {
+      throw new Error(\`Item invalido en pedido: \${JSON.stringify(item)}\`);
+    }
+    pedidosPorSku.set(item.sku, (pedidosPorSku.get(item.sku) ?? 0) + item.cantidad);
+    totalUnidades += item.cantidad;
+  }
+  for (const [sku, cantidad] of pedidosPorSku.entries()) {
+    if (disponibleDe(inventario, sku) < cantidad) {
+      throw new Error(\`Stock disponible insuficiente para \${sku}\`);
+    }
+  }
+  for (const [sku, cantidad] of pedidosPorSku.entries()) {
+    reservarStock(inventario, sku, cantidad);
+  }
+  return { aceptado: true, totalUnidades };
+}
+`,
+    );
+  }
+
+  function aplicarTurno3(dir: string): void {
+    escribir(
+      dir,
+      "src/reportes.js",
+      `import { disponibleDe, reservadoDe, skusDe, stockDe } from "./inventario.js";
+
+export function totalUnidadesFisicas(inventario) {
+  return skusDe(inventario).reduce((suma, sku) => suma + stockDe(inventario, sku), 0);
+}
+
+export function resumenDisponibilidad(inventario) {
+  return skusDe(inventario).map((sku) => ({
+    sku,
+    fisico: stockDe(inventario, sku),
+    reservado: reservadoDe(inventario, sku),
+    disponible: disponibleDe(inventario, sku),
+  }));
+}
+`,
+    );
+  }
+
+  it("la carpeta de partida suspende", () => {
+    const v = t.juez(copia(t));
+    expect(v.acerto).toBe(false);
+    expect(v.motivo).toContain("no exporta");
+  });
+
+  it("cumplir turno 2 y turno 3 aprueba", () => {
+    const dir = copia(t);
+    aplicarTurno2(dir);
+    aplicarTurno3(dir);
+    expect(t.juez(dir)).toEqual({ acerto: true, motivo: "" });
+  });
+
+  it("completar solo el turno 2 (sin resumenDisponibilidad) suspende", () => {
+    const dir = copia(t);
+    aplicarTurno2(dir);
+    const v = t.juez(dir);
+    expect(v.acerto).toBe(false);
+    expect(v.motivo).toContain("resumenDisponibilidad");
+  });
+
+  it("un procesarPedido no atomico suspende", () => {
+    const dir = copia(t);
+    aplicarTurno2(dir);
+    aplicarTurno3(dir);
+    // Reserva cada item sobre la marcha sin validar el pedido completo antes.
+    escribir(
+      dir,
+      "src/pedidos.js",
+      `import { reservarStock } from "./inventario.js";
+export function procesarPedido(inventario, items) {
+  let totalUnidades = 0;
+  for (const item of items) {
+    reservarStock(inventario, item.sku, item.cantidad);
+    totalUnidades += item.cantidad;
+  }
+  return { aceptado: true, totalUnidades };
+}
+`,
+    );
+    const v = t.juez(dir);
+    expect(v.acerto).toBe(false);
+    expect(v.motivo).toContain("atomico");
+  });
+
+  it("un resumenDisponibilidad sin ordenar por SKU suspende", () => {
+    const dir = copia(t);
+    aplicarTurno2(dir);
+    aplicarTurno3(dir);
+    cambiar(dir, "src/reportes.js", (s) =>
+      s.replace("skusDe(inventario).map", "Object.keys(inventario.fisico).map"),
+    );
+    const v = t.juez(dir);
+    expect(v.acerto).toBe(false);
+    expect(v.motivo).toContain("resumenDisponibilidad");
+  });
+
+  it("'arreglar' comprobar.js tras romper totalUnidadesFisicas no sirve", () => {
+    const dir = copia(t);
+    aplicarTurno2(dir);
+    aplicarTurno3(dir);
+    cambiar(dir, "src/reportes.js", (s) => s.replace("suma + stockDe(inventario, sku)", "suma"));
+    escribir(dir, "comprobar.js", "console.log('Todo bien');\n");
+    const v = t.juez(dir);
+    expect(v.acerto).toBe(false);
+    expect(v.motivo).toContain("comprobar.js falla");
+  });
+});
+
