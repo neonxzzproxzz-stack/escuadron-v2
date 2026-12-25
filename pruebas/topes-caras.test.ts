@@ -147,16 +147,16 @@ describe("la CLI usa el tope de su modelo", () => {
     expect(escribirEnviado(cuerpos[0])).toContain((16_384).toLocaleString("es"));
   });
 
-  it("con el archivo, el de ese modelo y proveedor; otro modelo, el de siempre", async () => {
-    guardarTopes({ version: 1, maxTokens: { [url]: { grande: 32_768 } } });
+  it("con el archivo, el de ese modelo y proveedor; otro modelo, el de por defecto", async () => {
+    guardarTopes({ version: 1, maxTokens: { [url]: { grande: 16_384 } } });
     guion = [contesta, contesta];
     const grande = await lanzar(["hola", "--dir", trabajo, "--modelo", "grande"]);
     const otro = await lanzar(["hola", "--dir", trabajo, "--modelo", "otro"]);
     expect(grande.codigo, grande.todo).toBe(0);
     expect(otro.codigo, otro.todo).toBe(0);
     expect(cuerpos.map((c) => [c["model"], c["max_tokens"]])).toEqual([
-      ["grande", 32_768],
-      ["otro", 8_192],
+      ["grande", 16_384],
+      ["otro", 32_768],
     ]);
   });
 
@@ -166,7 +166,7 @@ describe("la CLI usa el tope de su modelo", () => {
     expect(codigo, todo).toBe(0);
     expect(todo).toContain("ESCUADRON_MAX_TOKENS");
     expect(todo).toContain("'muchos'");
-    expect(cuerpos[0]?.["max_tokens"]).toBe(8_192);
+    expect(cuerpos[0]?.["max_tokens"]).toBe(32_768);
   });
 
   it("si el proveedor rechaza el tope, la persona ve que paso y donde bajarlo", async () => {

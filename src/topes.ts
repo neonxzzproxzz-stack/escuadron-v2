@@ -4,8 +4,9 @@
  * `escribir_archivo`.
  *
  * [usuario, 12-11-2026] «mejor evitar que tolerar y no quiero que un modelo como
- * Nemotron nos haga menos». 8.192 (`MAX_TOKENS`) estaba calibrado con Nemotron por
- * NVIDIA, y un archivo que no cabe se corta y se pierde (`CORTADA`): [medido,
+ * Nemotron nos haga menos». Antes el defecto era 8.192, pero los modelos que
+ * razonan se lo comen pensando (subido a 32.768 el 24-12-2026; ver `MAX_TOKENS`).
+ * Un archivo que no cabe se corta y se pierde (`CORTADA`): [medido,
  * 24-09-2026] el CSS de una landing, 19 veces seguidas en 35 minutos. Con un modelo
  * que admite respuestas mas largas, el archivo cabria.
  *
@@ -15,7 +16,7 @@
  *   2. `topes.json`, en la carpeta de datos de la persona, junto a `recuerdo.json`:
  *      por proveedor (su URL base, como `claveDeProveedor`) y modelo. Uno roto se
  *      dice y se ignora entero, como `recuerdo.json`: no impide arrancar.
- *   3. `MAX_TOKENS`: sin nada puesto, todo como antes, y el banco mide lo mismo.
+ *   3. `MAX_TOKENS`: 32.768 por defecto (como Claude Code y OpenCode).
  *
  *   {"version":1,"maxTokens":{"https://integrate.api.nvidia.com/v1":{"nvidia/nemotron-3-ultra-550b-a55b":16384}}}
  *

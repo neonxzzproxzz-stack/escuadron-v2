@@ -101,7 +101,8 @@ export function densidadObservada(ultimoUso: UsoEntradaObservado | null): number
 
 /** Umbral alto de tokens de entrada para una ventana conocida. */
 export function umbralDeTokens(ventanaTokens: number, maxTokensSalida: number): number {
-  return Math.max(VENTANA_MIN, Math.floor((ventanaTokens - maxTokensSalida) * 0.8));
+  const reservado = Math.min(maxTokensSalida, Math.floor(ventanaTokens * 0.5));
+  return Math.max(VENTANA_MIN, Math.floor((ventanaTokens - reservado) * 0.8));
 }
 
 /** Capacidad aproximada en caracteres de la ventana para decidir si la ultima tanda cabe por si sola. */

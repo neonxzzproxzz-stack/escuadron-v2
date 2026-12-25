@@ -55,9 +55,9 @@ permite comparar dos proveedores por dinero y no solo por pasos.
 
 ## Respuestas más largas
 
-Cada respuesta del modelo lleva un tope de tokens (8.192 si no pones otro), y un
+Cada respuesta del modelo lleva un tope de tokens (32.768 si no pones otro), y un
 archivo que no cabe en una respuesta hay que escribirlo en trozos. Si tu modelo
-admite respuestas más largas, ponle el suyo en `topes.json`, junto a
+admite respuestas más largas (o necesitas uno más bajo), ponle el suyo en `topes.json`, junto a
 `recuerdo.json` (`%LOCALAPPDATA%\escuadron\topes.json` en Windows,
 `~/.local/share/escuadron/topes.json` en el resto), por proveedor y modelo:
 
@@ -68,7 +68,8 @@ admite respuestas más largas, ponle el suyo en `topes.json`, junto a
 Entre 1.024 y 131.072. `ESCUADRON_MAX_TOKENS=16384` manda sobre el archivo, para
 todos los modelos: es para probar. Lo que no vale se dice y no se usa. Con un
 tope mayor, también se espera más a un proveedor que no manda nada (algunos
-guardan la respuesta entera hasta el final): 300 s con 8.192, 594 s con 16.384.
+guardan la respuesta entera hasta el final): 300 s con 8.192, 594 s con 16.384,
+1.187 s con 32.768.
 Si el proveedor rechaza el tope, el error dice dónde bajarlo.
 
 ## Comandos guardados

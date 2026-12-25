@@ -45,8 +45,14 @@ export const ESPERA_BASE = 2_000; // ms
  * `crearPedir`). La misma cifra va en la peticion y en el esquema de
  * `escribir_archivo`: un modelo que no la sabe manda el archivo entero, se corta
  * y lo pierde. El vigilante del silencio la sigue sola (`silencioPara`).
+ *
+ * Subido de 8.192 a 32.768 el 24-12-2026: los modelos que razonan comparten
+ * este presupuesto entre `reasoning_content` y `tool_calls`. [medido, 24-12-2026,
+ * `firma` con `nemotron-3.5-super-vl-120b-a12b`] con 8.192 el paso 5 se corto a
+ * los 96,6 s sin aplicar ninguna edicion; con 32.768 aplico las 5 ediciones de
+ * golpe sin cortarse. Claude Code y OpenCode usan tambien 32k por defecto.
  */
-export const MAX_TOKENS = 8_192;
+export const MAX_TOKENS = 32_768;
 
 /**
  * Cuanto puede estar el proveedor sin mandar NADA --ni cabeceras, ni un trozo
@@ -64,7 +70,7 @@ export const MAX_TOKENS = 8_192;
  * colgado de verdad, y eso la ventana ya lo ensena (su linea de actividad:
  * «Pensando · 2 min 10 s»).
  *
- * Es el de `MAX_TOKENS` y el SUELO: con un tope mayor, `silencioPara`.
+ * Es el suelo (medido con 8.192): con un tope mayor, `silencioPara`.
  */
 export const SILENCIO_MAX = 300_000; // ms
 
@@ -76,8 +82,7 @@ const MS_POR_TOKEN_CALLADO = 197_700 / 8_192;
 
 /**
  * La holgura de hoy sobre lo medido: 300 s para 197,7 s son 1,52 veces. Con 1,5,
- * el tope de siempre da 297 s y queda en los 300 s del suelo: nada cambia sin
- * poner otro tope.
+ * 8.192 da 297 s y queda en los 300 s del suelo.
  */
 const HOLGURA_DEL_SILENCIO = 1.5;
 
@@ -85,7 +90,7 @@ const HOLGURA_DEL_SILENCIO = 1.5;
  * Cuanto puede callar el proveedor con ese tope: lo que tardaria en generar el
  * tope entero sin mandar nada, con la holgura de hoy, en segundos enteros (es lo
  * que lee la persona si corta) y nunca menos de `SILENCIO_MAX`. 16.384 son 594 s;
- * 131.072, 79 min.
+ * 32.768, 1.187 s; 131.072, 79 min.
  *
  * [SUPUESTO para otros proveedores y modelos] Sale de una sola medida, NVIDIA con
  * Nemotron ultra. Uno mas lento que retenga los argumentos igual necesitaria mas,

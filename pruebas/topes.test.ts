@@ -135,9 +135,9 @@ describe("de donde sale el tope de un modelo", () => {
   const de = (modelo: string, baseURL: string | undefined, entorno: NodeJS.ProcessEnv = {}) =>
     topeDeSalida({ modelo, baseURL, entorno, ruta: archivo });
 
-  it("sin nada puesto, el de siempre: 8.192, como hoy", () => {
+  it("sin nada puesto, el de por defecto: 32.768", () => {
     const tope = de(NEMOTRON, NVIDIA);
-    expect(MAX_TOKENS).toBe(8_192);
+    expect(MAX_TOKENS).toBe(32_768);
     expect(tope.maxTokens).toBe(MAX_TOKENS);
     expect(tope.origen).toMatch(/por defecto/);
     expect(tope.avisos).toEqual([]);
@@ -206,13 +206,13 @@ describe("el vigilante del silencio sigue al tope", () => {
   /** [medido, 24-09-2026, proxy contra NVIDIA] Nemotron ultra: 8.192 tokens en 197,7 s sin mandar un byte. */
   const enGenerarse = (maxTokens: number): number => (maxTokens * 197_700) / 8_192;
 
-  it("con el tope de siempre, los 300 s de siempre", () => {
-    expect(silencioPara(MAX_TOKENS)).toBe(SILENCIO_MAX);
+  it("con 8.192, los 300 s del suelo", () => {
+    expect(silencioPara(8_192)).toBe(SILENCIO_MAX);
     expect(SILENCIO_MAX).toBe(300_000);
   });
 
   it("nunca baja de los 300 s, aunque el tope sea menor", () => {
-    for (const tope of [TOPE_MIN, 2_048, 4_096, MAX_TOKENS]) expect(silencioPara(tope)).toBe(SILENCIO_MAX);
+    for (const tope of [TOPE_MIN, 2_048, 4_096, 8_192]) expect(silencioPara(tope)).toBe(SILENCIO_MAX);
   });
 
   it("nunca es menor que lo que tarda en generarse el tope entero, y crece con el", () => {
@@ -227,6 +227,7 @@ describe("el vigilante del silencio sigue al tope", () => {
       anterior = silencio;
     }
     expect(silencioPara(16_384)).toBeGreaterThan(2 * 197_700);
+    expect(silencioPara(MAX_TOKENS)).toBeGreaterThan(4 * 197_700);
   });
 });
 
@@ -292,7 +293,7 @@ const opcionesDelDespachador = (despachador: unknown): Record<string, unknown> |
 };
 
 describe("crearPedir: el silencio que aguanta sale del tope", () => {
-  it("con el tope de siempre, al `fetch` no le cambia nada", async () => {
+  it("con 8.192, al `fetch` no le cambia nada", async () => {
     await levantar(contestaHola);
     const vistos: unknown[] = [];
     const real = globalThis.fetch;
@@ -300,7 +301,7 @@ describe("crearPedir: el silencio que aguanta sale del tope", () => {
       if (String(entrada).startsWith(url)) vistos.push(init?.dispatcher);
       return real(entrada as never, init as never);
     });
-    await preguntar(crearPedir({ apiKey: "x", modelo: "m", baseURL: url, reintentos: 0 }));
+    await preguntar(crearPedir({ apiKey: "x", modelo: "m", baseURL: url, maxTokens: 8_192, reintentos: 0 }));
     expect(vistos).toEqual([undefined]);
   }, 20_000);
 
@@ -365,8 +366,8 @@ describe("crearPedir: el silencio que aguanta sale del tope", () => {
     };
   }
 
-  it("con el tope de siempre corta a los 300 s, como hoy", async () => {
-    const vigilante = await cuandoCorta({});
+  it("con 8.192 corta a los 300 s del suelo", async () => {
+    const vigilante = await cuandoCorta({ maxTokens: 8_192 });
     expect(await vigilante.aLos(SILENCIO_MAX - 1_000)).toBe(false);
     expect(await vigilante.aLos(SILENCIO_MAX + 1_000)).toBe(true);
     expect((await vigilante.error()).message).toMatch(/300 s sin mandar nada/);
@@ -547,10 +548,9 @@ describe("cada modelo con el suyo (la app, tambien al cambiar en el selector)", 
 describe("la linea de la cabecera del banco", () => {
   it("dice el tope, de donde sale y el silencio que aguanta", () => {
     const siempre = lineaDelTope(topeDeSalida({ modelo: NEMOTRON, baseURL: NVIDIA, entorno: {}, ruta: archivo }));
-    // Con `es`, las de 4 cifras van sin punto: "8192".
     expect(siempre).toContain(MAX_TOKENS.toLocaleString("es"));
     expect(siempre).toMatch(/por defecto/);
-    expect(siempre).toContain("300 s");
+    expect(siempre).toContain(`${silencioPara(MAX_TOKENS) / 1000} s`);
 
     const otro = lineaDelTope(topeDeSalida({ modelo: NEMOTRON, baseURL: NVIDIA, entorno: { ESCUADRON_MAX_TOKENS: "16384" }, ruta: archivo }));
     expect(otro).toContain("16.384");

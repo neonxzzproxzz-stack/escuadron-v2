@@ -322,11 +322,10 @@ function edicionesDeAntes(crudos: Record<string, unknown>): string | null {
 export const HERRAMIENTAS = {
   plan: {
     descripcion:
-      "Declara o actualiza la lista de pasos del trabajo. Llamala ANTES de empezar y " +
-      "cada vez que un paso cambie de estado. Manda siempre la lista ENTERA, no solo el " +
-      "paso que cambio. NO gasta paso del presupuesto, asi que mantenerla al dia sale " +
-      "gratis; lo unico que cuesta es mandar dos veces la MISMA lista sin haber hecho " +
-      "nada en medio.",
+      "Declara o actualiza la lista de pasos del trabajo. Enviala SIEMPRE junto con la " +
+      "siguiente herramienta (o con `terminar` al cerrar) en la MISMA respuesta, nunca sola: " +
+      "aunque no gasta paso del presupuesto, una respuesta con solo `plan` cuesta una peticion " +
+      "entera de tiempo y tokens. Manda siempre la lista ENTERA, no solo el paso que cambio.",
     args: z.object({
       pasos: z
         .array(
