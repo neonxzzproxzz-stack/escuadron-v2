@@ -24,7 +24,7 @@ import type { Pedir } from "./bucle.js";
 import type { Caja } from "./caja.js";
 import type { AlEvento } from "./eventos.js";
 import { HERRAMIENTAS, type NombreDeHerramienta } from "./herramientas.js";
-import type { Mensaje } from "./historial.js";
+import { tamano, type Mensaje } from "./historial.js";
 import { FIN_DEL_CONTENIDO, avisoSiDaOrdenes } from "./notas.js";
 import { NOMBRE_REGLAS, reglaQueBloquea, type Reglas } from "./permisos.js";
 import { bien, conDelante, conMas, fallido, type Resultado } from "./resultado.js";
@@ -42,6 +42,10 @@ export const PASOS_EXPLORAR: Record<ProfundidadDeExplorar, number> = {
 
 /** Tope del informe que vuelve al contexto principal (~1.500 tokens max.). */
 export const TOPE_RESUMEN_EXPLORAR = 6_000;
+
+/** Tope de caracteres del historial interno de `explorar` para evitar explosiones de contexto. */
+export const LIMITE_SUBAGENTE = 80_000;
+const RESTO_SUBAGENTE = 400;
 
 /** `ESCUADRON_SIN_EXPLORAR=1` apaga la herramienta `explorar` para mediciones A/B. */
 export function explorarApagado(): boolean {
@@ -235,6 +239,70 @@ export function recortarInforme(texto: string, tope = TOPE_RESUMEN_EXPLORAR): st
 }
 
 /**
+ * Recorte local sobre `Mensaje[]` para el mini-bucle de `explorar` sin llamar a
+ * `encogerResultadosViejos()` (que exige `MensajeDelHistorial` con `datosDe`).
+ * Nunca elimina mensajes para mantener `historialRoto(mensajes) === ""`.
+ */
+export function podarHistorialSubagente(mensajes: Mensaje[], limite = LIMITE_SUBAGENTE): boolean {
+  let queda = tamano(mensajes);
+  if (queda <= limite) return false;
+
+  let ultimaTanda = mensajes.length;
+  for (let i = mensajes.length - 1; i >= 0; i--) {
+    const m = mensajes[i]!;
+    if (m.role === "assistant" && m.tool_calls?.length) {
+      ultimaTanda = i;
+      break;
+    }
+  }
+
+  let cambio = false;
+  const encogerEn = (hasta: number, meta: number): void => {
+    for (let i = 1; i < hasta && queda > meta; i++) {
+      const m = mensajes[i]!;
+      if (m.role !== "tool") continue;
+      if (m.content.length <= RESTO_SUBAGENTE * 2) continue;
+      const antes = JSON.stringify(m).length;
+      m.content =
+        `${m.content.slice(0, RESTO_SUBAGENTE)}\n\n` +
+        `[...resultado anterior recortado para hacer sitio; tenia ${m.content.length} caracteres]`;
+      queda -= antes - JSON.stringify(m).length;
+      cambio = true;
+    }
+  };
+
+  // Pasada 1: encoge `tool` viejos bajando al 70% del limite y deja intacta la tanda recien leida.
+  encogerEn(ultimaTanda, Math.floor(limite * 0.7));
+  if (queda <= limite) return cambio;
+
+  // Pasada 2: si una sola tanda enorme supero el limite, recorta los `tool` menos el ultimo.
+  let ultimoTool = -1;
+  for (let i = mensajes.length - 1; i >= 0; i--) {
+    if (mensajes[i]!.role === "tool") {
+      ultimoTool = i;
+      break;
+    }
+  }
+  if (ultimoTool > 0) encogerEn(ultimoTool, limite);
+  return cambio;
+}
+
+function canonizarArgsSubagente(crudo: string): string {
+  const limpio = crudo.trim();
+  if (!limpio) return "{}";
+  try {
+    const valor = JSON.parse(limpio) as unknown;
+    if (typeof valor !== "object" || valor === null || Array.isArray(valor)) return limpio;
+    const obj = valor as Record<string, unknown>;
+    const ordenado: Record<string, unknown> = {};
+    for (const k of Object.keys(obj).sort()) ordenado[k] = obj[k];
+    return JSON.stringify(ordenado);
+  } catch {
+    return limpio;
+  }
+}
+
+/**
  * Lanza un mini-bucle de investigacion aislado con contexto descartable y
  * devuelve un `Resultado` compacto y enmarcado al agente principal.
  */
@@ -261,6 +329,7 @@ export async function ejecutarExplorar(opciones: OpcionesDeExplorar): Promise<Re
 
   const archivosMirados = new Set<string>();
   const bitacora: string[] = [];
+  const llamadasVistas = new Map<string, number>();
   let pasosUsados = 0;
   let totalHerramientas = 0;
   let informeFinal = "";
@@ -317,21 +386,41 @@ export async function ejecutarExplorar(opciones: OpcionesDeExplorar): Promise<Re
     );
     if (senal?.aborted) throw new Error("Interrumpido por el usuario.");
 
+    let sinNovedad = true;
     for (let i = 0; i < respuesta.llamadas.length; i++) {
+      const ll = respuesta.llamadas[i]!;
+      const textoTool = resultados[i]!.texto;
       mensajes.push({
         role: "tool",
-        tool_call_id: respuesta.llamadas[i]!.id,
-        content: resultados[i]!.texto,
+        tool_call_id: ll.id,
+        content: textoTool,
       });
+      const firma = `${ll.function.name}|${canonizarArgsSubagente(ll.function.arguments)}|${textoTool}`;
+      const veces = (llamadasVistas.get(firma) ?? 0) + 1;
+      llamadasVistas.set(firma, veces);
+      if (veces < 2) sinNovedad = false;
     }
 
-    if (paso === maxPasos - 1) {
-      mensajes.push({
-        role: "user",
-        content:
+    // Recorte local sobre `Mensaje[]` para evitar explosiones de contexto en subagentes largos.
+    podarHistorialSubagente(mensajes);
+
+    if (paso < maxPasos) {
+      const avisos: string[] = [];
+      if (sinNovedad) {
+        avisos.push(
+          "Ya ejecutaste exactamente la(s) misma(s) consulta(s) con el mismo resultado sin informacion nueva. " +
+            "No repitas llamadas identicas: sintetiza ahora tu informe final con lo encontrado o consulta otro objetivo.",
+        );
+      }
+      if (paso === maxPasos - 1) {
+        avisos.push(
           "Ultimo paso disponible: en tu proxima respuesta NO llames a herramientas. " +
-          "Redacta ahora el informe final conciso con rutas y lineas exactas.",
-      });
+            "Redacta ahora el informe final conciso con rutas y lineas exactas.",
+        );
+      }
+      if (avisos.length) {
+        mensajes.push({ role: "user", content: avisos.join("\n\n") });
+      }
     }
   }
 

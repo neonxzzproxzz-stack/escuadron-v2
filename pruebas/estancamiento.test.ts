@@ -159,16 +159,129 @@ describe("DetectorDeEstancamiento", () => {
     expect(det.registrarPaso([paso("tres")]).accion).toBe("parar");
   });
 
-  describe("guardianas anti falsos positivos", () => {
-    it("ciclo legitimo editar -> correr(error) -> editar -> correr(error) -> editar -> correr(error) NUNCA dispara", () => {
+  describe("bucles de parches fallidos (editar -> mismo error en correr)", () => {
+    it("editar -> correr(mismo error X) x3 dispara Fase 1 y al persistir con editar entre medias dispara Fase 2", () => {
       const det = new DetectorDeEstancamiento();
-      const correrFallido = (ms: string) =>
+      const editar = (i: number) =>
+        llamada({
+          nombre: "editar_archivo",
+          args: JSON.stringify({ ruta: "app.js", viejo: `v${i - 1}`, nuevo: `v${i}` }),
+          pista: "app.js",
+          fallo: false,
+          salida: `Editado app.js: v${i}`,
+          mutacionExitosa: true,
+        });
+      const correrMismoError = (ms: string) =>
         llamada({
           nombre: "correr",
           args: '{"comando":"node test.js"}',
           pista: "node test.js",
           fallo: true,
-          salida: `Error: fallo en test (${ms})`,
+          codigoCorrer: 1,
+          enSegundoPlano: false,
+          salida: `AssertionError: expected 1 to be 2 (${ms})`,
+        });
+
+      // Intentos 1 y 2: sigue dando margen.
+      expect(det.registrarPaso([editar(1)]).accion).toBe("seguir");
+      expect(det.registrarPaso([correrMismoError("110ms")]).accion).toBe("seguir");
+      expect(det.registrarPaso([editar(2)]).accion).toBe("seguir");
+      expect(det.registrarPaso([correrMismoError("210ms")]).accion).toBe("seguir");
+      // 3.er error identico pese a editar entre medias -> Fase 1 (avisar).
+      expect(det.registrarPaso([editar(3)]).accion).toBe("seguir");
+      const tercera = det.registrarPaso([correrMismoError("310ms")]);
+      expect(tercera.accion).toBe("avisar");
+      if (tercera.accion === "avisar") {
+        expect(tercera.patron).toBe("fallos_repetidos");
+      }
+      // 4.o intento con editar intermedio: no limpia alertaActiva; da 1 ultima oportunidad.
+      expect(det.registrarPaso([editar(4)]).accion).toBe("seguir");
+      expect(det.registrarPaso([correrMismoError("410ms")]).accion).toBe("seguir");
+      // 5.o intento con editar intermedio: persiste -> Fase 2 (parar).
+      expect(det.registrarPaso([editar(5)]).accion).toBe("seguir");
+      const quinta = det.registrarPaso([correrMismoError("510ms")]);
+      expect(quinta.accion).toBe("parar");
+      if (quinta.accion === "parar") {
+        expect(quinta.patron).toBe("fallos_repetidos");
+      }
+    });
+
+    it("un correr con codigo 0 resetea el contador, pero pasar a segundo plano (sin codigo) NO lo resetea", () => {
+      const det = new DetectorDeEstancamiento();
+      const editar = (i: number) =>
+        llamada({
+          nombre: "editar_archivo",
+          args: JSON.stringify({ ruta: "app.js", viejo: `a${i}`, nuevo: `b${i}` }),
+          pista: "app.js",
+          salida: `Editado ${i}`,
+          mutacionExitosa: true,
+        });
+      const correrFallo = () =>
+        llamada({
+          nombre: "correr",
+          args: '{"comando":"node test.js"}',
+          pista: "node test.js",
+          fallo: true,
+          codigoCorrer: 1,
+          enSegundoPlano: false,
+          salida: "TypeError: x is not a function",
+        });
+
+      // Dos fallos + paso a segundo plano (fallo: false, codigoCorrer: null, enSegundoPlano: true): NO resetea.
+      expect(det.registrarPaso([editar(1)]).accion).toBe("seguir");
+      expect(det.registrarPaso([correrFallo()]).accion).toBe("seguir");
+      expect(det.registrarPaso([editar(2)]).accion).toBe("seguir");
+      expect(det.registrarPaso([correrFallo()]).accion).toBe("seguir");
+      expect(
+        det.registrarPaso([
+          llamada({
+            nombre: "correr",
+            args: '{"comando":"node test.js"}',
+            pista: "node test.js",
+            fallo: false,
+            codigoCorrer: null,
+            enSegundoPlano: true,
+            salida: "en segundo plano [1]",
+          }),
+        ]).accion,
+      ).toBe("seguir");
+      // El 3.er fallo dispara aviso porque el segundo plano no limpio la cuenta.
+      expect(det.registrarPaso([editar(3)]).accion).toBe("seguir");
+      expect(det.registrarPaso([correrFallo()]).accion).toBe("avisar");
+
+      // Ahora un correr terminado con codigo 0 SI limpia la cuenta y la alerta activa.
+      expect(
+        det.registrarPaso([
+          llamada({
+            nombre: "correr",
+            args: '{"comando":"node test.js"}',
+            pista: "node test.js",
+            fallo: false,
+            codigoCorrer: 0,
+            enSegundoPlano: false,
+            salida: "codigo de salida: 0\nOK",
+          }),
+        ]).accion,
+      ).toBe("seguir");
+      expect(det.registrarPaso([editar(4)]).accion).toBe("seguir");
+      expect(det.registrarPaso([correrFallo()]).accion).toBe("seguir");
+      expect(det.registrarPaso([editar(5)]).accion).toBe("seguir");
+      expect(det.registrarPaso([correrFallo()]).accion).toBe("seguir");
+    });
+  });
+
+  describe("guardianas anti falsos positivos", () => {
+    it("ciclo legitimo editar -> correr(error distinto) -> editar -> correr(error distinto) NUNCA dispara", () => {
+      const det = new DetectorDeEstancamiento();
+      const correrFallido = (caso: number, ms: string) =>
+        llamada({
+          nombre: "correr",
+          args: '{"comando":"node test.js"}',
+          pista: "node test.js",
+          fallo: true,
+          codigoCorrer: 1,
+          enSegundoPlano: false,
+          salida: `Error: fallo en caso ${caso} (${ms})`,
         });
 
       for (let i = 1; i <= 5; i++) {
@@ -181,7 +294,7 @@ describe("DetectorDeEstancamiento", () => {
           mutacionExitosa: true,
         });
         expect(det.registrarPaso([editar]).accion, `editar ${i}`).toBe("seguir");
-        expect(det.registrarPaso([correrFallido(`${i}10ms`)]).accion, `correr ${i}`).toBe("seguir");
+        expect(det.registrarPaso([correrFallido(i, `${i}10ms`)]).accion, `correr ${i}`).toBe("seguir");
       }
     });
 

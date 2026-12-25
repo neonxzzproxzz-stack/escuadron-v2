@@ -356,4 +356,102 @@ describe("subagente de investigacion aislado (`explorar`)", () => {
     expect(vioObjetivo).toBe(true);
     expect(caja.leidos.size).toBe(0);
   });
+
+  it("poda localmente los resultados viejos al superar 80 KB sin romper historialRoto ni exigir datosDe", async () => {
+    const { historialRoto, tamano } = await import("../src/historial.js");
+    // 4 archivos de ~26 KB cada uno: 4 lecturas superan holgadamente 80.000 chars.
+    const bloque = (etiqueta: string): string =>
+      Array.from({ length: 400 }, (_, i) => `export const ${etiqueta}_${i} = "${"x".repeat(45)}";`).join("\n") + "\n";
+    const { caja } = proyectoTemp({
+      "src/f1.ts": bloque("uno"),
+      "src/f2.ts": bloque("dos"),
+      "src/f3.ts": bloque("tres"),
+      "src/f4.ts": bloque("cuatro"),
+    });
+
+    const rutas = ["src/f1.ts", "src/f2.ts", "src/f3.ts", "src/f4.ts"];
+    let paso = 0;
+    let vioRecorte = false;
+    let tamanoMaximo = 0;
+    let ultimoVioCuatro = false;
+
+    const pedir: Pedir = async (mensajes) => {
+      expect(historialRoto(mensajes)).toBe("");
+      const t = tamano(mensajes);
+      if (t > tamanoMaximo) tamanoMaximo = t;
+      if (mensajes.some((m) => m.role === "tool" && m.content.includes("resultado anterior recortado"))) {
+        vioRecorte = true;
+      }
+      if (paso < rutas.length) {
+        const ruta = rutas[paso]!;
+        paso++;
+        return contesta("", [llamada("leer_archivo", { ruta })]);
+      }
+      const ultimoTool = [...mensajes].reverse().find((m) => m.role === "tool");
+      ultimoVioCuatro = Boolean(ultimoTool && ultimoTool.role === "tool" && ultimoTool.content.includes("cuatro_0"));
+      return contesta("Listo: revise f1..f4.");
+    };
+
+    const res = await ejecutarExplorar({
+      caja,
+      pedir,
+      pregunta: "Inspecciona f1..f4",
+      profundidad: "normal",
+      reglas: { deny: [], ignorado: [], verificar: null },
+    });
+
+    expect(res.datos.fallo).toBe(false);
+    expect(vioRecorte).toBe(true);
+    expect(ultimoVioCuatro).toBe(true);
+    expect(tamanoMaximo).toBeLessThanOrEqual(80_000);
+  });
+
+  it("inyecta aviso de sintetizar al repetir exactamente la misma llamada sin novedad (sin duplicar user seguidos)", async () => {
+    const { historialRoto } = await import("../src/historial.js");
+    const { caja } = proyectoTemp({
+      "a.txt": "contenido A\n",
+      "b.txt": "contenido B\n",
+    });
+
+    let paso = 0;
+    let avisoAlRepetir = false;
+    let avisoConNovedad = false;
+    const pedir: Pedir = async (mensajes) => {
+      expect(historialRoto(mensajes)).toBe("");
+      // Nunca dos mensajes `user` seguidos.
+      for (let i = 1; i < mensajes.length; i++) {
+        expect(mensajes[i - 1]!.role === "user" && mensajes[i]!.role === "user").toBe(false);
+      }
+      paso++;
+      if (paso === 1) {
+        return contesta("", [llamada("leer_archivo", { ruta: "a.txt" })]);
+      }
+      if (paso === 2) {
+        // Repite a.txt PERO trae b.txt (hay novedad): no debe avisar todavia.
+        return contesta("", [
+          llamada("leer_archivo", { ruta: "a.txt" }),
+          llamada("leer_archivo", { ruta: "b.txt" }),
+        ]);
+      }
+      if (paso === 3) {
+        avisoConNovedad = mensajes.some((m) => m.role === "user" && /sintetiz/i.test(m.content));
+        // Ahora repite SOLO a.txt sin ninguna novedad -> debe inyectar aviso de sintetizar.
+        return contesta("", [llamada("leer_archivo", { ruta: "a.txt" })]);
+      }
+      avisoAlRepetir = mensajes.some((m) => m.role === "user" && /sintetiz/i.test(m.content));
+      return contesta("Resumen: a.txt tiene A y b.txt tiene B.");
+    };
+
+    const res = await ejecutarExplorar({
+      caja,
+      pedir,
+      pregunta: "Lee a y b",
+      profundidad: "normal",
+      reglas: { deny: [], ignorado: [], verificar: null },
+    });
+
+    expect(res.datos.fallo).toBe(false);
+    expect(avisoConNovedad).toBe(false);
+    expect(avisoAlRepetir).toBe(true);
+  });
 });

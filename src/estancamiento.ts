@@ -22,6 +22,10 @@ export interface LlamadaRegistrada {
   salida: string;
   /** True si la llamada cambio archivos en disco con exito (escribir, editar, mover, borrar). */
   mutacionExitosa: boolean;
+  /** Para `correr`: codigo de salida (`0` = exito real; `null` si senal, ERROR o segundo plano). */
+  codigoCorrer?: number | null;
+  /** Para `correr`: true si el comando paso a segundo plano (`fallo: false`, sin codigo). */
+  enSegundoPlano?: boolean;
 }
 
 export type DecisionDeEstancamiento =
@@ -95,25 +99,33 @@ interface Deteccion {
   aviso: string;
   paraElModelo: string;
   motivo: string;
+  /** Identificador `(pistaNorm|hash)` cuando la deteccion viene de `erroresDeCorrerRepetidos`. */
+  claveCorrer?: string;
 }
 
 export class DetectorDeEstancamiento {
   private readonly pasos: PasoRegistrado[] = [];
   /** Fallos acumulados por `(nombre, pista, hashSalida)` desde la ultima mutacion exitosa en disco. */
   private readonly fallosSinMutacion = new Map<string, number>();
+  /**
+   * Fallos consecutivos de `correr` por `pistaNormalizada` con el MISMO `hashSalida`,
+   * incluso si hubo ediciones entre medias. Solo se limpia con codigo `0` o un error distinto.
+   */
+  private readonly erroresDeCorrerRepetidos = new Map<string, { hash: string; veces: number }>();
   private avisosEmitidos = 0;
-  private alertaActiva: { patron: PatronDeEstancamiento; pasosPersistiendo: number } | null = null;
+  private alertaActiva: { patron: PatronDeEstancamiento; pasosPersistiendo: number; claveCorrer?: string } | null = null;
 
   registrarPaso(llamadas: LlamadaRegistrada[]): DecisionDeEstancamiento {
     if (llamadas.length === 0) return { accion: "seguir" };
 
     const mutoDisco = llamadas.some((l) => l.mutacionExitosa);
-    // Una mutacion real en disco reinicia el conteo de fallos acumulados: el
-    // ciclo legitimo `editar -> correr(error) -> editar -> correr(error)` es progreso.
+    // Una mutacion real en disco reinicia `fallosSinMutacion`, pero NO
+    // `erroresDeCorrerRepetidos`: editar en bucle chocando contra el MISMO error si es estancamiento.
     if (mutoDisco) this.fallosSinMutacion.clear();
 
     const firmas: string[] = [];
     const clavesDeFallo = new Set<string>();
+    const correrFallidosEnPaso = new Set<string>();
     const nombres: string[] = [];
 
     for (const l of llamadas) {
@@ -124,6 +136,24 @@ export class DetectorDeEstancamiento {
       nombres.push(pistaNorm ? `${l.nombre}(${pistaNorm})` : l.nombre);
       if (l.fallo && !mutoDisco) {
         clavesDeFallo.add(`${l.nombre}|${pistaNorm}|${hash}`);
+      }
+      if (l.nombre === "correr") {
+        if (l.fallo) {
+          const previo = this.erroresDeCorrerRepetidos.get(pistaNorm);
+          if (previo && previo.hash === hash) {
+            previo.veces++;
+          } else {
+            this.erroresDeCorrerRepetidos.set(pistaNorm, { hash, veces: 1 });
+          }
+          correrFallidosEnPaso.add(pistaNorm);
+        } else {
+          // Solo un comando terminado con codigo 0 (nunca uno pasado a segundo plano) limpia el error.
+          const exitoReal = !l.enSegundoPlano && (l.codigoCorrer === undefined || l.codigoCorrer === 0);
+          if (exitoReal) {
+            this.erroresDeCorrerRepetidos.delete(pistaNorm);
+            correrFallidosEnPaso.delete(pistaNorm);
+          }
+        }
       }
     }
 
@@ -139,13 +169,32 @@ export class DetectorDeEstancamiento {
     this.pasos.push(paso);
     if (this.pasos.length > HISTORIAL_MAX) this.pasos.shift();
 
-    const deteccion = this.detectar(clavesDeFallo, paso.resumen);
+    const deteccion = this.detectar(clavesDeFallo, correrFallidosEnPaso, paso.resumen);
     if (deteccion === null) {
-      this.alertaActiva = null;
+      // No limpiar la alerta activa de `erroresDeCorrerRepetidos` cuando un paso
+      // intermedio (p. ej. `editar_archivo`) no dispara deteccion; solo limpiarla
+      // si ese comando ya salio con 0 o produjo un error distinto.
+      if (this.alertaActiva?.claveCorrer !== undefined) {
+        const sep = this.alertaActiva.claveCorrer.lastIndexOf("|");
+        const pistaAlerta = this.alertaActiva.claveCorrer.slice(0, sep);
+        const hashAlerta = this.alertaActiva.claveCorrer.slice(sep + 1);
+        const vigente = this.erroresDeCorrerRepetidos.get(pistaAlerta);
+        if (!vigente || vigente.hash !== hashAlerta) this.alertaActiva = null;
+      } else {
+        this.alertaActiva = null;
+      }
       return { accion: "seguir" };
     }
 
-    if (this.alertaActiva !== null) {
+    const persisteAlerta =
+      this.alertaActiva !== null &&
+      (this.alertaActiva.claveCorrer === undefined ||
+        this.alertaActiva.claveCorrer === deteccion.claveCorrer ||
+        correrFallidosEnPaso.has(
+          this.alertaActiva.claveCorrer.slice(0, this.alertaActiva.claveCorrer.lastIndexOf("|")),
+        ));
+
+    if (persisteAlerta && this.alertaActiva !== null) {
       this.alertaActiva.pasosPersistiendo++;
       if (this.alertaActiva.pasosPersistiendo >= PASOS_PERSISTENCIA_MAX) {
         return { accion: "parar", patron: deteccion.patron, motivo: deteccion.motivo };
@@ -158,7 +207,11 @@ export class DetectorDeEstancamiento {
     }
 
     this.avisosEmitidos++;
-    this.alertaActiva = { patron: deteccion.patron, pasosPersistiendo: 0 };
+    this.alertaActiva = {
+      patron: deteccion.patron,
+      pasosPersistiendo: 0,
+      ...(deteccion.claveCorrer !== undefined ? { claveCorrer: deteccion.claveCorrer } : {}),
+    };
     return {
       accion: "avisar",
       patron: deteccion.patron,
@@ -167,7 +220,11 @@ export class DetectorDeEstancamiento {
     };
   }
 
-  private detectar(clavesDeFalloActuales: Set<string>, resumenActual: string): Deteccion | null {
+  private detectar(
+    clavesDeFalloActuales: Set<string>,
+    correrFallidosEnPaso: Set<string>,
+    resumenActual: string,
+  ): Deteccion | null {
     // 1. Repeticion exacta (A, A, A) sin mutacion exitosa en disco entre medias.
     if (this.pasos.length >= UMBRAL_REPETICION) {
       const ultimos = this.pasos.slice(-UMBRAL_REPETICION);
@@ -201,7 +258,24 @@ export class DetectorDeEstancamiento {
       }
     }
 
-    // 3. Ping-pong alternante (A, B, A, B, A, B): 3 ciclos completos (6 pasos) sin mutar el disco.
+    // 3. Bucle de parches fallidos: `correr` choca >= 3 veces contra el MISMO error pese a editar entre medias.
+    for (const pistaNorm of correrFallidosEnPaso) {
+      const registro = this.erroresDeCorrerRepetidos.get(pistaNorm);
+      if (registro && registro.veces >= UMBRAL_REPETICION) {
+        return {
+          patron: "fallos_repetidos",
+          claveCorrer: `${pistaNorm}|${registro.hash}`,
+          aviso: `Posible estancamiento: ${resumenActual} fallo ${registro.veces} veces con el mismo error pese a editar entre medias; se le pide replantear el enfoque.`,
+          paraElModelo:
+            `AVISO DE ESTANCAMIENTO: ${resumenActual} ha fallado ${registro.veces} veces seguidas con el MISMO error ` +
+            `pese a tus ediciones entre medias. Los parches no estan atacando la causa raiz: relee el error y el codigo ` +
+            `implicado, cambia de diagnostico, o cierra con \`terminar\` explicando el bloqueo.`,
+          motivo: `${resumenActual} fallo repetidamente con el mismo error pese a editar entre intentos.`,
+        };
+      }
+    }
+
+    // 4. Ping-pong alternante (A, B, A, B, A, B): 3 ciclos completos (6 pasos) sin mutar el disco.
     const ventana = CICLOS_PING_PONG * 2;
     if (this.pasos.length >= ventana) {
       const ultimos = this.pasos.slice(-ventana);

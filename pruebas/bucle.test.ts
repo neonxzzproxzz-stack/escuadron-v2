@@ -4185,16 +4185,16 @@ describe("detector de estancamiento en el bucle", () => {
     expect(ultimoUser.content).not.toContain(TRAS_UN_CORTE.error);
   });
 
-  it("ciclo legitimo editar -> correr(error) -> editar -> correr(error) no dispara estancamiento", async () => {
-    writeFileSync(path.join(banco.carpeta, "ok.js"), "process.exit(1);\n");
+  it("ciclo legitimo editar -> correr(error distinto) -> editar -> correr(error distinto) no dispara estancamiento", async () => {
+    writeFileSync(path.join(banco.carpeta, "ok.js"), 'console.error("fallo 1"); process.exit(1);\n');
     const modelo = new ModeloDeMentira(
       contesta("", [llamada("leer_archivo", { ruta: "ok.js" })]),
       contesta("", [llamada("correr", { comando: "node ok.js" })]),
-      contesta("", [llamada("editar_archivo", { ruta: "ok.js", viejo: "process.exit(1);", nuevo: "/* v1 */ process.exit(1);" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "ok.js", viejo: 'console.error("fallo 1"); process.exit(1);', nuevo: 'console.error("fallo 2"); process.exit(1);' })]),
       contesta("", [llamada("correr", { comando: "node ok.js" })]),
-      contesta("", [llamada("editar_archivo", { ruta: "ok.js", viejo: "/* v1 */ process.exit(1);", nuevo: "/* v2 */ process.exit(1);" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "ok.js", viejo: 'console.error("fallo 2"); process.exit(1);', nuevo: 'console.error("fallo 3"); process.exit(1);' })]),
       contesta("", [llamada("correr", { comando: "node ok.js" })]),
-      contesta("", [llamada("editar_archivo", { ruta: "ok.js", viejo: "/* v2 */ process.exit(1);", nuevo: "console.log('ok');" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "ok.js", viejo: 'console.error("fallo 3"); process.exit(1);', nuevo: "console.log('ok');" })]),
       contesta("", [llamada("correr", { comando: "node ok.js" })]),
       contesta("", [llamada("terminar", { resumen: "Arreglado." })]),
     );
@@ -4206,6 +4206,34 @@ describe("detector de estancamiento en el bucle", () => {
 
     expect(salida).toBe("Arreglado.");
     expect(deTipo(banco.eventos, "aviso").filter((a) => /estanc|repit/i.test(a.texto))).toEqual([]);
+    invariantes(conversacion);
+  });
+
+  it("bucle editar -> correr con el MISMO error dispara aviso al 3.er fallo y para limpio en Fase 2", async () => {
+    writeFileSync(path.join(banco.carpeta, "roto.js"), 'console.error("TypeError: boom"); process.exit(1);\n');
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("leer_archivo", { ruta: "roto.js" })]),
+      contesta("", [llamada("correr", { comando: "node roto.js" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "roto.js", viejo: 'console.error("TypeError: boom");', nuevo: '/* 1 */ console.error("TypeError: boom");' })]),
+      contesta("", [llamada("correr", { comando: "node roto.js" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "roto.js", viejo: '/* 1 */ console.error("TypeError: boom");', nuevo: '/* 2 */ console.error("TypeError: boom");' })]),
+      contesta("", [llamada("correr", { comando: "node roto.js" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "roto.js", viejo: '/* 2 */ console.error("TypeError: boom");', nuevo: '/* 3 */ console.error("TypeError: boom");' })]),
+      contesta("", [llamada("correr", { comando: "node roto.js" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "roto.js", viejo: '/* 3 */ console.error("TypeError: boom");', nuevo: '/* 4 */ console.error("TypeError: boom");' })]),
+      contesta("", [llamada("correr", { comando: "node roto.js" })]),
+    );
+    const conversacion = banco.conversacion(modelo);
+    const salida = await conversacion.turno("arregla roto.js", {
+      maxPasos: 15,
+      alEvento: (e) => banco.eventos.push(e),
+    });
+
+    expect(salida).toBeNull();
+    expect(deTipo(banco.eventos, "aviso").filter((a) => /estancamiento/i.test(a.texto))).toHaveLength(1);
+    const errores = deTipo(banco.eventos, "error");
+    expect(errores).toHaveLength(1);
+    expect(errores[0]!.texto).toMatch(/estancamiento/i);
     invariantes(conversacion);
   });
 

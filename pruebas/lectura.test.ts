@@ -644,6 +644,99 @@ describe("esquema y formatearEsquema: topes en tres ejes y constantes de nivel s
     expect(encontradas).not.toContain("  const LOCAL = 1;");
     expect(encontradas).not.toContain("const X = 1;");
   });
+
+  it("esquema() cubre metodos con receptor en Go, pub/async en Rust, Clase::metodo en C++ y record en Java/C#", () => {
+    const go = esquema(
+      [
+        "package red",
+        "type Servidor struct {",
+        "  puerto int",
+        "}",
+        "func (s *Servidor) Iniciar(ctx context.Context) error {",
+        "  return nil",
+        "}",
+        "func (c Config) Validar() bool {",
+        "  return true",
+        "}",
+        "func (m *Mapa[K, V]) Obtener(k K) (V, bool) {",
+        "  var cero V",
+        "  return cero, false",
+        "}",
+      ],
+      "servidor.go",
+    ).map(([, texto]) => texto);
+    expect(go).toContain("type Servidor struct {");
+    expect(go).toContain("func (s *Servidor) Iniciar(ctx context.Context) error {");
+    expect(go).toContain("func (c Config) Validar() bool {");
+    expect(go).toContain("func (m *Mapa[K, V]) Obtener(k K) (V, bool) {");
+
+    const rust = esquema(
+      [
+        "pub struct Cliente<T> {",
+        "  datos: T,",
+        "}",
+        "pub(crate) enum Estado { Listo, Error }",
+        "pub trait Almacen {",
+        "  fn leer(&self);",
+        "}",
+        "pub async fn atender(req: Req) -> Res {",
+        "  Cliente::nuevo(req)",
+        "}",
+        "pub(crate) async fn procesar() {}",
+        "async fn interno() {}",
+      ],
+      "cliente.rs",
+    ).map(([, texto]) => texto);
+    expect(rust).toContain("pub struct Cliente<T> {");
+    expect(rust).toContain("pub(crate) enum Estado { Listo, Error }");
+    expect(rust).toContain("pub trait Almacen {");
+    expect(rust).toContain("pub async fn atender(req: Req) -> Res {");
+    expect(rust).toContain("pub(crate) async fn procesar() {}");
+    expect(rust).toContain("async fn interno() {}");
+    expect(rust).not.toContain("  Cliente::nuevo(req)");
+
+    const cpp = esquema(
+      [
+        "class Servidor {};",
+        "void Servidor::iniciar(int puerto) {",
+        "  std::sort(a, b);",
+        "  Servidor::auxiliar(puerto);",
+        "  return Helper::crear(puerto);",
+        "}",
+        "const std::string& ns::Cliente::nombre() const {",
+        "  return nombre_;",
+        "}",
+        "Servidor::Servidor(int p) : p_(p) {}",
+        "Servidor::~Servidor() {}",
+        "int Servidor::puerto() const { return p_; }",
+      ],
+      "servidor.cpp",
+    ).map(([, texto]) => texto);
+    expect(cpp).toContain("class Servidor {};");
+    expect(cpp).toContain("void Servidor::iniciar(int puerto) {");
+    expect(cpp).toContain("const std::string& ns::Cliente::nombre() const {");
+    expect(cpp).toContain("Servidor::Servidor(int p) : p_(p) {}");
+    expect(cpp).toContain("Servidor::~Servidor() {}");
+    expect(cpp).toContain("int Servidor::puerto() const { return p_; }");
+    expect(cpp).not.toContain("  std::sort(a, b);");
+    expect(cpp).not.toContain("  Servidor::auxiliar(puerto);");
+    expect(cpp).not.toContain("  return Helper::crear(puerto);");
+
+    const javaYCs = esquema(
+      [
+        "record Punto(int x, int y);",
+        "public record Persona(String nombre) {",
+        "}",
+        "public sealed record Resultado(bool Ok) : Base;",
+        "internal readonly record struct Par(int A, int B);",
+      ],
+      "Modelos.cs",
+    ).map(([, texto]) => texto);
+    expect(javaYCs).toContain("record Punto(int x, int y);");
+    expect(javaYCs).toContain("public record Persona(String nombre) {");
+    expect(javaYCs).toContain("public sealed record Resultado(bool Ok) : Base;");
+    expect(javaYCs).toContain("internal readonly record struct Par(int A, int B);");
+  });
 });
 
 describe("formatear con sugerirVerCodigo: pista contextual para simbolos de codigo", () => {

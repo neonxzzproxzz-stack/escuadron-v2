@@ -3491,6 +3491,108 @@ describe("editar devuelve como queda la zona: para la edicion siguiente no hace 
   });
 });
 
+describe("edicion Nivel 2 (trimEnd) y toggle ESCUADRON_EDICION_ESTRICTA", () => {
+  it("aplica cuando solo difieren espacios al final de linea, conserva sangria y pone nota en tramo texto (no loDiceElDiff)", () => {
+    writeFileSync(dentro("espacios.ts"), "function f() {\n  const a = 1;  \n  const b = 2;\t\n}\n", "utf8");
+    caja().leerArchivo("espacios.ts");
+    const res = caja().editarArchivo("espacios.ts", {
+      viejo: "  const a = 1;\n  const b = 2;",
+      nuevo: "  const a = 10;\n  const b = 20;",
+    });
+    expect(res.datos.fallo).toBe(false);
+    expect(readFileSync(dentro("espacios.ts"), "utf8")).toBe("function f() {\n  const a = 10;\n  const b = 20;\n}\n");
+    expect(res.texto).toMatch(/trimEnd|espacios al final/i);
+    // La nota de ajuste debe ir en tramo `texto` para que la ventana (`filas.ts`) no la descarte con `loDiceElDiff`.
+    let pos = 0;
+    let soloTexto = "";
+    let soloDiff = "";
+    for (const t of res.datos.tramos ?? []) {
+      const trozo = res.texto.slice(pos, pos + t.largo);
+      pos += t.largo;
+      if (t.es === "texto") soloTexto += trozo;
+      if (t.es === "loDiceElDiff") soloDiff += trozo;
+    }
+    expect(soloTexto).toMatch(/trimEnd|espacios al final/i);
+    expect(soloDiff).not.toMatch(/trimEnd|espacios al final/i);
+  });
+
+  it("tambien funciona si `viejo` termina en salto de linea y mantiene el salto", () => {
+    writeFileSync(dentro("salto.ts"), "const x = 1;   \nconst y = 2;\n", "utf8");
+    caja().leerArchivo("salto.ts");
+    const res = caja().editarArchivo("salto.ts", {
+      viejo: "const x = 1;\n",
+      nuevo: "const x = 9;\n",
+    });
+    expect(res.datos.fallo).toBe(false);
+    expect(readFileSync(dentro("salto.ts"), "utf8")).toBe("const x = 9;\nconst y = 2;\n");
+  });
+
+  it("NO toca sangria inicial distinta (Nivel 2 solo normaliza final de linea)", () => {
+    writeFileSync(dentro("sangria.ts"), "function f() {\n    const a = 1;  \n}\n", "utf8");
+    caja().leerArchivo("sangria.ts");
+    const res = caja().editarArchivo("sangria.ts", {
+      viejo: "function f() {\n  const a = 1;\n}",
+      nuevo: "function f() {\n  const a = 2;\n}",
+    });
+    expect(res.datos.fallo).toBe(true);
+    expect(res.texto).toContain("indentacion");
+    expect(readFileSync(dentro("sangria.ts"), "utf8")).toContain("    const a = 1;  ");
+  });
+
+  it("excluye archivos .md y .markdown donde los espacios finales son salto <br>", () => {
+    for (const nombre of ["notas.md", "guia.markdown"]) {
+      writeFileSync(dentro(nombre), "Primera linea  \nSegunda linea\n", "utf8");
+      caja().leerArchivo(nombre);
+      const res = caja().editarArchivo(nombre, {
+        viejo: "Primera linea\nSegunda linea",
+        nuevo: "Primera cambiada\nSegunda linea",
+      });
+      expect(res.datos.fallo, nombre).toBe(true);
+      expect(readFileSync(dentro(nombre), "utf8")).toBe("Primera linea  \nSegunda linea\n");
+    }
+  });
+
+  it("rechaza si Nivel 2 encuentra >= 2 coincidencias ambiguas o si `todas: true`", () => {
+    writeFileSync(dentro("dup.ts"), "const a = 1;  \nconst b = 2;\nconst a = 1; \nconst b = 2;\n", "utf8");
+    caja().leerArchivo("dup.ts");
+    const ambiguo = caja().editarArchivo("dup.ts", {
+      viejo: "const a = 1;\nconst b = 2;",
+      nuevo: "const a = 9;\nconst b = 2;",
+    });
+    expect(ambiguo.datos.fallo).toBe(true);
+    expect(ambiguo.texto).toMatch(/coincide 2 veces|ambig/i);
+    expect(readFileSync(dentro("dup.ts"), "utf8")).toBe("const a = 1;  \nconst b = 2;\nconst a = 1; \nconst b = 2;\n");
+
+    writeFileSync(dentro("una.ts"), "const a = 1;  \nconst b = 2;\n", "utf8");
+    caja().leerArchivo("una.ts");
+    const conTodas = caja().editarArchivo("una.ts", {
+      viejo: "const a = 1;\nconst b = 2;",
+      nuevo: "const a = 9;\nconst b = 2;",
+      todas: true,
+    });
+    expect(conTodas.datos.fallo).toBe(true);
+    expect(readFileSync(dentro("una.ts"), "utf8")).toBe("const a = 1;  \nconst b = 2;\n");
+  });
+
+  it("ESCUADRON_EDICION_ESTRICTA=1 apaga Nivel 2", () => {
+    writeFileSync(dentro("estricto.ts"), "const x = 1;  \nconst y = 2;\n", "utf8");
+    caja().leerArchivo("estricto.ts");
+    const antes = process.env["ESCUADRON_EDICION_ESTRICTA"];
+    process.env["ESCUADRON_EDICION_ESTRICTA"] = "1";
+    try {
+      const res = caja().editarArchivo("estricto.ts", {
+        viejo: "const x = 1;\nconst y = 2;",
+        nuevo: "const x = 9;\nconst y = 2;",
+      });
+      expect(res.datos.fallo).toBe(true);
+      expect(readFileSync(dentro("estricto.ts"), "utf8")).toBe("const x = 1;  \nconst y = 2;\n");
+    } finally {
+      if (antes === undefined) delete process.env["ESCUADRON_EDICION_ESTRICTA"];
+      else process.env["ESCUADRON_EDICION_ESTRICTA"] = antes;
+    }
+  });
+});
+
 describe("mover y borrar no destruyen en silencio", () => {
   it("mover nunca sobrescribe", () => {
     caja().escribirArchivo("a.txt", "A");

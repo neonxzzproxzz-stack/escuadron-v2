@@ -1111,7 +1111,7 @@ export class Caja {
     let hecho: ReturnType<typeof edicion.aplicar>;
     try {
       archivo = edicion.cargar(destino);
-      hecho = edicion.aplicar(archivo, cambio, tapar);
+      hecho = edicion.aplicar(archivo, cambio, tapar, ruta);
       edicion.guardar(destino, archivo, hecho.contenido);
     } catch (error) {
       if (error instanceof edicion.EdicionImposible) return fallido(`ERROR: ${error.message}`);
@@ -1141,6 +1141,11 @@ export class Caja {
       ? `\nAviso: el archivo mezclaba finales de linea; ahora son todos ` +
         `${archivo.eol === "\r\n" ? "CRLF" : "LF"}.`
       : "";
+    // La nota de ajuste Nivel 2 va en tramo `texto` (nunca `loDiceElDiff`), para que
+    // `ventana/filas.ts` no la descarte debajo del diff.
+    const ajuste = hecho.ajuste === "trimEnd"
+      ? `\nNota: coincidio al ignorar espacios al final de linea (trimEnd).`
+      : "";
     // La zona va la ultima: lo de antes no se mueve, y los errores nuevos que anade
     // `conErroresNuevos` quedan detras, que es lo que tiene que arreglar.
     const zona = edicion.zonaApagada()
@@ -1150,7 +1155,7 @@ export class Caja {
     // los cuenta el diff de la ventana: no los repite debajo. El aviso y lo de fuera, si.
     return resultado(false, [
       { es: "loDiceElDiff", texto: `Editado ${ruta}: ${hecho.veces} sustitucion(es).` },
-      { es: "texto", texto: `${aviso}${this.deFuera(destino) ? SIN_DESHACER : ""}` },
+      { es: "texto", texto: `${aviso}${ajuste}${this.deFuera(destino) ? SIN_DESHACER : ""}` },
       { es: "loDiceElDiff", texto: `\n${edicion.resumen(archivo.contenido, hecho.contenido)}${zona}` },
     ]);
   }

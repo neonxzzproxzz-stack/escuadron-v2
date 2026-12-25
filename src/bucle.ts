@@ -1805,6 +1805,9 @@ export class Conversacion implements Motor {
           fallo: datos.fallo,
           salida: resultado.texto,
           mutacionExitosa,
+          ...(datos.correr
+            ? { codigoCorrer: datos.correr.codigo, enSegundoPlano: datos.correr.segundoPlano }
+            : {}),
         });
       }
 

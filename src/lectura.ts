@@ -820,17 +820,23 @@ export function arbol(
 const DEF_PYTHON = /^(\s*)(class\s+\w+|(async\s+)?def\s+\w+|[A-Z][A-Z0-9_]*\s*[:=])/;
 const DEF_MARKDOWN = /^#{1,6}\s+\S/;
 const DEF_LLAVES = new RegExp(
-  "^\\s*(export\\s+)?(default\\s+)?(" +
-  "(async\\s+)?function\\s*\\*?\\s*\\w*" +
-  "|class\\s+\\w+" +
-  "|(interface|type|enum|struct|trait|impl|namespace|module)\\s+\\w+" +
-  "|(const|let|var)\\s+\\w+\\s*[:=]\\s*(async\\s*)?(\\(|function|<|[\\w$]+\\s*=>)" +
-  "|(func|fn)\\s+\\w+" +
-  "|(public|private|protected|internal|static|final|abstract)[\\w\\s<>,\\[\\]]*\\s\\w+\\s*\\(" +
+  "^\\s*(?:export\\s+)?(?:default\\s+)?(" +
+  "(?:async\\s+)?function\\s*\\*?\\s*\\w*" +
+  "|(?:(?:public|private|protected|internal|static|final|abstract|sealed|readonly)\\s+)*(?:class|interface|enum|struct|record(?:\\s+(?:struct|class))?)\\s+\\w+" +
+  "|(?:type|trait|impl|namespace|module)\\s+\\w+" +
+  "|pub(?:\\([^)]+\\))?\\s+(?:struct|enum|trait|type)\\s+\\w+" +
+  "|(?:pub(?:\\([^)]+\\))?\\s+)?(?:(?:async|unsafe)\\s+)?fn\\s+\\w+" +
+  "|func\\s+(?:\\([^)]+\\)\\s+)?\\w+" +
+  "|(?:const|let|var)\\s+\\w+\\s*[:=]\\s*(?:async\\s*)?(?:\\(|function|<|[\\w$]+\\s*=>)" +
+  "|(?:public|private|protected|internal|static|final|abstract)[\\w\\s<>,\\[\\]]*\\s\\w+\\s*\\(" +
   ")",
 );
 /** Constantes de modulo en MAYUSCULAS (sin sangria, para no recoger locales dentro de funciones). */
 const CONST_NIVEL_SUPERIOR = /^(?:export\s+)?(?:const|readonly)\s+[A-Z][A-Z0-9_]+\s*(?::[^=]+)?=/;
+/** Definiciones C++ fuera de clase (`Clase::metodo(`), solo en extensiones C/C++ para no capturar llamadas `Foo::new()` de Rust. */
+const EXT_CPP = new Set([".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx", ".h", ".c", ".ipp", ".tpp"]);
+const DEF_CPP_METODO =
+  /^\s*(?!(?:return|if|else|while|for|switch|throw|delete|case|co_return|co_yield)\b)(?:[\w:<>,*&]+\s+)*[*&]*(?:[A-Za-z_]\w*(?:<[^>]+>)?::)+~?[A-Za-z_]\w*\s*\(/;
 
 export interface FilaDeEsquema {
   /** Linea de inicio (para saber hasta que linea llego el indice al recortar). */
@@ -942,7 +948,9 @@ export function esquema(lineas: string[], ruta: string): Array<[number, string]>
     const linea = lineas[numero - 1]!;
     if (linea.length > TOPE_LINEA_BUSQUEDA * 4) continue; // minificada: no declara nada legible
     const coincide = patron === DEF_LLAVES
-      ? patron.test(linea) || CONST_NIVEL_SUPERIOR.test(linea)
+      ? patron.test(linea) ||
+        CONST_NIVEL_SUPERIOR.test(linea) ||
+        (EXT_CPP.has(extension) && DEF_CPP_METODO.test(linea) && !/;\s*(?:\/\/.*)?$/.test(linea))
       : patron.test(linea);
     if (coincide) encontradas.push([numero, linea.trimEnd()]);
   }

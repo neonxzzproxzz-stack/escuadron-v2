@@ -157,6 +157,57 @@ function posiciones(texto: string, aguja: string, tope: number): number[] {
 }
 
 /**
+ * `ESCUADRON_EDICION_ESTRICTA=1` apaga el ajuste tolerante Nivel 2 (`trimEnd`) para
+ * comparar A/B en `medir.js`. Se lee en cada llamada, no al cargar.
+ */
+export function edicionEstricta(): boolean {
+  return process.env["ESCUADRON_EDICION_ESTRICTA"] === "1";
+}
+
+/**
+ * Busca ventanas de lineas completas que coincidan con `viejo` normalizando solo
+ * espacios al final de cada linea (`trimEnd()`), preservando la sangria inicial.
+ */
+function coincidenciasTrimEnd(
+  contenido: string,
+  viejo: string,
+): Array<{ inicio: number; fin: number; linea: number }> {
+  const terminaConSalto = viejo.endsWith("\n");
+  const cuerpo = terminaConSalto ? viejo.slice(0, -1) : viejo;
+  const buscadas = cuerpo.split("\n").map((l) => l.trimEnd());
+  if (!buscadas.some((l) => l.length > 0)) return [];
+
+  const lineas = contenido.split("\n");
+  // Si `viejo` termina en `\n`, la ventana debe tener un salto real detras en `contenido`.
+  const maxInicio = terminaConSalto ? lineas.length - buscadas.length - 1 : lineas.length - buscadas.length;
+  if (maxInicio < 0) return [];
+
+  const inicios: number[] = [];
+  let offset = 0;
+  for (let i = 0; i < lineas.length; i++) {
+    inicios.push(offset);
+    offset += lineas[i]!.length + 1;
+  }
+
+  const hallazgos: Array<{ inicio: number; fin: number; linea: number }> = [];
+  for (let i = 0; i <= maxInicio; i++) {
+    let casa = true;
+    for (let j = 0; j < buscadas.length; j++) {
+      if (lineas[i + j]!.trimEnd() !== buscadas[j]) {
+        casa = false;
+        break;
+      }
+    }
+    if (!casa) continue;
+    const inicio = inicios[i]!;
+    const ultimaIdx = i + buscadas.length - 1;
+    const fin = inicios[ultimaIdx]! + lineas[ultimaIdx]!.length + (terminaConSalto ? 1 : 0);
+    hallazgos.push({ inicio, fin, linea: i + 1 });
+  }
+  return hallazgos;
+}
+
+/**
  * Aplica la edicion sobre una copia. Devuelve el contenido nuevo, cuantas
  * sustituciones hizo y los tramos que cambiaron, en el contenido nuevo. Si
  * falla, lanza y NADA se ha tocado.
@@ -165,10 +216,12 @@ export function aplicar(
   archivo: Archivo,
   edicion: Edicion,
   tapar?: (linea: string) => string,
+  ruta?: string,
 ): {
   contenido: string;
   veces: number;
   tramos: Tramo[];
+  ajuste?: "trimEnd";
 } {
   const contenido = archivo.contenido;
   // El modelo manda el texto con \n; el archivo ya esta normalizado igual.
@@ -186,6 +239,38 @@ export function aplicar(
   const cuantas = cuentaApariciones(contenido, viejo);
 
   if (cuantas === 0) {
+    // Nivel 2 (`trimEnd`): solo si Nivel 1 dio 0, `!todas`, no esta apagado y no es
+    // Markdown (donde dos espacios al final de linea significan `<br>`).
+    const esMarkdown = Boolean(ruta && /\.(?:md|markdown)$/i.test(ruta));
+    if (!edicion.todas && !edicionEstricta() && !esMarkdown) {
+      const sitiosN2 = coincidenciasTrimEnd(contenido, viejo);
+      if (sitiosN2.length === 1) {
+        const match = sitiosN2[0]!;
+        const hecho = contenido.slice(0, match.inicio) + nuevo + contenido.slice(match.fin);
+        if (hecho === contenido) {
+          throw new EdicionImposible(
+            `No cambia nada: \`viejo\` y \`nuevo\` son el mismo texto` +
+            `${edicion.viejo === edicion.nuevo ? "" : " (solo cambia el final de linea, y el archivo conserva el suyo)"}. ` +
+            `NO se ha tocado nada. Si querias cambiar algo, \`nuevo\` tiene que traer el texto ya ` +
+            `cambiado; si el archivo ya esta como lo quieres, no hace falta editarlo.`,
+          );
+        }
+        return {
+          contenido: hecho,
+          veces: 1,
+          tramos: [[match.inicio, match.inicio + nuevo.length]],
+          ajuste: "trimEnd",
+        };
+      }
+      if (sitiosN2.length > 1) {
+        const lineas = sitiosN2.slice(0, 6).map((s) => s.linea);
+        throw new EdicionImposible(
+          `\`viejo\` coincide ${sitiosN2.length} veces al ignorar espacios al final de linea ` +
+          `(lineas ${lineas.join(", ")}${sitiosN2.length > lineas.length ? ", ..." : ""}). ` +
+          `NO se ha tocado nada. Anade lineas de alrededor hasta que sea unico.`,
+        );
+      }
+    }
     throw new EdicionImposible(pistaDeNoEncontrado(contenido, viejo, tapar));
   }
   if (cuantas > 1 && !edicion.todas) {
