@@ -71,9 +71,14 @@ Proveedor: `https://integrate.api.nvidia.com/v1` (`ESCUADRON_SIN_OFICIO=1`).
    - Descripción de `buscar` en `src/herramientas.ts` ahora sugiere `ver_codigo` dinámicamente solo cuando `!visionApagada()`.
    - Añadido `sugerirRutaCercana` en `src/caja.ts` para `leerArchivo`, `editarArchivo`, `verCodigo` y `resolver` (Windows): rechaza siempre sin auto-corregir y solo sugiere rutas existentes dentro de la caja.
 
-5. ~~**Revisar `silencioPara(32_768) = 1.187 s` (~20 min)**~~ — **RESUELTO (Fase 5A `d14d4d2` + Fase 5B)**
+5. ~~**Revisar `silencioPara(32_768) = 1.187 s` (~20 min)**~~ — **RESUELTO (Fase 5A `d14d4d2` + Fase 5B `9a541ef`)**
    - **Fase 5A:** separado `CABECERA_MAX = 300_000 ms` (TTFB/cabeceras) de `silencioMax` (cuerpo) en `despachadorConPlazo`, `timeout` de OpenAI y `vigilar()`, y reiniciado `ultimoByte` en `alAbrir` (`fetchConLatidos`) para que un prefill lento jamás infle `mayorHueco` del vigilante de latidos.
    - **Fase 5B (`[medido, 25-12-2026, directo desde Windows contra NVIDIA]`):** `proxy-medida.mjs` confirmó **Caso B** — 4 respuestas reales (`43,7 s` / 3.754 tokens de salida, `11,5 s`, `2,6 s`, `5,1 s`), **NINGÚN comentario `:`** y `mayorHueco` máximo de **11,5 s** (los `:` de noviembre los ponía el proxy del contenedor). Introducido `SILENCIO_TECHO = 600_000 ms` (10 min para `32_768+`, evitando esperas de 20–79 min) y escape hatch `ESCUADRON_SILENCIO_MAX` (en segundos, 1–7200).
+
+### Validación en vivo post-Prioridad Alta (25-12-2026, `medir.js 2 edicion firma`, `ESCUADRON_SIN_OFICIO=1`, `nvidia/nemotron-3.5-super-vl-120b-a12b`)
+- **`edicion`: 2/2 aciertan y cierran** (`6` y `9` pasos, `13–27 s`, `55.814–90.250` tokens, `63–69 %` caché). Índice de `src/tarifas.js`: **`5.104` chars** (antes `13.635`, −63 %). En run 1 el freno `solo_sintaxis` rebotó `node -c src/tarifas.js && echo "Sintaxis OK"` y forzó la ejecución real de `precioConIva(100) === 121`.
+- **`firma`: 2/2 aciertan y cierran** (`10` y `11` pasos, `243–244 s`, `7–8` lotes paralelos, `230.561–286.050` tokens, `77–78 %` caché, `ver_codigo×3`). Pista de `ver_codigo` disparada en `buscar("formatearPrecio")` en ambas corridas.
+- **Total: 4/4 aciertan (100 %).**
 
 ---
 
