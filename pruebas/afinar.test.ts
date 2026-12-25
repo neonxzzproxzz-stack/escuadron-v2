@@ -534,4 +534,54 @@ describe("correrEnCopia, con una tarea de verdad y sin API", () => {
     const lectura = TAREAS.find((x) => x.nombre === "lectura")!;
     expect(paraAfinar(lectura as never).prohibidas).toContain("carrito");
   });
+
+  it("soporta turnos con objeto { texto, soloPlan, maxPasos } y cuenta cierres de `charla` en pasos y tokens", async () => {
+    const t = tarea();
+    t.turnos = [
+      { texto: "Analiza sin tocar archivos.", soloPlan: true, maxPasos: 4 },
+      { texto: "Aplica el cambio.", soloPlan: false, maxPasos: 6 },
+    ];
+    expect(paraAfinar(t).encargo).toBe("Analiza sin tocar archivos.\n\nAplica el cambio.");
+
+    const sistemasVistos: string[] = [];
+    const guion = [
+      // Turno 1 (soloPlan: true): cierra hablando (`charla`, sin `terminar`) en paso 1.
+      { texto: "Plan listo: cambiar uno a 1.", llamadas: [], uso: { entrada: 100, salida: 20, total: 120, cacheados: 0 } },
+      // Turno 2 (Auto): trabaja y cierra con `terminar` en paso 2.
+      { ...contesta("", [llamada("listar")]), uso: { entrada: 200, salida: 30, total: 230, cacheados: 150 } },
+      { ...contesta("", [llamada("terminar", { resumen: "hecho" })]), uso: { entrada: 250, salida: 40, total: 290, cacheados: 200 } },
+    ];
+    const pedir: Pedir = async (mensajes) => {
+      sistemasVistos.push(String(mensajes[0]?.content));
+      return guion.shift()!;
+    };
+    const hecho = await correrEnCopia(t, { pedir, modelo: "m", oficio: null, etiqueta: "e", almacenes: tmp() });
+    expect(hecho.acerto).toBe(true);
+    expect(hecho.falloDelProveedor).toBeNull();
+    // Turno 1 fue en modo plan (solo lectura) y Turno 2 en modo Auto.
+    expect(sistemasVistos[0]).toMatch(/MODO PLAN|solo lectura/i);
+    expect(sistemasVistos[1]).not.toMatch(/MODO PLAN/i);
+    // 1 paso de `charla` + 2 pasos de `fin` = 3 pasos; tokens = 120 + 230 + 290 = 640.
+    expect(hecho.pasos).toBe(3);
+    expect(hecho.tokens).toBe(640);
+  }, 60_000);
+
+  it("si un turno `charla` no trajo `uso`, `tokens` queda null (parcial no se compara)", async () => {
+    const t = tarea();
+    t.turnos = [
+      { texto: "Responde en plan.", soloPlan: true },
+      "Ahora termina.",
+    ];
+    const guion = [
+      // Turno 1 (`charla`) SIN uso
+      { texto: "Plan listo.", llamadas: [] },
+      // Turno 2 (`fin`) CON uso
+      { ...contesta("", [llamada("listar")]), uso: { entrada: 100, salida: 10, total: 110 } },
+      { ...contesta("", [llamada("terminar", { resumen: "hecho" })]), uso: { entrada: 120, salida: 15, total: 135 } },
+    ];
+    const pedir: Pedir = async () => guion.shift()!;
+    const hecho = await correrEnCopia(t, { pedir, modelo: "m", oficio: null, etiqueta: "e", almacenes: tmp() });
+    expect(hecho.pasos).toBe(3);
+    expect(hecho.tokens).toBeNull();
+  }, 60_000);
 });

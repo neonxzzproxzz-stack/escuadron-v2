@@ -16,14 +16,33 @@ import { Puntos } from "../puntos.js";
 import type { Corrida, TareaParaAfinar } from "./afinar.js";
 import { textoParaElSistema, type Oficio } from "./oficio.js";
 
+/** Un turno de una tarea: solo texto, o con modo/pasos propios del turno. */
+export type TurnoDeTarea = string | { texto: string; soloPlan?: boolean; maxPasos?: number };
+
 /** Lo que trae una tarea del banco (`banco/tareas.mjs`). */
 export interface TareaDelBanco {
   nombre: string;
   que: string;
   carpeta: string;
   maxPasos: number;
-  turnos: string[];
+  turnos: TurnoDeTarea[];
   juez(dir: string): { acerto: boolean; motivo: string };
+}
+
+function textoDe(turno: TurnoDeTarea): string {
+  return typeof turno === "string" ? turno : turno.texto;
+}
+
+function opcionesDe(
+  turno: TurnoDeTarea,
+  maxPasosPorDefecto: number,
+): { texto: string; soloPlan: boolean; maxPasos: number } {
+  if (typeof turno === "string") return { texto: turno, soloPlan: false, maxPasos: maxPasosPorDefecto };
+  return {
+    texto: turno.texto,
+    soloPlan: turno.soloPlan === true,
+    maxPasos: turno.maxPasos ?? maxPasosPorDefecto,
+  };
 }
 
 const TOPE_RESULTADO_EN_TRAZA = 400;
@@ -88,12 +107,16 @@ export interface OpcionesDeCorrida {
   almacenes: string;
 }
 
+type EventoDeCierre = Extract<Evento, { tipo: "fin" | "error" | "charla" }>;
+
 export async function correrEnCopia(tarea: TareaDelBanco, o: OpcionesDeCorrida): Promise<Corrida> {
   const dir = mkdtempSync(path.join(tmpdir(), `escuadron-afinar-${tarea.nombre}-`));
   // La salida que no cabe (`src/salidas.ts`), al lado de la copia y no en los datos de
   // la persona: es de una corrida de usar y tirar, y se borra con ella.
   const salidas = mkdtempSync(path.join(tmpdir(), `escuadron-afinar-salidas-`));
   const eventos: Evento[] = [];
+  const eventosPorTurno: { evento: Evento; turno: number }[] = [];
+  const turnosNorm = tarea.turnos.map((entrada) => opcionesDe(entrada, tarea.maxPasos));
   const arranque = Date.now();
   const caja = new Caja(dir, { salidas: { carpeta: salidas } });
   try {
@@ -102,12 +125,16 @@ export async function correrEnCopia(tarea: TareaDelBanco, o: OpcionesDeCorrida):
     const conversacion = new Conversacion(caja, o.pedir, o.modelo, new Puntos(dir, { almacenes: o.almacenes }), () =>
       texto ? { texto, aviso: "" } : null,
     );
-    for (const [indice, encargo] of tarea.turnos.entries()) {
-      const resumen = await conversacion.turno(encargo, {
-        maxPasos: tarea.maxPasos,
-        alEvento: (evento) => eventos.push(evento),
+    for (const [indice, turno] of turnosNorm.entries()) {
+      const resumen = await conversacion.turno(turno.texto, {
+        maxPasos: turno.maxPasos,
+        soloPlan: turno.soloPlan,
+        alEvento: (evento) => {
+          eventos.push(evento);
+          eventosPorTurno.push({ evento, turno: indice });
+        },
       });
-      if (indice < tarea.turnos.length - 1) lineaDeTurno(eventos, indice + 2);
+      if (indice < turnosNorm.length - 1) lineaDeTurno(eventos, indice + 2);
       if (resumen === null) break;
     }
     // Antes del juez: lo que dejo con `&` seguiria cambiando lo que juzga, y su CPU
@@ -115,26 +142,31 @@ export async function correrEnCopia(tarea: TareaDelBanco, o: OpcionesDeCorrida):
     // corrida no vale como medida: al `catch`, que no la cuenta.
     const vivos = await caja.pararSegundoPlano();
     if (vivos.length) throw new Error(`quedo en marcha en segundo plano tras pararlo: ${vivos.join("; ")}`);
-    const cierres = eventos.flatMap((e) => (e.tipo === "fin" || e.tipo === "error" ? [e] : []));
-    const falloDelApi = cierres.find((e) => e.tipo === "error" && !e.texto.startsWith("Se agotaron"));
-    const conUso = cierres.filter((e) => e.uso);
+    const cierres: { evento: EventoDeCierre; turno: number }[] = eventosPorTurno.flatMap(({ evento: e, turno }) =>
+      e.tipo === "fin" || e.tipo === "error" || e.tipo === "charla" ? [{ evento: e, turno }] : [],
+    );
+    const falloDelApi = cierres.find(({ evento: e }) => e.tipo === "error" && !e.texto.startsWith("Se agotaron"))?.evento;
+    const conUso = cierres.filter(({ evento: e }) => e.uso);
     return {
       etiqueta: o.etiqueta,
       acerto: tarea.juez(dir).acerto,
-      pasos: cierres.reduce((suma, e) => suma + (e.pasosUsados ?? tarea.maxPasos), 0),
+      pasos: cierres.reduce((suma, { evento: e, turno }) => {
+        if (e.tipo === "charla") return suma + e.paso;
+        return suma + (e.pasosUsados ?? turnosNorm[turno]?.maxPasos ?? tarea.maxPasos);
+      }, 0),
       // Un total al que le faltan pasos no se compara: `null`, no un numero que parece medido.
-      tokens: conUso.length && conUso.length === cierres.length && !conUso.some((e) => e.uso?.parcial)
-        ? conUso.reduce((suma, e) => suma + (e.uso?.total ?? 0), 0)
+      tokens: conUso.length && conUso.length === cierres.length && !conUso.some(({ evento: e }) => e.uso?.parcial)
+        ? conUso.reduce((suma, { evento: e }) => suma + (e.uso?.total ?? 0), 0)
         : null,
       segundos: (Date.now() - arranque) / 1000,
       traza: trazaDe(eventos),
-      falloDelProveedor: falloDelApi?.tipo === "error" ? falloDelApi.texto : null,
+      falloDelProveedor: falloDelApi !== undefined && falloDelApi.tipo === "error" ? falloDelApi.texto : null,
     };
   } catch (error) {
     return {
       etiqueta: o.etiqueta,
       acerto: false,
-      pasos: tarea.maxPasos * tarea.turnos.length,
+      pasos: turnosNorm.reduce((suma, t) => suma + t.maxPasos, 0),
       tokens: null,
       segundos: (Date.now() - arranque) / 1000,
       traza: trazaDe(eventos),
@@ -187,7 +219,7 @@ export function paraAfinar(tarea: TareaDelBanco): TareaParaAfinar {
   return {
     nombre: tarea.nombre,
     que: tarea.que,
-    encargo: tarea.turnos.join("\n\n"),
+    encargo: tarea.turnos.map(textoDe).join("\n\n"),
     prohibidas: prohibidasDe(tarea.carpeta),
   };
 }

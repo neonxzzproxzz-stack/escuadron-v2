@@ -56,6 +56,21 @@ export function archivosDe(carpeta, base = carpeta) {
   return salida.sort();
 }
 
+/** El texto del mensaje de una entrada de `tarea.turnos` (string u objeto). */
+export function textoDeTurno(turno) {
+  return typeof turno === "string" ? turno : turno.texto;
+}
+
+/** Normaliza una entrada de `tarea.turnos` a `{ texto, soloPlan, maxPasos }`. */
+export function normalizarTurno(turno, maxPasosPorDefecto) {
+  if (typeof turno === "string") return { texto: turno, soloPlan: false, maxPasos: maxPasosPorDefecto };
+  return {
+    texto: turno.texto,
+    soloPlan: turno.soloPlan === true,
+    maxPasos: turno.maxPasos ?? maxPasosPorDefecto,
+  };
+}
+
 // ── turnos: probar la funcion slug en un proceso aparte ──────────────────────
 
 /**

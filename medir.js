@@ -48,7 +48,8 @@ import { fuenteDeOficio, leerOficio } from "./dist/oficio/oficio.js";
 import { Puntos } from "./dist/puntos.js";
 import { lineaDelTope, topeDeSalida } from "./dist/topes.js";
 import { claveDelBanco, comprobarModeloDelBanco, configuracionDelBanco, distAlDia } from "./banco/entorno.mjs";
-import { TAREAS } from "./banco/tareas.mjs";
+import { metricasDeCorrida } from "./banco/metricas.mjs";
+import { TAREAS, normalizarTurno } from "./banco/tareas.mjs";
 
 /** La mediana de arriba con un numero par de datos, como en las tablas viejas. */
 function mediana(numeros) {
@@ -91,9 +92,11 @@ async function unaCorrida(tarea, pedir, almacenes, oficio) {
     // Con red, como la CLI: un banco que mide otra configuracion que la que
     // usa la gente mide otra cosa.
     const conversacion = new Conversacion(caja, conMarca(pedir), "banco", new Puntos(dir, { almacenes }), oficio);
-    for (const [indice, texto] of tarea.turnos.entries()) {
-      const resumen = await conversacion.turno(texto, {
-        maxPasos: tarea.maxPasos,
+    const turnosNorm = tarea.turnos.map((entrada) => normalizarTurno(entrada, tarea.maxPasos));
+    for (const [indice, turno] of turnosNorm.entries()) {
+      const resumen = await conversacion.turno(turno.texto, {
+        maxPasos: turno.maxPasos,
+        soloPlan: turno.soloPlan,
         alEvento: (evento) => eventos.push({ ...evento, turno: indice }),
       });
       // Un turno que no cierra deja el encargo a medias: seguir con el
@@ -109,28 +112,8 @@ async function unaCorrida(tarea, pedir, almacenes, oficio) {
     // siguientes. Si ni muerto acaba, la fila lo dice: esa corrida no es limpia.
     const vivos = await caja.pararSegundoPlano();
 
-    const cierres = eventos.filter((e) => e.tipo === "fin" || e.tipo === "error");
-    const herramientas = eventos.filter((e) => e.tipo === "herramienta");
-    const porRespuesta = new Map();
-    for (const h of herramientas) {
-      const clave = `${h.turno}:${h.paso}`;
-      porRespuesta.set(clave, (porRespuesta.get(clave) ?? 0) + 1);
-    }
-    // El motivo va en la fila. Sin el, un 403 del proveedor salia como un
-    // agente que no sabe, y no habia llegado a hablar con ningun modelo.
-    const falloDelApi = cierres.find((e) => e.tipo === "error" && !e.texto.startsWith("Se agotaron"));
-    // Lo que costo en tokens. `null` no es cero: es que el proveedor no lo
-    // dijo, y eso sale como `-` en la tabla en vez de como un 0 que parece
-    // medido. Si algun cierre lo trae y otro no, queda marcado como parcial.
-    const conUso = cierres.filter((e) => e.uso);
-    const tokens = conUso.length ? conUso.reduce((suma, e) => suma + e.uso.total, 0) : null;
-    const parcialUso = conUso.length > 0 && (conUso.length < cierres.length || conUso.some((e) => e.uso.parcial));
-    // %cache solo si el proveedor reporta `cacheados`; un hueco sigue siendo `-`, nunca 0%.
-    const conCache = conUso.filter((e) => typeof e.uso.cacheados === "number");
-    const entradaTotal = conUso.reduce((suma, e) => suma + e.uso.entrada, 0);
-    const cacheadosTotal = conCache.reduce((suma, e) => suma + e.uso.cacheados, 0);
-    const pctCache = conCache.length > 0 && entradaTotal > 0 ? Math.round((cacheadosTotal / entradaTotal) * 100) : null;
-
+    // Incluye `charla`, `fin` y `error`, calcula %cache global y de turnos 2+ (cacheados / entrada de conCache).
+    const m = metricasDeCorrida(eventos, turnosNorm.map((t) => t.maxPasos));
     const veredicto = tarea.juez(dir);
     // La tabla dice cuanto costo; que hizo y que leyo el modelo, solo los eventos.
     if (process.env.ESCUADRON_TRAZAS) {
@@ -139,19 +122,20 @@ async function unaCorrida(tarea, pedir, almacenes, oficio) {
         JSON.stringify({ tarea: tarea.nombre, cerro, segundos, veredicto, eventos }));
     }
     return {
-      tokens,
-      parcialUso,
-      pctCache,
+      tokens: m.tokens,
+      parcialUso: m.parcialUso,
+      pctCache: m.pctCache,
+      pctCacheT2: m.pctCacheT2,
       acerto: veredicto.acerto,
       cerro,
-      pasos: cierres.reduce((suma, e) => suma + (e.pasosUsados ?? tarea.maxPasos), 0),
-      toco: new Set(cierres.flatMap((e) => e.tocados ?? [])).size,
-      lotes: [...porRespuesta.values()].filter((n) => n >= 2).length,
+      pasos: m.pasos,
+      toco: m.toco,
+      lotes: m.lotes,
       segundos,
-      herramientas: herramientas.map((h) => h.nombre),
+      herramientas: m.herramientas,
       motivo: vivos.length
         ? `SIGUIO VIVO tras pararlo: ${vivos.join("; ")}`.slice(0, 90)
-        : falloDelApi ? falloDelApi.texto.slice(0, 90) : veredicto.motivo.slice(0, 90),
+        : m.falloDelApi ? m.falloDelApi.texto.slice(0, 90) : veredicto.motivo.slice(0, 90),
     };
   } finally {
     // Tambien si acabo por un error: lo de `&` muerto y esperado, y despues el borrado con
@@ -227,6 +211,11 @@ async function main() {
   const memoria = process.env.ESCUADRON_SIN_MEMORIA === "1" ? "APAGADA (ESCUADRON_SIN_MEMORIA=1)" : "encendida";
   const web = process.env.ESCUADRON_SIN_WEB === "1" ? "APAGADA (ESCUADRON_SIN_WEB=1)" : "encendida";
   console.log(`  explorar: ${explorar}  ·  memoria: ${memoria}  ·  leer_url: ${web}`);
+  // Fase 4 (prefijo inmutable, edicion tolerante, skills): medible A/B con toggles.
+  const prefijo = process.env.ESCUADRON_PREFIJO_DINAMICO === "1" ? "DINAMICO (ESCUADRON_PREFIJO_DINAMICO=1)" : "inmutable";
+  const edicion = process.env.ESCUADRON_EDICION_ESTRICTA === "1" ? "ESTRICTA (ESCUADRON_EDICION_ESTRICTA=1)" : "tolerante";
+  const skills = process.env.ESCUADRON_SIN_SKILLS === "1" ? "APAGADAS (ESCUADRON_SIN_SKILLS=1)" : "encendidas";
+  console.log(`  prefijo: ${prefijo}  ·  edicion: ${edicion}  ·  skills: ${skills}`);
   // Las tablas de antes del 12-11 van sin marca: sus corridas no eran independientes.
   console.log("  marca por corrida: si (corridas independientes de la cache del proveedor)");
   // Con otro tope es otra tabla: caben otros archivos en una llamada, y se espera
@@ -235,10 +224,16 @@ async function main() {
 
   const resumen = [];
   for (const tarea of tareas) {
+    const turnosNorm = tarea.turnos.map((entrada) => normalizarTurno(entrada, tarea.maxPasos));
+    const pasosPorDefecto = turnosNorm.reduce((suma, t) => suma + t.maxPasos, 0);
+    const uniforme = turnosNorm.every((t) => !t.soloPlan && t.maxPasos === tarea.maxPasos);
+    const descTopes = uniforme
+      ? `tope ${tarea.maxPasos} pasos por turno`
+      : `topes ${turnosNorm.map((t) => (t.soloPlan ? `${t.maxPasos}(plan)` : `${t.maxPasos}`)).join("/")} pasos`;
     console.log(`\n  == ${tarea.nombre}: ${tarea.que}`);
-    console.log(`     ${tarea.turnos.length} turno(s), tope ${tarea.maxPasos} pasos por turno\n`);
-    console.log("  #   acerto  cerro   pasos  toco   lotes  seg    tokens      %cache");
-    console.log("  ──────────────────────────────────────────────────────────────────");
+    console.log(`     ${tarea.turnos.length} turno(s), ${descTopes}\n`);
+    console.log("  #   acerto  cerro   pasos  toco   lotes  seg    tokens      %cache  %cache(2+)");
+    console.log("  ──────────────────────────────────────────────────────────────────────────────");
 
     const corridas = [];
     for (let i = 1; i <= veces; i++) {
@@ -246,17 +241,18 @@ async function main() {
       try {
         r = await unaCorrida(tarea, pedir, almacenes, oficio);
       } catch (error) {
-        r = { acerto: false, cerro: false, pasos: tarea.maxPasos * tarea.turnos.length, toco: 0, lotes: 0,
-              segundos: 0, herramientas: [], tokens: null, parcialUso: false, pctCache: null,
+        r = { acerto: false, cerro: false, pasos: pasosPorDefecto, toco: 0, lotes: 0,
+              segundos: 0, herramientas: [], tokens: null, parcialUso: false, pctCache: null, pctCacheT2: null,
               motivo: String(error.message).slice(0, 90) };
       }
       corridas.push(r);
       const textoTokens = r.tokens === null ? "-" : r.tokens.toLocaleString("es") + (r.parcialUso ? "*" : "");
       const textoCache = r.pctCache === null ? "-" : `${r.pctCache}%`;
+      const textoCacheT2 = r.pctCacheT2 === null ? "-" : `${r.pctCacheT2}%`;
       console.log(
         `  ${String(i).padEnd(4)}${(r.acerto ? "si" : "NO").padEnd(8)}${(r.cerro ? "si" : "NO").padEnd(8)}` +
         `${String(r.pasos).padEnd(7)}${String(r.toco).padEnd(7)}${String(r.lotes).padEnd(7)}` +
-        `${r.segundos.toFixed(0).padEnd(7)}${textoTokens.padEnd(12)}${textoCache}` +
+        `${r.segundos.toFixed(0).padEnd(7)}${textoTokens.padEnd(12)}${textoCache.padEnd(8)}${textoCacheT2}` +
         (!r.acerto && r.motivo ? `   (${r.motivo})` : ""),
       );
     }
@@ -281,17 +277,20 @@ async function main() {
       tokens: mediana(corridas.filter((r) => r.tokens !== null).map((r) => r.tokens)),
       parcialUso: corridas.some((r) => r.parcialUso),
       pctCache: mediana(corridas.filter((r) => r.pctCache !== null).map((r) => r.pctCache)),
+      pctCacheT2: mediana(corridas.filter((r) => r.pctCacheT2 !== null).map((r) => r.pctCacheT2)),
     });
   }
 
   console.log("\n  == resumen\n");
-  console.log("  tarea      acierta  cierra   pasos(med)  seg(med)  lotes  tokens(med)  %cache");
+  const anchoNombre = Math.max(11, ...resumen.map((r) => r.nombre.length + 2));
+  console.log(`  ${"tarea".padEnd(anchoNombre)}acierta  cierra   pasos(med)  seg(med)  lotes  tokens(med)  %cache  %cache(2+)`);
   for (const r of resumen) {
     const textoTokens = r.tokens === null ? "-" : r.tokens.toLocaleString("es") + (r.parcialUso ? "*" : "");
     const textoCache = r.pctCache === null ? "-" : `${r.pctCache}%`;
-    console.log(`  ${r.nombre.padEnd(11)}${`${r.aciertos}/${veces}`.padEnd(9)}${`${r.cierran}/${veces}`.padEnd(9)}` +
+    const textoCacheT2 = r.pctCacheT2 === null ? "-" : `${r.pctCacheT2}%`;
+    console.log(`  ${r.nombre.padEnd(anchoNombre)}${`${r.aciertos}/${veces}`.padEnd(9)}${`${r.cierran}/${veces}`.padEnd(9)}` +
       `${String(r.pasos ?? "-").padEnd(12)}${String(r.segundos ?? "-").padEnd(10)}${String(r.lotes).padEnd(7)}` +
-      `${textoTokens.padEnd(13)}${textoCache}`);
+      `${textoTokens.padEnd(13)}${textoCache.padEnd(8)}${textoCacheT2}`);
   }
   // La estrella no se explica sola, y una tabla que se copia al handoff tiene
   // que poder leerse sin el codigo al lado.

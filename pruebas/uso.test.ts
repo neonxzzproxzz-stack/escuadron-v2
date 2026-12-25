@@ -113,6 +113,27 @@ describe("sumar los pasos de un turno", () => {
     expect(c.parcial).toBe(true);
     expect(describir(c)).toContain("PARCIAL");
   });
+
+  it("preserva cacheados: 0 cuando el proveedor lo reporta, y lo deja undefined si no lo dijo", () => {
+    // Un 0% de acierto de cache es un dato real, no un hueco ("-").
+    const conCero = new Contador();
+    conCero.anadir({ entrada: 100, salida: 20, total: 120, cacheados: 0 });
+    conCero.anadir({ entrada: 150, salida: 30, total: 180, cacheados: 0 });
+    expect(conCero.total?.cacheados).toBe(0);
+
+    const mixto = new Contador();
+    mixto.anadir({ entrada: 100, salida: 20, total: 120 });
+    mixto.anadir({ entrada: 150, salida: 30, total: 180, cacheados: 0 });
+    expect(mixto.total?.cacheados).toBe(0);
+
+    const sinCache = new Contador();
+    sinCache.anadir({ entrada: 100, salida: 20, total: 120 });
+    sinCache.anadir({ entrada: 150, salida: 30, total: 180 });
+    expect(sinCache.total?.cacheados).toBeUndefined();
+
+    expect(deLaRespuesta({ prompt_tokens: 100, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 0 } })?.cacheados).toBe(0);
+    expect(deLaRespuesta({ prompt_tokens: 100, completion_tokens: 10, prompt_cache_hit_tokens: 0 })?.cacheados).toBe(0);
+  });
 });
 
 describe("el precio no se adivina", () => {

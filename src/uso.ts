@@ -101,8 +101,9 @@ export class Contador {
     };
     const razonamiento = (this.suma.razonamiento ?? 0) + (uso.razonamiento ?? 0);
     if (razonamiento) juntos.razonamiento = razonamiento;
-    const cacheados = (this.suma.cacheados ?? 0) + (uso.cacheados ?? 0);
-    if (cacheados) juntos.cacheados = cacheados;
+    if (this.suma.cacheados !== undefined || uso.cacheados !== undefined) {
+      juntos.cacheados = (this.suma.cacheados ?? 0) + (uso.cacheados ?? 0);
+    }
     this.suma = juntos;
   }
 

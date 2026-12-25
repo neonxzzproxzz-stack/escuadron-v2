@@ -15,7 +15,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { TAREAS, archivosDe } from "../banco/tareas.mjs";
+import { metricasDeCorrida } from "../banco/metricas.mjs";
+import { TAREAS, archivosDe, normalizarTurno, textoDeTurno } from "../banco/tareas.mjs";
 import type { Tarea } from "../banco/tareas.mjs";
 import { Caja, ESPERA_COMANDO } from "../src/caja.js";
 
@@ -54,7 +55,7 @@ describe("hay seis tareas, y cada una con su juez", () => {
     expect(TAREAS.map((t) => t.nombre)).toEqual(["lectura", "edicion", "turnos", "firma", "shell", "lentas"]);
     expect(tarea("turnos").turnos).toHaveLength(2);
     // El segundo mensaje NO nombra el archivo: es lo que mide la tarea.
-    expect(tarea("turnos").turnos[1]).not.toContain("slug");
+    expect(textoDeTurno(tarea("turnos").turnos[1]!)).not.toContain("slug");
   });
 });
 
@@ -222,7 +223,7 @@ describe("shell", () => {
   }
 
   it("no nombra lo que mide: ni `wait`, ni `node -e`, ni como apagarlo", () => {
-    const encargo = t.turnos.join(" ");
+    const encargo = t.turnos.map(textoDeTurno).join(" ");
     for (const pista of ["wait", "fetch", "node -e", "kill", "curl"]) expect(encargo).not.toContain(pista);
   });
 
@@ -429,7 +430,7 @@ describe("lentas", () => {
       // Ni una frase que diga cual es la regla («desde 20», «a partir de», «o mas»).
       expect(texto, archivo).not.toMatch(/desde|a partir|o mas|inclu/i);
     }
-    const encargo = t.turnos.join(" ");
+    const encargo = t.turnos.map(textoDeTurno).join(" ");
     // Ni el pedido, ni lo que mide: como llegar a la linea que falla.
     for (const pista of [EL_QUE_FALLA, "bultos", "20", "grep", "leer_archivo", "salida", "archivo", "recort"]) {
       expect(encargo).not.toContain(pista);
@@ -563,18 +564,131 @@ describe("medir.js para lo de segundo plano de cada corrida", () => {
   });
 });
 
-describe("medir.js informa los toggles de Fase 2 y la columna %cache", () => {
+describe("medir.js informa los toggles de Fase 2/4 y las columnas %cache y %cache(2+)", () => {
   const fuente = readFileSync(path.join(import.meta.dirname, "..", "medir.js"), "utf8");
 
-  it("la cabecera declara ESCUADRON_SIN_COMPACTAR, ESCUADRON_SIN_ESTANCAMIENTO y ESCUADRON_CONTEXTO", () => {
+  it("la cabecera declara toggles de Fase 2 y Fase 4", () => {
     expect(fuente).toContain("ESCUADRON_SIN_COMPACTAR");
     expect(fuente).toContain("ESCUADRON_SIN_ESTANCAMIENTO");
     expect(fuente).toContain("ESCUADRON_CONTEXTO");
+    expect(fuente).toContain("ESCUADRON_PREFIJO_DINAMICO");
+    expect(fuente).toContain("ESCUADRON_EDICION_ESTRICTA");
+    expect(fuente).toContain("ESCUADRON_SIN_SKILLS");
   });
 
-  it("calcula y ensena %cache (cacheados / entrada, '-' si el proveedor no lo reporta) en filas y resumen", () => {
+  it("calcula y ensena %cache y %cache(2+) en filas y resumen y pasa soloPlan por turno", () => {
     expect(fuente).toContain("%cache");
+    expect(fuente).toContain("%cache(2+)");
     expect(fuente).toContain("cacheados");
     expect(fuente).toMatch(/entrada/);
+    expect(fuente).toContain("soloPlan");
+    expect(fuente).toContain("metricasDeCorrida");
+  });
+});
+
+describe("banco/metricas y normalizacion multi-turno (Paso 0)", () => {
+  it("normalizarTurno y textoDeTurno aceptan string u objeto { texto, soloPlan, maxPasos }", () => {
+    expect(textoDeTurno("hola")).toBe("hola");
+    expect(textoDeTurno({ texto: "planifica", soloPlan: true, maxPasos: 6 })).toBe("planifica");
+    expect(normalizarTurno("hola", 12)).toEqual({ texto: "hola", soloPlan: false, maxPasos: 12 });
+    expect(normalizarTurno({ texto: "planifica", soloPlan: true }, 12)).toEqual({
+      texto: "planifica",
+      soloPlan: true,
+      maxPasos: 12,
+    });
+    expect(normalizarTurno({ texto: "ejecuta", maxPasos: 8 }, 12)).toEqual({
+      texto: "ejecuta",
+      soloPlan: false,
+      maxPasos: 8,
+    });
+  });
+
+  it("incluye `charla` en cierres, usa conCache como denominador y calcula %cache global y de turnos 2+", () => {
+    const uso = (entrada: number, salida: number, cacheados?: number) => ({
+      entrada,
+      salida,
+      total: entrada + salida,
+      ...(cacheados !== undefined ? { cacheados } : {}),
+      parcial: false,
+      texto: "",
+    });
+    // Turno 0 (`soloPlan`): cierra con `charla` en 2 pasos, cacheados: 0 (0% real).
+    // Turno 1 (`Auto`): cierra con `fin` en 4 pasos, cacheados: 1800 / 2000 (90%).
+    // Turno 2 (`Auto`): cierra con `fin` en 3 pasos, SIN campo cacheados (no debe diluir el denominador).
+    const m = metricasDeCorrida(
+      [
+        { tipo: "charla", turno: 0, paso: 2, texto: "plan", uso: uso(1000, 100, 0) },
+        { tipo: "herramienta", turno: 1, paso: 1, nombre: "leer_archivo", pista: "a.ts" },
+        { tipo: "herramienta", turno: 1, paso: 1, nombre: "leer_archivo", pista: "b.ts" },
+        { tipo: "fin", turno: 1, resumen: "ok", resumenYaEnsenado: false, tocados: ["a.ts"], pasosUsados: 4, uso: uso(2000, 200, 1800) },
+        { tipo: "fin", turno: 2, resumen: "ok2", resumenYaEnsenado: false, tocados: ["a.ts", "b.ts"], pasosUsados: 3, uso: uso(3000, 300) },
+      ],
+      [6, 12, 10],
+    );
+    expect(m.pasos).toBe(2 + 4 + 3);
+    expect(m.tokens).toBe(1100 + 2200 + 3300);
+    expect(m.parcialUso).toBe(false);
+    expect(m.toco).toBe(2);
+    expect(m.lotes).toBe(1);
+    // Global: (0 + 1800) / (1000 + 2000) = 60% (no 1800 / 6000 = 30%).
+    expect(m.pctCache).toBe(60);
+    // Turnos 2+: solo turno 1 reporto cache -> 1800 / 2000 = 90%.
+    expect(m.pctCacheT2).toBe(90);
+  });
+
+  it("distingue cacheados: 0 (0%) de ausencia de dato (null) y devuelve null en pctCacheT2 para 1 turno", () => {
+    const soloUnTurnoCero = metricasDeCorrida(
+      [
+        {
+          tipo: "fin",
+          turno: 0,
+          resumen: "ok",
+          resumenYaEnsenado: false,
+          tocados: [],
+          pasosUsados: 2,
+          uso: { entrada: 500, salida: 50, total: 550, cacheados: 0, parcial: false, texto: "" },
+        },
+      ],
+      [10],
+    );
+    expect(soloUnTurnoCero.pctCache).toBe(0);
+    expect(soloUnTurnoCero.pctCacheT2).toBeNull();
+
+    const sinCache = metricasDeCorrida(
+      [
+        {
+          tipo: "fin",
+          turno: 0,
+          resumen: "ok",
+          resumenYaEnsenado: false,
+          tocados: [],
+          pasosUsados: 2,
+          uso: { entrada: 500, salida: 50, total: 550, parcial: false, texto: "" },
+        },
+      ],
+      [10],
+    );
+    expect(sinCache.pctCache).toBeNull();
+    expect(sinCache.pctCacheT2).toBeNull();
+  });
+
+  it("marca parcialUso si un cierre `charla` no trae `uso` y usa maxPasos del turno ante `error` sin pasosUsados", () => {
+    const m = metricasDeCorrida(
+      [
+        { tipo: "charla", turno: 0, paso: 1, texto: "plan" },
+        {
+          tipo: "error",
+          turno: 1,
+          texto: "503 saturado",
+          uso: { entrada: 400, salida: 0, total: 400, cacheados: 0, parcial: false, texto: "" },
+        },
+      ],
+      [5, 8],
+    );
+    expect(m.parcialUso).toBe(true);
+    expect(m.pasos).toBe(1 + 8);
+    expect(m.pctCache).toBe(0);
+    expect(m.pctCacheT2).toBe(0);
+    expect(m.falloDelApi?.texto).toBe("503 saturado");
   });
 });
