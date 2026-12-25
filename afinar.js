@@ -12,7 +12,7 @@
  * El modelo y la clave salen igual que en `medir.js`.
  */
 
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -22,28 +22,8 @@ import { afinar, enPalabras, resumir } from "./dist/oficio/afinar.js";
 import { correrEnCopia, paraAfinar } from "./dist/oficio/corrida.js";
 import { caracteres, guardarOficio, leerIntentos, leerOficio, olvidarOficio, registrarIntento, textoParaElSistema } from "./dist/oficio/oficio.js";
 import { lineaDelTope, topeDeSalida } from "./dist/topes.js";
+import { claveDelBanco, comprobarModeloDelBanco, configuracionDelBanco, distAlDia } from "./banco/entorno.mjs";
 import { TAREAS } from "./banco/tareas.mjs";
-
-function distAlDia() {
-  const masNuevo = (carpeta) => {
-    let cuando = 0;
-    for (const entrada of readdirSync(carpeta, { withFileTypes: true })) {
-      const completa = path.join(carpeta, entrada.name);
-      cuando = Math.max(cuando, entrada.isDirectory() ? masNuevo(completa) : statSync(completa).mtimeMs);
-    }
-    return cuando;
-  };
-  if (!existsSync("dist")) return "no existe `dist/`";
-  return masNuevo("src") > masNuevo("dist") ? "`src/` es mas nuevo que `dist/`" : null;
-}
-
-function clave() {
-  if (process.env.OPENAI_API_KEY) return process.env.OPENAI_API_KEY;
-  const env = path.resolve("..", "escuadron", ".env");
-  if (!existsSync(env)) return null;
-  const linea = readFileSync(env, "utf8").split(/\r?\n/).find((l) => l.startsWith("NVIDIA_API_KEY_MUSE="));
-  return linea ? linea.slice("NVIDIA_API_KEY_MUSE=".length).trim() : null;
-}
 
 function ver(modelo) {
   const leido = leerOficio(modelo);
@@ -70,9 +50,7 @@ async function main() {
       olvidar: { type: "boolean" },
     },
   });
-  // El de referencia del banco: `nemotron-3-super` da 404 y `glm-5.3`, 410 [medido, 30-10-2026].
-  const modelo = process.env.ESCUADRON_MODELO ?? "nvidia/nemotron-3-ultra-550b-a55b";
-  const baseURL = process.env.OPENAI_BASE_URL ?? "https://integrate.api.nvidia.com/v1";
+  const { modelo, baseURL } = configuracionDelBanco();
   if (values.ver) {
     ver(modelo);
     return 0;
@@ -105,11 +83,17 @@ async function main() {
     console.error(`\n  No afino con el codigo viejo: ${viejo}.\n  Corre \`npm run construir\` primero.\n`);
     return 2;
   }
-  const apiKey = clave();
+  const apiKey = claveDelBanco();
   if (!apiKey) {
     console.error("Falta la clave: pon OPENAI_API_KEY en el entorno.");
     return 1;
   }
+  const preflight = await comprobarModeloDelBanco({ apiKey, baseURL, modelo });
+  if (!preflight.ok) {
+    console.error(`\n  ${preflight.error}\n`);
+    return 2;
+  }
+  if (preflight.aviso) console.log(`\n  ! ${preflight.aviso}`);
 
   const lectura = leerOficio(modelo);
   if ("roto" in lectura) console.log(`\n  El oficio guardado esta roto y se ignora: ${lectura.roto}`);

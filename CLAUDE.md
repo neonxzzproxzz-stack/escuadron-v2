@@ -45,7 +45,7 @@ node dist/app.js --dir Y --navegador <ruta>   otro Chromium (Chrome, Brave) en v
                                           la ruta al arrancar; un aborto nativo, como el 127, no deja nada ahi)
 node medir.js 5       el banco real: 5 tareas x 5 corridas. SÍ gasta API, y EXIGE construir antes
 node --env-file=.env medir.js 5           lo mismo, con la clave del .env (medir.js no lo lee solo)
-ESCUADRON_MODELO=nvidia/nemotron-3-ultra-550b-a55b node medir.js 5
+ESCUADRON_MODELO=nvidia/nemotron-3.5-super-vl-120b-a12b node medir.js 5
                                           el de referencia, por NVIDIA (no cobra), y el que va sin la variable: alli si NO hay
                                           OPENAI_BASE_URL en el entorno, y sin OPENAI_API_KEY usa NVIDIA_API_KEY_MUSE de ..\escuadron\.env
 node medir.js 5 edicion                   una tarea suelta (lectura, edicion, turnos, firma, shell, lentas)
@@ -429,7 +429,7 @@ lo estrecho, en el panel.
 - **NVIDIA gratis, en la app y la CLI**, en PowerShell desde `escuadron-v2`:
   `OPENAI_API_KEY` = la `NVIDIA_API_KEY_MUSE` de `..\escuadron\.env`,
   `OPENAI_BASE_URL='https://integrate.api.nvidia.com/v1'`,
-  `ESCUADRON_MODELO='nvidia/nemotron-3-ultra-550b-a55b'` y `node dist/app.js
+  `ESCUADRON_MODELO='nvidia/nemotron-3.5-super-vl-120b-a12b'` y `node dist/app.js
   --dir X`. Lo puesto en el entorno MANDA sobre el `.env` de la carpeta:
   `process.loadEnvFile` no pisa una variable que ya existe [medido, 23-09].
 - **La app arranca con la carpeta y el modelo de la última vez** (usuario,

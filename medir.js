@@ -36,7 +36,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -47,38 +47,8 @@ import { crearPedir } from "./dist/modelo.js";
 import { fuenteDeOficio, leerOficio } from "./dist/oficio/oficio.js";
 import { Puntos } from "./dist/puntos.js";
 import { lineaDelTope, topeDeSalida } from "./dist/topes.js";
+import { claveDelBanco, comprobarModeloDelBanco, configuracionDelBanco, distAlDia } from "./banco/entorno.mjs";
 import { TAREAS } from "./banco/tareas.mjs";
-
-/**
- * `dist/` tiene que ser mas nuevo que `src/`, y se comprueba.
- *
- * Es la trampa mas facil de este repo: `npm test` lee el fuente y esto lee
- * `dist/`. Editas `src/`, corres el banco, y mides el codigo VIEJO sin
- * enterarte -- no falla, miente. La regla va en codigo y no en el README por
- * lo mismo de siempre: un aviso escrito solo funciona si alguien lo lee.
- */
-function distAlDia() {
-  const masNuevo = (carpeta) => {
-    let cuando = 0;
-    for (const entrada of readdirSync(carpeta, { withFileTypes: true })) {
-      const completa = path.join(carpeta, entrada.name);
-      cuando = Math.max(cuando, entrada.isDirectory()
-        ? masNuevo(completa)
-        : statSync(completa).mtimeMs);
-    }
-    return cuando;
-  };
-  if (!existsSync("dist")) return "no existe `dist/`";
-  return masNuevo("src") > masNuevo("dist") ? "`src/` es mas nuevo que `dist/`" : null;
-}
-
-function clave() {
-  const env = path.resolve("..", "escuadron", ".env");
-  if (process.env.OPENAI_API_KEY) return process.env.OPENAI_API_KEY;
-  if (!existsSync(env)) return null;
-  const linea = readFileSync(env, "utf8").split(/\r?\n/).find((l) => l.startsWith("NVIDIA_API_KEY_MUSE="));
-  return linea ? linea.slice("NVIDIA_API_KEY_MUSE=".length).trim() : null;
-}
 
 /** La mediana de arriba con un numero par de datos, como en las tablas viejas. */
 function mediana(numeros) {
@@ -208,15 +178,18 @@ async function main() {
     return 2;
   }
 
-  const apiKey = clave();
+  const apiKey = claveDelBanco();
   if (!apiKey) {
     console.error("Falta la clave: pon OPENAI_API_KEY en el entorno.");
     return 1;
   }
-  // El de referencia, como en `afinar.js`: `nemotron-3-super` da 404 [medido, 30-10-2026, y
-  // otra vez el 12-11: sin ESCUADRON_MODELO, la fila salia con el 404 y sin hablar con nadie].
-  const modelo = process.env.ESCUADRON_MODELO ?? "nvidia/nemotron-3-ultra-550b-a55b";
-  const baseURL = process.env.OPENAI_BASE_URL ?? "https://integrate.api.nvidia.com/v1";
+  const { modelo, baseURL } = configuracionDelBanco();
+  const preflight = await comprobarModeloDelBanco({ apiKey, baseURL, modelo });
+  if (!preflight.ok) {
+    console.error(`\n  ${preflight.error}\n`);
+    return 2;
+  }
+  if (preflight.aviso) console.log(`\n  ! ${preflight.aviso}`);
   // El tope de salida de ese modelo, como en la CLI: `ESCUADRON_MAX_TOKENS` o
   // `topes.json`, y sin nada el de siempre. Va en la cabecera, abajo.
   const tope = topeDeSalida({ modelo, baseURL });
