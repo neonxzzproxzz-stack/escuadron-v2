@@ -20,9 +20,9 @@
            se ve. La flecha apunta adonde ira el lateral (usuario, 16-11). -->
       <button class="boton-lateral" id="abrir-lateral" type="button" aria-label="Ocultar conversaciones" title="Ocultar conversaciones" aria-controls="lateral" aria-expanded="true">
         <svg class="icono-lateral" viewBox="0 0 20 20" aria-hidden="true">
-          <rect x="2.75" y="3.75" width="14.5" height="12.5" rx="3.25" />
-          <path d="M7.25 3.75v12.5" />
-          <path class="icono-lateral-flecha" d="M13.5 7.25 10.75 10l2.75 2.75" />
+          <rect x="1.75" y="2.75" width="16.5" height="14.5" rx="2.25" />
+          <path d="M7 2.75v14.5" />
+          <path class="icono-lateral-flecha" d="M13.75 7.5 11.25 10l2.5 2.5" />
         </svg>
       </button>
 
@@ -40,7 +40,10 @@
              fila mas entre Buscar y la lista. Buscar sigue plana: es una fila. -->
         <div class="acciones">
           <button class="nueva" id="nueva" type="button" aria-keyshortcuts="Control+K">
-            <svg class="nueva-icono" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" /><path d="M8 5.4v5.2M5.4 8h5.2" /></svg>
+            <svg class="nueva-icono" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M8.75 2.75H4.25A1.5 1.5 0 0 0 2.75 4.25v7.5a1.5 1.5 0 0 0 1.5 1.5h7.5a1.5 1.5 0 0 0 1.5-1.5V7.25" />
+              <path class="nueva-icono-pluma" d="M11.65 2.35a1.2 1.2 0 0 1 1.7 1.7L8.1 9.3l-2.35.65.65-2.35Z" />
+            </svg>
             <span>Nueva conversación</span>
             <kbd class="atajo">Ctrl K</kbd>
           </button>
@@ -106,9 +109,9 @@
                un plan que ensenar y donde el panel cabe (estilo.css). -->
           <button class="boton-progreso" id="boton-progreso" type="button" aria-controls="progreso" aria-expanded="true" aria-label="Ocultar el progreso" title="Ocultar el progreso" hidden>
             <svg class="icono-lateral" viewBox="0 0 20 20" aria-hidden="true">
-              <rect x="2.75" y="3.75" width="14.5" height="12.5" rx="3.25" />
-              <path d="M12.75 3.75v12.5" />
-              <path class="icono-lateral-flecha" d="M6.5 7.25 9.25 10 6.5 12.75" />
+              <rect x="1.75" y="2.75" width="16.5" height="14.5" rx="2.25" />
+              <path d="M13 2.75v14.5" />
+              <path class="icono-lateral-flecha" d="M6.25 7.5 8.75 10l-2.5 2.5" />
             </svg>
           </button>
         </header>
