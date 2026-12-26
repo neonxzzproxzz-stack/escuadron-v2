@@ -114,6 +114,46 @@
   box-sizing: border-box;
 }
 
+/* Las barras de desplazamiento (usuario, 25-12, con una captura del lateral de
+   Codex: «ese scroll tan grande le quita el diseño premium»). La de Windows
+   en Edge sale ancha, con carril y flechas. Aqui, un hilo redondeado de ~4 px
+   sin carril ni flechas, que se aviva al pasar por encima. Solo con
+   `::-webkit-scrollbar`: si se pusiera `scrollbar-width`/`scrollbar-color`,
+   Chromium 121+ los preferiria y volverian las flechas. */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* El borde transparente con `padding-box` deja el hilo a 4 px dentro de los
+   10 del hueco: se agarra facil con el raton y se ve fino. */
+::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.14);
+  background-clip: padding-box;
+  border: 3px solid transparent;
+  border-radius: 999px;
+  min-height: 2rem;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.26);
+}
+
+::-webkit-scrollbar-thumb:active {
+  background-color: rgba(255, 255, 255, 0.34);
+}
+
 html,
 body {
   height: 100%;
