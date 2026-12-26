@@ -583,6 +583,8 @@ const ICONOS_16 = {
     "M1.75 4.5A1.5 1.5 0 0 1 3.25 3H5.9C7 3 7.2 4.5 8.4 4.5H12.75A1.5 1.5 0 0 1 14.25 6V11.5A1.5 1.5 0 0 1 12.75 13H3.25A1.5 1.5 0 0 1 1.75 11.5ZM1.75 6.75H7.2C8.7 6.75 8.9 4.5 10.4 4.5",
   /** Apunta a la derecha; con la carpeta abierta gira hacia abajo (estilo.css). */
   flecha: "M6.25 4 10.25 8l-4 4",
+  /** La de los selectores (carpeta, modo, modelo y excepciones): centrada en y=8 para girar sin salto. */
+  flechaAbajo: "M4.25 6.25 8 9.75l3.75-3.5",
 };
 
 function icono16(trazo: string): SVGSVGElement {
@@ -727,8 +729,8 @@ function pintarExcepciones(): void {
       chip.setAttribute("aria-haspopup", "dialog");
       chip.setAttribute("aria-expanded", "false");
       chip.setAttribute("aria-controls", menuExcepcion.id);
-      const flecha = icono("m7 10 5 5 5-5");
-      flecha.classList.add("chip-flecha");
+      const flecha = icono16(ICONOS_16.flechaAbajo);
+      flecha.classList.add("chip-flecha", "selector-flecha");
       chip.append(icono(...ICONO_DE[x.tipo]), el("span", undefined, x.chip), flecha);
       chip.addEventListener("click", () => (excepcionAbierta === chip ? cerrarMenuExcepcion() : abrirMenuExcepcion(chip, x)));
       return chip;
