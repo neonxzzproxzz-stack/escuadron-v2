@@ -118,8 +118,10 @@
    Codex: «ese scroll tan grande le quita el diseño premium»). La de Windows
    en Edge sale ancha, con carril y flechas. Aqui, un hilo redondeado de ~4 px
    sin carril ni flechas, que se aviva al pasar por encima. Solo con
-   `::-webkit-scrollbar`: si se pusiera `scrollbar-width`/`scrollbar-color`,
-   Chromium 121+ los preferiria y volverian las flechas. */
+   `::-webkit-scrollbar`: **no poner `scrollbar-width`/`scrollbar-color` en
+   ningun sitio** (salvo `none` para esconderla). Chromium 121+ los prefiere
+   (y `scrollbar-color` se hereda) y vuelve la barra de Windows con flechas:
+   paso el 25-12 con las que habia en el lateral, el hilo y los menus. */
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
@@ -608,8 +610,6 @@ svg {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
 /*
@@ -1208,7 +1208,6 @@ svg {
   min-height: 0;
   overflow-y: auto;
   overflow-anchor: none;
-  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
 }
 
 .columna {
@@ -1644,8 +1643,6 @@ svg {
   border-radius: 8px;
   color: var(--tinta-2);
   font: var(--t-meta) / 1.6 var(--mono);
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
 .lectura-n {
@@ -1895,8 +1892,6 @@ svg {
   font-size: var(--t-menor);
   line-height: 1.6;
   white-space: pre-wrap;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
 /* Abierta, lo de siempre debajo de la linea y alineado con ella: el recuadro del
@@ -1995,9 +1990,6 @@ svg {
   font: var(--t-meta)/1.6 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  /* Sin esto, la barra de Windows: gris claro, gruesa y con flechas, encima del vidrio. */
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
 /* El comando, en su recuadro y en la letra del codigo, con copiar arriba a la
@@ -2019,8 +2011,6 @@ svg {
   font: var(--t-meta)/1.6 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
 .terminal-signo {
@@ -2085,8 +2075,6 @@ svg {
   border-radius: 8px;
   color: var(--tinta-2);
   font: var(--t-meta)/1.6 var(--mono);
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
 /* Un archivo creado es todo `+`: el signo no dice nada y se va, como en la
@@ -2394,8 +2382,6 @@ svg {
   padding: 0;
   overflow-y: auto;
   list-style: none;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
   transition: visibility 0s;
 }
 
@@ -4063,7 +4049,6 @@ svg {
 
 .menu[data-apretado] {
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 /* El modo: punto indicador (verde en Auto, lavanda en Plan) y tinte suave en Plan. */
@@ -4155,8 +4140,6 @@ svg {
   padding: 0;
   overflow-y: auto;
   list-style: none;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
 .lista-carpetas button,
@@ -4247,8 +4230,6 @@ svg {
   padding: 0;
   overflow-y: auto;
   list-style: none;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
 .lista-modelos li {
@@ -4511,7 +4492,6 @@ svg {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 
 .ajustes-panel {
@@ -5527,7 +5507,6 @@ svg {
   min-height: 0;
   margin-bottom: auto;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 /* Los chips de lo que no es como siempre, junto a la carpeta. */
