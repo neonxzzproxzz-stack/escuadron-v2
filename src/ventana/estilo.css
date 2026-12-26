@@ -225,15 +225,44 @@
 
 /* Degradado suave arriba y abajo de la lista de conversaciones al desplazarse. */
 .deslizable-hilos[data-arriba="si"] > .hilos {
-  mask-image: linear-gradient(to bottom, transparent 0, #000 20px, #000 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 22px, #000 100%);
 }
 
 .deslizable-hilos[data-abajo="si"] > .hilos {
-  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 24px), transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - 48px),
+    rgba(0, 0, 0, 0.55) calc(100% - 20px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - 48px),
+    rgba(0, 0, 0, 0.55) calc(100% - 20px),
+    transparent 100%
+  );
 }
 
 .deslizable-hilos[data-arriba="si"][data-abajo="si"] > .hilos {
-  mask-image: linear-gradient(to bottom, transparent 0, #000 20px, #000 calc(100% - 24px), transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 22px,
+    #000 calc(100% - 48px),
+    rgba(0, 0, 0, 0.55) calc(100% - 20px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 22px,
+    #000 calc(100% - 48px),
+    rgba(0, 0, 0, 0.55) calc(100% - 20px),
+    transparent 100%
+  );
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -699,6 +728,7 @@ svg {
 .hilos {
   flex: 1;
   min-height: 0;
+  padding-bottom: 0.75rem;
   overflow-y: auto;
 }
 
@@ -1015,14 +1045,12 @@ svg {
   line-height: 1.5;
 }
 
-/* Abajo del todo, la configuracion, como en Claude (usuario, 03-11), con un
-   filete que la separa de las conversaciones. Su menu sale hacia arriba. */
+/* Abajo del todo, la configuracion, sin filete: el degradado inferior de la
+   lista (`.deslizable-hilos`) la separa con suavidad, como en Codex. */
 .lateral-pie {
   position: relative;
   flex: none;
-  margin-top: 0.5rem;
-  padding-top: 0.5rem;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  padding-top: 0.4rem;
 }
 
 .boton-ajustes .fila-icono svg {
@@ -5568,10 +5596,6 @@ svg {
 :root:is([data-tema="oscuro"], [data-tema="espejo"]) .pregunta:not(.pregunta-correr)[data-contestada] {
   background: var(--panel);
   box-shadow: none;
-}
-
-:root:is([data-tema="oscuro"], [data-tema="espejo"]) .lateral-pie {
-  border-top-color: rgba(255, 255, 255, 0.07);
 }
 
 /*
