@@ -131,3 +131,31 @@ Lo minimo que le pondria, en este orden:
 ### Pendiente de decidir
 
 - Si lo anterior es **como capacidades nuevas de escuadron** o si ademas se hace **la landing page de escuadron** (sitio de presentacion del producto). Para la segunda faltaria definir audiencia y que debe hacer el visitante (descargar/esperar/contacto).
+
+---
+
+## 5. Lectura de harness: que le falta para ser el mejor (Agent Index)
+
+No estamos tan lejos como parece, pero lo que falta es lo que mas pesa. El harness ya tiene cosas que la mayoria de proyectos open source ni se plantean: edicion por texto exacto, puntos de retorno con git sombra, orden de puertas inmutable, motor de eventos, Capa A tras editar, compactacion con checkpoint, subagente de lectura y un servidor local bien blindado. Eso es base de harness serio, no de juguete.
+
+Pero "el mejor harness" no se gana con mas herramientas. Se gana con 5 propiedades, y hoy le faltan casi todas:
+
+1. **Ciclo cerrado real**: el modelo no puede decir "listo" sin evidencia de la maquina (test que falla antes, pasa despues, typecheck, repro). Hoy el freno se engana con `npm --version` y `mover`/`borrar` no cuentan. Sin esto, todo lo demas es decorativo.
+2. **Contexto que no se degrada**: cada paso ve lo justo y lo correcto (mapa, simbolos, diff del turno, resultados acotados), y la compactacion no pierde restricciones. Falta medir fidelidad, no solo que quepa.
+3. **Ergonomia de herramientas**: pocas, con errores que ensenan el siguiente paso, paralelismo seguro, salida estable para cache. Cada paso que el modelo gasta peleando con el shell, la caja o un schema mal explicado es un paso perdido.
+4. **Limites de maquina, no de prompt**: permisos por capacidad, sandbox de verdad del SO, red y secretos controlados. Las regex contra inyeccion son teatro; la seguridad tiene que estar en el codigo que ejecuta.
+5. **Medirse**: banco real (repos de verdad, tests ocultos), N>=5, pasos/tokens/coste/%cache. Sin eso, cada mejora es opinion.
+
+### Lo que mas impacto por esfuerzo, en orden
+
+- **P0**: verificacion basada en evidencia (tests reales del proyecto, `mover`/`borrar` cuentan, frenos que no se saltan al final).
+- **P0**: permisos por subcomando + sandbox del SO (hoy `git push`, `npx`, `pip install` pasan sin preguntar).
+- **P1**: bucle plan -> implementa en worktree -> revisa diff, con LSP/diagnosticos; ahora solo existe `explorar`.
+- **P1**: banco real + trazas/replay y una regla de "ningun cambio de prompt/herramienta entra sin N>=5".
+- **P1**: partir `ventana.ts` (4.353 lineas sin pruebas de UI) y `bucle.ts` (1.958).
+- **P2**: `ver_pagina` con capturas y bucle visual para landing pages; si el indice premia frontend, subirlo a P1.
+- **P2**: skills del usuario (Pilar 5B) y quitar el toggle falso de `medir.js`.
+
+### Sobre "Agent Index"
+
+Si el objetivo es figurar arriba en un indice/leaderboard, el harness pesa casi tanto como el modelo, y los puntos se ganan en **fiabilidad, pasos y tokens**, no en cantidad de features. Los lideres (Claude Code, Codex, Cursor) no ganan por tener MCP o 40 tools; ganan porque el agente medio **termina la tarea con evidencia y sin romper nada**. Las dos palancas #1 son verificacion con evidencia y contexto/permisos, no anadir integraciones.
