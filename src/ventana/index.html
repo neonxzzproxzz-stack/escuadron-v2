@@ -153,78 +153,89 @@
           <!-- Por que no se adjunto un archivo (una imagen, un binario, uno grande). -->
           <p class="aviso-adjuntos" id="aviso-adjuntos" role="alert" hidden></p>
 
-          <div class="caja" id="caja">
+          <div class="caja" id="caja" data-plan="false">
             <!-- Los archivos adjuntos, encima de lo escrito, como en Claude. -->
             <ul class="adjuntos" id="adjuntos" aria-label="Archivos adjuntos" hidden></ul>
 
-            <!-- El «+» de Claude (usuario, 03-11): adjuntar texto o codigo, y
-                 cambiar de carpeta. Imagenes, todavia no: no se ofrecen. -->
-            <button class="boton-mas" id="mas" type="button" aria-label="Agregar archivos o cambiar de carpeta" title="Agregar archivos o cambiar de carpeta" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-mas">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.25v9.5M3.25 8h9.5" /></svg>
-            </button>
-            <!-- Los iconos, sueltos y sin baldosa (usuario, 16-11: «se ve generico»):
-                 un clip de dos vueltas, que a 18 px no se emborrona como el de tres
-                 [visto, 16-11, a 1x], y la carpeta abierta del lateral para abrir otra. -->
-            <div class="menu menu-mas" id="menu-mas" role="menu" aria-label="Agregar" hidden>
-              <button class="mas-opcion" id="adjuntar" type="button" role="menuitem">
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M14.54 6.41 8.71 12.24A3.5 3.5 0 0 1 3.76 7.29L8.35 2.7A1.875 1.875 0 0 1 11.01 5.35L6.94 9.41" /></svg>
-                <span class="mas-textos">
-                  <span class="mas-titulo">Agregar archivos</span>
-                  <span class="mas-detalle">Texto o código · arrástralos o pégalos</span>
-                </span>
-              </button>
-              <button class="mas-opcion" id="mas-carpeta" type="button" role="menuitem" hidden>
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.15 11 4.95 7.95Q5.15 7.25 5.85 7.25H13.8Q14.85 7.25 14.6 8.2L13.55 12.1Q13.3 13 12.4 13H3.25A1.5 1.5 0 0 1 1.75 11.5V4.5A1.5 1.5 0 0 1 3.25 3H5.9C7 3 7.2 4.5 8.4 4.5H11.25A1.5 1.5 0 0 1 12.75 6V7.25" /></svg>
-                <span class="mas-textos">
-                  <span class="mas-titulo">Cambiar de carpeta…</span>
-                  <span class="mas-detalle">Empieza una conversación nueva allí</span>
-                </span>
-              </button>
-              <p class="menu-nota">Imágenes, todavía no.</p>
-            </div>
-            <input class="solo-lector" id="archivo" type="file" multiple tabindex="-1" aria-hidden="true" />
-
             <label class="solo-lector" for="texto">Mensaje para el agente</label>
             <textarea id="texto" rows="1" placeholder="Describe una tarea o haz una pregunta" aria-describedby="pista"></textarea>
-            <button class="boton-enviar" id="enviar" type="submit" aria-label="Enviar" disabled>
-              <svg class="icono-enviar" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 3.5v4.5a2 2 0 0 1-2 2H3.5M6.5 7 3.5 10l3 3" /></svg>
-              <svg class="icono-parar" viewBox="0 0 16 16" aria-hidden="true"><rect x="4.25" y="4.25" width="7.5" height="7.5" rx="1.5" /></svg>
-            </button>
+
+            <!-- Barra unificada dentro de la caja: a la izquierda «+» y modo; a la derecha modelo y enviar. -->
+            <div class="caja-barra">
+              <div class="caja-barra-izq">
+                <!-- El «+» de Claude (usuario, 03-11): adjuntar texto o codigo, y
+                     cambiar de carpeta. Imagenes, todavia no: no se ofrecen. -->
+                <div class="selector selector-mas">
+                  <button class="boton-mas" id="mas" type="button" aria-label="Agregar archivos o cambiar de carpeta" title="Agregar archivos o cambiar de carpeta" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-mas">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.25v9.5M3.25 8h9.5" /></svg>
+                  </button>
+                  <!-- Los iconos, sueltos y sin baldosa (usuario, 16-11: «se ve generico»):
+                       un clip de dos vueltas, que a 18 px no se emborrona como el de tres
+                       [visto, 16-11, a 1x], y la carpeta abierta del lateral para abrir otra. -->
+                  <div class="menu menu-mas" id="menu-mas" role="menu" aria-label="Agregar" hidden>
+                    <button class="mas-opcion" id="adjuntar" type="button" role="menuitem">
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M14.54 6.41 8.71 12.24A3.5 3.5 0 0 1 3.76 7.29L8.35 2.7A1.875 1.875 0 0 1 11.01 5.35L6.94 9.41" /></svg>
+                      <span class="mas-textos">
+                        <span class="mas-titulo">Agregar archivos</span>
+                        <span class="mas-detalle">Texto o código · arrástralos o pégalos</span>
+                      </span>
+                    </button>
+                    <button class="mas-opcion" id="mas-carpeta" type="button" role="menuitem" hidden>
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.15 11 4.95 7.95Q5.15 7.25 5.85 7.25H13.8Q14.85 7.25 14.6 8.2L13.55 12.1Q13.3 13 12.4 13H3.25A1.5 1.5 0 0 1 1.75 11.5V4.5A1.5 1.5 0 0 1 3.25 3H5.9C7 3 7.2 4.5 8.4 4.5H11.25A1.5 1.5 0 0 1 12.75 6V7.25" /></svg>
+                      <span class="mas-textos">
+                        <span class="mas-titulo">Cambiar de carpeta…</span>
+                        <span class="mas-detalle">Empieza una conversación nueva allí</span>
+                      </span>
+                    </button>
+                    <p class="menu-nota">Imágenes, todavía no.</p>
+                  </div>
+                </div>
+                <input class="solo-lector" id="archivo" type="file" multiple tabindex="-1" aria-hidden="true" />
+
+                <!-- El modo, dentro de la caja: «Plan» es el --plan de antes. -->
+                <div class="selector selector-modo" id="selector-modo">
+                  <button class="selector-boton modo-boton" id="modo-boton" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-modos">
+                    <span class="modo-punto" aria-hidden="true"></span>
+                    <span id="modo-nombre">Auto</span>
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" /></svg>
+                  </button>
+                  <div class="menu menu-modos" id="menu-modos" role="menu" aria-label="Elegir modo" hidden>
+                    <button class="modo-opcion" type="button" role="menuitemradio" aria-checked="true" data-plan="false">
+                      <span class="modo-titulo">Auto</span>
+                      <span class="modo-detalle">Lee, escribe y corre lo que haga falta.</span>
+                    </button>
+                    <button class="modo-opcion" type="button" role="menuitemradio" aria-checked="false" data-plan="true">
+                      <span class="modo-titulo">Plan</span>
+                      <span class="modo-detalle">Solo lee y te propone cómo lo haría. No escribe, no borra y no corre nada.</span>
+                    </button>
+                    <p class="menu-nota">El cambio vale desde el mensaje siguiente.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="caja-barra-der">
+                <div class="selector selector-modelo" id="selector">
+                  <button class="selector-boton" id="modelo-boton" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="menu-modelos">
+                    <span class="donde-modelo" id="donde-modelo"></span>
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" /></svg>
+                  </button>
+                  <div class="menu menu-modelos" id="menu-modelos" role="dialog" aria-label="Elegir modelo" hidden>
+                    <label class="solo-lector" for="buscar-modelo">Buscar modelo</label>
+                    <input class="buscar-modelo" id="buscar-modelo" type="search" placeholder="Buscar modelo" autocomplete="off" spellcheck="false" />
+                    <ul class="lista-modelos" id="lista-modelos" role="listbox" aria-label="Modelos"></ul>
+                    <p class="menu-nota" id="nota-modelos">El cambio vale desde el mensaje siguiente.</p>
+                  </div>
+                </div>
+
+                <button class="boton-enviar" id="enviar" type="submit" aria-label="Enviar" disabled>
+                  <svg class="icono-enviar" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.5v-9M4.25 7.25 8 3.5l3.75 3.75" /></svg>
+                  <svg class="icono-parar" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.75" /></svg>
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div class="caja-pie">
-            <span class="pista" id="pista">Enter envía · Mayús+Enter, otra línea · Esc detiene</span>
-            <!-- El modo, junto al modelo (usuario, 25-09): «Plan» es el --plan de antes. -->
-            <div class="selector selector-modo" id="selector-modo">
-              <button class="selector-boton modo-boton" id="modo-boton" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-modos">
-                <span id="modo-nombre">Auto</span>
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" /></svg>
-              </button>
-              <div class="menu menu-modos" id="menu-modos" role="menu" aria-label="Elegir modo" hidden>
-                <button class="modo-opcion" type="button" role="menuitemradio" aria-checked="true" data-plan="false">
-                  <span class="modo-titulo">Auto</span>
-                  <span class="modo-detalle">Lee, escribe y corre lo que haga falta.</span>
-                </button>
-                <button class="modo-opcion" type="button" role="menuitemradio" aria-checked="false" data-plan="true">
-                  <span class="modo-titulo">Plan</span>
-                  <span class="modo-detalle">Solo lee y te propone cómo lo haría. No escribe, no borra y no corre nada.</span>
-                </button>
-                <p class="menu-nota">El cambio vale desde el mensaje siguiente.</p>
-              </div>
-            </div>
-            <div class="selector" id="selector">
-              <button class="selector-boton" id="modelo-boton" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="menu-modelos">
-                <span class="donde-modelo" id="donde-modelo"></span>
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" /></svg>
-              </button>
-              <div class="menu menu-modelos" id="menu-modelos" role="dialog" aria-label="Elegir modelo" hidden>
-                <label class="solo-lector" for="buscar-modelo">Buscar modelo</label>
-                <input class="buscar-modelo" id="buscar-modelo" type="search" placeholder="Buscar modelo" autocomplete="off" spellcheck="false" />
-                <ul class="lista-modelos" id="lista-modelos" role="listbox" aria-label="Modelos"></ul>
-                <p class="menu-nota" id="nota-modelos">El cambio vale desde el mensaje siguiente.</p>
-              </div>
-            </div>
-          </div>
+          <p class="pista" id="pista">Enter envía · Mayús+Enter, otra línea · Esc detiene</p>
         </form>
 
         <!-- El plan de ahora, a la derecha, como «Progress» de Claude Code (usuario,

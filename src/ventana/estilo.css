@@ -3418,9 +3418,10 @@ svg {
   border-style: dashed;
 }
 
+/* El modo ya vive dentro de la caja (`.modo-boton`): este chip se queda solo
+   en el DOM para no romper el enlace, sin anadir una fila encima al activar Plan. */
 .chip-plan {
-  border-color: rgba(165, 180, 255, 0.45);
-  color: var(--acento);
+  display: none;
 }
 
 /* Lo que en esta carpeta no es como siempre (`pintarExcepciones`): solo en el
@@ -3468,85 +3469,136 @@ svg {
 /* Conversando, fuera «Local» y la carpeta (usuario, 28-09): la carpeta ya
    sale en el titulo, «Local» no cambia nunca, y elegir otra carpeta a mitad
    saca de la conversacion; se elige antes del primer mensaje, como en Claude
-   Code. El aviso del modo plan se queda, y si no esta, se va la fila entera:
-   vacia dejaba su margen como un hueco encima de la caja. */
-.app[data-vista="hilo"] .contexto > :not(.chip-plan),
-.app[data-vista="hilo"] .contexto:has(> .chip-plan[hidden]) {
+   Code. El modo Plan ahora vive dentro de la caja, asi que toda la fila se va. */
+.app[data-vista="hilo"] .contexto {
   display: none;
 }
 
-/* Arriba, las fichas de lo adjunto (si hay); abajo, el «+», lo escrito y
-   enviar, los dos botones al pie de la caja cuando crece, como en Claude. */
+/*
+ * Tarjeta unificada: adjuntos arriba, texto a todo lo ancho en medio y la barra
+ * con «+», modo, modelo y enviar abajo dentro de la misma superficie.
+ *
+ * El fondo y el desenfoque van en `::before` y no en `.caja` para que `.caja`
+ * no cree un Backdrop Root: asi los menus desplegables (`menu-mas`, `menu-modos`,
+ * `menu-modelos`) desenfocan de verdad el hilo y el fondo que tienen detras.
+ */
 .caja {
   position: relative;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: end;
-  column-gap: 0.35rem;
-  padding: 0.55rem;
-  background: rgba(14, 20, 58, 0.55);
-  border: 1px solid var(--borde-fuerte);
-  border-radius: 16px;
-  backdrop-filter: blur(14px) saturate(1.15);
-  transition: border-color 150ms, box-shadow 150ms;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.7rem 0.75rem 0.55rem;
+  border-radius: 20px;
 }
 
-.caja:focus-within {
+.caja::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: rgba(14, 21, 60, 0.62);
+  border: 1px solid var(--borde-fuerte);
+  backdrop-filter: blur(16px) saturate(1.15);
+  transition: border-color 160ms, box-shadow 160ms, background 160ms;
+}
+
+.caja:focus-within::before {
   border-color: rgba(255, 255, 255, 0.42);
   box-shadow: 0 0 0 4px rgba(165, 180, 255, 0.12);
 }
 
+.caja[data-plan="true"]::before {
+  border-color: rgba(165, 180, 255, 0.48);
+}
+
 .caja textarea {
+  position: relative;
+  z-index: 1;
+  width: 100%;
   min-width: 0;
+  min-height: 2.6rem;
   max-height: 14rem;
-  padding: 0.45rem 0.2rem;
+  padding: 0.2rem 0.25rem 0.15rem;
   resize: none;
   background: transparent;
   border: 0;
   outline: none;
   font-size: var(--t-cuerpo);
-  line-height: 1.6;
+  line-height: 1.55;
 }
 
 .caja textarea::placeholder {
   color: var(--tinta-3);
 }
 
-/* Vacia, en una linea: en estrecho, con el «+» al lado, la pista se partia en
-   dos y sacaba una barra de desplazamiento en una caja de una fila. */
+/* Vacia, en una linea: en estrecho la pista no se parte en dos con scroll. */
 .caja textarea:placeholder-shown {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-/* Enviar vive dentro de la caja y es solo su icono, como en Claude: apagado
-   sin texto, blanco con texto, y con un turno en marcha y la caja vacia, el
-   cuadrado de detener. Sin tecla rellena (lo pidio el usuario, 24-09). */
+/* Barra inferior integrada dentro de la caja. Sin `z-index` propio para que
+   sus menus (`z-index: 20`) suban por encima del hilo y el resto de la ventana. */
+.caja-barra {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+  padding-top: 0.15rem;
+}
+
+.caja-barra-izq,
+.caja-barra-der {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.caja-barra-der {
+  gap: 0.35rem;
+  flex-shrink: 1;
+}
+
+/* Enviar vive en la esquina inferior derecha de la caja: circular y sobrio,
+   apagado sin texto, blanco solido al escribir y cuadrado de detener cuando
+   un turno esta en marcha con la caja vacia. */
 .boton-enviar {
+  position: relative;
+  z-index: 1;
   display: grid;
   flex: none;
   place-items: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  background: transparent;
+  width: 2rem;
+  height: 2rem;
+  background: var(--tinta);
   border: 0;
-  border-radius: 10px;
-  color: var(--tinta);
-  transition: background 150ms, color 150ms;
+  border-radius: 999px;
+  color: var(--noche);
+  transition: background 150ms, color 150ms, box-shadow 150ms, transform 120ms var(--suave);
 }
 
 .boton-enviar:not(:disabled):hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.88);
+}
+
+.boton-enviar:not(:disabled):active {
+  transform: scale(0.94);
 }
 
 .boton-enviar svg {
-  width: 18px;
-  height: 18px;
-  stroke-width: 1.8;
+  width: 16px;
+  height: 16px;
+  stroke-width: 2;
 }
 
 .boton-enviar:disabled {
+  background: rgba(255, 255, 255, 0.09);
   color: rgba(255, 255, 255, 0.35);
   cursor: default;
 }
@@ -3565,13 +3617,30 @@ svg {
   display: block;
 }
 
-/* El «+»: del tamano de enviar y en su misma linea, al otro lado. Mas tenue
-   que enviar, que es lo principal de la caja. */
+.redactor[data-modo="parar"] .boton-enviar {
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
+  color: var(--tinta);
+}
+
+.redactor[data-modo="parar"] .boton-enviar:hover {
+  background: rgba(255, 143, 133, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(255, 143, 133, 0.45);
+  color: var(--falla);
+}
+
+/* El «+»: en la esquina inferior izquierda, a la altura del modo y enviar. */
+.selector-mas {
+  max-width: none;
+}
+
 .boton-mas {
+  position: relative;
+  z-index: 1;
   display: grid;
   place-items: center;
-  width: 2.25rem;
-  height: 2.25rem;
+  width: 2rem;
+  height: 2rem;
   background: transparent;
   border: 0;
   border-radius: 10px;
@@ -3590,12 +3659,12 @@ svg {
 }
 
 .boton-mas svg {
-  width: 18px;
-  height: 18px;
+  width: 17px;
+  height: 17px;
   stroke-width: 1.8;
 }
 
-/* Su menu sale encima de la caja, alineado con el «+», como el de Claude. */
+/* Su menu sale alineado con el «+», hacia donde haya sitio (`menus.ts`). */
 .menu-mas {
   left: 0;
   bottom: calc(100% + 0.5rem);
@@ -3669,7 +3738,7 @@ svg {
 }
 
 /* Arrastrando archivos por la ventana: la caja dice que ahi se sueltan. */
-.caja[data-arrastrando] {
+.caja[data-arrastrando]::before {
   border-color: rgba(165, 180, 255, 0.75);
   border-style: dashed;
   box-shadow: 0 0 0 4px rgba(165, 180, 255, 0.16);
@@ -3679,11 +3748,12 @@ svg {
 /* Una ficha por archivo: el tipo en su baldosa, el nombre y cuantas lineas.
    Las mismas en la caja (con su aspa para quitarla) y en el mensaje enviado. */
 .adjuntos {
+  position: relative;
+  z-index: 1;
   display: flex;
-  grid-column: 1 / -1;
   flex-wrap: wrap;
   gap: 0.4rem;
-  margin: 0 0 0.45rem;
+  margin: 0 0 0.25rem;
   padding: 0;
   list-style: none;
 }
@@ -3787,18 +3857,8 @@ svg {
   animation: entrar 180ms var(--suave);
 }
 
-.caja-pie {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  min-width: 0;
-  margin-top: 0.4rem;
-  padding: 0 0.2rem 0 0.35rem;
-}
-
 .pista {
-  flex: 1;
-  min-width: 0;
+  margin: 0.45rem 0.4rem 0;
   overflow: hidden;
   color: var(--tinta-3);
   font-size: var(--t-meta);
@@ -3806,31 +3866,44 @@ svg {
   text-overflow: ellipsis;
 }
 
-/* El selector de modelo: texto con su flecha, como "Opus 5.5" en Claude. */
+/* Los selectores dentro de la barra unificada (modo y modelo) y la carpeta arriba. */
 .selector {
   position: relative;
   flex: none;
   min-width: 0;
-  max-width: 60%;
+}
+
+.selector-modelo {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+/* Mientras llega el saludo con el modelo, que no quede una flecha suelta. */
+.selector-modelo:has(.donde-modelo:empty) {
+  display: none;
 }
 
 .selector-boton {
-  display: flex;
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
+  gap: 0.35rem;
+  height: 1.9rem;
   max-width: 100%;
-  padding: 0.3rem 0.45rem 0.3rem 0.6rem;
+  padding: 0 0.5rem 0 0.6rem;
   background: transparent;
   border: 0;
-  border-radius: 8px;
-  color: var(--tinta);
+  border-radius: 9px;
+  color: var(--tinta-2);
   font-size: var(--t-menor);
-  transition: background 150ms;
+  transition: background 150ms, color 150ms;
 }
 
 .selector-boton:hover:not(:disabled),
 .selector-boton[aria-expanded="true"] {
   background: rgba(255, 255, 255, 0.1);
+  color: var(--tinta);
 }
 
 .selector-boton:disabled {
@@ -3839,8 +3912,9 @@ svg {
 }
 
 .selector-boton svg {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
+  opacity: 0.7;
   transition: transform 180ms var(--suave);
 }
 
@@ -3887,14 +3961,36 @@ svg {
   scrollbar-width: thin;
 }
 
-/* El modo: en Plan, con el color del chip de arriba, para que se vea que solo mira. */
+/* El modo: punto indicador (verde en Auto, lavanda en Plan) y tinte suave en Plan. */
+.modo-punto {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--bien);
+  opacity: 0.85;
+  transition: background 150ms;
+}
+
 .modo-boton[data-plan="true"] {
+  background: rgba(165, 180, 255, 0.13);
   color: var(--acento);
 }
 
+.modo-boton[data-plan="true"]:hover:not(:disabled),
+.modo-boton[data-plan="true"][aria-expanded="true"] {
+  background: rgba(165, 180, 255, 0.2);
+  color: var(--acento);
+}
+
+.modo-boton[data-plan="true"] .modo-punto {
+  background: var(--acento);
+  opacity: 1;
+}
+
 .menu-modos {
-  right: 0;
-  width: min(19rem, 90vw);
+  left: 0;
+  width: min(19rem, calc(100vw - 2rem));
 }
 
 .modo-opcion {
@@ -4963,26 +5059,16 @@ svg {
     max-width: 100%;
   }
 
-  /* Solo los de debajo de la caja: la carpeta tambien es un `.selector`, y con
-     esto se iba sola a la derecha, lejos de los chips de su fila (06-11). */
-  .caja-pie .selector {
-    margin-left: auto;
-  }
-
-  /* El modo va pegado al modelo: con los dos en `auto`, el hueco se repartia
-     y el modo quedaba en medio. */
-  .caja-pie .selector + .selector {
-    margin-left: 0;
-  }
-
-  /* Su menu, colgado de la fila y no del boton: desde el boton, a 375 px,
-     se salia 126 px por la izquierda [medido, 25-09]. */
-  .caja-pie {
-    position: relative;
-  }
-
-  .selector-modo {
+  /* Sus menus, colgados de la barra y no del boton: asi en 375 px no se salen
+     por los bordes de la ventana. */
+  .selector-mas,
+  .selector-modo,
+  .selector-modelo {
     position: static;
+  }
+
+  .menu-modelos {
+    width: min(23rem, calc(100vw - 2rem));
   }
 }
 
@@ -5158,43 +5244,40 @@ svg {
   color: var(--acento);
 }
 
-/* Sin desenfoque, como el lateral: detras de la caja solo esta el negro liso.
-   Y el suyo hacia de marco al del menu del «+», que va dentro: fuera de la
-   caja no veia nada, y la prosa del hilo salia nitida entre sus opciones
-   [medido, 03-11, con una captura]. */
-:root:is([data-tema="oscuro"], [data-tema="espejo"]) .caja {
+/*
+ * Tarjeta unificada del tema oscuro: superficie neutra `#1f1f22` en `::before`
+ * con filo fino, luz interior arriba y sombra larga que la despega del fondo.
+ * Al enfocar solo se aclara el filo (sin halo de formulario). En Plan, el filo
+ * toma el acento lavanda sin sacar un chip extra arriba. La pista queda solo
+ * para el lector de pantalla (`aria-describedby`).
+ */
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .caja::before {
+  background: #1f1f22;
+  border-color: rgba(255, 255, 255, 0.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 2px 8px rgba(0, 0, 0, 0.24),
+    0 16px 38px -14px rgba(0, 0, 0, 0.72);
   backdrop-filter: none;
 }
 
-/*
- * La caja, pulida sin cambiarle la forma (usuario, 06-11: «la siento un poco
- * generica»; de tres maquetas eligio la C, la de una fila con el modelo
- * debajo). Lo que la hacia de formulario: el borde al 17 % que al enfocar
- * subia al 42 % con un halo lavanda de 4 px, como un campo de un formulario,
- * y la pista de teclas debajo, que explicaba cada vez lo de siempre. Ahora:
- * un filo fino, las esquinas mas redondas, una luz arriba por dentro y una
- * sombra larga que la levanta del fondo; al enfocar solo se aclara el filo.
- * La pista se queda para el lector de pantalla (`aria-describedby`).
- */
-:root:is([data-tema="oscuro"], [data-tema="espejo"]) .caja {
-  padding: 0.6rem;
-  background: #1f1f22;
-  border-color: rgba(255, 255, 255, 0.1);
-  border-radius: 20px;
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .caja:focus-within::before {
+  border-color: rgba(255, 255, 255, 0.22);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.05),
-    0 2px 6px rgba(0, 0, 0, 0.22),
-    0 14px 36px -14px rgba(0, 0, 0, 0.7);
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 2px 8px rgba(0, 0, 0, 0.24),
+    0 16px 38px -14px rgba(0, 0, 0, 0.72);
 }
 
-:root:is([data-tema="oscuro"], [data-tema="espejo"]) .caja:focus-within {
-  border-color: rgba(255, 255, 255, 0.2);
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .caja[data-plan="true"]::before {
+  border-color: rgba(165, 180, 255, 0.36);
 }
 
-/* Lo de arriba gana por especificidad a `.caja[data-arrastrando]`: se repite
+/* Lo de arriba gana por especificidad a `.caja[data-arrastrando]::before`: se repite
    aqui, para que soltar archivos se siga viendo. */
-:root:is([data-tema="oscuro"], [data-tema="espejo"]) .caja[data-arrastrando] {
+:root:is([data-tema="oscuro"], [data-tema="espejo"]) .caja[data-arrastrando]::before {
   border-color: rgba(165, 180, 255, 0.75);
+  border-style: dashed;
   box-shadow: 0 0 0 4px rgba(165, 180, 255, 0.16);
 }
 
@@ -5204,11 +5287,6 @@ svg {
   height: 1px;
   overflow: hidden;
   clip: rect(0 0 0 0);
-}
-
-/* Sin la pista, que empujaba: el modo y el modelo, a la derecha como antes. */
-:root:is([data-tema="oscuro"], [data-tema="espejo"]) .caja-pie {
-  justify-content: flex-end;
 }
 
 /* «Progreso», como la tarjeta de su captura: 10 de luz sobre el fondo, opaca y
@@ -5372,6 +5450,34 @@ svg {
   --espejo-filo: rgba(255, 255, 255, 0.2);
   --espejo-luz: inset 0 1px 0 rgba(255, 255, 255, 0.07);
   --espejo-desenfoque: blur(24px);
+}
+
+/* La caja unificada, con el mismo vidrio que el resto del tema Espejo: va en
+   `::before` para que los menus que salen de dentro sigan desenfocando el fondo. */
+:root[data-tema="espejo"] .caja::before {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.105) 0%, rgba(255, 255, 255, 0.06) 100%);
+  border-color: var(--espejo-filo);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 18px 44px -16px rgba(0, 0, 0, 0.65);
+  backdrop-filter: var(--espejo-desenfoque) saturate(1.2);
+}
+
+:root[data-tema="espejo"] .caja:focus-within::before {
+  border-color: rgba(255, 255, 255, 0.32);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 18px 44px -16px rgba(0, 0, 0, 0.65);
+}
+
+:root[data-tema="espejo"] .caja[data-plan="true"]::before {
+  border-color: rgba(165, 180, 255, 0.45);
+}
+
+:root[data-tema="espejo"] .caja[data-arrastrando]::before {
+  border-color: rgba(165, 180, 255, 0.75);
+  border-style: dashed;
+  box-shadow: 0 0 0 4px rgba(165, 180, 255, 0.16);
 }
 
 /* El plan, el parte del turno, la tarjeta de los archivos y la pregunta ya

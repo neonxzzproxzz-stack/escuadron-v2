@@ -3138,6 +3138,8 @@ addEventListener("resize", () => {
 async function abrirMenu(): Promise<void> {
   cerrarMenuCarpetas();
   cerrarMenuModos();
+  cerrarMenuMas();
+  cerrarMenuExcepcion();
   menuModelos.hidden = false;
   modeloBoton.setAttribute("aria-expanded", "true");
   colocarMenu(menuModelos);
@@ -3220,6 +3222,7 @@ function ponerModo(soloPlan: boolean): void {
   const nombre = soloPlan ? "Plan" : "Auto";
   modoNombre.textContent = nombre;
   modoBoton.dataset["plan"] = String(soloPlan);
+  caja.dataset["plan"] = String(soloPlan);
   modoBoton.setAttribute("aria-label", `Modo: ${nombre}. Cambiar de modo`);
   modoBoton.title = ocupada
     ? "Espera a que acabe el turno para cambiar de modo"
@@ -3235,6 +3238,8 @@ function ponerModo(soloPlan: boolean): void {
 function abrirMenuModos(): void {
   cerrarMenu();
   cerrarMenuCarpetas();
+  cerrarMenuMas();
+  cerrarMenuExcepcion();
   menuModos.hidden = false;
   modoBoton.setAttribute("aria-expanded", "true");
   colocarMenu(menuModos);
@@ -3802,6 +3807,8 @@ const mismaRuta = (a: string, b: string): boolean =>
 async function abrirMenuCarpetas(): Promise<void> {
   cerrarMenu();
   cerrarMenuModos();
+  cerrarMenuMas();
+  cerrarMenuExcepcion();
   menuCarpetas.hidden = false;
   donde.setAttribute("aria-expanded", "true");
   colocarMenu(menuCarpetas);
@@ -3909,6 +3916,7 @@ function abrirMenuMas(): void {
   cerrarMenu();
   cerrarMenuModos();
   cerrarMenuCarpetas();
+  cerrarMenuExcepcion();
   menuMas.hidden = false;
   mas.setAttribute("aria-expanded", "true");
   masCarpeta.hidden = puedeElegirCarpeta !== true;
