@@ -21,3 +21,40 @@ respuesta, tal cual:
 > 5. Y la más humilde: solo conozco mi forma de trabajar desde dentro, así que esta autocrítica es limitada por definición. Las mejores mejoras vendrían de ti usándome: dónde me frustré, dónde tuviste que repetirme algo, dónde hice el camino largo.
 >
 > Dicho esto, la mejor forma de averiguarlo es probarme con algo real. ¿Hay algo en tu proyecto que quieras que haga? Ahí sí dejo de filosofar y me pongo a trabajar. 🔧
+
+## 26-12-2026 — Qué herramientas pide el agente para llegar a 10/10
+
+**Fuente:** conversación con el propio agente (modelo no especificado en la captura). Dos respuestas: primero lista completa de 7 mejoras y luego versión resumida en 4 puntos.
+
+### Lista larga (7 puntos), tal cual:
+
+> Como agente de código, lo que más me haría mejorar son estas herramientas:
+>
+> - **Memoria real entre sesiones** — no solo 24 notas cortas, sino recordar lo que ya probé, qué falló y por qué, para no tropezar dos veces con lo mismo.
+> - **Contexto más amplio y barato** — leer muchos archivos del proyecto a la vez sin perder detalle, para entender la arquitectura completa sin ir a trozos.
+> - **Verificación automática al editar** — que tipos, pruebas y linter se ejecuten solos nada más guardar un cambio, y me digan al instante si rompí algo.
+> - **Mapa de dependencias y referencias** — ver quién usa qué y cómo fluye los datos entre módulos sin tener que buscar referencia por referencia.
+> - **Sandbox aislado** — probar cambios en una copia del proyecto antes de aplicarlos de verdad, para no romper nada por error.
+> - **Acceso a documentación oficial actualizada** — consultar APIs y librerías sin alucinar firmas ni comportamientos (y con tu permiso, claro).
+> - **Manejo de errores más profundo** — no solo leer el mensaje de error, sino rastrear la causa raíz automáticamente a través de los archivos.
+>
+> En resumen: un ciclo rápido de editar → verificar → corregir con memoria de lo que ya funcionó y un mapa claro del proyecto. Eso me acercaría mucho más a un 10.
+
+### Resumen corto (4 puntos para 10/10), tal cual:
+
+> Para ser un 10/10 como agente de código, necesito estas 4 cosas:
+>
+> 1. **Memoria de verdad entre sesiones** — que recuerde lo que ya probé, qué falló y por qué, para no tropezar dos veces con lo mismo. Ahora solo recuerdo lo del turno actual.
+> 2. **Leer más de una vez** — poder ver muchos archivos del proyecto a la vez sin perder detalle, para entender cómo encaja todo sin ir a trozos.
+> 3. **Que se verifique solo** — que al editar un archivo, los tipos y las pruebas se ejecuten solos y me digan al instante si rompí algo.
+> 4. **Un lugar seguro para probar** — probar cambios en una copia antes de tocarlos de verdad, para no romper nada por error.
+
+### Contraste con el estado actual (`00bb2f8`) y notas de backlog
+
+- **Memoria entre sesiones (hueco real, ~0 RAM):** hoy `src/memoria.ts` guarda hasta 24 notas cortas de 240 chars en el prefijo del sistema y los hilos pasados (`src/hilos.ts`) no son buscables por el agente. Candidato: memoria en dos niveles (notas cortas en el prefijo para no romper el KV-cache + herramienta de consulta/búsqueda bajo demanda sobre episodios/fallos o hilos pasados del proyecto).
+- **Mapa de dependencias y arquitectura (parcial, poca RAM):** `ver_codigo` (`src/vision/`) ya da `definicion`, `referencias`, `simbolos` y `errores`, y `explorar` (`src/subagente.ts`) investiga subsistemas, pero `src/mapa.ts` solo lista rutas. Candidato: vista de grafo de módulos (`importa` / `importado por` / firmas exportadas) usando parseo AST ligero (~80 MB).
+- **Verificación automática al editar (mitad hecha):** `conErroresNuevos` (`src/herramientas.ts`) ya reporta errores nuevos de tipos/sintaxis tras cada edición (incluidos dependientes TS/JS) y `src/verificacion.ts` exige verificar antes de cerrar. Falta un modo opcional y ligero para correr solo el test focalizado o linter del archivo tocado (sin lanzar toda la suite).
+- **Documentación oficial actualizada (parcial):** `leer_url` (`src/web.ts`) ya existe con permiso por dominio y defensa SSRF, pero exige conocer la URL exacta (falta búsqueda web o consulta rápida de docs/tipos locales de paquetes sin cargar todo `node_modules` en el worker TS).
+- **Rastreo de errores (mejora ergonómica):** al fallar un comando en `correr` con stack trace, adjuntar automáticamente las líneas relevantes de los frames locales del proyecto para ahorrar pasos.
+- **Sandbox aislado (aplazado por el usuario):** considerado para cuando tenga un equipo con **16 GB de RAM** (en 4 GB no conviene contenedor/VM; como nota técnica, un `git worktree` como el de `src/piloto/git.ts` casi no usa RAM extra y los puntos de retorno de `src/puntos.ts` cubren hoy la red de seguridad).
+
