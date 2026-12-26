@@ -4235,6 +4235,116 @@ function nombreDe(ruta: string): string {
   return ruta.split(/[\\/]/).filter(Boolean).at(-1) ?? ruta;
 }
 
+/**
+ * Barra de desplazamiento corta y fija (~40 px), como en Codex (usuario,
+ * 25-12). La nativa se esconde con CSS en `.deslizable > *`; aqui se pinta y
+ * arrastra un pulgar flotante y se marcan `data-arriba`/`data-abajo` para el
+ * degradado suave de la lista.
+ */
+function iniciarDeslizador(envoltorio: HTMLElement, contenido: HTMLElement): void {
+  const ALTO_PULGAR = 40;
+  const carril = document.createElement("div");
+  carril.className = "deslizador";
+  carril.setAttribute("aria-hidden", "true");
+  const pulgar = document.createElement("div");
+  pulgar.className = "deslizador-pulgar";
+  carril.appendChild(pulgar);
+  envoltorio.appendChild(carril);
+
+  let cuadro = 0;
+  let altoPulgar = ALTO_PULGAR;
+  let recorrido = 0;
+  let maxScroll = 0;
+
+  const actualizar = (): void => {
+    cuadro = 0;
+    const altoCarril = carril.clientHeight;
+    maxScroll = contenido.scrollHeight - contenido.clientHeight;
+    if (maxScroll <= 1 || altoCarril <= 0) {
+      delete envoltorio.dataset["deslizable"];
+      delete envoltorio.dataset["arriba"];
+      delete envoltorio.dataset["abajo"];
+      return;
+    }
+    envoltorio.dataset["deslizable"] = "si";
+    if (contenido.scrollTop > 1) envoltorio.dataset["arriba"] = "si";
+    else delete envoltorio.dataset["arriba"];
+    if (contenido.scrollTop < maxScroll - 1) envoltorio.dataset["abajo"] = "si";
+    else delete envoltorio.dataset["abajo"];
+
+    altoPulgar = Math.min(ALTO_PULGAR, Math.max(20, altoCarril * 0.4));
+    recorrido = Math.max(0, altoCarril - altoPulgar);
+    const progreso = Math.min(1, Math.max(0, contenido.scrollTop / maxScroll));
+    pulgar.style.height = `${altoPulgar}px`;
+    pulgar.style.transform = `translateY(${progreso * recorrido}px)`;
+  };
+
+  const agendar = (): void => {
+    if (cuadro === 0) cuadro = requestAnimationFrame(actualizar);
+  };
+
+  let arrastrando: { id: number; yInicio: number; scrollInicio: number } | null = null;
+
+  carril.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || maxScroll <= 1 || recorrido <= 0) return;
+    e.preventDefault();
+    if (e.target !== pulgar) {
+      const rect = carril.getBoundingClientRect();
+      const pos = Math.min(recorrido, Math.max(0, e.clientY - rect.top - altoPulgar / 2));
+      contenido.scrollTop = (pos / recorrido) * maxScroll;
+    }
+    arrastrando = { id: e.pointerId, yInicio: e.clientY, scrollInicio: contenido.scrollTop };
+    envoltorio.dataset["arrastrando"] = "si";
+    carril.setPointerCapture(e.pointerId);
+    actualizar();
+  });
+
+  carril.addEventListener("pointermove", (e) => {
+    if (!arrastrando || e.pointerId !== arrastrando.id || recorrido <= 0) return;
+    const actualMax = contenido.scrollHeight - contenido.clientHeight;
+    if (actualMax <= 0) return;
+    const delta = e.clientY - arrastrando.yInicio;
+    contenido.scrollTop = arrastrando.scrollInicio + (delta / recorrido) * actualMax;
+    agendar();
+  });
+
+  const soltar = (e: PointerEvent): void => {
+    if (!arrastrando || e.pointerId !== arrastrando.id) return;
+    arrastrando = null;
+    delete envoltorio.dataset["arrastrando"];
+    if (carril.hasPointerCapture(e.pointerId)) carril.releasePointerCapture(e.pointerId);
+  };
+
+  carril.addEventListener("pointerup", soltar);
+  carril.addEventListener("pointercancel", soltar);
+  contenido.addEventListener("scroll", agendar, { passive: true });
+
+  const observadorTamano = new ResizeObserver(agendar);
+  observadorTamano.observe(contenido);
+  const observarHijos = (): void => {
+    for (const hijo of contenido.children) observadorTamano.observe(hijo);
+  };
+  observarHijos();
+
+  const observadorDom = new MutationObserver((cambios) => {
+    if (cambios.some((c) => c.target === contenido && c.type === "childList")) observarHijos();
+    agendar();
+  });
+  observadorDom.observe(contenido, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["hidden", "open"],
+  });
+
+  agendar();
+}
+
+for (const envoltorio of document.querySelectorAll<HTMLElement>(".deslizable")) {
+  const contenido = envoltorio.firstElementChild;
+  if (contenido instanceof HTMLElement) iniciarDeslizador(envoltorio, contenido);
+}
+
 ponerEstado("conectando", "Conectando…");
 actualizarRedactor();
 texto.focus();

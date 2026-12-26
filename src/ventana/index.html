@@ -70,7 +70,9 @@
           </button>
         </div>
 
-        <nav class="hilos" id="hilos" aria-label="Conversaciones de esta carpeta"></nav>
+        <div class="deslizable deslizable-hilos">
+          <nav class="hilos" id="hilos" aria-label="Conversaciones de esta carpeta"></nav>
+        </div>
 
         <!-- Abajo, con su engranaje, como en Claude (usuario, 03-11). Abre Configuracion. -->
         <div class="lateral-pie">
@@ -115,9 +117,11 @@
           Sin conexión con el agente. Reintentando…
         </div>
 
-        <section class="hilo" id="hilo" aria-label="Conversación" aria-live="polite">
-          <div class="columna" id="columna"></div>
-        </section>
+        <div class="deslizable deslizable-hilo">
+          <section class="hilo" id="hilo" aria-label="Conversación" aria-live="polite">
+            <div class="columna" id="columna"></div>
+          </section>
+        </div>
 
         <form class="redactor" id="redactor" autocomplete="off">
           <div class="en-cola" id="en-cola" hidden></div>
@@ -317,7 +321,8 @@
           </div>
         </nav>
 
-        <div class="ajustes-cuerpo">
+        <div class="deslizable deslizable-ajustes">
+          <div class="ajustes-cuerpo">
           <section class="ajustes-panel" id="panel-aspecto" role="tabpanel" aria-labelledby="seccion-aspecto">
             <header class="ajustes-cabecera">
               <h3>Apariencia</h3>
@@ -439,6 +444,7 @@
             </header>
             <dl class="ficha" id="ficha" aria-label="Permisos en esta carpeta"></dl>
           </section>
+          </div>
         </div>
 
         <button class="ajustes-cerrar" id="ajustes-cerrar" type="button" aria-label="Cerrar la configuración" title="Cerrar (Esc)">
