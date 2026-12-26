@@ -58,3 +58,81 @@ respuesta, tal cual:
 - **Rastreo de errores (mejora ergonómica):** al fallar un comando en `correr` con stack trace, adjuntar automáticamente las líneas relevantes de los frames locales del proyecto para ahorrar pasos.
 - **Sandbox aislado (aplazado por el usuario):** considerado para cuando tenga un equipo con **16 GB de RAM** (en 4 GB no conviene contenedor/VM; como nota técnica, un `git worktree` como el de `src/piloto/git.ts` casi no usa RAM extra y los puntos de retorno de `src/puntos.ts` cubren hoy la red de seguridad).
 
+## 26-12-2026 (2) — Qué pide el agente para hacer webs más completas
+
+**Fuente:** conversación con el propio agente trabajando en la página del gatito (`gatito.html`). Tres respuestas seguidas detallando qué le falta para desarrollo web y pasar de 7,5 a 9–10.
+
+### Respuesta 1 (resumen web, 6 puntos), tal cual:
+
+> Bro, como agente para hacer webs más completas me faltan sobre todo estas:
+>
+> - **Navegador real con capturas** — para ver cómo se renderiza, no solo adivinar por el código.
+> - **Pruebas visuales automáticas** — tipo Playwright o Cypress, para comparar antes y después y no romper nada al tocar estilos.
+> - **Lighthouse y axe** — para medir accesibilidad, contraste, rendimiento y SEO de verdad.
+> - **Servidor de desarrollo con recarga en vivo** — para ajustar CSS y JS sin recargar a mano cada vez.
+> - **Optimización de imágenes** — convertir a WebP/AVIF y recortar correctamente.
+> - **Despliegue de vistas previas** — para pasarte un link funcional antes de publicar.
+
+### Respuesta 2 (énfasis en DevTools e instalar paquetes, 7 puntos), tal cual:
+
+> - **Navegador real con capturas y DevTools** — ahora escribo HTML/CSS/JS a ciegas. Si pudiera abrir la página, hacer screenshot, ver consola y errores de renderizado, no fallaría ni un detalle visual.
+> - **Playwright o Cypress** — pruebas que hagan clic de verdad, abran menús, cambien de pantalla y me digan si algo se rompió.
+> - **Lighthouse y axe** — para medir accesibilidad, contraste, velocidad y SEO de forma real, no teórica.
+> - **Servidor de desarrollo con hot reload** — para tocar CSS y ver el cambio al instante sin recargar.
+> - **Poder instalar paquetes libremente** (`npm install typescript`, `vitest`, etc.) sin que el entorno me lo impida.
+> - **Acceso a documentación actualizada** — MDN, npm, caniuse, etc., para no usar APIs viejas.
+> - **Memoria a largo plazo del proyecto** — recordar decisiones de hace sesiones sin tener que releer todo.
+
+### Respuesta 3 (lista completa por categorías para 10/10), tal cual:
+
+> Aquí tienes la lista completa de todo lo que me haría falta para ser un 10/10 como agente de código, dividida por categorías:
+>
+> **1. Navegador y visualización (lo más crítico)**
+> - Navegador real integrado (Chrome/Firefox/Edge headless con DevTools) para abrir mis HTML/CSS/JS y ver cómo se renderizan de verdad.
+> - Capturas de pantalla automáticas en móvil, tablet y escritorio para detectar desbordes, solapamientos y roturas visuales.
+> - Consola del navegador en tiempo real para leer errores de JS, warnings de red y logs mientras el usuario interactúa.
+> - Inspector de DOM para ver qué elementos existen, sus clases, estilos computados y eventos adjuntos.
+>
+> **2. Pruebas y calidad de código**
+> - Playwright o Cypress para pruebas end-to-end: hacer clic, navegar entre secciones, llenar formularios y verificar que todo funcione.
+> - Vitest o Jest para pruebas unitarias de funciones puras (lógica del gatito, cálculos, validaciones).
+> - Lighthouse para auditar rendimiento, accesibilidad, mejores prácticas y SEO.
+> - axe-core o pa11y para pruebas de accesibilidad automatizadas (contraste, navegación por teclado, ARIA).
+> - ESLint + Prettier para linting y formateo automático de TypeScript/JavaScript.
+> - TypeScript con `tsc --noEmit` para verificar tipos sin generar archivos.
+>
+> **3. Entorno de desarrollo**
+> - Servidor de desarrollo con hot reload (Vite, Webpack dev server o similar) para tocar CSS/JS y ver el cambio al instante sin recargar.
+> - Capacidad de instalar paquetes libremente (`npm install typescript`, `vitest`, `playwright`, etc.) sin restricciones del entorno.
+> - Git integrado para hacer commits, ramas y deshacer cambios si algo sale mal.
+> - Variables de entorno seguras para claves de API sin exponerlas en el código.
+>
+> **4. Documentación y conocimiento actualizado**
+> - Acceso a internet libre para consultar MDN, npm, caniuse, Stack Overflow y documentación oficial de librerías.
+> - Búsqueda en repositorios para ver ejemplos reales de cómo se usa una librería en producción.
+>
+> **5. Memoria y contexto del proyecto**
+> - Memoria a largo plazo real para recordar decisiones de arquitectura, nombres de componentes y trucos del proyecto entre sesiones sin tener que releer todo.
+> - Índice de símbolos del proyecto para saltar directo a definiciones y referencias sin abrir archivo por archivo.
+>
+> **6. Diseño y assets**
+> - Lectura de archivos de diseño (Figma, Sketch, Adobe XD) para extraer medidas, colores y tipografías exactas.
+> - Optimización de imágenes (convertir a WebP/AVIF, recortar, comprimir sin perder calidad).
+> - Generación o búsqueda de iconos e ilustraciones con licencia adecuada.
+>
+> **7. Despliegue y colaboración**
+> - Despliegue de vistas previas (Vercel, Netlify, GitHub Pages) para pasarte un link funcional antes de publicar.
+> - Integración continua (GitHub Actions) para correr pruebas automáticas en cada cambio.
+>
+> Si me das incluso la mitad de esto (sobre todo navegador con capturas + Playwright + poder instalar paquetes), paso de un 7,5 a un 9 o 10 sin problema. ¿Quieres que arme un proyecto base con TypeScript, ESLint y Vitest para tu página del gatito usando lo que sí tengo disponible ahora?
+
+### Contraste técnico web con el estado actual (`270789a`)
+
+- **Lo más crítico y hueco 100 % real — «ojos de navegador» (capturas + consola + DOM):** hoy el agente programa HTML/CSS/JS completamente a ciegas. **Oportunidad enorme con 0 dependencias nuevas:** Windows ya trae **Edge** (que `src/app.ts` ya localiza) y Node 24 trae `WebSocket` nativo, así que una herramienta `ver_web` hablando **CDP (Chrome DevTools Protocol)** contra `msedge --headless --remote-debugging-port=0` (solo `127.0.0.1` / archivos locales del proyecto) podría devolver errores de consola JS, fallos de red, métricas de layout/desbordes y **capturas en móvil/tablet/escritorio** (y además modelos VL como `nemotron-3.5-super-vl-120b-a12b` son multimodales y podrían **ver** la captura directamente). Conviene abrir y cerrar el proceso bajo demanda (medir RAM antes).
+- **Lo que el agente cree que le falta pero YA existe en `escuadron-v2`:**
+  - Servidor de desarrollo en segundo plano (`npm run dev &`, `jobs`, `wait`, `kill` en `correr`).
+  - `npm`, `npx`, `tsc --noEmit`, `vitest`, `eslint`/`prettier`, `git` (corren vía `correr` — en la caja o con permiso del usuario; `npm`/`npx`/`tsc`/`vitest` ya salen de la caja a propósito).
+  - Índice de símbolos y referencias (`ver_codigo` en TS/JS/Python y `leer_archivo` con `esquema: true` / `simbolo`).
+  - Puntos de retorno (`src/puntos.ts`) y protección de secretos (`esSecreto`, `entornoSinClaves`).
+  - Lectura de docs por URL (`leer_url`, aunque falta búsqueda web sin conocer la URL exacta).
+- **Lo secundario / fuera del motor:** Figma/Sketch, optimización de imágenes (WebP/AVIF) y deploys preview (Vercel/Netlify/GitHub Pages) se resuelven mejor con CLIs/herramientas del propio proyecto o cuentas externas del usuario, no dentro del núcleo de `escuadron`.
