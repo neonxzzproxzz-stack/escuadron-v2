@@ -84,6 +84,8 @@ export interface Herramienta {
 export interface BaselineDeArchivo {
   antes: Fallo[] | null;
   existia: boolean;
+  /** Archivos efectivamente revisados al capturar `antes` (para compartir el baseline con Capa A). */
+  revisados: string[];
 }
 
 export type BaselinesDeTanda = Map<string, BaselineDeArchivo>;
@@ -181,10 +183,12 @@ async function conErroresNuevos(
   if (avisoApagado()) return editar();
   // Un archivo recien creado no tenia dependientes con baseline `antes`: solo se mira el mismo.
   let existia = false;
+  let rutaResuelta: string | null = null;
   let claveEditado: string | null = null;
   try {
     existia = caja.existe(ruta);
-    claveEditado = claveArchivo(caja.resolver(ruta));
+    rutaResuelta = caja.resolver(ruta);
+    claveEditado = claveArchivo(rutaResuelta);
   } catch {
     existia = false;
   }
@@ -194,15 +198,19 @@ async function conErroresNuevos(
     existia = guardado.existia;
     antes = guardado.antes;
   } else {
+    let revisados: string[] = rutaResuelta !== null ? [rutaResuelta] : [];
     try {
       antes = await caja.erroresDe(ruta, corte, existia);
+      if (antes !== null && rutaResuelta !== null) {
+        revisados = caja.alcanceDe(ruta) ?? [rutaResuelta];
+      }
     } catch (error) {
       if (corte?.aborted) throw error;
       // Una ruta que no vale: lo dice la propia edicion, con su texto de siempre.
       antes = null;
     }
     if (claveEditado !== null && baselines !== undefined) {
-      baselines.set(claveEditado, { antes, existia });
+      baselines.set(claveEditado, { antes, existia, revisados });
     }
   }
   const resultado = editar();

@@ -64,10 +64,12 @@ import {
   CORTADAS_SEGUIDAS_MAX,
   EMPUJE,
   PISTA_DEL_FRENO,
+  RastreadorDeVision,
   TURNO_CERRADO,
   VACIAS_SEGUIDAS_MAX,
   avisosDeCierre,
   clasificarVerificacion,
+  claveDeRuta,
   crearEstadoDeCierre,
   esCodigo,
   evaluarFrenoDeCierre,
@@ -79,7 +81,7 @@ import {
   resumenYaEnsenadoAlCerrar,
   verificaAlgo,
 } from "./bucle/cierre.js";
-import type { ClaseVerificacion } from "./bucle/cierre.js";
+import type { ClaseVerificacion, PrevioDeMutacion } from "./bucle/cierre.js";
 import {
   compactarContexto,
   encogerActivo,
@@ -1045,6 +1047,7 @@ export class Conversacion implements Motor {
     /** Ultimo `textoFin` emitido en este turno, para no repetirlo si `terminar` cierra con el mismo texto. */
     let ultimoTextoDelTurno: string | null = null;
     const estadoCierre = crearEstadoDeCierre(reglas.verificar ?? null);
+    const rastreadorVision = new RastreadorDeVision(this.caja.raiz);
     const sinRastrearAlInicio = sinRastrearEnGit(this.caja.raiz, this.caja.plazoGitMs);
     /** Si ya se le dijo en este turno que una llamada suya llego como texto (`llamadaEnTexto`). */
     let dichoQueLlegoComoTexto = false;
@@ -1110,6 +1113,8 @@ export class Conversacion implements Motor {
       const ahora = sinRastrearEnGit(this.caja.raiz, this.caja.plazoGitMs);
       return detectarBasuraAlCerrar(sinRastrearAlInicio, ahora, this.caja.listaTocados()).basura;
     };
+
+    const erroresDeVision = () => rastreadorVision.revisarAlCerrar(this.caja, opciones.senal);
 
     const avisarDelCierre = (): void => {
       for (const textoAviso of avisosDeCierre(estadoCierre, basuraNueva)) {
@@ -1384,12 +1389,14 @@ export class Conversacion implements Motor {
         // Tras trabajar, un texto que da el trabajo por hecho cierra el turno como `terminar`,
         // pasando por la evaluacion unica de frenos (`evaluarFrenoDeCierre`).
         if (respuesta.texto.trim()) {
-          const freno = evaluarFrenoDeCierre(estadoCierre, {
+          const freno = await evaluarFrenoDeCierre(estadoCierre, {
             via: "texto",
             paso,
             maxPasos,
             basuraNueva,
+            erroresDeVision,
           });
+          if (cortado()) return cancelar(false);
           if (freno === null) {
             const resumen = respuesta.texto.trim();
             avisarDelCierre();
@@ -1572,14 +1579,16 @@ export class Conversacion implements Motor {
           const resumen = resumenDeTerminar(
             typeof args === "object" && args !== null && !Array.isArray(args) ? (args as Record<string, unknown>) : {},
           );
-          const freno = evaluarFrenoDeCierre(estadoCierre, {
+          const freno = await evaluarFrenoDeCierre(estadoCierre, {
             via: "terminar",
             paso,
             maxPasos,
             basuraNueva,
+            erroresDeVision,
             llamadas,
             datosDeLaTanda,
           });
+          if (cortado()) break;
           if (freno !== null) {
             // Los dos eventos, y en este orden: la interfaz tira el `resultado`
             // que no traiga su `herramienta` delante, y un agente que se frena
@@ -1750,6 +1759,16 @@ export class Conversacion implements Motor {
         const conEstaVez = <T>(hacer: () => Promise<T>): Promise<T> =>
           estaVez ? this.caja.conPermisoEstaVez(estaVez, hacer) : hacer();
 
+        // Capa A: antes de `mover` o `borrar`, captura el baseline de errores y
+        // los dependientes de archivos TS/JS/Python antes de que desaparezcan o cambien de ruta.
+        let previoMutacion: PrevioDeMutacion | null = null;
+        if (nombre === "mover" || nombre === "borrar") {
+          previoMutacion = await conEstaVez(() =>
+            rastreadorVision.prepararMutacion(this.caja, nombre, crudos, opciones.senal),
+          );
+          if (cortado()) break;
+        }
+
         // Punto de retorno justo antes de la primera herramienta `!soloLee`.
         asegurarPuntoDeRetorno({
           red: this.red,
@@ -1771,13 +1790,34 @@ export class Conversacion implements Motor {
         enCurso.pudoTocar ||= !soloLee(nombre);
         // Uno de otra llamada no puede salir con esta (un `correr` no deja ninguno).
         if (escribe) this.caja.tomarCambio();
-        const resultado = await conEstaVez(() =>
-          ejecutarHerramienta(this.caja, nombre, args, opciones.senal, aprobados, baselinesDeTanda),
-        );
-        // Un comando arbitrario, mover o borrar puede cambiar otros archivos: invalida baselines de la tanda.
-        if (nombre === "correr" || nombre === "mover" || nombre === "borrar") baselinesDeTanda.clear();
+        let rutaEscrituraResuelta: string | null = null;
+        const resultado = await conEstaVez(() => {
+          if (escribe && typeof crudos["ruta"] === "string") {
+            try {
+              rutaEscrituraResuelta = this.caja.resolver(crudos["ruta"]);
+            } catch {
+              rutaEscrituraResuelta = null;
+            }
+          }
+          return ejecutarHerramienta(this.caja, nombre, args, opciones.senal, aprobados, baselinesDeTanda);
+        });
         // Lo que dice el resultado de si, por sus datos: el texto es para el modelo.
         const { datos } = resultado;
+        if (escribe && !datos.fallo && rutaEscrituraResuelta !== null) {
+          rastreadorVision.registrarEscritura(
+            rutaEscrituraResuelta,
+            baselinesDeTanda.get(claveDeRuta(rutaEscrituraResuelta)),
+          );
+          estadoCierre.erroresDeVisionPendientes = [];
+        } else if ((nombre === "mover" || nombre === "borrar") && !datos.fallo) {
+          if (previoMutacion !== null) rastreadorVision.confirmarMutacion(previoMutacion);
+          estadoCierre.erroresDeVisionPendientes = [];
+        } else if (nombre === "correr") {
+          rastreadorVision.invalidarCache();
+          estadoCierre.erroresDeVisionPendientes = [];
+        }
+        // Un comando arbitrario, mover o borrar puede cambiar otros archivos: invalida baselines de la tanda.
+        if (nombre === "correr" || nombre === "mover" || nombre === "borrar") baselinesDeTanda.clear();
         const tocado = escribe ? this.caja.tomarCambio() : null;
         const cambioArchivo = tocado ? diferencia(tocado.antes, tocado.despues) : null;
         alEvento({

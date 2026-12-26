@@ -63,6 +63,12 @@ export interface ImportResuelto {
   simbolo: string;
 }
 
+export interface ErroresConAlcance {
+  fallos: Fallo[];
+  /** Archivos realmente revisados (objetivos existentes mas dependientes resueltos). */
+  revisados: string[];
+}
+
 export interface Lenguaje {
   /** Como se le nombra al modelo: "Python", "TypeScript y JavaScript". */
   readonly nombre: string;
@@ -83,6 +89,13 @@ export interface Lenguaje {
   usos(declaracion: Declaracion, proyecto: string[], corte?: AbortSignal): Promise<Uso[]>;
   /** Los errores de `aMirar`; `proyecto` es lo que hace falta para entenderlos. Con `conDependientes`, mira tambien lo que importa `aMirar`. */
   errores(aMirar: string[], proyecto: string[], corte?: AbortSignal, conDependientes?: boolean): Promise<Fallo[]>;
+  /** Igual que `errores`, devolviendo tambien los archivos efectivamente revisados en la misma pasada. */
+  erroresConAlcance?(
+    aMirar: string[],
+    proyecto: string[],
+    corte?: AbortSignal,
+    conDependientes?: boolean,
+  ): Promise<ErroresConAlcance>;
   /** Si `simbolo` en `ruta` viene de un import local (incluidos alias y re-exports), adonde apunta. */
   resolverImport?(ruta: string, simbolo: string, proyecto: string[], corte?: AbortSignal): Promise<ImportResuelto | null>;
   cerrar(): void;

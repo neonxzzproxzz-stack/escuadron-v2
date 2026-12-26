@@ -2191,7 +2191,8 @@ describe("que cuenta como verificar", () => {
 
   it("un `node --version` con codigo 0 no abre el freno de `terminar`", async () => {
     const modelo = new ModeloDeMentira(
-      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: "const = ;\n" })]),
+      // Guion roto en ejecucion (sin error de sintaxis para no activar Capa A en el 2.o terminar).
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: 'throw new Error("roto");\n' })]),
       contesta("", [llamada("correr", { comando: "node --version" })]),
       contesta("", [llamada("terminar", { resumen: "Hecho y verificado." })]),
       contesta("", [llamada("terminar", { resumen: "Hecho y verificado." })]),

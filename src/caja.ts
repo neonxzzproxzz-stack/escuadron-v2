@@ -42,7 +42,7 @@ import path from "node:path";
 
 import * as edicion from "./edicion.js";
 import * as lectura from "./lectura.js";
-import type { Fallo } from "./vision/lenguaje.js";
+import type { ErroresConAlcance, Fallo } from "./vision/lenguaje.js";
 import { esquemaPythonAst } from "./vision/python.js";
 import { Vision, visionApagada, type OpcionesDeVision, type QueVer } from "./vision/vision.js";
 import { carpetasDeProgramasDeUnix, comoLanzar, nombreDelPrograma, nuloDeWindows, resolverEjecutable } from "./comando.js";
@@ -1350,6 +1350,51 @@ export class Caja {
   erroresDe(ruta: string, corte?: AbortSignal, conDependientes = true): Promise<Fallo[] | null> {
     const destino = this.resolver(ruta);
     return this.visionPara(destino).erroresDe(destino, corte, conDependientes);
+  }
+
+  /** Archivos revisados en la ultima llamada a `erroresDe(ruta)`, o null si no aplica. */
+  alcanceDe(ruta: string): string[] | null {
+    const destino = this.resolver(ruta);
+    return this.visionPara(destino).alcanceDe(destino);
+  }
+
+  /**
+   * Comprobacion agrupada de errores sobre un lote de rutas (Capa A al cerrar y
+   * baselines previos a `mover`/`borrar`). Agrupa por instancia de `Vision` para
+   * que cada carpeta analizada corra una sola pasada por lenguaje.
+   */
+  async erroresDeVarios(
+    rutas: string[],
+    corte?: AbortSignal,
+    conDependientes = true,
+  ): Promise<ErroresConAlcance | null> {
+    if (corte?.aborted) throw new Error("Interrumpido por el usuario.");
+    const porVision = new Map<Vision, string[]>();
+    for (const r of rutas) {
+      let destino: string;
+      try {
+        destino = this.resolver(r);
+      } catch {
+        continue;
+      }
+      const vision = this.visionPara(destino);
+      const lista = porVision.get(vision);
+      if (lista) lista.push(destino);
+      else porVision.set(vision, [destino]);
+    }
+    if (porVision.size === 0) return { fallos: [], revisados: [] };
+
+    const fallos: Fallo[] = [];
+    const revisados: string[] = [];
+    let algunoOk = false;
+    for (const [vision, grupo] of porVision) {
+      const res = await vision.erroresDeVarios(grupo, corte, conDependientes);
+      if (res === null) continue;
+      algunoOk = true;
+      fallos.push(...res.fallos);
+      revisados.push(...res.revisados);
+    }
+    return algunoOk ? { fallos, revisados } : null;
   }
 
   /**

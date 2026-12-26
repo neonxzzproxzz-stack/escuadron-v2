@@ -33,7 +33,15 @@
 import { createRequire } from "node:module";
 import { Worker } from "node:worker_threads";
 
-import { FalloDeVision, type Declaracion, type Fallo, type Leidas, type Lenguaje, type Uso } from "./lenguaje.js";
+import {
+  FalloDeVision,
+  type Declaracion,
+  type ErroresConAlcance,
+  type Fallo,
+  type Leidas,
+  type Lenguaje,
+  type Uso,
+} from "./lenguaje.js";
 
 export interface OpcionesTs {
   /** Existen para probar el corte y el cierre sin esperar minutos. */
@@ -60,7 +68,14 @@ interface DatosDelHilo {
 type PeticionAlHilo =
   | { id: number; op: "declaraciones"; archivos: string[]; parecidoA: string | null }
   | { id: number; op: "usos"; proyecto: string[]; archivo: string; pos: number }
-  | { id: number; op: "errores"; aMirar: string[]; proyecto: string[]; conDependientes?: boolean };
+  | {
+      id: number;
+      op: "errores";
+      aMirar: string[];
+      proyecto: string[];
+      conDependientes?: boolean;
+      conAlcance?: boolean;
+    };
 
 /** Lo que se pide, sin el `id`: eso lo pone quien lo manda. */
 type Pedido =
@@ -427,8 +442,21 @@ function cuerpoDelHilo(ts: Ts, disco: Disco, rutas: Rutas, puerto: Puerto, datos
         return usos(p.archivo, p.pos);
       case "errores": {
         archivosActuales = p.proyecto;
-        const aMirar = p.conDependientes ? [...p.aMirar, ...dependientesDe(p.aMirar, p.proyecto)] : p.aMirar;
-        return errores(aMirar);
+        const enProyecto = new Set(p.proyecto.map(clave));
+        const vistos = new Set<string>();
+        const aMirar: string[] = [];
+        const agregar = (f: string): void => {
+          const k = clave(f);
+          if (vistos.has(k) || !enProyecto.has(k)) return;
+          vistos.add(k);
+          aMirar.push(f);
+        };
+        for (const f of p.aMirar) agregar(f);
+        if (p.conDependientes) {
+          for (const dep of dependientesDe(p.aMirar, p.proyecto)) agregar(dep);
+        }
+        const fallos = errores(aMirar);
+        return p.conAlcance ? { fallos, revisados: aMirar } : fallos;
       }
     }
   };
@@ -490,6 +518,18 @@ export class VisionTs implements Lenguaje {
 
   errores(aMirar: string[], proyecto: string[], corte?: AbortSignal, conDependientes?: boolean): Promise<Fallo[]> {
     return this.enviar({ op: "errores", aMirar, proyecto, ...(conDependientes ? { conDependientes } : {}) }, corte);
+  }
+
+  erroresConAlcance(
+    aMirar: string[],
+    proyecto: string[],
+    corte?: AbortSignal,
+    conDependientes?: boolean,
+  ): Promise<ErroresConAlcance> {
+    return this.enviar(
+      { op: "errores", aMirar, proyecto, ...(conDependientes ? { conDependientes } : {}), conAlcance: true },
+      corte,
+    );
   }
 
   private abrir(): Worker {

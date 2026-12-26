@@ -115,13 +115,13 @@ describe("bucle/sistema.ts", () => {
 });
 
 describe("bucle/cierre.ts", () => {
-  it("evaluarFrenoDeCierre comparte prioridad de frenos y solo rebota una vez por motivo", () => {
+  it("evaluarFrenoDeCierre comparte prioridad de frenos y solo rebota una vez por motivo", async () => {
     const estado = crearEstadoDeCierre("npm test");
     estado.pendientesDelPlan = ["correr pruebas"];
     registrarEfectoDeVerificacion(estado, "escribir_archivo", { ruta: "app.ts" }, bien("ok").datos);
 
     // En cierre por texto, el plan pendiente va primero.
-    const porPlan = evaluarFrenoDeCierre(estado, {
+    const porPlan = await evaluarFrenoDeCierre(estado, {
       via: "texto",
       paso: 1,
       maxPasos: 10,
@@ -130,7 +130,7 @@ describe("bucle/cierre.ts", () => {
     expect(porPlan).toContain("correr pruebas");
 
     // En `terminar`, el plan pendiente no frena; frena `verificarProyecto` una sola vez.
-    const porProyecto = evaluarFrenoDeCierre(estado, {
+    const porProyecto = await evaluarFrenoDeCierre(estado, {
       via: "terminar",
       paso: 1,
       maxPasos: 10,
@@ -139,7 +139,7 @@ describe("bucle/cierre.ts", () => {
     expect(porProyecto).toContain("npm test");
 
     // A la segunda llamada, `verificarProyecto` y `sinVerificar` ya se gastaron; cae en basura git.
-    const porBasura = evaluarFrenoDeCierre(estado, {
+    const porBasura = await evaluarFrenoDeCierre(estado, {
       via: "terminar",
       paso: 2,
       maxPasos: 10,
@@ -148,7 +148,7 @@ describe("bucle/cierre.ts", () => {
     expect(porBasura).toContain("debug.log");
 
     // A la tercera, todos los frenos ya rebotaron una vez: deja cerrar y emite avisos.
-    const libre = evaluarFrenoDeCierre(estado, {
+    const libre = await evaluarFrenoDeCierre(estado, {
       via: "terminar",
       paso: 3,
       maxPasos: 10,
@@ -160,16 +160,77 @@ describe("bucle/cierre.ts", () => {
     expect(avisos).toHaveLength(3);
   });
 
-  it("evaluarFrenoDeCierre no frena por verificacion cuando queda menos de 2 pasos", () => {
+  it("evaluarFrenoDeCierre no frena por verificacion cuando queda menos de 2 pasos", async () => {
     const estado = crearEstadoDeCierre(null);
     registrarEfectoDeVerificacion(estado, "escribir_archivo", { ruta: "app.js" }, bien("ok").datos);
-    const freno = evaluarFrenoDeCierre(estado, {
+    let llamoVision = false;
+    const freno = await evaluarFrenoDeCierre(estado, {
       via: "terminar",
       paso: 9,
       maxPasos: 10,
       basuraNueva: () => ["tmp.log"],
+      erroresDeVision: async () => {
+        llamoVision = true;
+        return [{ archivo: "app.js", linea: 1, codigo: "TS1005", texto: "falta" }];
+      },
     });
     expect(freno).toBeNull();
+    expect(llamoVision).toBe(false);
+  });
+
+  it("evaluarFrenoDeCierre rebota una vez con errores nuevos de Vision (Capa A), emite aviso si persisten y limpia aviso si se arreglan", async () => {
+    const estado = crearEstadoDeCierre(null);
+    const errorEjemplo = { archivo: "src/b.ts", linea: 12, codigo: "TS2345", texto: "Argument of type 'string'" };
+
+    // 1. Rebota una vez con formato `archivo:linea codigo: mensaje`.
+    const rebote = await evaluarFrenoDeCierre(estado, {
+      via: "terminar",
+      paso: 2,
+      maxPasos: 10,
+      basuraNueva: () => [],
+      erroresDeVision: async () => [errorEjemplo],
+    });
+    expect(rebote).toContain("src/b.ts:12 TS2345: Argument of type 'string'");
+
+    // 2. Si persisten en el segundo intento, deja cerrar y `avisosDeCierre` avisa a la persona.
+    const segundo = await evaluarFrenoDeCierre(estado, {
+      via: "terminar",
+      paso: 3,
+      maxPasos: 10,
+      basuraNueva: () => [],
+      erroresDeVision: async () => [errorEjemplo],
+    });
+    expect(segundo).toBeNull();
+    expect(avisosDeCierre(estado, () => []).some((a) => a.includes("src/b.ts:12 TS2345"))).toBe(true);
+
+    // 3. Si se arreglaron antes de cerrar, no emite aviso.
+    const arreglado = await evaluarFrenoDeCierre(estado, {
+      via: "terminar",
+      paso: 4,
+      maxPasos: 10,
+      basuraNueva: () => [],
+      erroresDeVision: async () => [],
+    });
+    expect(arreglado).toBeNull();
+    expect(avisosDeCierre(estado, () => [])).toEqual([]);
+  });
+
+  it("evaluarFrenoDeCierre corta limpio si erroresDeVision devuelve null (AbortSignal) sin gastar el freno ni correr basuraNueva", async () => {
+    const estado = crearEstadoDeCierre(null);
+    let llamoBasura = false;
+    const res = await evaluarFrenoDeCierre(estado, {
+      via: "terminar",
+      paso: 2,
+      maxPasos: 10,
+      basuraNueva: () => {
+        llamoBasura = true;
+        return ["debug.tmp"];
+      },
+      erroresDeVision: async () => null,
+    });
+    expect(res).toBeNull();
+    expect(llamoBasura).toBe(false);
+    expect(estado.frenadoPorVision).toBe(false);
   });
 
   it("resumenDeTerminar y resumenYaEnsenadoAlCerrar manejan vacio, espacios y duplicado", () => {

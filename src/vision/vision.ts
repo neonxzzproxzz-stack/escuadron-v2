@@ -19,12 +19,27 @@ import path from "node:path";
 
 import { esSecreto, recorrer, TOPE_ARCHIVOS } from "../lectura.js";
 import { bien, conMas, fallido, type Resultado } from "../resultado.js";
-import { FalloDeVision, type Declaracion, type Fallo, type Lenguaje, type Uso } from "./lenguaje.js";
+import {
+  FalloDeVision,
+  type Declaracion,
+  type ErroresConAlcance,
+  type Fallo,
+  type Lenguaje,
+  type Uso,
+} from "./lenguaje.js";
 import { VisionPython, type OpcionesPython } from "./python.js";
 import { VisionTs, type OpcionesTs } from "./typescript.js";
 
 export const QUE_VER = ["simbolos", "definicion", "referencias", "errores"] as const;
 export type QueVer = (typeof QUE_VER)[number];
+
+/** Extensiones soportadas por Vision (TS/JS y Python) para filtrar rapido sin abrir workers. */
+const EXTENSIONES_VISION = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".py", ".pyi"]);
+
+/** Si `ruta` corresponde a un archivo TS/JS/Python analizable por Vision (nunca secretos). */
+export function esArchivoSoportadoPorVision(ruta: string): boolean {
+  return !esSecreto(ruta) && EXTENSIONES_VISION.has(path.extname(ruta).toLowerCase());
+}
 
 export interface PeticionDeVision {
   que: QueVer;
@@ -87,6 +102,8 @@ export class Vision {
   private readonly lenguajes: Lenguaje[];
   /** Una cola por lenguaje: TS y Python corren en paralelo sin pisarse entre si ni mezclar IPC dentro de un mismo worker. */
   private readonly colas = new Map<Lenguaje, Promise<unknown>>();
+  /** Ultimos archivos revisados por `erroresDe` para cada ruta objetivo (comparte el alcance con Capa A sin repetir IPC). */
+  private readonly ultimoAlcance = new Map<string, string[]>();
 
   constructor(
     private readonly raiz: string,
@@ -133,6 +150,53 @@ export class Vision {
     const lenguaje = this.lenguajeDe(ruta);
     if (!lenguaje || esSecreto(ruta)) return Promise.resolve(null);
     return this.encolar(lenguaje, () => this.erroresDeUno(ruta, lenguaje, corte, conDependientes));
+  }
+
+  /** Archivos revisados en la ultima llamada a `erroresDe(ruta)`, o null si aun no se ha consultado. */
+  alcanceDe(ruta: string): string[] | null {
+    return this.ultimoAlcance.get(this.claveRuta(ruta)) ?? null;
+  }
+
+  /**
+   * Comprobacion agrupada de errores sobre un lote de rutas en una sola pasada
+   * por lenguaje (TS/JS con dependientes y lote unico en Python), usada por Capa A
+   * al cerrar y al capturar baselines antes de `mover`/`borrar`.
+   *
+   * Devuelve `null` solo si todos los lenguajes en juego fallaron con `FalloDeVision`.
+   * Cualquier corte (`AbortSignal`) se propaga siempre.
+   */
+  erroresDeVarios(
+    rutas: string[],
+    corte?: AbortSignal,
+    conDependientes = true,
+  ): Promise<ErroresConAlcance | null> {
+    if (corte?.aborted) return Promise.reject(new Error("Interrumpido por el usuario."));
+    const porLenguajeObjetivo = new Map<Lenguaje, string[]>();
+    const vistas = new Set<string>();
+    for (const r of rutas) {
+      const lenguaje = this.lenguajeDe(r);
+      if (!lenguaje || esSecreto(r)) continue;
+      const k = this.claveRuta(r);
+      if (vistas.has(k)) continue;
+      vistas.add(k);
+      const datos = statSync(r, { throwIfNoEntry: false });
+      if (!datos || !datos.isFile() || datos.size > TOPE_TAMANO) continue;
+      const lista = porLenguajeObjetivo.get(lenguaje);
+      if (lista) lista.push(conBarras(r));
+      else porLenguajeObjetivo.set(lenguaje, [conBarras(r)]);
+    }
+    const enJuego = this.lenguajes.filter((l) => (porLenguajeObjetivo.get(l)?.length ?? 0) > 0);
+    if (!enJuego.length) return Promise.resolve({ fallos: [], revisados: [] });
+
+    const { porLenguaje } = this.archivos(undefined);
+    for (const lenguaje of enJuego) {
+      const suyos = porLenguaje.get(lenguaje)!;
+      for (const r of porLenguajeObjetivo.get(lenguaje)!) {
+        if (!suyos.some((f) => this.mismoArchivo(f, r))) suyos.push(r);
+      }
+    }
+
+    return this.erroresEnLote(enJuego, porLenguajeObjetivo, porLenguaje, corte, conDependientes);
   }
 
   /**
@@ -251,15 +315,68 @@ export class Vision {
   ): Promise<Fallo[] | null> {
     if (corte?.aborted) throw new Error("Interrumpido por el usuario.");
     const datos = statSync(ruta, { throwIfNoEntry: false });
-    if (!datos) return [];
+    if (!datos) {
+      this.ultimoAlcance.set(this.claveRuta(ruta), [conBarras(ruta)]);
+      return [];
+    }
     if (!datos.isFile() || datos.size > TOPE_TAMANO) return null;
     const { porLenguaje } = this.archivos(ruta);
+    const conBarra = conBarras(ruta);
     try {
-      return await lenguaje.errores([conBarras(ruta)], porLenguaje.get(lenguaje)!, corte, conDependientes);
+      if (lenguaje.erroresConAlcance) {
+        const { fallos, revisados } = await lenguaje.erroresConAlcance(
+          [conBarra],
+          porLenguaje.get(lenguaje)!,
+          corte,
+          conDependientes,
+        );
+        this.ultimoAlcance.set(this.claveRuta(ruta), revisados);
+        return fallos;
+      }
+      const fallos = await lenguaje.errores([conBarra], porLenguaje.get(lenguaje)!, corte, conDependientes);
+      this.ultimoAlcance.set(this.claveRuta(ruta), [conBarra]);
+      return fallos;
     } catch (error) {
       if (error instanceof FalloDeVision) return null;
       throw error;
     }
+  }
+
+  private async erroresEnLote(
+    enJuego: Lenguaje[],
+    objetivos: Map<Lenguaje, string[]>,
+    porLenguaje: Map<Lenguaje, string[]>,
+    corte: AbortSignal | undefined,
+    conDependientes: boolean,
+  ): Promise<ErroresConAlcance | null> {
+    const resultados = await Promise.allSettled(
+      enJuego.map((lenguaje) =>
+        this.encolar(lenguaje, async (): Promise<ErroresConAlcance> => {
+          if (corte?.aborted) throw new Error("Interrumpido por el usuario.");
+          const aMirar = objetivos.get(lenguaje)!;
+          const suyos = porLenguaje.get(lenguaje)!;
+          if (lenguaje.erroresConAlcance) {
+            return lenguaje.erroresConAlcance(aMirar, suyos, corte, conDependientes);
+          }
+          const fallos = await lenguaje.errores(aMirar, suyos, corte, conDependientes);
+          return { fallos, revisados: aMirar };
+        }),
+      ),
+    );
+    const fallos: Fallo[] = [];
+    const revisados: string[] = [];
+    let fallaronTodos = true;
+    for (const res of resultados) {
+      if (res.status === "fulfilled") {
+        fallaronTodos = false;
+        fallos.push(...res.value.fallos);
+        revisados.push(...res.value.revisados);
+        continue;
+      }
+      const error: unknown = res.reason;
+      if (!(error instanceof FalloDeVision)) throw error;
+    }
+    return fallaronTodos ? null : { fallos, revisados };
   }
 
   private lenguajeDe(ruta: string): Lenguaje | undefined {
@@ -269,6 +386,11 @@ export class Vision {
 
   private relativa(f: string): string {
     return conBarras(path.relative(this.raiz, f));
+  }
+
+  private claveRuta(f: string): string {
+    const normalizada = conBarras(path.resolve(f));
+    return enWindows ? normalizada.toLowerCase() : normalizada;
   }
 
   private mismoArchivo(a: string, b: string): boolean {

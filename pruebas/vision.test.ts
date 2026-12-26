@@ -15,8 +15,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Conversacion, pistaDe } from "../src/bucle.js";
 import { Caja } from "../src/caja.js";
 import { resolverEjecutable } from "../src/comando.js";
-import type { Evento } from "../src/eventos.js";
+import { eventosRotos, type Evento } from "../src/eventos.js";
 import { ejecutarHerramienta, esquemaParaElModelo, soloLee } from "../src/herramientas.js";
+import { historialRoto } from "../src/historial.js";
 import { contesta, deTipo, llamada, ModeloDeMentira } from "./banco.js";
 
 const LENTO = 60_000;
@@ -990,4 +991,355 @@ describe("la memoria", () => {
     await expect(caja.verCodigo({ que: "definicion", simbolo: "compartido" }, control.signal)).rejects.toThrow(/Interrumpido/);
   }, LENTO);
 });
+
+describe("Capa A: freno determinista de compilador al cerrar (Pilar 5A)", () => {
+  it("rebota una vez al cerrar si queda un error cruzado TS nuevo tras pasar un test parcial, y cierra limpio al arreglarlo", async () => {
+    const { caja } = proyecto({
+      "tipos.ts": "export function calcular(a: number): number { return a * 2; }\n",
+      "consumidor.ts": 'import { calcular } from "./tipos.js";\nexport const total: number = calcular(3);\n',
+      "parcial.js": "console.log('ok');\n",
+    });
+    const origVarios = caja.erroresDeVarios.bind(caja);
+    let llamadasAgrupadas = 0;
+    caja.erroresDeVarios = (rutas, corte, conDep) => {
+      llamadasAgrupadas++;
+      return origVarios(rutas, corte, conDep);
+    };
+
+    const modelo = new ModeloDeMentira(
+      contesta("", [
+        llamada("leer_archivo", { ruta: "tipos.ts" }),
+        llamada("leer_archivo", { ruta: "consumidor.ts" }),
+      ]),
+      // Cambia la firma en tipos.ts rompiendo consumidor.ts.
+      contesta("", [
+        llamada("editar_archivo", {
+          ruta: "tipos.ts",
+          viejo: "export function calcular(a: number): number { return a * 2; }",
+          nuevo: "export function calcular(a: number, b: number): number { return a + b; }",
+        }),
+      ]),
+      // Pasa un test parcial con salida 0 (limpia `sinVerificar`), pero consumidor.ts sigue roto.
+      contesta("", [llamada("correr", { comando: "node parcial.js" })]),
+      contesta("", [llamada("terminar", { resumen: "Hecho." })]),
+      // Tras el rebote de Capa A, arregla consumidor.ts, corre parcial.js y cierra limpio.
+      contesta("", [
+        llamada("editar_archivo", {
+          ruta: "consumidor.ts",
+          viejo: "calcular(3)",
+          nuevo: "calcular(3, 4)",
+        }),
+      ]),
+      contesta("", [llamada("correr", { comando: "node parcial.js" })]),
+      contesta("", [llamada("terminar", { resumen: "Arreglado y verificado." })]),
+    );
+    const eventos: Evento[] = [];
+    const conv = new Conversacion(caja, modelo.pedir, "(de mentira)");
+    const resumen = await conv.turno("agrega parametro b a calcular", { alEvento: (e) => eventos.push(e) });
+    conv.cerrar();
+
+    expect(resumen).toBe("Arreglado y verificado.");
+    const frenos = deTipo(eventos, "resultado").filter((r) => r.nombre === "terminar" && r.datos.fallo);
+    expect(frenos).toHaveLength(1);
+    expect(frenos[0]!.texto).toContain("consumidor.ts:2 TS2554:");
+    // 1 chequeo agrupado en el primer terminar + 1 chequeo agrupado al cerrar ya arreglado.
+    expect(llamadasAgrupadas).toBe(2);
+    expect(deTipo(eventos, "aviso").some((a) => a.texto.includes("error(es) de compilacion"))).toBe(false);
+    expect(eventosRotos(eventos)).toBe("");
+    expect(historialRoto(conv.mensajes)).toBe("");
+  }, LENTO);
+
+  it("si cierra a la segunda sin arreglar el error, deja cerrar y emite aviso a la persona", async () => {
+    const { caja } = proyecto({
+      "a.ts": "export const n: number = 1;\n",
+      "parcial.js": "console.log('ok');\n",
+    });
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("leer_archivo", { ruta: "a.ts" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "a.ts", viejo: "= 1;", nuevo: '= "mal";' })]),
+      contesta("", [llamada("correr", { comando: "node parcial.js" })]),
+      contesta("", [llamada("terminar", { resumen: "Intento 1." })]),
+      contesta("", [llamada("terminar", { resumen: "Intento 2 sin arreglar." })]),
+    );
+    const eventos: Evento[] = [];
+    const conv = new Conversacion(caja, modelo.pedir, "(de mentira)");
+    const resumen = await conv.turno("cambia a.ts", { alEvento: (e) => eventos.push(e) });
+    conv.cerrar();
+
+    expect(resumen).toBe("Intento 2 sin arreglar.");
+    const frenos = deTipo(eventos, "resultado").filter((r) => r.nombre === "terminar" && r.datos.fallo);
+    expect(frenos).toHaveLength(1);
+    expect(frenos[0]!.texto).toContain("a.ts:1 TS2322:");
+    expect(deTipo(eventos, "aviso").some((a) => a.texto.includes("a.ts:1 TS2322"))).toBe(true);
+  }, LENTO);
+
+  it("tambien frena el cierre por texto tras trabajar cuando quedan errores nuevos", async () => {
+    const { caja } = proyecto({
+      "a.ts": "export const n: number = 1;\n",
+      "parcial.js": "console.log('ok');\n",
+    });
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("leer_archivo", { ruta: "a.ts" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "a.ts", viejo: "= 1;", nuevo: '= "mal";' })]),
+      contesta("", [llamada("correr", { comando: "node parcial.js" })]),
+      contesta("Listo, ya quedo."),
+      contesta("", [llamada("editar_archivo", { ruta: "a.ts", viejo: '= "mal";', nuevo: "= 2;" })]),
+      contesta("", [llamada("correr", { comando: "node parcial.js" })]),
+      contesta("Arreglado y listo."),
+    );
+    const eventos: Evento[] = [];
+    const conv = new Conversacion(caja, modelo.pedir, "(de mentira)");
+    const resumen = await conv.turno("cambia a.ts", { alEvento: (e) => eventos.push(e) });
+    conv.cerrar();
+
+    expect(resumen).toBe("Arreglado y listo.");
+    // En el paso 5 (tras el texto rechazado), el modelo recibio el rebote con `a.ts:1 TS2322:`.
+    const mensajesPaso5 = modelo.vistos[4]!;
+    expect(mensajesPaso5.some((m) => m.role === "user" && m.content.includes("a.ts:1 TS2322:"))).toBe(true);
+    expect(deTipo(eventos, "aviso").some((a) => a.texto.includes("error(es) de compilacion"))).toBe(false);
+  }, LENTO);
+
+  it("cubre `borrar` de un modulo importado: captura baseline y dependientes antes de borrar y frena al cerrar", async () => {
+    const { caja } = proyecto({
+      "tipos.ts": "export interface Usuario { id: number; }\n",
+      "app.ts": 'import type { Usuario } from "./tipos.js";\nexport const u: Usuario = { id: 1 };\n',
+    });
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("borrar", { ruta: "tipos.ts" })]),
+      contesta("", [llamada("terminar", { resumen: "Borre tipos.ts." })]),
+      contesta("", [llamada("terminar", { resumen: "Confirmado borrado." })]),
+    );
+    const eventos: Evento[] = [];
+    const conv = new Conversacion(caja, modelo.pedir, "(de mentira)");
+    const resumen = await conv.turno("borra tipos.ts", {
+      alEvento: (e) => eventos.push(e),
+      permiso: async () => true,
+    });
+    conv.cerrar();
+
+    expect(resumen).toBe("Confirmado borrado.");
+    const frenos = deTipo(eventos, "resultado").filter((r) => r.nombre === "terminar" && r.datos.fallo);
+    expect(frenos).toHaveLength(1);
+    expect(frenos[0]!.texto).toContain("app.ts:1 TS2307:");
+    expect(deTipo(eventos, "aviso").some((a) => a.texto.includes("app.ts:1 TS2307"))).toBe(true);
+  }, LENTO);
+
+  it("cubre `mover` de un modulo importado (detecta import roto en consumidor y no culpa errores preexistentes del archivo movido)", async () => {
+    const { caja } = proyecto({
+      "tipos.ts": 'export const preexistente: number = "ya-estaba";\nexport interface Usuario { id: number; }\n',
+      "app.ts": 'import type { Usuario } from "./tipos.js";\nexport const u: Usuario = { id: 1 };\n',
+    });
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("mover", { origen: "tipos.ts", destino: "modelos.ts" })]),
+      contesta("", [llamada("terminar", { resumen: "Renombre tipos.ts a modelos.ts." })]),
+      contesta("", [llamada("leer_archivo", { ruta: "app.ts" })]),
+      contesta("", [llamada("editar_archivo", { ruta: "app.ts", viejo: "./tipos.js", nuevo: "./modelos.js" })]),
+      contesta("", [llamada("correr", { comando: 'node -e "1"' })]),
+      contesta("", [llamada("terminar", { resumen: "Actualice imports a modelos.ts." })]),
+    );
+    const eventos: Evento[] = [];
+    const conv = new Conversacion(caja, modelo.pedir, "(de mentira)");
+    const resumen = await conv.turno("renombra tipos.ts a modelos.ts", { alEvento: (e) => eventos.push(e) });
+    conv.cerrar();
+
+    expect(resumen).toBe("Actualice imports a modelos.ts.");
+    const frenos = deTipo(eventos, "resultado").filter((r) => r.nombre === "terminar" && r.datos.fallo);
+    expect(frenos).toHaveLength(1);
+    expect(frenos[0]!.texto).toContain("app.ts:1 TS2307:");
+    // El error preexistente que viajaba dentro de tipos.ts -> modelos.ts NO debe reportarse como nuevo.
+    expect(frenos[0]!.texto).not.toContain("TS2322");
+    expect(deTipo(eventos, "aviso").some((a) => a.texto.includes("error(es) de compilacion"))).toBe(false);
+  }, LENTO);
+
+  it("no culpa errores preexistentes aunque las lineas se desplacen al editar", async () => {
+    const { caja } = proyecto({
+      "a.ts": 'export const viejo: number = "roto";\nexport const ok = 1;\n',
+      "parcial.js": "console.log('ok');\n",
+    });
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("leer_archivo", { ruta: "a.ts" })]),
+      contesta("", [
+        llamada("editar_archivo", {
+          ruta: "a.ts",
+          viejo: 'export const viejo: number = "roto";',
+          nuevo: '// comentario nuevo\nexport const viejo: number = "roto";',
+        }),
+      ]),
+      contesta("", [llamada("correr", { comando: "node parcial.js" })]),
+      contesta("", [llamada("terminar", { resumen: "Comentario anadido." })]),
+    );
+    const eventos: Evento[] = [];
+    const conv = new Conversacion(caja, modelo.pedir, "(de mentira)");
+    const resumen = await conv.turno("comenta a.ts", { alEvento: (e) => eventos.push(e) });
+    conv.cerrar();
+
+    expect(resumen).toBe("Comentario anadido.");
+    expect(deTipo(eventos, "resultado").filter((r) => r.nombre === "terminar" && r.datos.fallo)).toHaveLength(0);
+    expect(deTipo(eventos, "aviso").some((a) => a.texto.includes("error(es) de compilacion"))).toBe(false);
+  }, LENTO);
+
+  it.skipIf(!HAY_PYTHON)("hace un unico chequeo agrupado sobre todos los archivos TS y Python tocados en el turno", async () => {
+    const { caja } = proyecto({
+      "a.ts": "export const a: number = 1;\n",
+      "b.ts": "export const b: number = 2;\n",
+      "util.py": "def ok():\n    return 1\n",
+      "parcial.js": "console.log('ok');\n",
+    });
+    const origVarios = caja.erroresDeVarios.bind(caja);
+    let llamadasAlCerrar = 0;
+    let ultimoLote: string[] = [];
+    caja.erroresDeVarios = (rutas, corte, conDep) => {
+      llamadasAlCerrar++;
+      ultimoLote = [...rutas];
+      return origVarios(rutas, corte, conDep);
+    };
+
+    const modelo = new ModeloDeMentira(
+      contesta("", [
+        llamada("leer_archivo", { ruta: "a.ts" }),
+        llamada("leer_archivo", { ruta: "b.ts" }),
+        llamada("leer_archivo", { ruta: "util.py" }),
+      ]),
+      contesta("", [
+        llamada("editar_archivo", { ruta: "a.ts", viejo: "= 1;", nuevo: "= 10;" }),
+        llamada("editar_archivo", { ruta: "b.ts", viejo: "= 2;", nuevo: '= "roto";' }),
+        llamada("editar_archivo", { ruta: "util.py", viejo: "def ok():", nuevo: "def ok(:" }),
+      ]),
+      contesta("", [llamada("correr", { comando: "node parcial.js" })]),
+      contesta("", [llamada("terminar", { resumen: "Intento 1." })]),
+      contesta("", [llamada("terminar", { resumen: "Intento 2." })]),
+    );
+    const eventos: Evento[] = [];
+    const conv = new Conversacion(caja, modelo.pedir, "(de mentira)");
+    const resumen = await conv.turno("edita TS y Python", { alEvento: (e) => eventos.push(e) });
+    conv.cerrar();
+
+    expect(resumen).toBe("Intento 2.");
+    // Solo 1 llamada agrupada (en el 1.er terminar; el 2.o reutiliza cache sin re-ejecutar porque nada cambio).
+    expect(llamadasAlCerrar).toBe(1);
+    expect(ultimoLote).toHaveLength(3);
+    const frenos = deTipo(eventos, "resultado").filter((r) => r.nombre === "terminar" && r.datos.fallo);
+    expect(frenos).toHaveLength(1);
+    expect(frenos[0]!.texto).toContain("b.ts:1 TS2322:");
+    expect(frenos[0]!.texto).toContain("util.py:1 SyntaxError:");
+  }, LENTO);
+
+  it("ESCUADRON_SIN_AVISO=1 apaga tambien el freno Capa A al cerrar", async () => {
+    const antes = process.env["ESCUADRON_SIN_AVISO"];
+    process.env["ESCUADRON_SIN_AVISO"] = "1";
+    try {
+      const { caja } = proyecto({
+        "a.ts": "export const n: number = 1;\n",
+        "parcial.js": "console.log('ok');\n",
+      });
+      const modelo = new ModeloDeMentira(
+        contesta("", [llamada("leer_archivo", { ruta: "a.ts" })]),
+        contesta("", [llamada("editar_archivo", { ruta: "a.ts", viejo: "= 1;", nuevo: '= "mal";' })]),
+        contesta("", [llamada("correr", { comando: "node parcial.js" })]),
+        contesta("", [llamada("terminar", { resumen: "Cerrado sin aviso." })]),
+      );
+      const eventos: Evento[] = [];
+      const conv = new Conversacion(caja, modelo.pedir, "(de mentira)");
+      const resumen = await conv.turno("cambia a.ts", { alEvento: (e) => eventos.push(e) });
+      conv.cerrar();
+
+      expect(resumen).toBe("Cerrado sin aviso.");
+      expect(deTipo(eventos, "resultado").filter((r) => r.nombre === "terminar" && r.datos.fallo)).toHaveLength(0);
+    } finally {
+      if (antes === undefined) delete process.env["ESCUADRON_SIN_AVISO"];
+      else process.env["ESCUADRON_SIN_AVISO"] = antes;
+    }
+  }, LENTO);
+
+  it("protege AbortSignal dentro de evaluarFrenoDeCierre (terminar y texto) y antes de borrar sin romper el historial", async () => {
+    // 1. Corte durante `terminar`: debe rellenar el `tool` pendiente y dejar historial/eventos limpios.
+    {
+      const { caja } = proyecto({
+        "a.ts": "export const n: number = 1;\n",
+        "parcial.js": "console.log('ok');\n",
+      });
+      const control = new AbortController();
+      caja.erroresDeVarios = async () => {
+        control.abort();
+        throw new Error("Interrumpido por el usuario.");
+      };
+      const modelo = new ModeloDeMentira(
+        contesta("", [llamada("leer_archivo", { ruta: "a.ts" })]),
+        contesta("", [llamada("editar_archivo", { ruta: "a.ts", viejo: "= 1;", nuevo: '= "mal";' })]),
+        contesta("", [llamada("correr", { comando: "node parcial.js" })]),
+        contesta("", [llamada("terminar", { resumen: "Intento cortado." })]),
+        contesta("Seguimos tras el corte."),
+      );
+      const eventos: Evento[] = [];
+      const conv = new Conversacion(caja, modelo.pedir, "(de mentira)");
+      const primero = await conv.turno("cambia a.ts", { alEvento: (e) => eventos.push(e), senal: control.signal });
+
+      expect(primero).toBeNull();
+      expect(deTipo(eventos, "cancelado")).toHaveLength(1);
+      expect(historialRoto(conv.mensajes)).toBe("");
+      expect(eventosRotos(eventos)).toBe("");
+      expect(conv.estado()).not.toBeNull();
+
+      // El turno siguiente debe funcionar sin 400 (todos los tool_calls anteriores tienen su `tool`).
+      const segundo = await conv.turno("sigue");
+      expect(segundo).toBe("Seguimos tras el corte.");
+      expect(historialRoto(conv.mensajes)).toBe("");
+      conv.cerrar();
+    }
+
+    // 2. Corte durante cierre por texto.
+    {
+      const { caja } = proyecto({
+        "a.ts": "export const n: number = 1;\n",
+        "parcial.js": "console.log('ok');\n",
+      });
+      const control = new AbortController();
+      caja.erroresDeVarios = async () => {
+        control.abort();
+        throw new Error("Interrumpido por el usuario.");
+      };
+      const modelo = new ModeloDeMentira(
+        contesta("", [llamada("leer_archivo", { ruta: "a.ts" })]),
+        contesta("", [llamada("editar_archivo", { ruta: "a.ts", viejo: "= 1;", nuevo: '= "mal";' })]),
+        contesta("", [llamada("correr", { comando: "node parcial.js" })]),
+        contesta("Listo."),
+      );
+      const eventos: Evento[] = [];
+      const conv = new Conversacion(caja, modelo.pedir, "(de mentira)");
+      const res = await conv.turno("cambia a.ts", { alEvento: (e) => eventos.push(e), senal: control.signal });
+      conv.cerrar();
+
+      expect(res).toBeNull();
+      expect(deTipo(eventos, "cancelado")).toHaveLength(1);
+      expect(historialRoto(conv.mensajes)).toBe("");
+      expect(eventosRotos(eventos)).toBe("");
+    }
+
+    // 3. Corte durante captura de baseline previa a `borrar`: NO borra el archivo y deja historial/eventos limpios.
+    {
+      const { caja, raiz } = proyecto({ "tipos.ts": "export const x = 1;\n" });
+      const control = new AbortController();
+      caja.erroresDeVarios = async () => {
+        control.abort();
+        throw new Error("Interrumpido por el usuario.");
+      };
+      const modelo = new ModeloDeMentira(contesta("", [llamada("borrar", { ruta: "tipos.ts" })]));
+      const eventos: Evento[] = [];
+      const conv = new Conversacion(caja, modelo.pedir, "(de mentira)");
+      const res = await conv.turno("borra tipos.ts", {
+        alEvento: (e) => eventos.push(e),
+        permiso: async () => true,
+        senal: control.signal,
+      });
+      conv.cerrar();
+
+      expect(res).toBeNull();
+      expect(existsSync(path.join(raiz, "tipos.ts"))).toBe(true);
+      expect(deTipo(eventos, "cancelado")).toHaveLength(1);
+      expect(historialRoto(conv.mensajes)).toBe("");
+      expect(eventosRotos(eventos)).toBe("");
+    }
+  }, LENTO);
+});
+
 

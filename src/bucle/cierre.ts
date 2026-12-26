@@ -7,11 +7,13 @@
  * del resumen respecto al texto ya ensenado.
  */
 
+import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
+import type { Caja } from "../caja.js";
 import { nombreDelPrograma } from "../comando.js";
 import type { DatosDeResultado } from "../eventos.js";
-import { nombresParaElModelo } from "../herramientas.js";
+import { nombresParaElModelo, type BaselineDeArchivo } from "../herramientas.js";
 import type { LlamadaDeHerramienta } from "../historial.js";
 import { ErrorDeShell, analizar, literal } from "../shell.js";
 import type { Comando } from "../shell.js";
@@ -20,6 +22,8 @@ import {
   frenoPorBasuraGit,
   frenoSinVerificarProyecto,
 } from "../verificacion.js";
+import type { ErroresConAlcance, Fallo } from "../vision/lenguaje.js";
+import { avisoApagado, esArchivoSoportadoPorVision } from "../vision/vision.js";
 import { pistaDe } from "./sistema.js";
 
 /**
@@ -429,6 +433,373 @@ export function resumenYaEnsenadoAlCerrar(resumen: string, ultimoTextoDelTurno: 
   return resumen.trim() === "" || resumenRepiteElTexto(resumen, ultimoTextoDelTurno);
 }
 
+/** Error de compilacion/sintaxis nuevo detectado al cerrar (Capa A). */
+export interface ErrorDeVisionAlCerrar {
+  /** Ruta relativa a la carpeta de trabajo (con `/`), o absoluta si queda fuera. */
+  archivo: string;
+  linea: number;
+  codigo: string;
+  texto: string;
+}
+
+const TOPE_ERRORES_CIERRE = 12;
+const TOPE_MENSAJE_CIERRE = 300;
+const TOPE_ARCHIVOS_MUTACION = 200;
+const EN_WINDOWS = process.platform === "win32";
+const IGNORAR_AL_RECOLECTAR = new Set([".git", "node_modules", ".venv", "venv", "__pycache__"]);
+
+/** Clave canonica de ruta para comparar archivos entre llamadas de Vision. */
+export function claveDeRuta(ruta: string): string {
+  const normalizada = path.resolve(ruta).split(path.sep).join("/");
+  return EN_WINDOWS ? normalizada.toLowerCase() : normalizada;
+}
+
+function etiquetaDeArchivo(raiz: string, archivo: string): string {
+  const relativa = path.relative(raiz, archivo).split(path.sep).join("/");
+  return relativa && !relativa.startsWith("..") && !path.isAbsolute(relativa)
+    ? relativa
+    : archivo.split(path.sep).join("/");
+}
+
+/**
+ * Lo que se le dice al modelo cuando intenta cerrar dejando errores nuevos de
+ * compilacion/sintaxis en los archivos tocados o sus dependientes (Capa A).
+ */
+export function frenoPorErroresDeVision(errores: readonly ErrorDeVisionAlCerrar[]): string {
+  const lineas = errores
+    .slice(0, TOPE_ERRORES_CIERRE)
+    .map((e) => `${e.archivo}:${e.linea} ${e.codigo}: ${e.texto.slice(0, TOPE_MENSAJE_CIERRE)}`);
+  const resto = errores.length - lineas.length;
+  const mas = resto > 0 ? `\n...y ${resto} mas (mira \`ver_codigo\` con \`errores\`).` : "";
+  return (
+    `ERROR: todavia no. Quedan ${errores.length} error(es) de compilacion/sintaxis nuevos introducidos en este turno ` +
+    `(vistos sin correr nada sobre los archivos tocados y sus dependientes):\n` +
+    `${lineas.join("\n")}${mas}\n` +
+    `Arreglalos y vuelve a verificar; si hay una razon valida para dejarlos, vuelve a cerrar explicando por que.`
+  );
+}
+
+/** Datos capturados antes de ejecutar `mover` o `borrar` sobre archivos soportados por Vision. */
+export type PrevioDeMutacion =
+  | {
+      tipo: "borrar";
+      afectados: string[];
+      resultado: ErroresConAlcance | null;
+    }
+  | {
+      tipo: "mover";
+      fuenteBase: string;
+      metaBase: string;
+      esCarpeta: boolean;
+      pares: Array<{ fuente: string; meta: string }>;
+      resultado: ErroresConAlcance | null;
+    };
+
+function recolectarArchivosVision(carpeta: string, salida: string[] = []): string[] {
+  if (salida.length >= TOPE_ARCHIVOS_MUTACION) return salida;
+  let entradas;
+  try {
+    entradas = readdirSync(carpeta, { withFileTypes: true });
+  } catch {
+    return salida;
+  }
+  for (const entrada of entradas) {
+    if (salida.length >= TOPE_ARCHIVOS_MUTACION) break;
+    if (IGNORAR_AL_RECOLECTAR.has(entrada.name)) continue;
+    const completa = path.join(carpeta, entrada.name);
+    if (entrada.isDirectory()) {
+      recolectarArchivosVision(completa, salida);
+    } else if (entrada.isFile() && esArchivoSoportadoPorVision(completa)) {
+      salida.push(completa);
+    }
+  }
+  return salida;
+}
+
+/**
+ * Rastreador por turno de Capa A:
+ *  - Guarda el baseline de errores preexistentes al PRIMER contacto con cada
+ *    archivo o dependiente (primera escritura gana, para que un error nuevo
+ *    introducido en el paso 1 no se vuelva "preexistente" al editar el paso 2).
+ *  - Cubre `escribir_archivo`, `editar_archivo`, `mover` y `borrar` (recordando
+ *    los dependientes antes de que el archivo desaparezca o cambie de ruta).
+ *  - Ejecuta un unico chequeo agrupado (`caja.erroresDeVarios`) al cerrar y
+ *    cachea el resultado mientras no haya nuevas mutaciones.
+ */
+export class RastreadorDeVision {
+  private readonly baselinePorArchivo = new Map<string, Fallo[]>();
+  private readonly tocados = new Map<string, string>();
+  private readonly editados = new Set<string>();
+  private readonly dependientesPrevios = new Map<string, string>();
+  private ultimoResultado: ErrorDeVisionAlCerrar[] | null = null;
+  private obsoleto = true;
+
+  constructor(private readonly raiz: string) {}
+
+  private anotarBaseline(revisados: readonly string[], fallos: readonly Fallo[]): void {
+    const porArchivo = new Map<string, Fallo[]>();
+    for (const f of fallos) {
+      const k = claveDeRuta(f.archivo);
+      const lista = porArchivo.get(k);
+      if (lista) lista.push(f);
+      else porArchivo.set(k, [f]);
+    }
+    const claves = new Set<string>(porArchivo.keys());
+    for (const r of revisados) claves.add(claveDeRuta(r));
+    for (const k of claves) {
+      // Primera escritura gana: nunca pisar el baseline inicial del turno con errores creados despues.
+      if (!this.baselinePorArchivo.has(k)) {
+        this.baselinePorArchivo.set(k, porArchivo.get(k) ?? []);
+      }
+    }
+  }
+
+  /** Registra una escritura/edicion exitosa reutilizando el baseline ya capturado por `conErroresNuevos`. */
+  registrarEscritura(rutaResuelta: string, baseline: BaselineDeArchivo | undefined): void {
+    if (!esArchivoSoportadoPorVision(rutaResuelta)) return;
+    const k = claveDeRuta(rutaResuelta);
+    if (baseline !== undefined && baseline.antes !== null) {
+      const revisados = baseline.revisados.length > 0 ? baseline.revisados : [rutaResuelta];
+      this.anotarBaseline(revisados, baseline.antes);
+    } else if (!this.baselinePorArchivo.has(k)) {
+      this.baselinePorArchivo.set(k, []);
+    }
+    this.tocados.set(k, rutaResuelta);
+    this.editados.add(k);
+    this.invalidarCache();
+  }
+
+  /**
+   * Captura baseline y dependientes ANTES de ejecutar `mover` o `borrar`.
+   * Si `corte` se dispara durante el await, devuelve `null` (el llamador sale hacia `if (cortado())`).
+   */
+  async prepararMutacion(
+    caja: Caja,
+    nombre: "mover" | "borrar",
+    crudos: Record<string, unknown>,
+    corte?: AbortSignal,
+  ): Promise<PrevioDeMutacion | null> {
+    if (avisoApagado() || corte?.aborted) return null;
+
+    if (nombre === "borrar") {
+      const ruta = crudos["ruta"];
+      if (typeof ruta !== "string" || !ruta) return null;
+      let destino: string;
+      try {
+        destino = caja.resolver(ruta);
+      } catch {
+        return null;
+      }
+      const estado = statSync(destino, { throwIfNoEntry: false });
+      if (!estado) return null;
+      let afectados: string[];
+      if (estado.isFile()) {
+        afectados = esArchivoSoportadoPorVision(destino) ? [destino] : [];
+      } else if (estado.isDirectory() && crudos["recursivo"] === true) {
+        afectados = recolectarArchivosVision(destino);
+      } else {
+        afectados = [];
+      }
+      if (!afectados.length) return null;
+      let resultado: ErroresConAlcance | null = null;
+      try {
+        resultado = await caja.erroresDeVarios(afectados, corte, true);
+      } catch {
+        if (corte?.aborted) return null;
+        resultado = null;
+      }
+      if (corte?.aborted) return null;
+      return { tipo: "borrar", afectados, resultado };
+    }
+
+    const origen = crudos["origen"];
+    const destino = crudos["destino"];
+    if (typeof origen !== "string" || typeof destino !== "string" || !origen || !destino) return null;
+    let fuente: string;
+    let meta: string;
+    try {
+      fuente = caja.resolver(origen);
+      meta = caja.resolver(destino);
+    } catch {
+      return null;
+    }
+    const estadoFuente = statSync(fuente, { throwIfNoEntry: false });
+    if (!estadoFuente || existsSync(meta)) return null;
+
+    const esCarpeta = estadoFuente.isDirectory();
+    const pares: Array<{ fuente: string; meta: string }> = [];
+    const afectadosOrigen: string[] = [];
+    if (esCarpeta) {
+      for (const archivo of recolectarArchivosVision(fuente)) {
+        afectadosOrigen.push(archivo);
+        pares.push({ fuente: archivo, meta: path.join(meta, path.relative(fuente, archivo)) });
+      }
+    } else if (estadoFuente.isFile()) {
+      const origenSoportado = esArchivoSoportadoPorVision(fuente);
+      const destinoSoportado = esArchivoSoportadoPorVision(meta);
+      if (origenSoportado) afectadosOrigen.push(fuente);
+      if (origenSoportado || destinoSoportado) pares.push({ fuente, meta });
+    }
+    if (!pares.length) return null;
+
+    let resultado: ErroresConAlcance | null = null;
+    if (afectadosOrigen.length > 0) {
+      try {
+        resultado = await caja.erroresDeVarios(afectadosOrigen, corte, true);
+      } catch {
+        if (corte?.aborted) return null;
+        resultado = null;
+      }
+      if (corte?.aborted) return null;
+    }
+    return { tipo: "mover", fuenteBase: fuente, metaBase: meta, esCarpeta, pares, resultado };
+  }
+
+  /** Confirma el efecto de `mover` o `borrar` tras comprobar que la herramienta no fallo. */
+  confirmarMutacion(previo: PrevioDeMutacion): void {
+    if (previo.resultado !== null) {
+      this.anotarBaseline(previo.resultado.revisados, previo.resultado.fallos);
+    }
+    if (previo.tipo === "borrar") {
+      const borrados = new Set(previo.afectados.map(claveDeRuta));
+      for (const k of borrados) {
+        this.tocados.delete(k);
+        this.dependientesPrevios.delete(k);
+      }
+      for (const r of previo.resultado?.revisados ?? []) {
+        const kr = claveDeRuta(r);
+        if (!borrados.has(kr)) this.dependientesPrevios.set(kr, r);
+      }
+      this.invalidarCache();
+      return;
+    }
+
+    const movidos = new Map<string, string>();
+    for (const { fuente, meta } of previo.pares) {
+      const kf = claveDeRuta(fuente);
+      const km = claveDeRuta(meta);
+      movidos.set(kf, meta);
+      this.tocados.delete(kf);
+      this.dependientesPrevios.delete(kf);
+      if (esArchivoSoportadoPorVision(meta)) {
+        if (!this.baselinePorArchivo.has(km)) {
+          // Traslada el baseline preexistente del archivo renombrado a su nueva ruta.
+          const previoFuente = this.baselinePorArchivo.get(kf) ?? [];
+          this.baselinePorArchivo.set(
+            km,
+            previoFuente.map((f) => ({ ...f, archivo: meta })),
+          );
+        }
+        if (this.editados.has(kf)) this.editados.add(km);
+        this.tocados.set(km, meta);
+      }
+    }
+    const prefijoFuente = claveDeRuta(previo.fuenteBase) + "/";
+    for (const r of previo.resultado?.revisados ?? []) {
+      const kr = claveDeRuta(r);
+      if (movidos.has(kr)) continue;
+      const destinoDep =
+        previo.esCarpeta && kr.startsWith(prefijoFuente)
+          ? path.join(previo.metaBase, path.relative(previo.fuenteBase, r))
+          : r;
+      this.dependientesPrevios.set(claveDeRuta(destinoDep), destinoDep);
+    }
+    this.invalidarCache();
+  }
+
+  invalidarCache(): void {
+    this.obsoleto = true;
+    this.ultimoResultado = null;
+  }
+
+  /**
+   * Unico chequeo agrupado de Capa A al intentar cerrar.
+   * Devuelve `null` si se corto (`AbortSignal`), `[]` si no hay errores nuevos o
+   * no aplica, o la lista determinista de errores nuevos introducidos en el turno.
+   */
+  async revisarAlCerrar(caja: Caja, corte?: AbortSignal): Promise<ErrorDeVisionAlCerrar[] | null> {
+    if (avisoApagado()) return [];
+    if (this.tocados.size === 0 && this.dependientesPrevios.size === 0) return [];
+    if (corte?.aborted) return null;
+    if (!this.obsoleto && this.ultimoResultado !== null) return this.ultimoResultado;
+
+    const porClave = new Map<string, string>();
+    for (const [k, ruta] of this.tocados) porClave.set(k, ruta);
+    for (const [k, ruta] of this.dependientesPrevios) {
+      if (!porClave.has(k)) porClave.set(k, ruta);
+    }
+    const rutas = [...porClave.values()];
+    if (!rutas.length) return [];
+
+    let res: ErroresConAlcance | null;
+    try {
+      res = await caja.erroresDeVarios(rutas, corte, true);
+    } catch {
+      if (corte?.aborted) return null;
+      return [];
+    }
+    if (corte?.aborted) return null;
+    if (res === null) return [];
+
+    const nuevos = this.filtrarNuevos(res.fallos);
+    const vistos = new Set<string>();
+    const formateados: ErrorDeVisionAlCerrar[] = [];
+    for (const f of nuevos) {
+      const archivo = etiquetaDeArchivo(this.raiz, f.archivo);
+      const firma = `${archivo}|${f.linea}|${f.codigo}|${f.texto}`;
+      if (vistos.has(firma)) continue;
+      vistos.add(firma);
+      formateados.push({ archivo, linea: f.linea, codigo: f.codigo, texto: f.texto });
+    }
+    formateados.sort((a, b) =>
+      a.archivo < b.archivo
+        ? -1
+        : a.archivo > b.archivo
+          ? 1
+          : a.linea !== b.linea
+            ? a.linea - b.linea
+            : a.codigo < b.codigo
+              ? -1
+              : a.codigo > b.codigo
+                ? 1
+                : a.texto < b.texto
+                  ? -1
+                  : a.texto > b.texto
+                    ? 1
+                    : 0,
+    );
+
+    this.ultimoResultado = formateados;
+    this.obsoleto = false;
+    return formateados;
+  }
+
+  private filtrarNuevos(despues: readonly Fallo[]): Fallo[] {
+    const porArchivo = new Map<string, Fallo[]>();
+    for (const f of despues) {
+      const k = claveDeRuta(f.archivo);
+      const lista = porArchivo.get(k);
+      if (lista) lista.push(f);
+      else porArchivo.set(k, [f]);
+    }
+    const nuevos: Fallo[] = [];
+    for (const [k, fallosAhora] of porArchivo) {
+      const fallosAntes = this.baselinePorArchivo.get(k) ?? [];
+      const esEditado = this.editados.has(k);
+      const firma = (f: Fallo): string =>
+        esEditado ? `${f.codigo}|${f.texto}` : `${f.linea}|${f.codigo}|${f.texto}`;
+      const quedan = new Map<string, number>();
+      for (const f of fallosAntes) quedan.set(firma(f), (quedan.get(firma(f)) ?? 0) + 1);
+      for (const f of fallosAhora) {
+        const veces = quedan.get(firma(f)) ?? 0;
+        if (veces === 0) nuevos.push(f);
+        else quedan.set(firma(f), veces - 1);
+      }
+    }
+    return nuevos;
+  }
+}
+
 /** Estado de verificacion y frenos de un turno en marcha. */
 export interface EstadoDeCierre {
   /** Lo escrito que todavia no ha demostrado que corre. */
@@ -448,6 +819,10 @@ export interface EstadoDeCierre {
   pendienteVerificarProyecto: boolean;
   frenadoPorProyecto: boolean;
   frenadoPorBasura: boolean;
+  /** Freno determinista de compilador/sintaxis al cerrar (Capa A), tambien de una vez. */
+  frenadoPorVision: boolean;
+  /** Errores nuevos de Capa A pendientes al cerrar para avisar a la persona si cierra sin arreglarlos. */
+  erroresDeVisionPendientes: ErrorDeVisionAlCerrar[];
   /**
    * El freno de `terminar` junto a una herramienta que falla (`frenoTrasUnFallo`),
    * tambien de una vez. Aparte del de «sin correr» a proposito: con una sola marca,
@@ -469,6 +844,8 @@ export function crearEstadoDeCierre(verificarProyecto: string | null): EstadoDeC
     pendienteVerificarProyecto: false,
     frenadoPorProyecto: false,
     frenadoPorBasura: false,
+    frenadoPorVision: false,
+    erroresDeVisionPendientes: [],
     frenadoTrasUnFallo: false,
     pendientesDelPlan: [],
   };
@@ -479,6 +856,8 @@ export interface ContextoDeFreno {
   paso: number;
   maxPasos: number;
   basuraNueva: () => string[];
+  /** Comprobacion agrupada de Capa A; devuelve `null` si se interrumpio con `AbortSignal`. */
+  erroresDeVision?: () => Promise<ErrorDeVisionAlCerrar[] | null>;
   llamadas?: LlamadaDeHerramienta[];
   datosDeLaTanda?: ReadonlyMap<string, DatosDeResultado>;
 }
@@ -489,8 +868,10 @@ export interface ContextoDeFreno {
  * Solo frena si le quedan pasos para arreglarlo (`maxPasos - paso >= 2`), salvo
  * pasos pendientes del plan al cerrar por texto (que respeta `gastados >= maxPasos`
  * en el llamador). Cada freno rebota a lo sumo una vez para no matar el turno sin cierre.
+ * Si `erroresDeVision` se corta por `AbortSignal` (devuelve `null`), sale en el acto
+ * para que el bucle rellene el `tool` pendiente en `if (cortado())`.
  */
-export function evaluarFrenoDeCierre(estado: EstadoDeCierre, ctx: ContextoDeFreno): string | null {
+export async function evaluarFrenoDeCierre(estado: EstadoDeCierre, ctx: ContextoDeFreno): Promise<string | null> {
   if (ctx.via === "texto" && estado.pendientesDelPlan.length > 0) {
     return planPendiente(estado.pendientesDelPlan);
   }
@@ -512,6 +893,15 @@ export function evaluarFrenoDeCierre(estado: EstadoDeCierre, ctx: ContextoDeFren
       return frenoTrasUnFallo(fallidas);
     }
   }
+  if (ctx.erroresDeVision) {
+    const errores = await ctx.erroresDeVision();
+    if (errores === null) return null;
+    estado.erroresDeVisionPendientes = errores;
+    if (!estado.frenadoPorVision && errores.length > 0) {
+      estado.frenadoPorVision = true;
+      return frenoPorErroresDeVision(errores);
+    }
+  }
   if (!estado.frenadoPorBasura) {
     const basura = ctx.basuraNueva();
     if (basura.length > 0) {
@@ -524,7 +914,8 @@ export function evaluarFrenoDeCierre(estado: EstadoDeCierre, ctx: ContextoDeFren
 
 /**
  * Avisos para la persona justo antes de cada `fin`: codigo sin ejecutar, ultima
- * corrida en fallo, comando `"verificar"` del proyecto sin pasar o temporales git.
+ * corrida en fallo, comando `"verificar"` del proyecto sin pasar, errores nuevos
+ * de compilacion/sintaxis (Capa A) o temporales git.
  */
 export function avisosDeCierre(estado: EstadoDeCierre, basuraNueva: () => string[]): string[] {
   const avisos: string[] = [];
@@ -533,6 +924,19 @@ export function avisosDeCierre(estado: EstadoDeCierre, basuraNueva: () => string
   if (estado.verificarProyecto !== null && estado.pendienteVerificarProyecto) {
     avisos.push(
       `El turno cierra sin pasar el comando de verificacion del proyecto («${estado.verificarProyecto}»).`,
+    );
+  }
+  if (estado.erroresDeVisionPendientes.length > 0) {
+    const lista = estado.erroresDeVisionPendientes
+      .slice(0, 5)
+      .map((e) => `${e.archivo}:${e.linea} ${e.codigo}`)
+      .join(", ");
+    const mas =
+      estado.erroresDeVisionPendientes.length > 5
+        ? ` y ${estado.erroresDeVisionPendientes.length - 5} mas`
+        : "";
+    avisos.push(
+      `El turno cierra con ${estado.erroresDeVisionPendientes.length} error(es) de compilacion/sintaxis nuevos: ${lista}${mas}.`,
     );
   }
   const basura = basuraNueva();
