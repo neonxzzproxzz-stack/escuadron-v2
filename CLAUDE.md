@@ -32,8 +32,8 @@ node medir.js 5 [tarea ...]   banco real (10 tareas; SÍ gasta API y EXIGE const
                               tareas: lectura, edicion, turnos, firma, shell, lentas,
                                       explorar-subsis, python-ast, ts-cruzado, cache-multiturno
                               entorno unificado en banco/entorno.mjs (default NVIDIA: nvidia/nemotron-3.5-super-vl-120b-a12b)
-                              toggles A/B: ESCUADRON_SIN_{INDICE,OFICIO,VISION,AVISO,ZONA,MAPA,COMPACTAR,ESTANCAMIENTO,EXPLORAR,MEMORIA,WEB,VERIFICACION_GIT,PREFLIGHT}=1,
-                                           ESCUADRON_PREFIJO_DINAMICO=1, ESCUADRON_TRAZAS=<carpeta>
+                              toggles A/B: ESCUADRON_SIN_{INDICE,OFICIO,VISION,AVISO,ZONA,MAPA,COMPACTAR,ESTANCAMIENTO,EXPLORAR,MEMORIA,WEB,SKILLS,VERIFICACION_GIT,PREFLIGHT}=1,
+                                           ESCUADRON_PREFIJO_DINAMICO=1, ESCUADRON_EDICION_ESTRICTA=1, ESCUADRON_TRAZAS=<carpeta>
 node banco/generar-{tarifas,firma,lentas,explorar-subsis}.mjs   rehacen fixtures grandes del banco
 node afinar.js <tarea> --control <ctrl> [--n 1 | --ver | --olvidar]   afina oficio (SÍ gasta API; EXIGE construir)
 node dist/cli.js --dir Y [--seguir | --hilos | --hilo <id> | --plan | --puntos | --deshacer <p> | --memoria | --olvidar-memoria]
@@ -91,10 +91,15 @@ node dist/piloto/cli.js <tarea> [--ensayo | --lista | --sonda]        piloto con
   y `verificar` (validado contra inyección/`deny`, nunca se auto-ejecuta);
   `allow`/`ask` se ignoran con aviso. Va tras modo plan y **delante del permiso**,
   en código (no en prompt).
-- **Comandos guardados (`/fallo`, `src/comandos.ts`) y memoria (`src/memoria.ts`)
-  son SOLO del usuario** (`LOCALAPPDATA\escuadron` o `XDG_DATA_HOME`), nunca de
-  un repo bajado. Todo nombre o id externo (comando, hilo, tarea del piloto) se
-  valida contra lista blanca y **nunca se limpia** (`path.join` se come `..`).
+- **Comandos guardados (`/fallo`, `src/comandos.ts`), memoria (`src/memoria.ts`)
+  y skills (`src/skills.ts`, `leer_skill`) son SOLO del usuario**
+  (`LOCALAPPDATA\escuadron` o `XDG_DATA_HOME`), nunca de un repo bajado. Todo
+  nombre o id externo (comando, skill, hilo, tarea del piloto) se valida contra
+  lista blanca y **nunca se limpia** (`path.join` se come `..`). `leer_skill`
+  verifica `realpathSync` anti-symlink/junction, sanea `[\r\n\p{Cc}\p{Cf}]`
+  (30 skills / 2.400 chars), acota en 3 ejes + `avisoSiDaOrdenes`, se excluye de
+  `lecturaEnParalelo` y usa `fuenteDeSkills` inyectable (`null` en pruebas/banco;
+  `ESCUADRON_SIN_SKILLS=1`).
 - **Hilos (`src/hilos.ts`)**: se guardan solo al ACABAR un turno (`estado()` es
   `null` a mitad: un `tool_call` sin `tool` daría 400). Al leer se valida entero
   (id, zod, sin rol `system`, `historialRoto`, misma carpeta). La sesión escribe
@@ -148,14 +153,14 @@ node dist/piloto/cli.js <tarea> [--ensayo | --lista | --sonda]        piloto con
 - **`pedir` se inyecta**, no se importa: todo el bucle se prueba sin API.
 - **Prefijo inmutable para KV-Cache (`mensajes[0]`)**: se construye UNA vez al
   abrir o cambiar de modelo (reglas base, identidad `escuadron` sin autor +
-  modelo activo, `oficio`, snapshot inicial de `memoria`, `notas`). Lo dinámico
-  del turno (`soloPlan`, `maxPasos`, mapa completo en turno 1 / delta en 2+,
-  carpetas aprobadas) va en un trozo `{ de: "bucle" }` del mensaje del turno
-  **detrás** de `cambio` (para `retirarAvisoSinContestar`); con compactación
-  activa, `soloPlan`/`maxPasos` se inyectan en caliente en `vistaParaElModelo`
-  (`ESCUADRON_PREFIJO_DINAMICO=1` para A/B). Los límites operativos del modelo
-  van en el esquema de cada herramienta (leído justo antes de llamar), no solo
-  en el prompt.
+  modelo activo, `oficio`, snapshot inicial de `memoria`, índice de `skills`,
+  `notas`). Lo dinámico del turno (`soloPlan`, `maxPasos`, mapa completo en turno
+  1 / delta en 2+, carpetas aprobadas) va en un trozo `{ de: "bucle" }` del
+  mensaje del turno **detrás** de `cambio` (para `retirarAvisoSinContestar`);
+  con compactación activa, `soloPlan`/`maxPasos` se inyectan en caliente en
+  `vistaParaElModelo` (`ESCUADRON_PREFIJO_DINAMICO=1` para A/B). Los límites
+  operativos del modelo van en el esquema de cada herramienta (leído justo antes
+  de llamar), no solo en el prompt.
 - **Cambios invisibles al modelo** llegan en notas `{ de: "bucle" }` que
   `repasar` oculta: modo, modelo (nombra a `ultimoQueContesto`; si un turno muere
   sin respuesta se retira con `retirarAvisoSinContestar`), deshacer, corte
