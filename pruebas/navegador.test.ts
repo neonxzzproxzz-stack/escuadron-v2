@@ -400,6 +400,48 @@ describe("ClienteCdp y verPagina con servidor CDP mock (sin navegador real)", ()
       sesion.cerrar();
     }
   });
+
+  it("si vence el plazo mientras Page.navigate esta en vuelo no deja unhandledRejection en cargaLista", async () => {
+    const srv = await crearServidorWsMock((msg, conn) => {
+      const id = msg["id"] as number;
+      const metodo = msg["method"] as string;
+      if (metodo === "Target.createBrowserContext") {
+        conn.enviar({ id, result: { browserContextId: "ctx-timeout" } });
+      } else if (metodo === "Target.createTarget") {
+        conn.enviar({ id, result: { targetId: "tgt-timeout" } });
+      } else if (metodo === "Target.attachToTarget") {
+        conn.enviar({ id, result: { sessionId: "sid-timeout" } });
+      } else if (metodo === "Page.navigate") {
+        // Nunca responde: fuerza que el timer de plazoMs aborte mientras cargaLista aun no fue awaited.
+      } else {
+        conn.enviar({ id, result: {} });
+      }
+    });
+    servidores.push(srv);
+
+    const noManejados: unknown[] = [];
+    const alNoManejado = (motivo: unknown): void => {
+      noManejados.push(motivo);
+    };
+    process.on("unhandledRejection", alNoManejado);
+
+    const sesion = new SesionBrowser({
+      conectarMock: (senal) => ClienteCdp.conectar(srv.wsUrl, { ...(senal ? { senal } : {}) }),
+    });
+    try {
+      const salida = await verPagina(
+        { url: "http://127.0.0.1:4321/", vistas: ["escritorio"], captura: false },
+        { raiz: tmpdir(), sesion, plazoMs: 80 },
+      );
+      await new Promise((r) => setTimeout(r, 40));
+      expect(salida.resultado.datos.fallo).toBe(true);
+      expect(salida.resultado.texto).toContain("tardo mas de");
+      expect(noManejados).toHaveLength(0);
+    } finally {
+      process.off("unhandledRejection", alNoManejado);
+      sesion.cerrar();
+    }
+  });
 });
 
 const navegadorReal = buscarNavegador();

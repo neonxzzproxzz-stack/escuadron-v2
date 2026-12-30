@@ -22,7 +22,7 @@ import { buscarNavegador } from "./buscar.js";
 import { ClienteCdp, ErrorCdpCancelado } from "./cdp.js";
 
 export const REPOSO_NAVEGADOR_MS = 90_000;
-const PLAZO_ARRANQUE_MS = 10_000;
+const PLAZO_ARRANQUE_MS = 15_000;
 const PLAZO_DISPOSE_MS = 2_000;
 const PREFIJO_PERFIL = "escuadron-browser-";
 const EDAD_HUERFANO_MS = 60 * 60 * 1000;

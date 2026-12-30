@@ -26,7 +26,7 @@ import { ErrorCdpCancelado } from "./cdp.js";
 import type { SesionBrowser } from "./sesion-browser.js";
 import { arrancarServidorEstatico, type ServidorEstatico } from "./servidor-estatico.js";
 
-export const PLAZO_VER_PAGINA_MS = 8_000;
+export const PLAZO_VER_PAGINA_MS = 10_000;
 export const CALIDAD_JPEG_PAGINA = 75;
 export const ALTO_MAX_PAGINA_COMPLETA = 2_400;
 const TECHO_FUENTES_MS = 500;
@@ -266,13 +266,10 @@ export async function verPagina(
 
   const control = new AbortController();
   let vencioPlazo = false;
-  const reloj = setTimeout(() => {
-    vencioPlazo = true;
-    control.abort();
-  }, plazoMs);
-  reloj.unref();
+  let reloj: NodeJS.Timeout | undefined;
   const alCortarExterno = (): void => control.abort();
-  opciones.corte?.addEventListener("abort", alCortarExterno, { once: true });
+  if (opciones.corte?.aborted) control.abort();
+  else opciones.corte?.addEventListener("abort", alCortarExterno, { once: true });
 
   const erroresConsola: string[] = [];
   const fallosRed: string[] = [];
@@ -280,6 +277,14 @@ export async function verPagina(
 
   try {
     const salida = await opciones.sesion.enContexto(async ({ cdp, sessionId }) => {
+      // El plazo de pagina cuenta desde que la pestana esta lista; el arranque en frio
+      // de Edge/Chrome tiene su propio tope en `SesionBrowser` y no consume este presupuesto.
+      reloj = setTimeout(() => {
+        vencioPlazo = true;
+        control.abort();
+      }, plazoMs);
+      reloj.unref();
+
       const bajas: Array<() => void> = [];
       const peticionesPorId = new Map<string, string>();
       const bloqueadasPorPolitica = new Set<string>();
@@ -431,14 +436,16 @@ export async function verPagina(
         );
 
         // Registrar espera de loadEventFired ANTES de `Page.navigate` para no perderlo en paginas instantaneas.
+        // Adjuntar `.catch` de inmediato evita un UnhandledPromiseRejection si `Page.navigate` falla o vence
+        // el plazo mientras aun no se llego a `await cargaLista` (la promesa original sigue propagando al await).
         const cargaLista = cdp.esperarEvento("Page.loadEventFired", {
           sessionId,
           senal: control.signal,
           plazoMs,
         });
+        cargaLista.catch(() => {});
         const nav = await cdp.enviar<{ errorText?: string }>("Page.navigate", { url: urlObjetivo }, sessionId, opt);
         if (typeof nav.errorText === "string" && nav.errorText) {
-          cargaLista.catch(() => {});
           throw new Error(`No se pudo cargar ${destinoMostrado}: ${nav.errorText}`);
         }
         await cargaLista;
