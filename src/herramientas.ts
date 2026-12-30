@@ -32,6 +32,7 @@ import { conDelante, conMas, fallido, type Resultado } from "./resultado.js";
 import type { Fallo } from "./vision/lenguaje.js";
 import { avisoApagado, QUE_VER, visionApagada, type QueVer } from "./vision/vision.js";
 import { PROFUNDIDADES_EXPLORAR, explorarApagado } from "./subagente.js";
+import { skillsApagadas } from "./skills.js";
 import { TOPE_CARACTERES_WEB, webApagada } from "./web.js";
 
 export interface Herramienta {
@@ -731,6 +732,19 @@ export const HERRAMIENTAS = {
     soloLee: true,
   },
 
+  leer_skill: {
+    descripcion:
+      "Lee el contenido completo (`SKILL.md`) de un skill local del usuario listado en la seccion " +
+      "`SKILLS DEL USUARIO` del prompt de sistema. Usala bajo demanda cuando la tarea encaje con uno de " +
+      "esos skills (nunca inventes nombres que no esten listados). Solo lectura.",
+    args: z.object({
+      nombre: z
+        .string()
+        .describe("nombre exacto del skill del usuario a cargar (slug en minusculas de la lista de skills)"),
+    }),
+    soloLee: true,
+  },
+
   terminar: {
     descripcion:
       "Llama a esto cuando el trabajo este hecho y VERIFICADO corriendo. Si escribiste " +
@@ -762,6 +776,7 @@ export function nombresParaElModelo(): NombreDeHerramienta[] {
     if (n === "memoria" && memoriaApagada()) return false;
     if (n === "leer_url" && webApagada()) return false;
     if (n === "explorar" && explorarApagado()) return false;
+    if (n === "leer_skill" && skillsApagadas()) return false;
     return true;
   });
 }

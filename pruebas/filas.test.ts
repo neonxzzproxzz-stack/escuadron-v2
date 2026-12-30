@@ -333,6 +333,15 @@ describe("resumenDeRacha: las herramientas seguidas, en una frase", () => {
       pieza("memoria", "guardar hallazgo"),
     ])).toBe("Exploró el proyecto, consultó nodejs.org y actualizó la memoria");
     expect(dicho([pieza("memoria", "listar", { estado: "falla" })])).toBe("Consultar memoria");
+    expect(partesDeLinea({ nombre: "leer_skill", pista: "depurar" }, "corriendo", false))
+      .toEqual({ verbo: "Cargando skill", objeto: "depurar", codigo: false });
+    expect(partesDeLinea({ nombre: "leer_skill", pista: "depurar" }, "bien", false))
+      .toEqual({ verbo: "Cargado skill", objeto: "depurar", codigo: false });
+    expect(partesDeLinea({ nombre: "leer_skill", pista: "depurar" }, "falla", false))
+      .toEqual({ verbo: "Cargar skill", objeto: "depurar", codigo: false });
+    expect(dicho([pieza("leer_skill", "depurar")])).toBe("Cargó el skill depurar");
+    expect(dicho([pieza("leer_skill", "depurar"), pieza("leer_skill", "depurar")])).toBe("Cargó el skill depurar");
+    expect(dicho([pieza("leer_skill", "depurar"), pieza("leer_skill", "despliegue")])).toBe("Cargó 2 skills");
   });
 
   it("un `terminar` frenado no es trabajo: ni en la frase ni entre lo que fallo", () => {

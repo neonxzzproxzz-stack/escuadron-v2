@@ -52,6 +52,8 @@ import { TOPE_RUTAS, archivosCambiados, describirCambios } from "./puntos.js";
 import type { RedDeSeguridad } from "./puntos.js";
 import { bien, fallido, mensajeDeResultado, resultado as resultadoDe, resultadosRotos } from "./resultado.js";
 import type { Resultado } from "./resultado.js";
+import { skillsApagadas } from "./skills.js";
+import type { FuenteDeSkills } from "./skills.js";
 import { ejecutarExplorar, explorarApagado } from "./subagente.js";
 import type { ProfundidadDeExplorar } from "./subagente.js";
 import { Contador, describir, describirAlCortar } from "./uso.js";
@@ -384,6 +386,8 @@ export class Conversacion implements Motor {
   private readonly horaDe = new WeakMap<Mensaje, string>();
   /** Bloque de memoria persistente de este proyecto, cargado una vez por conversacion. null = sin cargar aun. */
   private memoriaProyecto: string | null = null;
+  /** Indice saneado de skills locales del usuario, cargado una vez por conversacion. null = sin cargar aun. */
+  private skillsUsuario: string | null = null;
   /** Dominios aprobados con «siempre» para `leer_url` durante esta conversacion (no se persiste en disco). */
   private readonly dominiosAprobados = new Set<string>();
   /** Foto resumida del proyecto y git al empezar el turno; vacia si no hay archivos ni repo o con ESCUADRON_SIN_MAPA=1. */
@@ -419,6 +423,8 @@ export class Conversacion implements Motor {
     private readonly fuenteDeOficio: FuenteDeOficio | null = null,
     /** De donde sale la memoria persistente de este proyecto. Sin esto no se lee ni escribe disco. */
     private readonly almacenDeMemoria: AlmacenDeMemoria | null = null,
+    /** De donde salen los skills locales del usuario. Sin esto no se lee disco (pruebas/banco aislados). */
+    private readonly fuenteDeSkills: FuenteDeSkills | null = null,
   ) {
     this.mensajes = [{ role: "system", content: sistemaBase() }];
     // La app tiene una caja por carpeta y una conversacion nueva cada vez: lo que
@@ -701,6 +707,7 @@ export class Conversacion implements Motor {
       reglas: this.reglas,
       oficio: this.oficio,
       memoriaProyecto: this.memoriaProyecto,
+      skillsUsuario: this.skillsUsuario,
       notas: this.notas,
     };
   }
@@ -843,6 +850,25 @@ export class Conversacion implements Motor {
     );
   }
 
+  /** Ejecuta la herramienta integrada `leer_skill` sobre los skills locales del usuario. */
+  private ejecutarLeerSkill(args: unknown): Resultado {
+    if (skillsApagadas()) {
+      return fallido("ERROR: los skills del usuario (`leer_skill`) estan desactivados en esta sesion.");
+    }
+    const revisado = HERRAMIENTAS.leer_skill.args.safeParse(args);
+    if (!revisado.success) {
+      const fallos = revisado.error.issues
+        .map((i) => `${i.path.join(".") || "(raiz)"}: ${i.message}`)
+        .join("; ");
+      return fallido(`ERROR: los argumentos de 'leer_skill' no valen -- ${fallos}.`);
+    }
+    const sArgs = revisado.data as { nombre: string };
+    if (this.fuenteDeSkills === null) {
+      return fallido("ERROR: no hay skills del usuario disponibles en esta sesion.");
+    }
+    return this.fuenteDeSkills.leer(sArgs.nombre);
+  }
+
   /** Ejecuta el subagente de investigacion aislado `explorar` con control de corte y validacion. */
   private async correrExplorar(
     crudos: Record<string, unknown>,
@@ -915,6 +941,14 @@ export class Conversacion implements Motor {
       const cargada = this.almacenDeMemoria.cargar(this.caja.raiz);
       this.memoriaProyecto = cargada?.texto ?? "";
       if (cargada?.aviso) alEvento({ tipo: "aviso", texto: cargada.aviso });
+    }
+
+    // Indice de skills locales del usuario: una vez por conversacion para
+    // mantener `mensajes[0]` 100 % inmutable (0 lineas si no hay skills).
+    if (this.fuenteDeSkills && this.skillsUsuario === null) {
+      const cargados = this.fuenteDeSkills.cargar();
+      this.skillsUsuario = cargados?.texto ?? "";
+      if (cargados?.aviso) alEvento({ tipo: "aviso", texto: cargados.aviso });
     }
 
     // Foto al empezar el turno: en memoria siempre esta al dia (para `explorar`),
@@ -1643,6 +1677,28 @@ export class Conversacion implements Motor {
             pista,
             fallo: resMemoria.datos.fallo,
             salida: resMemoria.texto,
+            mutacionExitosa: false,
+          });
+          continue;
+        }
+
+        if (nombre === "leer_skill") {
+          alEvento({ tipo: "herramienta", paso, ...fila });
+          const resSkill = this.ejecutarLeerSkill(args);
+          alEvento({
+            tipo: "resultado",
+            paso,
+            nombre,
+            texto: resSkill.texto,
+            datos: resSkill.datos,
+          });
+          responder(llamada.id, resSkill);
+          llamadasDelPaso.push({
+            nombre,
+            args: llamada.function.arguments,
+            pista,
+            fallo: resSkill.datos.fallo,
+            salida: resSkill.texto,
             mutacionExitosa: false,
           });
           continue;

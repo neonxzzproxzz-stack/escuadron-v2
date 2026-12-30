@@ -38,6 +38,7 @@ export const VERBOS: Record<string, Conjugacion> = {
   memoria: { haciendo: "Actualizando memoria", hecho: "Actualizada memoria", fallido: "Actualizar memoria" },
   leer_url: { haciendo: "Consultando", hecho: "Consultado", fallido: "Consultar" },
   explorar: { haciendo: "Explorando", hecho: "Explorado", fallido: "Explorar" },
+  leer_skill: { haciendo: "Cargando skill", hecho: "Cargado skill", fallido: "Cargar skill" },
   // Solo sale cuando el bucle lo frena (`frenoSinCorrer`): siempre fallido.
   terminar: { haciendo: "Terminando", hecho: "Terminado", fallido: "Terminar" },
 };
@@ -277,6 +278,7 @@ type Hecho =
   | { es: "exploraciones"; n: number }
   | { es: "paginas"; urls: string[] }
   | { es: "memoria"; modificada: boolean }
+  | { es: "skills"; nombres: string[] }
   | { es: "escritos"; archivos: Map<string, { nuevo: boolean; anadidas: number; quitadas: number }> }
   | { es: "otras"; nombres: string[] };
 
@@ -341,6 +343,9 @@ export function resumenDeRacha(piezas: PiezaDeRacha[]): { tramos: TramoDeResumen
         if (accionDeMemoria(p.pista).accion !== "listar") mem.modificada = true;
         break;
       }
+      case "leer_skill":
+        sinRepetir(de("skills", () => ({ es: "skills", nombres: [] })).nombres, p.pista);
+        break;
       case "escribir_archivo":
       case "editar_archivo": {
         // Por archivo: el que se creo en esta racha sigue siendo «creado» aunque luego se edite.
@@ -457,6 +462,12 @@ function fraseDe(hecho: Hecho): TramoDeResumen[][] {
       ];
     case "memoria":
       return [[texto(hecho.modificada ? "actualizó la memoria" : "consultó la memoria")]];
+    case "skills":
+      return [
+        hecho.nombres.length === 1
+          ? [texto(`cargó el skill ${hecho.nombres[0]!}`)]
+          : [texto(`cargó ${hecho.nombres.length} skills`)],
+      ];
     case "escritos":
       return escritos(hecho.archivos);
     case "otras":

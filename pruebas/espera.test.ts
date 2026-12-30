@@ -142,6 +142,8 @@ describe("queHace: cada herramienta en palabras", () => {
     expect(queHace("listar", "src")).toBe("Listando src");
     expect(queHace("listar", "")).toBe("Listando archivos");
     expect(queHace("ver_codigo", "errores src/a.ts")).toBe("Analizando el código");
+    expect(queHace("leer_skill", "depurar")).toBe("Cargando skill depurar");
+    expect(queHace("leer_skill", "")).toBe("Cargando skill");
     expect(queHace("WebFetch", "https://example.com")).toBe("Usando WebFetch");
   });
 });

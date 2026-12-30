@@ -52,9 +52,9 @@ export interface Recorrido {
 
 export async function recorrer(caja: Caja): Promise<Recorrido> {
   // Las referencias congeladas de `pruebas/resultados/` son de 73404b1 (antes de
-  // las herramientas de Fase 3); apagar estas solo durante el recorrido conserva
+  // las herramientas de Fase 3 y 4); apagar estas solo durante el recorrido conserva
   // identico el catalogo que lista el error de `crear_carpeta`.
-  const banderasFase3 = ["ESCUADRON_SIN_MEMORIA", "ESCUADRON_SIN_WEB", "ESCUADRON_SIN_EXPLORAR"] as const;
+  const banderasFase3 = ["ESCUADRON_SIN_MEMORIA", "ESCUADRON_SIN_WEB", "ESCUADRON_SIN_EXPLORAR", "ESCUADRON_SIN_SKILLS"] as const;
   const antes = banderasFase3.map((k) => [k, process.env[k]] as const);
   for (const k of banderasFase3) process.env[k] = "1";
   try {

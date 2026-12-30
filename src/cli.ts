@@ -36,6 +36,7 @@ import { carpetaDeHilos, hilosDe, leerHilo, mismaCarpeta } from "./hilos.js";
 import type { Hilo } from "./hilos.js";
 import { SI, SIEMPRE, Sesion } from "./sesion.js";
 import type { Contestacion } from "./sesion.js";
+import { fuenteDeSkills } from "./skills.js";
 import { topeDeSalida } from "./topes.js";
 
 const COLOR = process.stdout.isTTY && !process.env["NO_COLOR"];
@@ -675,6 +676,7 @@ async function main(): Promise<number> {
     new Puntos(caja.raiz),
     fuenteDeOficio(),
     almacenDeMemoria(),
+    fuenteDeSkills(),
   );
   enMarcha = conversacion;
   const base = { maxPasos, ...(values.plan ? { soloPlan: true } : {}) };

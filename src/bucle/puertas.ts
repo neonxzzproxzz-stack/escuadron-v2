@@ -239,7 +239,14 @@ export interface LecturaLista {
 
 export function lecturaEnParalelo(llamada: LlamadaDeHerramienta, caja: Caja, reglas: Reglas): LecturaLista | null {
   const nombre = llamada.function.name;
-  if (nombre === "plan" || nombre === "terminar" || nombre === "memoria" || nombre === "leer_url" || !soloLee(nombre)) {
+  if (
+    nombre === "plan" ||
+    nombre === "terminar" ||
+    nombre === "memoria" ||
+    nombre === "leer_url" ||
+    nombre === "leer_skill" ||
+    !soloLee(nombre)
+  ) {
     return null;
   }
   let args: unknown = {};

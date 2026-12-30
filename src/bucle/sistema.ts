@@ -129,6 +129,7 @@ export interface DatosDeSistema {
   reglas: Reglas | null;
   oficio: string;
   memoriaProyecto: string | null;
+  skillsUsuario?: string | null;
   notas: string | null;
 }
 
@@ -165,6 +166,7 @@ export function construirSistemaInmutable(datos: DatosDeSistema): string {
     // pasa por encima de nada, y lo del proyecto sigue siendo lo ultimo que lee.
     datos.oficio +
     (datos.memoriaProyecto ?? "") +
+    (datos.skillsUsuario ?? "") +
     (datos.notas ?? "")
   );
 }
@@ -211,6 +213,7 @@ export function construirSistemaDinamico(
     // pasa por encima de nada, y lo del proyecto sigue siendo lo ultimo que lee.
     datos.oficio +
     (datos.memoriaProyecto ?? "") +
+    (datos.skillsUsuario ?? "") +
     datos.mapa +
     (datos.notas ?? "")
   );
@@ -280,6 +283,7 @@ export function pistaDe(crudos: Record<string, unknown>, nombre?: string): strin
           crudos["url"] ??
           crudos["pregunta"] ??
           crudos["id"] ??
+          crudos["nombre"] ??
           ""),
   );
   // `ver_codigo` hace cuatro cosas (`que`), y `memoria` tres (`accion`).

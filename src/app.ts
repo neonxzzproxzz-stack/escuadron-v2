@@ -34,6 +34,7 @@ import { almacenDeMemoria } from "./memoria.js";
 import { fuenteDeOficio } from "./oficio/oficio.js";
 import { listarModelos, puedeUsar } from "./modelos.js";
 import { Puntos } from "./puntos.js";
+import { fuenteDeSkills } from "./skills.js";
 import {
   claveDeProveedor,
   decidirArranque,
@@ -218,6 +219,7 @@ async function main(): Promise<number> {
           new Puntos(cajaDe(donde).raiz),
           fuenteDeOficio(),
           almacenDeMemoria(),
+          fuenteDeSkills(),
         ),
         {
         carpeta: donde,
