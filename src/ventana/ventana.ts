@@ -74,6 +74,7 @@ const nueva = $<HTMLButtonElement>("nueva");
 const buscar = $<HTMLButtonElement>("buscar");
 const buscarCampo = $<HTMLDivElement>("buscar-campo");
 const buscarHilos = $<HTMLInputElement>("buscar-hilos");
+const buscarCerrar = $<HTMLButtonElement>("buscar-cerrar");
 const listaHilos = $<HTMLElement>("hilos");
 const menuHilo = $<HTMLDivElement>("menu-hilo");
 const dialogoEliminar = $<HTMLDialogElement>("dialogo-eliminar");
@@ -2547,21 +2548,22 @@ setInterval(() => {
 // ── Buscar ─────────────────────────────────────────────────────
 
 /**
- * Buscar se vuelve un campo en la misma fila y filtra la lista por el nombre
- * mientras se escribe (`coincide`, en `lateral.ts`). Escape lo borra y lo
- * cierra; salir de el vacio, tambien. Lo escrito se queda al abrir una
- * conversacion: se ve arriba, y se borra con Escape.
+ * La lupa de la cabecera despliega el campo de filtro justo debajo y filtra la
+ * lista por el nombre mientras se escribe (`coincide`, en `lateral.ts`). Escape,
+ * la «×» o pulsar de nuevo la lupa lo borran y lo cierran; salir de el vacio,
+ * tambien. Lo escrito se queda al abrir una conversacion: se ve arriba, y se
+ * borra con Escape o la «×».
  */
 function abrirBusqueda(): void {
-  buscar.hidden = true;
   buscarCampo.hidden = false;
+  buscar.setAttribute("aria-expanded", "true");
   buscarHilos.focus();
 }
 
 function cerrarBusqueda(devolverFoco: boolean): void {
   buscarHilos.value = "";
   buscarCampo.hidden = true;
-  buscar.hidden = false;
+  buscar.setAttribute("aria-expanded", "false");
   if (consulta) {
     consulta = "";
     pintarHilos();
@@ -2569,7 +2571,19 @@ function cerrarBusqueda(devolverFoco: boolean): void {
   if (devolverFoco) buscar.focus();
 }
 
-buscar.addEventListener("click", abrirBusqueda);
+// Evita que `blur` cierre el campo justo antes de que `click` lo alterne.
+buscar.addEventListener("mousedown", (e) => {
+  if (!buscarCampo.hidden) e.preventDefault();
+});
+buscar.addEventListener("click", () => {
+  if (buscarCampo.hidden) abrirBusqueda();
+  else cerrarBusqueda(true);
+});
+buscarCerrar.addEventListener("mousedown", (e) => e.preventDefault());
+buscarCerrar.addEventListener("click", (e) => {
+  e.stopPropagation();
+  cerrarBusqueda(e.detail === 0);
+});
 // El marco entero es el campo: un clic en la lupa tambien escribe.
 buscarCampo.addEventListener("click", () => buscarHilos.focus());
 buscarHilos.addEventListener("input", () => {
@@ -2592,7 +2606,8 @@ buscarHilos.addEventListener("keydown", (e) => {
     listaHilos.querySelector<HTMLButtonElement>(".hilo-abrir[data-hilo]")?.click();
   }
 });
-buscarHilos.addEventListener("blur", () => {
+buscarHilos.addEventListener("blur", (e) => {
+  if (e.relatedTarget instanceof Node && (buscarCampo.contains(e.relatedTarget) || e.relatedTarget === buscar)) return;
   if (!buscarHilos.value.trim()) cerrarBusqueda(false);
 });
 

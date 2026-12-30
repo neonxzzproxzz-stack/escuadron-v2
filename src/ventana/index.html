@@ -19,44 +19,65 @@
            barra (estilo.css). Primero en el DOM: el Tab lo encuentra arriba, donde
            se ve. La flecha apunta adonde ira el lateral (usuario, 16-11). -->
       <button class="boton-lateral" id="abrir-lateral" type="button" aria-label="Ocultar conversaciones" title="Ocultar conversaciones" aria-controls="lateral" aria-expanded="true">
-        <svg class="icono-lateral" viewBox="0 0 20 20" aria-hidden="true">
-          <rect x="1.75" y="2.75" width="16.5" height="14.5" rx="2.25" />
-          <path d="M7 2.75v14.5" />
-          <path class="icono-lateral-flecha" d="M13.75 7.5 11.25 10l2.5 2.5" />
+        <svg class="icono-lateral" viewBox="0 0 22 18" aria-hidden="true">
+          <rect x="1.5" y="2.5" width="19" height="13" rx="1.5" />
+          <path d="M7.5 2.5v13" />
+          <path class="icono-lateral-flecha" d="M15.1 6.75 12.85 9l2.25 2.25" />
         </svg>
       </button>
 
       <aside class="lateral" id="lateral" aria-label="Conversaciones">
         <div class="marca">
-          <svg class="marca-icono" viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="2.5" y="3.5" width="19" height="17" rx="4" />
-            <path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4" />
-          </svg>
-          <span class="marca-nombre">escuadron</span>
+          <div class="marca-id">
+            <svg class="marca-icono" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="2.5" y="3.5" width="19" height="17" rx="4" />
+              <path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4" />
+            </svg>
+            <span class="marca-nombre">escuadron</span>
+          </div>
+          <!-- Buscar en la cabecera, pegado al boton de plegar el lateral (usuario, 29-12).
+               Abre y cierra el campo de filtro justo debajo (`ventana.ts`). -->
+          <button class="boton-cabecera boton-buscar" id="buscar" type="button" aria-label="Buscar conversaciones" title="Buscar conversaciones" aria-expanded="false" aria-controls="buscar-campo">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="7.1" cy="7.1" r="4.35" />
+              <path d="m10.45 10.45 3.05 3.05" />
+            </svg>
+          </button>
         </div>
 
         <!-- La principal, con caja y centrada, como «Nueva sesión» de DeepSeek
-             (usuario, 16-11, tarde): plana, con su «+» en un circulo, era una
-             fila mas entre Buscar y la lista. Buscar sigue plana: es una fila. -->
+             (usuario, 16-11, tarde). El campo de busqueda se despliega aqui
+             arriba al pulsar la lupa de la cabecera (`lateral.ts`). -->
         <div class="acciones">
+          <div class="buscar-campo" id="buscar-campo" hidden>
+            <span class="buscar-campo-icono" aria-hidden="true"><svg viewBox="0 0 16 16"><circle cx="7.1" cy="7.1" r="4.35" /><path d="m10.45 10.45 3.05 3.05" /></svg></span>
+            <label class="solo-lector" for="buscar-hilos">Buscar conversaciones por el nombre</label>
+            <input id="buscar-hilos" type="search" placeholder="Buscar conversaciones…" autocomplete="off" spellcheck="false" />
+            <button class="buscar-cerrar" id="buscar-cerrar" type="button" aria-label="Cerrar búsqueda" title="Cerrar (Esc)">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7" /></svg>
+            </button>
+          </div>
           <button class="nueva" id="nueva" type="button" aria-keyshortcuts="Control+K">
-            <svg class="nueva-icono" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M8.75 2.75H4.25A1.5 1.5 0 0 0 2.75 4.25v7.5a1.5 1.5 0 0 0 1.5 1.5h7.5a1.5 1.5 0 0 0 1.5-1.5V7.25" />
-              <path class="nueva-icono-pluma" d="M11.65 2.35a1.2 1.2 0 0 1 1.7 1.7L8.1 9.3l-2.35.65.65-2.35Z" />
-            </svg>
-            <span>Nueva conversación</span>
+            <span class="nueva-contenido">
+              <svg class="nueva-icono" viewBox="0 0 16 16" aria-hidden="true">
+                <path class="nueva-icono-mas" d="M8 3.25v9.5M3.25 8h9.5" />
+              </svg>
+              <span class="nueva-texto">Nueva conversación</span>
+            </span>
             <kbd class="atajo">Ctrl K</kbd>
           </button>
-          <!-- Se vuelve un campo en la misma fila y filtra por el nombre (lateral.ts). -->
-          <button class="accion" id="buscar" type="button">
-            <span class="fila-icono" aria-hidden="true"><svg viewBox="0 0 16 16"><circle cx="7.25" cy="7.25" r="4.25" /><path d="m10.5 10.5 3 3" /></svg></span>
-            <span class="accion-texto">Buscar</span>
+          <!-- Automatizaciones (usuario, 29-12): encima de Complementos, sin funcion
+               todavia a proposito, con su icono de reloj ciclico estilo harness. -->
+          <button class="accion automatizaciones" id="automatizaciones" type="button">
+            <span class="fila-icono" aria-hidden="true"><svg class="icono-automatizaciones" viewBox="0 0 16 16">
+              <g class="automatizaciones-aro">
+                <path d="M13.2 7.55A5.25 5.25 0 1 1 11.45 4.05" />
+                <path d="M11.6 2.1v2.15H9.45" />
+              </g>
+              <path d="M8 5.25V8l2 1.2" />
+            </svg></span>
+            <span class="accion-texto">Automatizaciones</span>
           </button>
-          <div class="buscar-campo" id="buscar-campo" hidden>
-            <span class="fila-icono" aria-hidden="true"><svg viewBox="0 0 16 16"><circle cx="7.25" cy="7.25" r="4.25" /><path d="m10.5 10.5 3 3" /></svg></span>
-            <label class="solo-lector" for="buscar-hilos">Buscar conversaciones por el nombre</label>
-            <input id="buscar-hilos" type="search" placeholder="Buscar conversaciones" autocomplete="off" spellcheck="false" />
-          </div>
           <!-- Complementos (usuario, 20-11): la fila, SIN funcion todavia y a
                proposito. Se le pregunto por la regla de no poner nada que no
                funcione (24-09) y eligio ponerla asi: no la quites por esa regla.
@@ -108,10 +129,10 @@
                espejo, con la raya a la derecha y la flecha hacia donde ira. Solo con
                un plan que ensenar y donde el panel cabe (estilo.css). -->
           <button class="boton-progreso" id="boton-progreso" type="button" aria-controls="progreso" aria-expanded="true" aria-label="Ocultar el progreso" title="Ocultar el progreso" hidden>
-            <svg class="icono-lateral" viewBox="0 0 20 20" aria-hidden="true">
-              <rect x="1.75" y="2.75" width="16.5" height="14.5" rx="2.25" />
-              <path d="M13 2.75v14.5" />
-              <path class="icono-lateral-flecha" d="M6.25 7.5 8.75 10l-2.5 2.5" />
+            <svg class="icono-lateral" viewBox="0 0 22 18" aria-hidden="true">
+              <rect x="1.5" y="2.5" width="19" height="13" rx="1.5" />
+              <path d="M14.5 2.5v13" />
+              <path class="icono-lateral-flecha" d="M6.9 6.75 9.15 9 6.9 11.25" />
             </svg>
           </button>
         </header>

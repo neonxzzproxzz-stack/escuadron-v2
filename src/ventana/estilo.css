@@ -41,15 +41,17 @@
   /* Las filas del lateral: al pasar por encima y la abierta. */
   --fila-encima: rgba(255, 255, 255, 0.08);
   --fila-abierta: rgba(255, 255, 255, 0.14);
+  /* Los botones de la cabecera (Buscar, plegar lateral y Progreso), iguales dentro y fuera del lateral. */
+  --cabecera-encima: rgba(255, 255, 255, 0.08);
   /* La fila de una carpeta al iluminarse (`.grupo-boton`): aqui, la de las filas. */
   --carpeta-encima: rgba(255, 255, 255, 0.08);
   /* «Nueva conversación», el unico boton con caja del lateral: se ve como
      caja sin pasar a la conversacion abierta (`--fila-abierta`) [visto a 1x,
      16-11, con 8,5, 11 y 13,5 %]. */
   --nueva-fondo: rgba(255, 255, 255, 0.11);
-  --nueva-fondo-encima: rgba(255, 255, 255, 0.15);
+  --nueva-fondo-encima: rgba(255, 255, 255, 0.155);
   --nueva-filo: rgba(255, 255, 255, 0.2);
-  --nueva-filo-encima: rgba(255, 255, 255, 0.26);
+  --nueva-filo-encima: rgba(255, 255, 255, 0.28);
   --acento: #a5b4ff;
   --bien: #72e0a6;
   --falla: #ff8f85;
@@ -482,35 +484,87 @@ svg {
   transition: opacity 240ms var(--suave), visibility 0s;
 }
 
-/* A la altura de la barra del hilo: la marca, el boton de plegar (fijo y
-   fuera del lateral, ver `.boton-lateral`) y el titulo de la conversacion van
-   en la misma linea de la ventana. A la derecha, el sitio del boton. El icono,
-   del ancho del hueco: los iconos de todas las filas caen en el mismo eje. */
+/* A la altura de la barra del hilo: la marca, Buscar, el boton de plegar (fijo
+   y fuera del lateral, ver `.boton-lateral`) y el titulo de la conversacion van
+   en la misma linea de la ventana. A la derecha se reserva el sitio exacto del
+   boton de plegar para que la lupa quede pegada a el. */
 .marca {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  justify-content: space-between;
+  gap: 0.45rem;
   flex: none;
   height: 3.6rem;
-  padding: 0 2.75rem 0 var(--sangria);
+  padding: 0 2.3rem 0 var(--sangria);
+}
+
+.marca-id {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
 }
 
 .marca-icono {
-  width: var(--hueco-icono);
-  height: var(--hueco-icono);
-  stroke-width: 1.5;
+  width: 1.25rem;
+  height: 1.25rem;
+  stroke-width: 1.35;
+  opacity: 0.92;
 }
 
 .marca-nombre {
   font: 600 0.9375rem/1 var(--letra);
+  letter-spacing: -0.015em;
+}
+
+/* Boton de icono en la cabecera del lateral (Buscar, pegado al de plegar). */
+.boton-cabecera {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.875rem;
+  height: 1.875rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  color: var(--tinta-3);
+  transition: background 150ms, color 150ms, box-shadow 150ms, transform 120ms var(--suave);
+}
+
+.boton-cabecera:hover {
+  background: var(--cabecera-encima);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  color: var(--tinta);
+}
+
+.boton-cabecera:active {
+  transform: scale(0.93);
+}
+
+.boton-cabecera[aria-expanded="true"] {
+  background: var(--fila-abierta);
+  box-shadow: inset 0 0 0 1px var(--borde);
+  color: var(--tinta);
+}
+
+.boton-buscar svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.3;
+  transition: transform 160ms var(--suave);
+}
+
+.boton-buscar:hover svg {
+  transform: scale(1.04);
 }
 
 .acciones {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0.25rem;
   flex: none;
-  margin-bottom: 1.1rem;
+  margin-bottom: 1rem;
 }
 
 /* Una fila del lateral: el hueco del icono, el texto y lo que vaya a la derecha. */
@@ -518,8 +572,7 @@ svg {
 .grupo-boton,
 .hilo-abrir,
 .ver-mas,
-.boton-ajustes,
-.buscar-campo {
+.boton-ajustes {
   display: flex;
   align-items: center;
   gap: 0.6rem;
@@ -571,50 +624,56 @@ svg {
 
 /*
  * La accion principal, con caja y centrada, como «Nueva sesión» de DeepSeek
- * (usuario, 16-11, tarde): plana era una fila mas. Centrada y no en el borde
- * de las filas: alineada a la izquierda y con fondo se confundia con la
- * conversacion abierta, que tambien lo lleva [visto, 16-11]. Sin negrita, a 13
- * px y de 34 de alto (usuario, 19-11, «arregla lo de Nueva conversación», con
- * una maqueta al lado de la de antes): seminegrita y de 38, los de DeepSeek,
- * era lo que mas pesaba del lateral. El vidrio de las piezas: blanco
- * translucido, el filo y la luz de arriba por dentro. Al pulsar se hunde un
- * punto; el atajo, a la derecha, sale al pasar (abajo).
+ * (usuario, 16-11, tarde) y pulida para verse premium (29-12): superficie
+ * sutil en capas, filo fino, luz interior arriba y sombra suave. Icono de
+ * globo de chat redondeado con «+» fino que gira un cuarto de vuelta al pasar;
+ * el atajo, en capsula discreta a la derecha.
  */
 .nueva {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
   width: 100%;
-  height: 2.125rem;
-  margin-bottom: 0.4rem;
-  /* Lo mismo a los dos lados: el atajo va encima del de la derecha, y el texto sigue centrado. */
-  padding: 0 3rem;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035) 0%, transparent 100%), var(--nueva-fondo);
+  height: 2.25rem;
+  margin-bottom: 0.15rem;
+  padding: 0 0.75rem;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.01) 100%), var(--nueva-fondo);
   border: 0;
-  border-radius: 7px;
+  border-radius: 9px;
   box-shadow:
     inset 0 0 0 1px var(--nueva-filo),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 1px 2px rgba(0, 0, 0, 0.24);
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 1px 2px rgba(0, 0, 0, 0.26),
+    0 4px 12px -6px rgba(0, 0, 0, 0.45);
   color: var(--tinta);
-  font: 400 var(--t-meta)/1 var(--letra);
-  letter-spacing: 0.005em;
+  font: 500 var(--t-meta)/1 var(--letra);
+  letter-spacing: -0.005em;
   white-space: nowrap;
-  transition: background 150ms, box-shadow 150ms, transform 120ms var(--suave);
+  transition: background 160ms, box-shadow 160ms, transform 120ms var(--suave);
+}
+
+.nueva-contenido {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  transition: transform 220ms var(--suave);
 }
 
 .nueva:hover:not(:disabled) {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, transparent 100%), var(--nueva-fondo-encima);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.02) 100%), var(--nueva-fondo-encima);
   box-shadow:
     inset 0 0 0 1px var(--nueva-filo-encima),
-    inset 0 1px 0 rgba(255, 255, 255, 0.11),
-    0 2px 6px rgba(0, 0, 0, 0.28);
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 2px 6px rgba(0, 0, 0, 0.3),
+    0 6px 16px -6px rgba(0, 0, 0, 0.5);
 }
 
 .nueva:active:not(:disabled) {
   transform: scale(0.985);
+  box-shadow:
+    inset 0 0 0 1px var(--nueva-filo),
+    inset 0 1px 2px rgba(0, 0, 0, 0.22);
 }
 
 .nueva:disabled {
@@ -626,12 +685,14 @@ svg {
   width: 15px;
   height: 15px;
   stroke-width: 1.45;
-  opacity: 0.78;
-  transition: opacity 150ms ease;
+  opacity: 0.86;
+  transition: opacity 160ms ease, transform 180ms var(--suave);
 }
 
-.nueva-icono-pluma {
-  transition: transform 200ms var(--suave);
+.nueva-icono-mas {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 280ms var(--suave);
 }
 
 .nueva:hover:not(:disabled) .nueva-icono,
@@ -639,25 +700,31 @@ svg {
   opacity: 1;
 }
 
-.nueva:hover:not(:disabled) .nueva-icono-pluma,
-.nueva:focus-visible .nueva-icono-pluma {
-  transform: translate(0.35px, -0.35px);
+.nueva:hover:not(:disabled) .nueva-icono-mas,
+.nueva:focus-visible .nueva-icono-mas {
+  transform: rotate(90deg);
 }
 
 .nueva .atajo {
   position: absolute;
-  right: 0.7rem;
+  right: 0.55rem;
 }
 
 .atajo {
+  padding: 0.2rem 0.38rem;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   color: var(--tinta-3);
-  font: var(--t-meta)/1 var(--letra);
-  transition: opacity 150ms ease;
+  font: 500 var(--t-mini)/1 var(--letra);
+  letter-spacing: 0.01em;
+  transition: opacity 150ms ease, color 150ms ease, background 150ms ease;
 }
 
 /* El atajo, solo al pasar por el boton o al llegarle el foco con el Tab, como
-   en Claude (usuario, 03-11). Con opacidad y no con `display`: su sitio esta
-   siempre y el texto no se mueve al aparecer. Sin raton (tactil), siempre. */
+   en Claude (usuario, 03-11). Al aparecer, el contenido se aparta con suavidad
+   hacia la izquierda para dejarle sitio limpio sin tocar la capsula. Sin raton
+   (tactil), siempre a la vista y alineado a la izquierda. */
 @media (hover: hover) {
   .nueva .atajo {
     opacity: 0;
@@ -667,19 +734,62 @@ svg {
   .nueva:focus-visible .atajo {
     opacity: 1;
   }
+
+  .nueva:hover:not(:disabled) .nueva-contenido,
+  .nueva:focus-visible .nueva-contenido {
+    transform: translateX(-18px);
+  }
 }
 
-/* Buscar se vuelve un campo en la misma fila. Con su marco: un campo tiene
-   que parecer un campo. El foco lo dice el marco, no el contorno del campo. */
+@media (hover: none) {
+  .nueva {
+    justify-content: flex-start;
+    padding: 0 3.7rem 0 0.75rem;
+  }
+}
+
+/* Campo de busqueda desplegado bajo la cabecera al pulsar la lupa. Superficie
+   hundida con filo fino y foco suave; la «×» lo limpia y cierra. */
 .buscar-campo {
-  background: rgba(255, 255, 255, 0.05);
-  box-shadow: inset 0 0 0 1px var(--borde-fuerte);
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: 100%;
+  height: 2.125rem;
+  margin-bottom: 0.2rem;
+  padding: 0 0.35rem 0 0.65rem;
+  background: rgba(0, 0, 0, 0.24);
+  border: 0;
+  border-radius: 9px;
+  box-shadow:
+    inset 0 0 0 1px var(--borde),
+    inset 0 1px 2px rgba(0, 0, 0, 0.22);
   color: var(--tinta);
+  font-size: var(--t-meta);
+  line-height: 1;
   cursor: text;
+  animation: desplegar 150ms var(--suave);
+  transition: background 150ms, box-shadow 150ms;
 }
 
 .buscar-campo:focus-within {
-  box-shadow: inset 0 0 0 1px rgba(165, 180, 255, 0.55);
+  background: rgba(0, 0, 0, 0.32);
+  box-shadow:
+    inset 0 0 0 1px rgba(165, 180, 255, 0.5),
+    0 0 0 2px rgba(165, 180, 255, 0.12);
+}
+
+.buscar-campo-icono {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--tinta-3);
+}
+
+.buscar-campo-icono svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.35;
 }
 
 .buscar-campo input {
@@ -702,9 +812,57 @@ svg {
   color: var(--tinta-3);
 }
 
-/* La X del navegador no va con lo demas: Escape borra y cierra. */
+/* La X del navegador no va con lo demas: tenemos nuestro boton y Escape. */
 .buscar-campo input::-webkit-search-cancel-button {
   display: none;
+}
+
+.buscar-cerrar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.45rem;
+  height: 1.45rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--tinta-3);
+  transition: background 120ms, color 120ms;
+}
+
+.buscar-cerrar svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 1.5;
+}
+
+.buscar-cerrar:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--tinta);
+}
+
+/* Automatizaciones (usuario, 29-12): reloj ciclico fino, con un giro suave
+   del aro exterior al pasar por encima. */
+.icono-automatizaciones {
+  stroke-width: 1.4;
+}
+
+.automatizaciones-aro {
+  transform-box: view-box;
+  transform-origin: 8px 8px;
+  transition: transform 360ms var(--suave);
+}
+
+.automatizaciones:hover .automatizaciones-aro,
+.automatizaciones:focus-visible .automatizaciones-aro {
+  transform: rotate(32deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .automatizaciones-aro {
+    transition: none;
+  }
 }
 
 /* Complementos (usuario, 20-11): la cuarta pieza llega ladeada, subida hacia
@@ -1126,35 +1284,38 @@ svg {
  */
 .boton-lateral {
   position: fixed;
-  top: 0.8rem;
-  left: calc(var(--ancho-lateral) - 0.6rem - 2rem);
+  top: 0.8625rem;
+  left: calc(var(--ancho-lateral) - 0.6rem - 2.125rem);
   z-index: 11;
   display: grid;
   place-items: center;
-  width: 2rem;
-  height: 2rem;
+  width: 2.125rem;
+  height: 1.875rem;
   padding: 0;
   background: transparent;
   border: 0;
   border-radius: 7px;
-  color: var(--tinta-2);
-  transition: left 320ms var(--suave), background 150ms, color 150ms;
+  color: var(--tinta-3);
+  transition: left 320ms var(--suave), background 150ms, color 150ms, box-shadow 150ms;
 }
 
 .boton-lateral:hover {
-  background: var(--fila-encima);
+  background: var(--cabecera-encima);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
   color: var(--tinta);
 }
 
+/* Ancho, delgado y con esquinas semi-redondas de trazo fino (usuario, 29-12).
+   22x18 en relacion 1:1 con su viewBox para que salga nitido a 1x. */
 .icono-lateral {
-  width: 20px;
-  height: 20px;
-  stroke-width: 1.4;
+  width: 22px;
+  height: 18px;
+  stroke-width: 1.15;
   transition: transform 150ms var(--suave);
 }
 
 .boton-lateral:active .icono-lateral {
-  transform: scale(0.9);
+  transform: scale(0.92);
 }
 
 /* La flecha apunta adonde ira el lateral: ‹ lo pliega y › lo trae, la misma
@@ -1185,19 +1346,20 @@ svg {
   flex: none;
   display: grid;
   place-items: center;
-  width: 2rem;
-  height: 2rem;
+  width: 2.125rem;
+  height: 1.875rem;
   margin: 0 -0.6rem 0 -0.4rem;
   padding: 0;
   background: transparent;
   border: 0;
   border-radius: 7px;
-  color: var(--tinta-2);
-  transition: background 150ms, color 150ms;
+  color: var(--tinta-3);
+  transition: background 150ms, color 150ms, box-shadow 150ms;
 }
 
 .boton-progreso:hover {
-  background: var(--fila-encima);
+  background: var(--cabecera-encima);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
   color: var(--tinta);
 }
 
@@ -5255,7 +5417,7 @@ svg {
   }
 
   .app[data-lateral="abierto"] .boton-lateral {
-    left: calc(min(85vw, var(--ancho-lateral)) - 0.6rem - 2rem);
+    left: calc(min(85vw, var(--ancho-lateral)) - 0.6rem - 2.125rem);
   }
 
   .columna {
@@ -5324,6 +5486,7 @@ svg {
   --panel-alto: rgba(255, 255, 255, 0.08);
   --fila-encima: rgba(255, 255, 255, 0.055);
   --fila-abierta: rgba(255, 255, 255, 0.09);
+  --cabecera-encima: rgba(255, 255, 255, 0.065);
   /* El de las carpetas de Claude Code al pasar: 17 de luz sobre su 31 [medido en
      su captura, 16-11]. Mas que el de una conversacion: la fila tiene que encenderse. */
   --carpeta-encima: rgba(255, 255, 255, 0.076);
@@ -5331,9 +5494,9 @@ svg {
      15,5 % y filo al 25 %), que era lo que mas pesaba del lateral: el usuario
      eligio este con la maqueta delante (19-11). */
   --nueva-fondo: rgba(255, 255, 255, 0.055);
-  --nueva-fondo-encima: rgba(255, 255, 255, 0.085);
-  --nueva-filo: rgba(255, 255, 255, 0.09);
-  --nueva-filo-encima: rgba(255, 255, 255, 0.15);
+  --nueva-fondo-encima: rgba(255, 255, 255, 0.088);
+  --nueva-filo: rgba(255, 255, 255, 0.1);
+  --nueva-filo-encima: rgba(255, 255, 255, 0.18);
   /* La chispa, blanca (usuario, 18-11: «que la estrella cambie a blanco en el
      modo oscuro»): sobre el gris, el naranja era lo unico con color. Blanca con
      un punto de gris abajo, para que se lea la forma; el halo y el brillo del
