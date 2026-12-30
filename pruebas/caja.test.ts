@@ -3036,10 +3036,21 @@ describe("pista de ver_codigo en buscar y sugerencias ante rutas mal formadas", 
     caja().escribirArchivo("src/facturacion.ts", "export const precio = 1;\n");
     caja().leidos.clear();
 
-    const lectura = caja().leerArchivo("src/facturacion.ts>");
-    expect(lectura.datos.fallo).toBe(true);
-    expect(lectura.texto).toContain("ERROR:");
-    expect(lectura.texto).toContain("`src/facturacion.ts`");
+    const lecturaComa = caja().leerArchivo("src/facturacion.ts,");
+    expect(lecturaComa.datos.fallo).toBe(true);
+    expect(lecturaComa.texto).toContain("ERROR:");
+    expect(lecturaComa.texto).toContain("`src/facturacion.ts`");
+
+    // En Windows `>` es un caracter prohibido en nombres de archivo y `resolver()` lanza
+    // con la sugerencia; fuera de Windows `leerArchivo` devuelve `fallido(...)`.
+    if (process.platform === "win32") {
+      expect(() => caja().leerArchivo("src/facturacion.ts>")).toThrow(/`src\/facturacion\.ts`/);
+    } else {
+      const lectura = caja().leerArchivo("src/facturacion.ts>");
+      expect(lectura.datos.fallo).toBe(true);
+      expect(lectura.texto).toContain("ERROR:");
+      expect(lectura.texto).toContain("`src/facturacion.ts`");
+    }
     expect(caja().leidos.size).toBe(0);
 
     const edicionRes = caja().editarArchivo("src/facturacion.ts,", { viejo: "1", nuevo: "2" });

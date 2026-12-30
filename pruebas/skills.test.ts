@@ -126,40 +126,62 @@ describe("skills del usuario (src/skills.ts)", () => {
     expect(ok48.texto).toContain("Contenido de 48 chars.");
   });
 
-  it("bloquea escapes por symlink en carpeta de skill y en SKILL.md (realpathSync)", () => {
+  it("bloquea escapes por symlink/junction en carpeta de skill y en SKILL.md (realpathSync)", () => {
     const base = tempDir("escuadron-skills-sym-");
     const afuera = tempDir("escuadron-skills-fuera-");
     writeFileSync(path.join(afuera, "SKILL.md"), "SECRETO_EXTERNO_CARPETA", "utf8");
     writeFileSync(path.join(afuera, "secreto.txt"), "SECRETO_EXTERNO_ARCHIVO", "utf8");
 
-    // 1. Carpeta del skill es symlink hacia fuera.
-    symlinkSync(afuera, path.join(base, "escape-dir"), "dir");
+    const intentarEnlaceDeArchivo = (objetivo: string, enlace: string): boolean => {
+      try {
+        symlinkSync(objetivo, enlace, "file");
+        return true;
+      } catch (error) {
+        // En Windows sin Modo Desarrollador ni administrador, crear symlinks de archivo da EPERM.
+        if (process.platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM") return false;
+        throw error;
+      }
+    };
+
+    // 1. Carpeta del skill es symlink/junction hacia fuera (junction funciona en Windows sin admin).
+    const enlaceDir = path.join(base, "escape-dir");
+    symlinkSync(afuera, enlaceDir, "junction");
+    const malos = ["escape-dir"];
 
     // 2. Carpeta real, pero SKILL.md es symlink hacia archivo externo.
     const dirEscapeArchivo = path.join(base, "escape-file");
     mkdirSync(dirEscapeArchivo, { recursive: true });
-    symlinkSync(path.join(afuera, "secreto.txt"), path.join(dirEscapeArchivo, "SKILL.md"), "file");
+    if (intentarEnlaceDeArchivo(path.join(afuera, "secreto.txt"), path.join(dirEscapeArchivo, "SKILL.md"))) {
+      malos.push("escape-file");
+    }
 
     // 3. Skill legitimo + otro que intenta apuntar al SKILL.md del vecino.
     const legitimo = crearSkill(base, "legitimo", "# Legitimo\nGuia real.\n");
     const dirVecino = path.join(base, "escape-vecino");
     mkdirSync(dirVecino, { recursive: true });
-    symlinkSync(legitimo, path.join(dirVecino, "SKILL.md"), "file");
-
-    // Ninguno de los enlaces escapados aparece en el indice.
-    expect(listarSkills(base).map((s) => s.nombre)).toEqual(["legitimo"]);
-
-    for (const malo of ["escape-dir", "escape-file", "escape-vecino"]) {
-      const r = leerSkill(malo, base);
-      expect(r.datos.fallo, malo).toBe(true);
-      expect(r.texto, malo).not.toContain("SECRETO_EXTERNO");
-      expect(r.texto, malo).not.toContain("Guia real.");
-      expect(r.texto.toLowerCase(), malo).toMatch(/enlace|fuera|bloqueado/);
+    if (intentarEnlaceDeArchivo(legitimo, path.join(dirVecino, "SKILL.md"))) {
+      malos.push("escape-vecino");
     }
 
-    const rOk = leerSkill("legitimo", base);
-    expect(rOk.datos.fallo).toBe(false);
-    expect(rOk.texto).toContain("Guia real.");
+    try {
+      // Ninguno de los enlaces escapados aparece en el indice.
+      expect(listarSkills(base).map((s) => s.nombre)).toEqual(["legitimo"]);
+
+      for (const malo of malos) {
+        const r = leerSkill(malo, base);
+        expect(r.datos.fallo, malo).toBe(true);
+        expect(r.texto, malo).not.toContain("SECRETO_EXTERNO");
+        expect(r.texto, malo).not.toContain("Guia real.");
+        expect(r.texto.toLowerCase(), malo).toMatch(/enlace|fuera|bloqueado/);
+      }
+
+      const rOk = leerSkill("legitimo", base);
+      expect(rOk.datos.fallo).toBe(false);
+      expect(rOk.texto).toContain("Guia real.");
+    } finally {
+      // Quitar la junction antes del borrado del temporal en afterEach (evita bloqueos en Windows).
+      rmSync(enlaceDir, { recursive: true, force: true });
+    }
   });
 
   it("sanea controles, saltos de linea y caracteres bidi en el indice y respeta los topes (30 / 2.400 chars)", () => {
