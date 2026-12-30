@@ -312,19 +312,37 @@ describe("volver a un punto", () => {
     expect(p.apagado).toBe(false);
   });
 
-  it("un .env que el usuario ignora en su git tambien vuelve", () => {
-    // [medido, 12-09-2026] Los archivos del `.gitignore` del usuario no
-    // entraban en el punto: `.env` borrado -> deshacer -> seguia sin estar.
-    // Es justo el archivo que no se puede regenerar: son sus claves.
+  it("no duplica secretos (.env, claves) en el repo sombra, pero conserva .env.example y no borra .env al deshacer (Hallazgo #11)", () => {
+    // Hallazgo #11: las herramientas ya impiden editar/borrar secretos, y copiarlos
+    // con `git add -f` dejaba copias en claro acumuladas en el historial sombra.
     escribir(".gitignore", ".env\n");
     escribir(".env", "CLAVE=de-verdad\n");
+    escribir("privada.pem", "-----BEGIN PRIVATE KEY-----\n");
+    escribir("config/secrets.json", '{"token":"secreto"}\n');
+    escribir(".env.example", "CLAVE=\n");
     escribir("a.ts", "a\n");
     const p = nuevos();
     const punto = p.crear("antes")!;
-    rmSync(path.join(trabajo, ".env"));
 
+    // El arbol guardado en el repo sombra NO debe contener ningun archivo secreto.
+    const rastreados = spawnSync("git", ["--git-dir", p.almacen, "ls-tree", "-r", "--name-only", punto], {
+      encoding: "utf8",
+    }).stdout.split(/\r?\n/).filter(Boolean);
+    expect(rastreados).not.toContain(".env");
+    expect(rastreados).not.toContain("privada.pem");
+    expect(rastreados).not.toContain("config/secrets.json");
+    expect(rastreados).toContain(".env.example");
+    expect(rastreados).toContain("a.ts");
+
+    // Al deshacer, `.env` y `privada.pem` siguen intactos en disco (clean no borra excluidos)
+    // y `.env.example` + `a.ts` si se restauran.
+    escribir("a.ts", "cambiado\n");
+    escribir(".env.example", "ROTO=\n");
     expect(p.volverA(punto)).toBeTruthy();
     expect(leer(".env").toString()).toBe("CLAVE=de-verdad\n");
+    expect(leer("privada.pem").toString()).toContain("BEGIN PRIVATE KEY");
+    expect(leer(".env.example").toString()).toBe("CLAVE=\n");
+    expect(leer("a.ts").toString()).toBe("a\n");
   });
 
   it("lo de .vscode tambien vuelve: es configuracion del usuario, no basura regenerable", () => {

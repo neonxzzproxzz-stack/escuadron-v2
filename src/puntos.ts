@@ -22,7 +22,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -66,12 +66,31 @@ const BASURA = [
 ];
 
 /**
+ * Patrones de secretos excluidos del repo sombra (Hallazgo #11): las herramientas
+ * ya bloquean editar/borrar secretos, y copiarlos al almacen en `%LOCALAPPDATA%`
+ * acumulaba copias en claro fuera del proyecto. Las plantillas (`.env.example`,
+ * `.sample`, `.template`, `.dist`, `.md`) siguen rastreadas como en `esSecreto`.
+ */
+const SECRETOS_EXCLUIDOS = [
+  ".env", ".env.*", "*.env",
+  "*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "*.jks", "*.ppk",
+  "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
+  ".npmrc", ".pypirc", ".netrc", "_netrc", ".htpasswd",
+  "credentials", "credentials.json", "secrets.json", "*.secrets",
+  "service-account*.json",
+  "!*.example", "!*.sample", "!*.template", "!*.dist", "!*.md",
+];
+
+const EXCLUSIONES = [...BASURA, ...SECRETOS_EXCLUIDOS].join("\n") + "\n";
+
+/**
  * Lo que el repositorio en la sombra lleva en CADA orden. Se pasa por la linea
  * de ordenes y no se configura en el repositorio, para que nada de la maquina
  * del usuario lo pueda cambiar.
  *
  * - **Identidad fija.** Si el usuario no tiene `user.name` puesto, git se niega
  *   a confirmar, y eso no puede tumbar el deshacer.
+ * - **`core.fsmonitor=false`.** Evita lanzar monitores de configuracion global/repo.
  * - **`core.autocrlf=false`.** [medido, 12-09-2026] Git para Windows trae
  *   `autocrlf=true` a nivel de SISTEMA y el repositorio en la sombra lo
  *   heredaba: un archivo LF volvia de deshacer convertido a CRLF. El v1 tiene
@@ -93,6 +112,7 @@ const OPCIONES = [
   "-c", "user.name=escuadron",
   "-c", "user.email=escuadron@local",
   "-c", "commit.gpgsign=false",
+  "-c", "core.fsmonitor=false",
   "-c", "core.autocrlf=false",
   "-c", "core.safecrlf=false",
   "-c", "core.quotepath=false",
@@ -250,28 +270,23 @@ export class Puntos implements RedDeSeguridad {
   }
 
   /**
-   * Prepara TODO lo que hay en la carpeta, tambien sus archivos de claves.
-   *
-   * `add -A` respeta el `.gitignore` del usuario, y el `.env` esta en todos.
-   * [medido, 12-09-2026] Borrado el `.env` y deshecho el turno, el `.env`
-   * seguia sin estar: justo el archivo que no se regenera, porque son sus
-   * claves. Se fuerzan solo los secretos de la raiz, decididos por el mismo
-   * `esSecreto` que los tapa al leer, y no todo lo ignorado: lo que un
-   * `.gitignore` ignora suele ser pesado (datos, logs, caches), y meterlo haria
-   * cada punto tan lento como el primero.
+   * Prepara la carpeta excluyendo secretos (`esSecreto`): las herramientas ya
+   * prohiben editar, mover o borrar secretos, y duplicarlos en el almacen sombra
+   * dejaba copias en claro fuera del proyecto (Hallazgo #11). Como estan en
+   * `info/exclude`, `git clean -qfd` al deshacer tampoco los toca.
    */
   private preparar(espera = ESPERA): { codigo: number; error: string } {
     const todo = this.orden(["add", "-A"], espera);
     if (todo.codigo !== 0) return todo;
-    let secretos: string[] = [];
-    try {
-      secretos = readdirSync(this.raiz, { withFileTypes: true })
-        .filter((e) => e.isFile() && esSecreto(e.name))
-        .map((e) => e.name);
-    } catch {
-      /* sin poder listar no hay secretos que forzar: se sigue con lo de git */
-    }
-    return secretos.length ? this.orden(["add", "-f", "--", ...secretos], espera) : todo;
+    // Salvaguarda adicional por si un secreto entro por mayusculas (`.ENV` en Linux)
+    // o venia rastreado de un almacen sombra anterior.
+    const rastreados = this.orden(["ls-files", "--cached", "-z"], espera);
+    if (rastreados.codigo !== 0) return todo;
+    const secretos = rastreados.salida
+      .split("\0")
+      .filter((r) => r !== "" && esSecreto(r));
+    if (!secretos.length) return todo;
+    return this.orden(["rm", "--cached", "--quiet", "--ignore-unmatch", "--", ...secretos], espera);
   }
 
   /**
@@ -298,14 +313,14 @@ export class Puntos implements RedDeSeguridad {
     const espera = this.estrenado ? ESPERA : this.topePrimerPunto;
     try {
       if (!this.estrenado) {
-        mkdirSync(this.almacen, { recursive: true });
+        mkdirSync(this.almacen, { recursive: true, mode: 0o700 });
         const iniciado = this.orden(["init", "-q"]);
         if (iniciado.codigo !== 0) return this.fallo("preparar", iniciado.error);
         // La lista va en `info/exclude` y no en un `.gitignore`: el `.gitignore`
         // seria un archivo nuevo en la carpeta del usuario, y no venimos a
         // dejarle cosas.
-        mkdirSync(path.join(this.almacen, "info"), { recursive: true });
-        writeFileSync(path.join(this.almacen, "info", "exclude"), BASURA.join("\n") + "\n", "utf8");
+        mkdirSync(path.join(this.almacen, "info"), { recursive: true, mode: 0o700 });
+        writeFileSync(path.join(this.almacen, "info", "exclude"), EXCLUSIONES, "utf8");
       }
 
       const preparado = this.preparar(espera);

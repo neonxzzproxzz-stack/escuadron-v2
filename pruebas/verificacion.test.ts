@@ -188,3 +188,55 @@ describe("verificacion de cierre en el bucle", () => {
     expect(deTipo(eventos, "aviso").some((a) => a.texto.includes("archivos temporales"))).toBe(false);
   });
 });
+
+describe("deteccion automatica de comando de verificacion (package.json / pyproject.toml)", () => {
+  it("detecta npm test en package.json real, ignora placeholder por defecto y cae a typecheck/tipos", async () => {
+    const { detectarVerificacionDelProyecto } = await import("../src/verificacion.js");
+
+    const vacia = carpetaTemp({});
+    expect(detectarVerificacionDelProyecto(vacia)).toBeNull();
+
+    const conTest = carpetaTemp({
+      "package.json": JSON.stringify({ name: "app", scripts: { test: "vitest run" } }),
+    });
+    expect(detectarVerificacionDelProyecto(conTest)).toBe("npm test");
+
+    const placeholder = carpetaTemp({
+      "package.json": JSON.stringify({
+        name: "app",
+        scripts: { test: 'echo "Error: no test specified" && exit 1' },
+      }),
+    });
+    expect(detectarVerificacionDelProyecto(placeholder)).toBeNull();
+
+    const soloTipos = carpetaTemp({
+      "package.json": JSON.stringify({
+        name: "app",
+        scripts: { test: 'echo "Error: no test specified" && exit 1', typecheck: "tsc --noEmit" },
+      }),
+    });
+    expect(detectarVerificacionDelProyecto(soloTipos)).toBe("npm run typecheck");
+
+    // Si escuadron.json prohibe `correr(npm *)`, no lo propone.
+    expect(detectarVerificacionDelProyecto(conTest, ["correr(npm *)"])).toBeNull();
+  });
+
+  it("detecta pytest en pyproject.toml o pytest.ini y lo propone en el sistema si no hay verificar explicito", async () => {
+    const { detectarVerificacionDelProyecto } = await import("../src/verificacion.js");
+
+    const py = carpetaTemp({
+      "pyproject.toml": "[tool.pytest.ini_options]\ntestpaths = ['tests']\n",
+    });
+    expect(detectarVerificacionDelProyecto(py)).toBe("pytest");
+
+    const ini = carpetaTemp({ "pytest.ini": "[pytest]\n" });
+    expect(detectarVerificacionDelProyecto(ini)).toBe("pytest");
+
+    // En el bucle, propone el comando detectado en el sistema sin imponerlo como freno duro.
+    const caja = new Caja(py);
+    const modelo = new ModeloDeMentira(contesta("Hola."));
+    await new Conversacion(caja, modelo.pedir, "(de mentira)").turno("hola");
+    expect(modelo.sistema).toContain("pytest");
+    expect(modelo.sistema).toContain("escuadron.json");
+  });
+});

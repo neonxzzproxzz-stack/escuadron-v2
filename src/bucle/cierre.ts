@@ -966,6 +966,8 @@ export interface EstadoDeCierre {
   pendienteVerificarProyecto: boolean;
   frenadoPorProyecto: boolean;
   frenadoPorBasura: boolean;
+  /** Ultima foto de basura temporal en git al evaluar cierre; evita doble `git status`. */
+  basuraPendiente: string[] | null;
   /** Freno determinista de compilador/sintaxis al cerrar (Capa A), tambien de una vez. */
   frenadoPorVision: boolean;
   /** Errores nuevos de Capa A pendientes al cerrar para avisar a la persona si cierra sin arreglarlos. */
@@ -991,6 +993,7 @@ export function crearEstadoDeCierre(verificarProyecto: string | null): EstadoDeC
     pendienteVerificarProyecto: false,
     frenadoPorProyecto: false,
     frenadoPorBasura: false,
+    basuraPendiente: null,
     frenadoPorVision: false,
     erroresDeVisionPendientes: [],
     frenadoTrasUnFallo: false,
@@ -1051,6 +1054,7 @@ export async function evaluarFrenoDeCierre(estado: EstadoDeCierre, ctx: Contexto
   }
   if (!estado.frenadoPorBasura) {
     const basura = ctx.basuraNueva();
+    estado.basuraPendiente = basura;
     if (basura.length > 0) {
       estado.frenadoPorBasura = true;
       return frenoPorBasuraGit(basura);
@@ -1086,7 +1090,8 @@ export function avisosDeCierre(estado: EstadoDeCierre, basuraNueva: () => string
       `El turno cierra con ${estado.erroresDeVisionPendientes.length} error(es) de compilacion/sintaxis nuevos: ${lista}${mas}.`,
     );
   }
-  const basura = basuraNueva();
+  const basura = estado.basuraPendiente ?? basuraNueva();
+  estado.basuraPendiente = basura;
   if (basura.length > 0) {
     const lista = basura.slice(0, 8).join(", ") + (basura.length > 8 ? ` y ${basura.length - 8} mas` : "");
     avisos.push(`Al cerrar quedaron archivos temporales sin rastrear en git: ${lista}.`);
@@ -1108,6 +1113,16 @@ export function registrarEfectoDeVerificacion(
   const enSegundoPlano = datos.correr?.segundoPlano === true;
   const comando = String(crudos["comando"] ?? "");
   const ruta = String(crudos["ruta"] ?? "");
+  if (
+    nombre === "correr" ||
+    nombre === "escribir_archivo" ||
+    nombre === "editar_archivo" ||
+    nombre === "mover" ||
+    nombre === "borrar"
+  ) {
+    // Cualquier herramienta que pueda tocar el disco invalida la foto cacheada de basura git.
+    estado.basuraPendiente = null;
+  }
   if (nombre === "correr") {
     const clase = clasificarVerificacion(comando);
     // Sin codigo no se apunta nada: lo que paso a segundo plano sigue corriendo,

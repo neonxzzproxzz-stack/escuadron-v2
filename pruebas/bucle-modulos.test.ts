@@ -242,6 +242,40 @@ describe("bucle/cierre.ts", () => {
     expect(resumenYaEnsenadoAlCerrar("Hecho.", "  Hecho.  ")).toBe(true);
     expect(resumenYaEnsenadoAlCerrar("Hecho.", "Paso previo.")).toBe(false);
   });
+
+  it("reutiliza la lectura de basuraNueva entre evaluarFrenoDeCierre y avisosDeCierre sin doble git status (Hallazgo #12)", async () => {
+    const estado = crearEstadoDeCierre(null);
+    let llamadas = 0;
+    let archivosBasura: string[] = [];
+    const basuraNueva = (): string[] => {
+      llamadas++;
+      return archivosBasura;
+    };
+
+    // 1. Cierre limpio: evaluarFrenoDeCierre consulta una vez y avisosDeCierre reutiliza el resultado.
+    expect(await evaluarFrenoDeCierre(estado, { via: "terminar", paso: 1, maxPasos: 10, basuraNueva })).toBeNull();
+    expect(avisosDeCierre(estado, basuraNueva)).toEqual([]);
+    expect(llamadas).toBe(1);
+
+    // 2. Con basura: frena una vez (1 llamada), borra la basura (invalida cache) y al cerrar vuelve a leer una sola vez.
+    const estado2 = crearEstadoDeCierre(null);
+    llamadas = 0;
+    archivosBasura = ["debug.tmp"];
+    const freno = await evaluarFrenoDeCierre(estado2, { via: "terminar", paso: 1, maxPasos: 10, basuraNueva });
+    expect(freno).toContain("debug.tmp");
+    expect(llamadas).toBe(1);
+
+    // Sin mutaciones entre medias, cerrar a la segunda reutiliza la misma lectura (0 llamadas extra).
+    expect(await evaluarFrenoDeCierre(estado2, { via: "terminar", paso: 2, maxPasos: 10, basuraNueva })).toBeNull();
+    expect(avisosDeCierre(estado2, basuraNueva)).toHaveLength(1);
+    expect(llamadas).toBe(1);
+
+    // Si borra el temporal tras el freno, registrarEfectoDeVerificacion invalida la foto y avisosDeCierre ve limpio.
+    archivosBasura = [];
+    registrarEfectoDeVerificacion(estado2, "borrar", { ruta: "debug.tmp" }, bien("ok").datos);
+    expect(avisosDeCierre(estado2, basuraNueva)).toEqual([]);
+    expect(llamadas).toBe(2);
+  });
 });
 
 describe("bucle/puertas.ts", () => {

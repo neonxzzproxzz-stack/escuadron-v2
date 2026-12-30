@@ -651,25 +651,36 @@ export const HERRAMIENTAS = {
       "verificados de build/test/tipos, trampas no obvias del proyecto o peculiaridades del entorno que " +
       "ahorren tiempo en futuras sesiones. Actualiza o borra notas obsoletas si el codigo cambio. " +
       "Nunca guardes claves ni secretos.",
-    args: z.object({
-      accion: z.enum(["listar", "guardar", "borrar"]).describe("que hacer con la memoria del proyecto"),
-      id: z
-        .string()
-        .optional()
-        .describe('slug corto en minusculas (ej: "test-cmd", "trampa-windows"); obligatorio en guardar y borrar'),
-      categoria: z
-        .enum(CATEGORIAS_MEMORIA)
-        .optional()
-        .describe("obligatorio en guardar: comando, trampa, arquitectura o entorno"),
-      texto: z
-        .string()
-        .optional()
-        .describe(`obligatorio en guardar: hecho concreto en una linea (max. ${TOPE_TEXTO_NOTA} caracteres)`),
-      ancla: z
-        .string()
-        .optional()
-        .describe("opcional en guardar: ruta relativa de un archivo clave para detectar si la nota caduca"),
-    }),
+    args: z
+      .object({
+        accion: z.enum(["listar", "guardar", "borrar"]).describe("que hacer con la memoria del proyecto"),
+        id: z
+          .string()
+          .optional()
+          .describe('slug corto en minusculas (ej: "test-cmd", "trampa-windows"); obligatorio en guardar y borrar'),
+        categoria: z
+          .enum(CATEGORIAS_MEMORIA)
+          .optional()
+          .describe("obligatorio en guardar: comando, trampa, arquitectura o entorno"),
+        texto: z
+          .string()
+          .optional()
+          .describe(`obligatorio en guardar: hecho concreto en una linea (max. ${TOPE_TEXTO_NOTA} caracteres)`),
+        ancla: z
+          .string()
+          .optional()
+          .describe("opcional en guardar: ruta relativa de un archivo clave para detectar si la nota caduca"),
+      })
+      .superRefine((a, ctx) => {
+        if (a.accion === "borrar" && !a.id) {
+          ctx.addIssue({ code: "custom", path: ["id"], message: "`borrar` necesita `id`: el slug de la nota a eliminar" });
+        }
+        if (a.accion === "guardar") {
+          if (!a.id) ctx.addIssue({ code: "custom", path: ["id"], message: "`guardar` necesita `id`" });
+          if (!a.categoria) ctx.addIssue({ code: "custom", path: ["categoria"], message: "`guardar` necesita `categoria`" });
+          if (!a.texto) ctx.addIssue({ code: "custom", path: ["texto"], message: "`guardar` necesita `texto`" });
+        }
+      }),
     soloLee: true,
   },
 

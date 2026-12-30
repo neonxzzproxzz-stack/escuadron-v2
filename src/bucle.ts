@@ -57,7 +57,12 @@ import type { FuenteDeSkills } from "./skills.js";
 import { ejecutarExplorar, explorarApagado } from "./subagente.js";
 import type { ProfundidadDeExplorar } from "./subagente.js";
 import { Contador, describir, describirAlCortar } from "./uso.js";
-import { comandoCumpleVerificacion, detectarBasuraAlCerrar, sinRastrearEnGit } from "./verificacion.js";
+import {
+  comandoCumpleVerificacion,
+  detectarBasuraAlCerrar,
+  detectarVerificacionDelProyecto,
+  sinRastrearEnGit,
+} from "./verificacion.js";
 import { analizarUrl, leerUrl, webApagada } from "./web.js";
 
 import {
@@ -323,6 +328,12 @@ export class Conversacion implements Motor {
    * conversacion. Solo restringen: ver `permisos.ts`.
    */
   private reglas: Reglas | null = null;
+  /**
+   * Comando de verificacion propuesto automaticamente (package.json / pyproject.toml)
+   * cuando `escuadron.json` no fija `verificar`. Se detecta una vez por conversacion
+   * para no mover `mensajes[0]`.
+   */
+  private verificarDetectado: string | null | undefined = undefined;
   /**
    * El contador del turno en marcha, si hay una peticion al modelo a medias y
    * si ya se ejecuto algo que no solo lee.
@@ -694,6 +705,7 @@ export class Conversacion implements Motor {
     // la huella del mapa limpiamente y sella su prefijo con el modelo vigente.
     this.huellaMapa = null;
     this.prefijoSellado = null;
+    this.verificarDetectado = undefined;
     this.carpetasAnunciadas.clear();
     this.memoriaModificadaEnSesion = false;
   }
@@ -705,6 +717,7 @@ export class Conversacion implements Motor {
       raiz: this.caja.raiz,
       carpetasPermitidas: this.caja.carpetasPermitidas,
       reglas: this.reglas,
+      verificarDetectado: this.verificarDetectado ?? null,
       oficio: this.oficio,
       memoriaProyecto: this.memoriaProyecto,
       skillsUsuario: this.skillsUsuario,
@@ -822,23 +835,20 @@ export class Conversacion implements Motor {
       return bien(this.almacenDeMemoria.listar(this.caja.raiz));
     }
     if (mArgs.accion === "borrar") {
-      if (!mArgs.id) return fallido("ERROR: `borrar` necesita `id`: el slug de la nota a eliminar.");
-      const borro = this.almacenDeMemoria.borrar(this.caja.raiz, mArgs.id);
+      const id = mArgs.id!;
+      const borro = this.almacenDeMemoria.borrar(this.caja.raiz, id);
       if (borro) {
         if (dinamico) this.memoriaProyecto = null;
         else this.memoriaModificadaEnSesion = true;
       }
       return borro
-        ? bien(`Nota '${mArgs.id}' borrada de la memoria del proyecto.`)
-        : fallido(`ERROR: no existe ninguna nota con id '${mArgs.id}' en la memoria de este proyecto.`);
-    }
-    if (!mArgs.id || !mArgs.categoria || !mArgs.texto) {
-      return fallido("ERROR: `guardar` necesita `id`, `categoria` y `texto`.");
+        ? bien(`Nota '${id}' borrada de la memoria del proyecto.`)
+        : fallido(`ERROR: no existe ninguna nota con id '${id}' en la memoria de este proyecto.`);
     }
     const guardado = this.almacenDeMemoria.guardar(this.caja.raiz, {
-      id: mArgs.id,
-      categoria: mArgs.categoria,
-      texto: mArgs.texto,
+      id: mArgs.id!,
+      categoria: mArgs.categoria!,
+      texto: mArgs.texto!,
       ...(mArgs.ancla !== undefined ? { ancla: mArgs.ancla } : {}),
       origen: "agente",
     });
@@ -846,7 +856,7 @@ export class Conversacion implements Motor {
     if (dinamico) this.memoriaProyecto = null;
     else this.memoriaModificadaEnSesion = true;
     return bien(
-      `Nota '${mArgs.id}' ${guardado.accion} en la memoria del proyecto (${guardado.total} nota(s) guardadas).`,
+      `Nota '${mArgs.id!}' ${guardado.accion} en la memoria del proyecto (${guardado.total} nota(s) guardadas).`,
     );
   }
 
@@ -933,6 +943,9 @@ export class Conversacion implements Motor {
     // Las reglas de `escuadron.json` se releen al empezar cada turno y antes de
     // cada herramienta: si el usuario edita el archivo en disco, se obedece al acto.
     const reglas = this.reglasActuales();
+    if (this.verificarDetectado === undefined) {
+      this.verificarDetectado = detectarVerificacionDelProyecto(this.caja.raiz, reglas.deny);
+    }
 
     // Como las notas: una vez por conversacion y al cambiar de modelo, y se dice.
     if (this.fuenteDeOficio && this.oficioDe !== this.modelo) {

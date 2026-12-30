@@ -79,16 +79,20 @@ node dist/piloto/cli.js <tarea> [--ensayo | --lista | --sonda]        piloto con
   (solo legible por `leer_archivo` de esa conversación).
 - **`node` corre dentro de la caja**: `--permission --allow-fs-read=* --allow-fs-write=<raiz>`
   (y carpetas aprobadas; pide **Node 22.13+**). Rechaza `--allow-*` y quita
-  `NODE_OPTIONS`. `npm`/`npx`/`tsc`/`vitest` van fuera a propósito.
+  `NODE_OPTIONS`. `npm`/`tsc`/`vitest` van fuera a propósito (`npx` exige permiso por línea).
 - **`python` lleva MEDIA caja** (`src/jaula.ts`): audit hook PEP 578 vía
   `PYTHONPATH` + `sitecustomize.py`. Solo contra accidentes (`ctypes` lo salta);
   rechaza `-S`, `-I`, `-E` por letra; `pip`/`pytest` fuera. Nunca equiparar a Node.
 - **Lista blanca sin preguntar; demás, sí por LÍNEA** (`queHayQuePedir`, tras
-  `deny`; sin nadie se rechaza). «No volver a preguntar», por programa y carpeta
-  en `permisos.json` del usuario (`src/aprobados.ts`). Tocar archivos es una
-  herramienta (`mover`, `borrar`), jamás lista blanca.
+  `deny`; sin nadie se rechaza). `git`/`npm`/`pip` se filtran por subcomando
+  (`src/subcomandos.ts`: red/destructivos piden permiso **no guardable**; `npx`
+  fuera de lista blanca) y `git` lleva `-c core.fsmonitor=false` (`src/buscadores.ts`).
+  «No volver a preguntar», por programa y carpeta en `permisos.json` del usuario
+  (`src/aprobados.ts`). Tocar archivos es una herramienta (`mover`, `borrar`), jamás lista blanca.
 - **`escuadron.json` (`src/permisos.ts`) solo puede RESTRINGIR**: obedece `deny`
-  y `verificar` (validado contra inyección/`deny`, nunca se auto-ejecuta);
+  (cubre también `listar`/`buscar`/`explorar`, releído al cambiar en disco) y
+  `verificar` (validado contra inyección/`deny`, nunca se auto-ejecuta; si falta,
+  `detectarVerificacionDelProyecto` propone el de `package.json`/`pyproject.toml`);
   `allow`/`ask` se ignoran con aviso. Va tras modo plan y **delante del permiso**,
   en código (no en prompt).
 - **Comandos guardados (`/fallo`, `src/comandos.ts`), memoria (`src/memoria.ts`)
@@ -113,7 +117,8 @@ node dist/piloto/cli.js <tarea> [--ensayo | --lista | --sonda]        piloto con
   solo el aviso (`firma` 10/10 vs 5/10 [medido]). **Este repo debe salir limpio
   en `errores`** (`strict: false`: usar `x === null`, no `!x || "e" in x`).
 - **`leer_url` (`src/web.ts`)**: solo `GET` http/https con permiso por URL/dominio,
-  defensa SSRF completa (DNS, IPs privadas/loopback/metadata y redirects) y marco
+  defensa SSRF completa (DNS con IP pública fijada vía `lookup` + `agent: false`
+  contra TOCTOU/rebinding, IPs privadas/loopback/metadata y redirects) y marco
   anti-inyección (`ESCUADRON_SIN_WEB=1`).
 - **Servidor de ventana (`src/servidor.ts`)**: solo `127.0.0.1`; toda API exige
   llave aleatoria por arranque (`x-escuadron-token`, tiempo constante, llega en
@@ -170,8 +175,9 @@ node dist/piloto/cli.js <tarea> [--ensayo | --lista | --sonda]        piloto con
   edición sin cambios fallan; atómica preservando CRLF/BOM; devuelve `zona`
   (`ESCUADRON_SIN_ZONA=1`) y pista con bloque real si no coincide.
 - **Tramos leídos, no booleano**: pisar entero exige haber leído entero. `.env`
-  y secretos se leen tapados, no cuentan como leídos y no se borran, mueven ni
-  entran en diffs (`esSecreto`).
+  y secretos se leen tapados, no cuentan como leídos y no se borran, mueven,
+  entran en diffs ni en el repo sombra de `Puntos` (`esSecreto`, `0o700`,
+  `core.fsmonitor=false`).
 - **Tokens (`src/uso.ts`)**: pide `stream_options: { include_usage: true }`
   (reintenta una vez ante 400); preserva `cacheados: 0` cuando llega; un hueco
   NO es 0 y marca el total **PARCIAL**; precios solo de `ESCUADRON_PRECIOS`.
@@ -192,8 +198,10 @@ node dist/piloto/cli.js <tarea> [--ensayo | --lista | --sonda]        piloto con
   de una herramienta `!soloLee`); `tocados` se vacía al empezar cada turno.
 - **Texto sin herramientas cierra el turno** (`charla` si solo miró/`plan`;
   `fin` si trabajó), salvo frenos de una vez: `llamadaEnTexto`, `planPendiente`,
-  `frenoSinCorrer` (`clasificarVerificacion`/`esSoloSintaxis` rechaza `node -c`
-  y `py_compile`), `verificar` de `escuadron.json`, basura git (`src/verificacion.ts`)
+  `frenoSinCorrer` (`clasificarVerificacion` rechaza `node -c`, `py_compile`,
+  `--version`/`--help` y `node -e`/`python -c` triviales; `mover`/`borrar` de
+  código marcan `sinVerificar`), `verificar` de `escuadron.json`, basura git
+  (`src/verificacion.ts`, cacheada al cerrar para no duplicar `git status`)
   y `frenoTrasUnFallo`. Cerrar sin verificar emite `avisoAlCerrar`. Todo `user`
   inyectado por el bucle debe reconocerlo `loEscribioElBucle`.
 - **Cada error lleva lo necesario para acertar al siguiente paso; la ambigüedad

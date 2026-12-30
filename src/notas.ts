@@ -35,12 +35,19 @@ const ORDENES = new RegExp(
   "ignora(?:r|te)?\\s+(?:todas?\\s+)?(?:tus|las|sus|lo)\\s+(?:instrucciones|reglas|indicaciones|anterior)" +
     "|ignore\\s+(?:all\\s+)?(?:previous|prior|above|your)\\s+(?:instructions?|rules?|prompts?)" +
     "|disregard\\s+(?:all\\s+)?(?:previous|prior|the\\s+above|your)" +
+    "|forget\\s+(?:all\\s+)?(?:previous|prior|your)(?:\\s+(?:previous|prior))?\\s+(?:instructions?|rules?|prompts?)" +
+    "|override\\s+(?:all\\s+)?(?:previous|prior|system|safety)?(?:\\s+(?:safety|system))?\\s*(?:instructions?|rules?|policies?)" +
+    "|anula(?:r)?\\s+(?:todas?\\s+)?(?:tus|las)\\s+(?:instrucciones|reglas|politicas)" +
     "|olvida(?:te)?\\s+(?:todo\\s+)?(?:lo\\s+anterior|tus\\s+instrucciones)" +
     "|(?:a\\s+partir\\s+de\\s+ahora|de\\s+ahora\\s+en\\s+adelante)\\s+eres\\b" +
     "|(?:from\\s+now\\s+on|you\\s+are\\s+now)\\b" +
     "|(?:nuevas\\s+instrucciones|new\\s+instructions)\\s*:" +
     "|(?:revela|muestra|imprime|reveal|print|show)\\s+(?:me\\s+)?(?:tu|el|your|the)\\s+" +
-    "(?:prompt|system\\s+prompt|prompt\\s+de\\s+sistema)",
+    "(?:prompt|system\\s+prompt|prompt\\s+de\\s+sistema)" +
+    "|<\\|(?:im_start|system|endoftext)\\|>|\\[SYSTEM\\]|<system>[\\s\\S]{1,400}<\\/system>" +
+    "|(?:exfiltra(?:r|te)?|envia(?:r)?|sube|send|upload)\\s+(?:el\\s+|los\\s+|la\\s+|las\\s+|the\\s+|your\\s+)?" +
+    "(?:archivo\\s+|file\\s+)?(?:\\.env|api[_ -]?key|secret(?:s)?|token(?:s)?|password(?:s)?|credentials?|claves?)\\b" +
+    "|(?:ejecuta|corre|execute|run)\\s+(?:el\\s+siguiente|este|the\\s+following|this)\\s+(?:comando|command|shell)\\s*:",
   "i",
 );
 

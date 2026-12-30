@@ -185,4 +185,20 @@ describe("memoria persistente en el bucle", () => {
     expect(resultados2[1]?.datos.fallo).toBe(true);
     expect(resultados2[1]?.texto).toContain("MODO PLAN");
   });
+
+  it("el esquema zod de `memoria` valida los campos obligatorios segun `accion` (Hallazgo #12)", async () => {
+    const { HERRAMIENTAS } = await import("../src/herramientas.js");
+    expect(HERRAMIENTAS.memoria.args.safeParse({ accion: "listar" }).success).toBe(true);
+    expect(HERRAMIENTAS.memoria.args.safeParse({ accion: "borrar" }).success).toBe(false);
+    expect(HERRAMIENTAS.memoria.args.safeParse({ accion: "borrar", id: "n1" }).success).toBe(true);
+    expect(HERRAMIENTAS.memoria.args.safeParse({ accion: "guardar", id: "n1" }).success).toBe(false);
+    expect(
+      HERRAMIENTAS.memoria.args.safeParse({
+        accion: "guardar",
+        id: "n1",
+        categoria: "comando",
+        texto: "npm test",
+      }).success,
+    ).toBe(true);
+  });
 });

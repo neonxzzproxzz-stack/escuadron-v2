@@ -127,6 +127,7 @@ export interface DatosDeSistema {
   raiz: string;
   carpetasPermitidas: readonly string[];
   reglas: Reglas | null;
+  verificarDetectado?: string | null;
   oficio: string;
   memoriaProyecto: string | null;
   skillsUsuario?: string | null;
@@ -161,7 +162,10 @@ export function construirSistemaInmutable(datos: DatosDeSistema): string {
     (datos.reglas !== null && datos.reglas.verificar
       ? `\n\nEste proyecto declara en \`${NOMBRE_REGLAS}\` su comando de verificacion: \`${datos.reglas.verificar}\`. ` +
         `Cuando modifiques archivos fuera del modo plan, correlo con \`correr\` y comprueba salida 0 antes de cerrar.`
-      : "") +
+      : datos.verificarDetectado
+        ? `\n\nComando de verificacion detectado en el proyecto: \`${datos.verificarDetectado}\` ` +
+          `(se puede fijar en \`${NOMBRE_REGLAS}\` como \`"verificar"\`; usalo con \`correr\` para comprobar tus cambios).`
+        : "") +
     // Detras de quien es y de sus reglas, y antes de las notas: lo aprendido no
     // pasa por encima de nada, y lo del proyecto sigue siendo lo ultimo que lee.
     datos.oficio +
@@ -208,7 +212,10 @@ export function construirSistemaDinamico(
     (!datos.soloPlan && datos.reglas !== null && datos.reglas.verificar
       ? `\n\nEste proyecto declara en \`${NOMBRE_REGLAS}\` su comando de verificacion: \`${datos.reglas.verificar}\`. ` +
         `Tras modificar archivos, correlo con \`correr\` y comprueba salida 0 antes de cerrar.`
-      : "") +
+      : !datos.soloPlan && datos.verificarDetectado
+        ? `\n\nComando de verificacion detectado en el proyecto: \`${datos.verificarDetectado}\` ` +
+          `(se puede fijar en \`${NOMBRE_REGLAS}\` como \`"verificar"\`; usalo con \`correr\` para comprobar tus cambios).`
+        : "") +
     // Detras de quien es y de sus reglas, y antes de las notas: lo aprendido no
     // pasa por encima de nada, y lo del proyecto sigue siendo lo ultimo que lee.
     datos.oficio +

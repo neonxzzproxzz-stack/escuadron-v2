@@ -14,12 +14,13 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { entornoSinClaves } from "./caja.js";
 import { resolverEjecutable } from "./comando.js";
 import { PLAZO_GIT_MS } from "./lectura.js";
+import { reglaQueBloquea } from "./permisos.js";
 import { ErrorDeShell, analizar, literal } from "./shell.js";
 
 /** `ESCUADRON_SIN_VERIFICACION_GIT=1` apaga la comprobacion de basura en git al cerrar. */
@@ -206,4 +207,59 @@ export function frenoPorBasuraGit(basura: string[]): string {
     `${muestra}. Si los creaste solo para probar o depurar, borralos con \`borrar\` antes de cerrar; ` +
     `si forman parte intencional del trabajo, vuelve a llamar a \`terminar\` explicando por que se quedan.`
   );
+}
+
+const TOPE_MANIFIESTO = 64 * 1024;
+const SCRIPTS_SECUNDARIOS = ["todo", "typecheck", "tipos", "check"] as const;
+
+function leerTextoSeguro(ruta: string): string | null {
+  try {
+    const st = statSync(ruta, { throwIfNoEntry: false });
+    if (!st || !st.isFile() || st.size > TOPE_MANIFIESTO) return null;
+    return readFileSync(ruta, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Detecta un comando de verificacion seguro desde `package.json` o `pyproject.toml`/
+ * `pytest.ini` para proponerlo al modelo cuando el proyecto no declara `"verificar"`
+ * en `escuadron.json`. Jamas se auto-ejecuta ni amplia permisos; si `deny` lo prohibe,
+ * devuelve `null`.
+ */
+export function detectarVerificacionDelProyecto(raiz: string, deny: string[] = []): string | null {
+  const permitido = (cmd: string): string | null =>
+    reglaQueBloquea({ deny, ignorado: [], verificar: null }, "correr", { comando: cmd }) === null ? cmd : null;
+
+  const pkgCrudo = leerTextoSeguro(path.join(raiz, "package.json"));
+  if (pkgCrudo !== null) {
+    try {
+      const pkg = JSON.parse(pkgCrudo) as { scripts?: Record<string, unknown> };
+      const scripts = pkg && typeof pkg === "object" && pkg.scripts && typeof pkg.scripts === "object" ? pkg.scripts : null;
+      if (scripts !== null) {
+        const testScript = typeof scripts["test"] === "string" ? scripts["test"].trim() : "";
+        if (testScript && !/no test specified/i.test(testScript)) {
+          return permitido("npm test");
+        }
+        for (const nombre of SCRIPTS_SECUNDARIOS) {
+          const valor = scripts[nombre];
+          if (typeof valor === "string" && valor.trim()) {
+            return permitido(`npm run ${nombre}`);
+          }
+        }
+      }
+    } catch {
+      /* JSON invalido: seguir buscando otros manifiestos */
+    }
+  }
+
+  if (existsSync(path.join(raiz, "pytest.ini")) || existsSync(path.join(raiz, "conftest.py"))) {
+    return permitido("pytest");
+  }
+  const pyCrudo = leerTextoSeguro(path.join(raiz, "pyproject.toml"));
+  if (pyCrudo !== null && (/\[tool\.pytest\b/i.test(pyCrudo) || /\bpytest\b/i.test(pyCrudo))) {
+    return permitido("pytest");
+  }
+  return null;
 }
