@@ -84,8 +84,11 @@ const NO_VERIFICAN = new Set([
  * solo-sintaxis filtrados aparte en `esSoloSintaxis`). Solo los interpretes: un
  * programa de fuera aprobado por la persona que sale con 0 abre el freno (usuario, 02-11).
  */
-const DE_NODE = new Set(["-v", "--version", "-h", "--help", "--v8-options"]);
-const DE_PYTHON = new Set(["-V", "-VV", "--version", "-h", "-?", "--help", "--help-env", "--help-xoptions", "--help-all"]);
+const BANDERAS_SOBRE_SI_MISMO = new Set(["-v", "-V", "-VV", "--version", "-h", "-?", "--help"]);
+const DE_NODE = new Set([...BANDERAS_SOBRE_SI_MISMO, "--v8-options"]);
+const DE_PYTHON = new Set([
+  ...BANDERAS_SOBRE_SI_MISMO, "--help-env", "--help-xoptions", "--help-all",
+]);
 const SOBRE_SI_MISMO: Readonly<Record<string, ReadonlySet<string>>> = {
   node: DE_NODE,
   python: DE_PYTHON,
@@ -93,12 +96,25 @@ const SOBRE_SI_MISMO: Readonly<Record<string, ReadonlySet<string>>> = {
   py: DE_PYTHON,
 };
 
+/** Subcomandos de `npm` de pura consulta que nunca ejecutan codigo del proyecto. */
+const NPM_NO_VERIFICAN = new Set([
+  "help", "ls", "list", "ll", "la", "view", "show", "info", "v",
+  "outdated", "explain", "why", "query", "prefix", "root", "bin", "whoami",
+  "config", "c", "version",
+]);
+const NPM_CON_VALOR = new Set([
+  "--prefix", "-C", "--workspace", "-w", "--loglevel", "--cache",
+  "--userconfig", "--globalconfig", "--registry",
+]);
+const NPX_CON_VALOR = new Set(["-p", "--package", "-c", "--call", "--shell", "--prefix", "-C"]);
+
 /** Opciones de Node que consumen el argumento siguiente (sin `=`) antes del guion. */
 const NODE_CON_VALOR = new Set([
   "-r", "--require", "--import", "-C", "--conditions", "--env-file", "--env-file-if-exists",
   "--loader", "--experimental-loader", "--input-type", "--title", "--redirect-warnings",
   "--diagnostic-dir", "--cpu-prof-dir", "--heap-prof-dir",
 ]);
+const NODE_PRECARGA = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader"]);
 /** Opciones de Python que consumen el argumento siguiente (sin `=`) antes de `-m` o el guion. */
 const PYTHON_CON_VALOR = new Set(["-W", "-X", "--check-hash-based-pycs"]);
 /** Modulos de Python que solo compilan/parsean sintaxis sin ejecutar el programa. */
@@ -203,11 +219,145 @@ export function esSoloSintaxis(comando: Comando): boolean {
   return false;
 }
 
+function esJsTrivial(codigo: string): boolean {
+  const limpio = codigo
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/\/\/[^\n]*/g, " ")
+    .trim();
+  if (!limpio) return true;
+  if (/\b(?:require|import|fetch|assert|readFile|writeFile|existsSync|statSync|readdir|spawn|exec|throw)\b/.test(limpio)) {
+    return false;
+  }
+  // Fallos explicitos (`process.exit(3)`, `process.exitCode = 4`) no son no-ops exit-0
+  // y deben quedar registrados en `ultimaFallida` si acaban con codigo distinto de 0.
+  if (/\bprocess\.exit\s*\(\s*[^0)\s]/.test(limpio) || /\bprocess\.exitCode\s*=\s*(?!0\b)[^\s;]/.test(limpio)) {
+    return false;
+  }
+  return true;
+}
+
+function esPythonTrivial(codigo: string): boolean {
+  const limpio = codigo.replace(/#[^\n]*/g, " ").trim();
+  if (!limpio) return true;
+  if (/\bfrom\s+\S+\s+import\b/.test(limpio)) return false;
+  // Cualquier `import` que no sea unicamente `sys` o `platform` carga codigo o bibliotecas reales.
+  const imports = limpio.matchAll(/\bimport\s+([A-Za-z0-9_.,\s]+)/g);
+  for (const m of imports) {
+    const modulos = m[1]!.split(",").map((s) => s.trim().split(/\s+/)[0] ?? "").filter(Boolean);
+    if (modulos.some((mod) => mod !== "sys" && mod !== "platform")) return false;
+  }
+  if (/\b(?:open|exec|runpy|importlib|urllib|http|socket|pathlib|subprocess|raise)\b/.test(limpio)) return false;
+  if (/\b(?:sys\.)?exit\s*\(\s*[^0)\s]/.test(limpio)) return false;
+  return true;
+}
+
+/**
+ * Detecta invocaciones inline triviales (`node -e "process.exit(0)"`, `node -p "1+1"`,
+ * `python -c "pass"`, `python -c "import sys; sys.exit(0)"`) que salen con 0 sin cargar
+ * ni ejecutar codigo del proyecto.
+ */
+function esInlineTrivial(nombre: string, argumentos: Comando["palabras"]): boolean {
+  if (nombre === "node") {
+    const trozos: string[] = [];
+    for (let i = 0; i < argumentos.length; i++) {
+      const valor = literal(argumentos[i]!);
+      if (valor === null || valor === "--") return false;
+      const base = valor.split("=")[0]!;
+      if (NODE_PRECARGA.has(base)) return false;
+      if (valor === "-e" || valor === "--eval" || valor === "-p" || valor === "--print") {
+        const sig = i + 1 < argumentos.length ? literal(argumentos[i + 1]!) : null;
+        if (sig === null) return false;
+        trozos.push(sig);
+        i++;
+        continue;
+      }
+      if (
+        valor.startsWith("-e=") || valor.startsWith("--eval=") ||
+        valor.startsWith("-p=") || valor.startsWith("--print=")
+      ) {
+        trozos.push(valor.slice(valor.indexOf("=") + 1));
+        continue;
+      }
+      if (NODE_CON_VALOR.has(valor)) {
+        i++;
+        continue;
+      }
+      if (!valor.startsWith("-")) return false;
+    }
+    return trozos.length > 0 && trozos.every(esJsTrivial);
+  }
+
+  if (nombre === "python" || nombre === "python3" || nombre === "py") {
+    for (let i = 0; i < argumentos.length; i++) {
+      const valor = literal(argumentos[i]!);
+      if (valor === null || valor === "--") return false;
+      if (valor === "-m" || (valor.startsWith("-m") && valor.length > 2)) return false;
+      if (valor.startsWith("-") && !valor.startsWith("--")) {
+        const idxC = valor.indexOf("c", 1);
+        if (idxC !== -1) {
+          const pegado = valor.slice(idxC + 1);
+          const codigo = pegado ? pegado : (i + 1 < argumentos.length ? literal(argumentos[i + 1]!) : null);
+          return codigo !== null && esPythonTrivial(codigo);
+        }
+      }
+      if (PYTHON_CON_VALOR.has(valor)) {
+        i++;
+        continue;
+      }
+      if (!valor.startsWith("-")) return false;
+    }
+    return false;
+  }
+
+  return false;
+}
+
+function esConsultaSobreSiMismo(nombre: string, argumentos: Comando["palabras"]): boolean {
+  if (!argumentos.length) return false;
+  const banderas = SOBRE_SI_MISMO[nombre] ?? BANDERAS_SOBRE_SI_MISMO;
+  const todosLiterales = argumentos.every((p) => literal(p) !== null);
+  if (!todosLiterales) return false;
+  const valores = argumentos.map((p) => literal(p)!);
+  if (valores.every((v) => banderas.has(v))) return true;
+
+  if (nombre === "npm") {
+    let i = 0;
+    while (i < valores.length) {
+      const v = valores[i]!;
+      if (!v.startsWith("-")) break;
+      const base = v.split("=")[0]!;
+      if (!v.includes("=") && NPM_CON_VALOR.has(base)) i += 2;
+      else i++;
+    }
+    const sub = i < valores.length ? valores[i]!.toLowerCase() : "";
+    if (sub && NPM_NO_VERIFICAN.has(sub)) return true;
+  }
+
+  if (nombre === "npx") {
+    let i = 0;
+    while (i < valores.length) {
+      const v = valores[i]!;
+      if (v === "--") {
+        i++;
+        break;
+      }
+      if (!v.startsWith("-")) break;
+      const base = v.split("=")[0]!;
+      if (!v.includes("=") && NPX_CON_VALOR.has(base)) i += 2;
+      else i++;
+    }
+    const resto = valores.slice(i + 1);
+    if (i < valores.length && resto.length > 0 && resto.every((v) => BANDERAS_SOBRE_SI_MISMO.has(v))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Si ese comando de la linea ejecuta algo: ni es de mirar (`NO_VERIFICAN`), ni
- * solo comprueba sintaxis (`esSoloSintaxis`), ni le pregunta al interprete por
- * si mismo (`SOBRE_SI_MISMO`). Uno con solo asignaciones no ejecuta nada. Un
- * argumento en una variable no se sabe cual es: cuenta como ejecutar, como antes.
+ * solo comprueba sintaxis (`esSoloSintaxis`), ni pregunta version/ayuda
+ * (`esConsultaSobreSiMismo`), ni es un `node -e`/`python -c` trivial (`esInlineTrivial`).
  */
 function ejecutaCodigo(comando: Comando): boolean {
   const programa = comando.palabras[0];
@@ -215,13 +365,10 @@ function ejecutaCodigo(comando: Comando): boolean {
   const nombre = nombreDelPrograma(literal(programa) ?? "");
   if (NO_VERIFICAN.has(nombre)) return false;
   if (esSoloSintaxis(comando)) return false;
-  const banderas = SOBRE_SI_MISMO[nombre];
   const argumentos = comando.palabras.slice(1);
-  if (!banderas || !argumentos.length) return true;
-  return !argumentos.every((palabra) => {
-    const valor = literal(palabra);
-    return valor !== null && banderas.has(valor);
-  });
+  if (esConsultaSobreSiMismo(nombre, argumentos)) return false;
+  if (esInlineTrivial(nombre, argumentos)) return false;
+  return true;
 }
 
 /**
@@ -987,7 +1134,22 @@ export function registrarEfectoDeVerificacion(
       estado.ultimoSoloSintaxis = null;
     }
     if (estado.verificarProyecto !== null) estado.pendienteVerificarProyecto = true;
-  } else if ((nombre === "mover" || nombre === "borrar") && !datos.fallo && estado.verificarProyecto !== null) {
-    estado.pendienteVerificarProyecto = true;
+  } else if (nombre === "mover" && !datos.fallo) {
+    const origen = String(crudos["origen"] ?? "");
+    const destino = String(crudos["destino"] ?? "");
+    if (esCodigo(origen) || esCodigo(destino)) {
+      const idxOrigen = estado.sinVerificar.indexOf(origen);
+      if (idxOrigen !== -1) estado.sinVerificar.splice(idxOrigen, 1);
+      const afectada = esCodigo(destino) ? destino : origen;
+      if (afectada && !estado.sinVerificar.includes(afectada)) estado.sinVerificar.push(afectada);
+      estado.ultimoSoloSintaxis = null;
+    }
+    if (estado.verificarProyecto !== null) estado.pendienteVerificarProyecto = true;
+  } else if (nombre === "borrar" && !datos.fallo) {
+    if (esCodigo(ruta)) {
+      if (!estado.sinVerificar.includes(ruta)) estado.sinVerificar.push(ruta);
+      estado.ultimoSoloSintaxis = null;
+    }
+    if (estado.verificarProyecto !== null) estado.pendienteVerificarProyecto = true;
   }
 }

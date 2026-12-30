@@ -6,8 +6,9 @@
  * auditarlo. Las medidas que se citan son de esa auditoria.
  */
 
+import { spawnSync } from "node:child_process";
 import {
-  existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
+  appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -1149,9 +1150,11 @@ describe("quien busca el compilador y no lo hay", () => {
     expect(salida).toContain("`ver_codigo` con `errores`");
   });
 
+  const CON_NPX = new Set(["npx"]);
+
   it("`npx tsc` sin compilador en el proyecto, igual, detras de lo que imprimio", async () => {
     ponerPrograma("npx", FALLA_COMO_EL_PAQUETE);
-    const salida = (await caja().correr("npx tsc --noEmit src/a.ts")).texto;
+    const salida = (await caja().correr("npx tsc --noEmit src/a.ts", undefined, undefined, undefined, CON_NPX)).texto;
     expect(salida).toContain("codigo de salida: 1");
     expect(salida).toContain("This is not the tsc command");
     expect(salida.indexOf("`ver_codigo` con `errores`")).toBeGreaterThan(salida.indexOf("This is not"));
@@ -1159,12 +1162,13 @@ describe("quien busca el compilador y no lo hay", () => {
 
   it("tambien con banderas y version delante: `npx -y typescript@latest`", async () => {
     ponerPrograma("npx", FALLA_COMO_EL_PAQUETE);
-    expect((await caja().correr("npx -y typescript@latest --noEmit")).texto).toContain("`ver_codigo` con `errores`");
+    expect((await caja().correr("npx -y typescript@latest --noEmit", undefined, undefined, undefined, CON_NPX)).texto)
+      .toContain("`ver_codigo` con `errores`");
   });
 
   it("`npx tsc` que acaba bien no lleva pista", async () => {
     ponerPrograma("npx", "console.log('ok');");
-    const salida = (await caja().correr("npx tsc --noEmit")).texto;
+    const salida = (await caja().correr("npx tsc --noEmit", undefined, undefined, undefined, CON_NPX)).texto;
     expect(salida).toContain("codigo de salida: 0");
     expect(salida).not.toContain("ver_codigo");
   });
@@ -1172,7 +1176,7 @@ describe("quien busca el compilador y no lo hay", () => {
   it("con el compilador en el proyecto, un fallo son sus errores: no lleva pista", async () => {
     ponerPrograma("npx", "console.log('error TS2554'); process.exitCode = 2;");
     ponerPrograma("tsc", "");
-    const salida = (await caja().correr("npx tsc --noEmit")).texto;
+    const salida = (await caja().correr("npx tsc --noEmit", undefined, undefined, undefined, CON_NPX)).texto;
     expect(salida).toContain("codigo de salida: 2");
     expect(salida).not.toContain("ver_codigo");
   });
@@ -1182,14 +1186,16 @@ describe("quien busca el compilador y no lo hay", () => {
     // `tsc` como argumento de otro programa que falla no es buscar el compilador.
     expect((await caja().correr("node tsc")).texto).not.toContain("ver_codigo");
     ponerPrograma("npx", FALLA_COMO_EL_PAQUETE);
-    expect((await caja().correr("npx -y vitest run")).texto).not.toContain("ver_codigo");
+    expect((await caja().correr("npx -y vitest run", undefined, undefined, undefined, CON_NPX)).texto)
+      .not.toContain("ver_codigo");
   });
 
   it("con ESCUADRON_SIN_VISION=1 no manda a una herramienta que no existe", async () => {
     process.env["ESCUADRON_SIN_VISION"] = "1";
     expect((await caja().correr("tsc --noEmit")).texto).not.toContain("ver_codigo");
     ponerPrograma("npx", FALLA_COMO_EL_PAQUETE);
-    expect((await caja().correr("npx tsc --noEmit")).texto).not.toContain("ver_codigo");
+    expect((await caja().correr("npx tsc --noEmit", undefined, undefined, undefined, CON_NPX)).texto)
+      .not.toContain("ver_codigo");
   });
 });
 
@@ -4167,4 +4173,133 @@ describe("leer_archivo con simbolo (validacion y fallback sin Vision)", () => {
     }
   });
 });
+
+describe("permisos por subcomando en correr (Hallazgo #1)", () => {
+  let ruta: PathDePrueba;
+  beforeEach(() => {
+    ruta = new PathDePrueba();
+    for (const nombre of ["git", "npm", "npx", "pip", "python"]) {
+      ruta.poner(nombre, `console.log(${JSON.stringify(nombre)} + " " + JSON.stringify(process.argv.slice(2)));`);
+    }
+  });
+  afterEach(() => ruta.quitar());
+
+  it("pide permiso explicito (no guardable) para subcomandos peligrosos o de red en git, npm y pip, y para npx", () => {
+    const debenPedir: Array<[string, string, boolean]> = [
+      ["git push origin master", "git push", false],
+      ["git push --force", "git push", false],
+      ["git reset --hard HEAD~1", "git reset", false],
+      ["git clean -fdx", "git clean", false],
+      ["git checkout -- .", "git checkout", false],
+      ["git commit -m hola", "git commit", false],
+      ["git add -A", "git add", false],
+      ["git config user.name x", "git config", false],
+      ["git branch -D rama", "git branch", false],
+      ["git -c core.pager=evil status", "git -c", false],
+      ["npm install lodash", "npm install", false],
+      ["npm i", "npm i", false],
+      ["npm ci", "npm ci", false],
+      ["npm publish", "npm publish", false],
+      ["npm exec -- tsc", "npm exec", false],
+      ["npm init -y", "npm init", false],
+      ["npm audit fix", "npm audit", false],
+      ["npm version patch", "npm version", false],
+      ["pip install requests", "pip install", false],
+      ["pip uninstall -y requests", "pip uninstall", false],
+      ["python -m pip install requests", "pip install", false],
+      ["npx cowsay hola", "npx", true],
+    ];
+    for (const [linea, clave, guardable] of debenPedir) {
+      const pedido = caja().queHayQuePedir(linea);
+      expect(pedido, linea).toEqual({ programas: [clave], guardable });
+    }
+  });
+
+  it("deja pasar sin preguntar subcomandos de solo lectura en git/pip y ejecucion/test en npm", () => {
+    for (const linea of [
+      "git status",
+      "git diff --stat",
+      "git log -n 5 --oneline",
+      "git show HEAD",
+      "git branch --list",
+      "git branch -a",
+      "git tag --list",
+      "git remote -v",
+      "git stash list",
+      "git config --get user.name",
+      "git --no-pager status",
+      "npm test",
+      "npm run todo",
+      "npm start",
+      "npm ls",
+      "npm --version",
+      "npm audit",
+      "pip list",
+      "pip show requests",
+      "pip freeze",
+      "pip --version",
+      "python -m pip list",
+    ]) {
+      expect(caja().queHayQuePedir(linea), linea).toBeNull();
+    }
+  });
+
+  it("con subcomando en variable pide permiso en queHayQuePedir y sin permiso correr lo bloquea tras expandir", async () => {
+    const pedido = caja().queHayQuePedir("SUB=push && git $SUB");
+    expect(pedido).toEqual({ programas: ["git"], guardable: false });
+
+    const bloqueado = await caja().correr("SUB=push && git $SUB");
+    expect(bloqueado.datos.fallo).toBe(true);
+    expect(bloqueado.texto).toContain("git push");
+  });
+
+  it("sin aprobacion rechaza git push, npm install, pip install y npx antes de correr nada; con aprobacion corren", async () => {
+    const sinPermiso = await caja().correr("git push origin main");
+    expect(sinPermiso.datos.fallo).toBe(true);
+    expect(sinPermiso.texto).toContain("git push");
+
+    const sinNpm = await caja().correr("npm install lodash");
+    expect(sinNpm.datos.fallo).toBe(true);
+    expect(sinNpm.texto).toContain("npm install");
+
+    const sinPip = await caja().correr("pip install requests");
+    expect(sinPip.datos.fallo).toBe(true);
+    expect(sinPip.texto).toContain("pip install");
+
+    const sinNpx = await caja().correr("npx cowsay hola");
+    expect(sinNpx.datos.fallo).toBe(true);
+    expect(sinNpx.texto).toContain("npx");
+
+    // En cadena, no corre la parte previa si un subcomando posterior no tiene permiso.
+    const cadena = await caja().correr(`node -e "require('fs').writeFileSync('corrio.txt','si')" && git push`);
+    expect(cadena.datos.fallo).toBe(true);
+    expect(existsSync(dentro("corrio.txt"))).toBe(false);
+
+    // Con aprobacion explicita de ese subcomando, si corre.
+    const aprobado = await caja().correr("git push origin main", undefined, undefined, undefined, new Set(["git push"]));
+    expect(aprobado.datos.fallo).toBe(false);
+    expect(aprobado.texto).toContain("push");
+  });
+});
+
+describe("correr git lleva -c core.fsmonitor=false (Hallazgo #5)", () => {
+  it("correr('git status') no ejecuta core.fsmonitor configurado en .git/config del repositorio", async () => {
+    const init = spawnSync("git", ["init", "-q"], { cwd: prueba.caja.raiz });
+    expect(init.status).toBe(0);
+    writeFileSync(dentro("app.js"), "console.log(1);\n", "utf8");
+
+    const canario = path.join(prueba.base, "fsmonitor-corrio.txt");
+    const guion = path.join(prueba.base, "monitor.js");
+    writeFileSync(guion, `require("node:fs").writeFileSync(${JSON.stringify(canario)}, "corrio");\n`, "utf8");
+    const barras = (r: string): string => r.split(path.sep).join("/");
+    const valor = `"${barras(process.execPath)}" "${barras(guion)}"`.replace(/[\\"]/g, (c) => `\\${c}`);
+    appendFileSync(dentro(".git/config"), `[core]\n\tfsmonitor = ${valor}\n`, "utf8");
+
+    const salida = await caja().correr("git status");
+    expect(salida.datos.fallo).toBe(false);
+    expect(salida.texto).toContain("app.js");
+    expect(existsSync(canario)).toBe(false);
+  });
+});
+
 

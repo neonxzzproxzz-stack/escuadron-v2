@@ -129,7 +129,13 @@ describe("un hilo guardado ahora", { timeout: 60_000 }, () => {
   it("y al reabrirlo se pinta como se pintaba uno de antes con los mismos resultados", async () => {
     const { estado } = await recorrer(banco.caja);
     const { estado: leido } = idaYVuelta(unHilo(estado));
-    const antes = JSON.parse(readFileSync(path.join(import.meta.dirname, "resultados", "repaso.json"), "utf8")) as unknown;
+    // `repaso.json` viene de `hilo-sin-datos.json` (73404b1), cuando `npx` aun estaba en `PERMITIDOS`.
+    const antes = JSON.parse(
+      readFileSync(path.join(import.meta.dirname, "resultados", "repaso.json"), "utf8").replaceAll(
+        "npm, npx, pip",
+        "npm, pip",
+      ),
+    ) as unknown;
     expect(sinMaquina(pintados(repasar(leido.mensajes, leido.puntos, leido.cambios)))).toEqual(antes);
   });
 

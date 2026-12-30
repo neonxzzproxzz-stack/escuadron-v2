@@ -91,7 +91,7 @@ export interface OpcionesDeExplorar {
   pregunta: string;
   enfoque?: string;
   profundidad?: ProfundidadDeExplorar;
-  reglas: Reglas;
+  reglas: Reglas | (() => Reglas);
   mapa?: string;
   senal?: AbortSignal;
   contador?: Contador;
@@ -110,7 +110,7 @@ async function ejecutarLecturaAislada(
   nombre: string,
   argsCrudos: string,
   permitidas: ReadonlySet<string>,
-  reglas: Reglas,
+  reglas: Reglas | (() => Reglas),
   corte: AbortSignal | undefined,
   archivosMirados: Set<string>,
   bitacora: string[],
@@ -132,7 +132,8 @@ async function ejecutarLecturaAislada(
   }
   const crudos = parsed as Record<string, unknown>;
 
-  const prohibida = reglaQueBloquea(reglas, nombre, crudos);
+  const vigentes = typeof reglas === "function" ? reglas() : reglas;
+  const prohibida = reglaQueBloquea(vigentes, nombre, crudos);
   if (prohibida !== null) {
     return fallido(`ERROR: '${nombre}' esta prohibido por ${NOMBRE_REGLAS}: \`${prohibida}\`.`);
   }

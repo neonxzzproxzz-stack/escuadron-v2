@@ -73,7 +73,8 @@ export function leerReglas(raiz: string): Reglas {
   const ruta = path.join(raiz, NOMBRE_REGLAS);
   let crudo: string;
   try {
-    if (!statSync(ruta).isFile()) return SIN_REGLAS;
+    const estado = statSync(ruta, { throwIfNoEntry: false });
+    if (!estado || !estado.isFile()) return SIN_REGLAS;
     crudo = readFileSync(ruta, "utf8").replace(/^﻿/, "").slice(0, TOPE);
   } catch {
     return SIN_REGLAS;
@@ -124,10 +125,32 @@ function casa(patron: string, sujeto: string): boolean {
 }
 
 /**
+ * Normaliza una ruta para casarla contra patrones `deny`: barras `/` y variante sin
+ * `./` inicial. Con `comoCarpeta`, una carpeta `"vendor"` tambien emite `"vendor/"`
+ * para que `listar(vendor/*)` o `buscar(secretos/*)` la bloqueen aunque el modelo no
+ * escriba barra final.
+ */
+function variantesDeRuta(valor: string, comoCarpeta = false): string[] {
+  const normal = valor.replace(/\\/g, "/");
+  const sinPunto = normal.replace(/^(?:\.\/)+/, "");
+  const salida = new Set<string>([normal]);
+  if (sinPunto) salida.add(sinPunto);
+  if (comoCarpeta) {
+    for (const base of [...salida]) {
+      if (base !== "." && !base.endsWith("/") && !/[*?[\]]/.test(base)) {
+        salida.add(`${base}/`);
+      }
+    }
+  }
+  return [...salida];
+}
+
+/**
  * Los textos que una regla mira, segun la herramienta.
  *
  * `mover` se mira por los DOS lados: meter algo DENTRO de una carpeta prohibida
- * es tan escritura como escribir ahi.
+ * es tan escritura como escribir ahi. `listar` mira `carpeta` y `patron`; `buscar`,
+ * `patron` y `en`; `explorar`, `enfoque` y `pregunta`.
  */
 export function sujetosDe(nombre: string, args: Record<string, unknown>): string[] {
   const texto = (clave: string): string | null => {
@@ -142,10 +165,57 @@ export function sujetosDe(nombre: string, args: Record<string, unknown>): string
     if (linea === null) return [];
     return [linea, ...(comandosDe(String(args["comando"])) ?? []).map((c) => c.replace(/\\/g, "/"))];
   }
+  if (nombre === "listar") {
+    const salida = new Set<string>();
+    const carpeta = texto("carpeta");
+    const patron = texto("patron");
+    if (carpeta !== null) {
+      for (const v of variantesDeRuta(carpeta, true)) salida.add(v);
+    }
+    if (patron !== null) {
+      for (const v of variantesDeRuta(patron, false)) salida.add(v);
+    }
+    if (carpeta !== null && patron !== null) {
+      const base = carpeta.replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
+      if (base && base !== ".") salida.add(`${base}/${patron.replace(/^(?:\.\/)+/, "")}`);
+    }
+    return [...salida];
+  }
+  if (nombre === "buscar") {
+    const salida = new Set<string>();
+    const patron = texto("patron");
+    const en = texto("en");
+    if (patron !== null) salida.add(patron);
+    if (en !== null) {
+      for (const v of variantesDeRuta(en, true)) salida.add(v);
+    }
+    return [...salida];
+  }
+  if (nombre === "explorar") {
+    const salida = new Set<string>();
+    const enfoque = texto("enfoque");
+    const pregunta = texto("pregunta");
+    if (enfoque !== null) {
+      for (const v of variantesDeRuta(enfoque, true)) salida.add(v);
+    }
+    if (pregunta !== null) salida.add(pregunta);
+    return [...salida];
+  }
   // [medido, prueba vista en rojo] Sin `destino` en esta lista,
   // `mover(protegido/*)` deja pasar mover un archivo DENTRO de la carpeta
   // prohibida: la regla parecia puesta y no lo estaba.
-  return ["ruta", "origen", "destino", "url", "nombre"].map(texto).filter((s): s is string => s !== null);
+  const salida = new Set<string>();
+  for (const clave of ["ruta", "origen", "destino"]) {
+    const valor = texto(clave);
+    if (valor !== null) {
+      for (const v of variantesDeRuta(valor, false)) salida.add(v);
+    }
+  }
+  for (const clave of ["url", "nombre"]) {
+    const valor = texto(clave);
+    if (valor !== null) salida.add(valor);
+  }
+  return [...salida];
 }
 
 /** La regla que lo bloquea, tal y como la escribio el usuario, o null. */

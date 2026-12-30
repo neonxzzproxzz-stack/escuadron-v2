@@ -116,7 +116,12 @@ const REGLAS: Record<string, Reglas> = { rg: RG, fd: FD };
 
 /** Lo que se pone delante de lo que escriba el modelo. */
 export function banderasFijas(programa: string): string[] {
-  return programa === "rg" ? ["--no-config"] : [];
+  if (programa === "rg") return ["--no-config"];
+  // [Hallazgo #5, mismo endurecimiento que lectura.ts/mapa.ts/verificacion.ts]
+  // Un `.git/config` de un repo ajeno puede ejecutar codigo en `core.fsmonitor`
+  // hasta con un simple `git status`.
+  if (programa === "git") return ["-c", "core.fsmonitor=false"];
+  return [];
 }
 
 /**

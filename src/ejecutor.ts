@@ -207,6 +207,12 @@ export interface Anfitrion {
    * `aprobados`: los de fuera de la lista que la persona dejo correr en ESTA linea.
    */
   noPermitido(programa: string, aprobados: ReadonlySet<string>): string | null;
+  /**
+   * Comprobacion por subcomando antes de correr nada de la linea (ej. `git push`,
+   * `npm install`, `pip install`). Los comandos con variables se vuelven a mirar
+   * tras expandir en `preparar`.
+   */
+  noPermitidoComando?(comando: Comando, aprobados: ReadonlySet<string>): string | null;
   /** Lanza `Rechazo` con lo que no se puede. */
   preparar(argv: string[], dir: string, entorno: NodeJS.ProcessEnv, aprobados: ReadonlySet<string>): Preparado;
   /** La carpeta de un `cd`, o null si no existe. Lanza `Rechazo` si sale de la caja. */
@@ -627,11 +633,17 @@ export class Ejecutor {
     }
     if (!analizada.length) return sinCorrer("ERROR: comando vacio");
     const aprobados = opciones.aprobados ?? new Set<string>();
-    // Toda la linea, antes de correr nada: `node a.js && rm -rf .` no corre a medias.
+    // Toda la linea, antes de correr nada: `node a.js && rm -rf .` o `node a.js && git push` no corren a medias.
     for (const programa of programasDe(analizada)) {
       if (INTERNOS.has(programa)) continue;
       const porque = this.anfitrion.noPermitido(programa, aprobados);
       if (porque) return sinCorrer(`ERROR: ${porque}`);
+    }
+    if (this.anfitrion.noPermitidoComando) {
+      for (const comando of analizada.flatMap((c) => c.tuberias.flatMap((t) => t.comandos))) {
+        const porque = this.anfitrion.noPermitidoComando(comando, aprobados);
+        if (porque) return sinCorrer(`ERROR: ${porque}`);
+      }
     }
     return this.correrAnalizada(analizada, opciones, aprobados, raiz);
   }

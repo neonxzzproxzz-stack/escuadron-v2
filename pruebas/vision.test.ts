@@ -1103,9 +1103,12 @@ describe("Capa A: freno determinista de compilador al cerrar (Pilar 5A)", () => 
     const { caja } = proyecto({
       "tipos.ts": "export interface Usuario { id: number; }\n",
       "app.ts": 'import type { Usuario } from "./tipos.js";\nexport const u: Usuario = { id: 1 };\n',
+      "parcial.js": "console.log('ok');\n",
     });
     const modelo = new ModeloDeMentira(
       contesta("", [llamada("borrar", { ruta: "tipos.ts" })]),
+      // Pasa un test parcial (limpia `sinVerificar` tras borrar codigo) para aislar el freno de Capa A.
+      contesta("", [llamada("correr", { comando: "node parcial.js" })]),
       contesta("", [llamada("terminar", { resumen: "Borre tipos.ts." })]),
       contesta("", [llamada("terminar", { resumen: "Confirmado borrado." })]),
     );
@@ -1128,13 +1131,16 @@ describe("Capa A: freno determinista de compilador al cerrar (Pilar 5A)", () => 
     const { caja } = proyecto({
       "tipos.ts": 'export const preexistente: number = "ya-estaba";\nexport interface Usuario { id: number; }\n',
       "app.ts": 'import type { Usuario } from "./tipos.js";\nexport const u: Usuario = { id: 1 };\n',
+      "parcial.js": "console.log('ok');\n",
     });
     const modelo = new ModeloDeMentira(
       contesta("", [llamada("mover", { origen: "tipos.ts", destino: "modelos.ts" })]),
+      // Pasa un test parcial (limpia `sinVerificar` tras mover codigo) para aislar el freno de Capa A.
+      contesta("", [llamada("correr", { comando: "node parcial.js" })]),
       contesta("", [llamada("terminar", { resumen: "Renombre tipos.ts a modelos.ts." })]),
       contesta("", [llamada("leer_archivo", { ruta: "app.ts" })]),
       contesta("", [llamada("editar_archivo", { ruta: "app.ts", viejo: "./tipos.js", nuevo: "./modelos.js" })]),
-      contesta("", [llamada("correr", { comando: 'node -e "1"' })]),
+      contesta("", [llamada("correr", { comando: "node parcial.js" })]),
       contesta("", [llamada("terminar", { resumen: "Actualice imports a modelos.ts." })]),
     );
     const eventos: Evento[] = [];

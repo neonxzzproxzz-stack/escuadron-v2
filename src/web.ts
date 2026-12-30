@@ -18,8 +18,13 @@
  *     por `avisoSiDaOrdenes` (`src/notas.ts`).
  */
 
+import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
+import http from "node:http";
+import https from "node:https";
 import { isIP } from "node:net";
+import type { Readable, Transform } from "node:stream";
+import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 
 import { FIN_DEL_CONTENIDO, avisoSiDaOrdenes } from "./notas.js";
 import { conDelante, conMas, fallido, resultado as resultadoDe, type Resultado } from "./resultado.js";
@@ -101,42 +106,61 @@ export function analizarUrl(urlCruda: string): { url: URL; dominio: string } {
   return { url, dominio };
 }
 
+export interface IpResuelta {
+  address: string;
+  family: 4 | 6;
+}
+
+export type ResolverDns = (hostname: string) => Promise<Array<{ address: string; family?: number }>>;
+
 /**
  * Valida que la URL sea http(s) publica: rechaza localhost, IPs privadas y
  * cualquier dominio cuyo DNS resuelva a una direccion privada/local/metadata.
+ * Devuelve tambien la IP validada para fijarla en la conexion y cerrar el TOCTOU.
  */
 export async function validarUrlPublica(
   urlCruda: string,
-  opciones: { permitirPrivadas?: boolean } = {},
-): Promise<{ url: URL; dominio: string }> {
+  opciones: { permitirPrivadas?: boolean; resolverDns?: ResolverDns } = {},
+): Promise<{ url: URL; dominio: string; ip: IpResuelta }> {
   const { url, dominio } = analizarUrl(urlCruda);
-  if (opciones.permitirPrivadas) return { url, dominio };
-
   const sinCorchetes = dominio.replace(/^\[|\]$/g, "");
-  if (sinCorchetes === "localhost" || sinCorchetes.endsWith(".localhost") || sinCorchetes.endsWith(".local")) {
-    throw new Error(`Acceso bloqueado a host local (${dominio}): leer_url solo consulta sitios publicos.`);
-  }
-  if (isIP(sinCorchetes) !== 0) {
-    if (esIpPrivada(sinCorchetes)) {
+  const tipoIp = isIP(sinCorchetes);
+
+  if (tipoIp !== 0) {
+    if (!opciones.permitirPrivadas && esIpPrivada(sinCorchetes)) {
       throw new Error(`Acceso bloqueado a IP privada o local (${sinCorchetes}): leer_url solo consulta sitios publicos.`);
     }
-    return { url, dominio };
+    return { url, dominio, ip: { address: sinCorchetes, family: tipoIp === 6 ? 6 : 4 } };
   }
-  let resueltas: Array<{ address: string }>;
+
+  if (
+    !opciones.permitirPrivadas &&
+    (sinCorchetes === "localhost" || sinCorchetes.endsWith(".localhost") || sinCorchetes.endsWith(".local"))
+  ) {
+    throw new Error(`Acceso bloqueado a host local (${dominio}): leer_url solo consulta sitios publicos.`);
+  }
+
+  let resueltas: Array<{ address: string; family?: number }>;
   try {
-    resueltas = await lookup(sinCorchetes, { all: true });
+    resueltas = opciones.resolverDns
+      ? await opciones.resolverDns(sinCorchetes)
+      : await lookup(sinCorchetes, { all: true });
   } catch (error) {
     throw new Error(`No se pudo resolver el dominio ${dominio}: ${(error as Error).message}`);
   }
   if (!resueltas.length) throw new Error(`El dominio ${dominio} no devolvio ninguna direccion IP.`);
-  for (const entrada of resueltas) {
-    if (esIpPrivada(entrada.address)) {
-      throw new Error(
-        `Acceso bloqueado: ${dominio} resuelve a una IP privada o local (${entrada.address}).`,
-      );
+  if (!opciones.permitirPrivadas) {
+    for (const entrada of resueltas) {
+      if (esIpPrivada(entrada.address)) {
+        throw new Error(
+          `Acceso bloqueado: ${dominio} resuelve a una IP privada o local (${entrada.address}).`,
+        );
+      }
     }
   }
-  return { url, dominio };
+  const primera = resueltas[0]!;
+  const family: 4 | 6 = primera.family === 6 || isIP(primera.address) === 6 ? 6 : 4;
+  return { url, dominio, ip: { address: primera.address, family } };
 }
 
 // ── HTML -> Texto limpio (0 dependencias) ────────────────────────────────────
@@ -276,31 +300,135 @@ function esContentTypeTextual(tipo: string): boolean {
   return CONTENT_TYPES_TEXTUALES.some((p) => p.test(limpio));
 }
 
-async function leerCuerpoConTope(respuesta: Response, topeBytes: number): Promise<{ texto: string; truncadoBytes: boolean }> {
-  if (!respuesta.body) return { texto: "", truncadoBytes: false };
-  const lector = respuesta.body.getReader();
-  const trozos: Uint8Array[] = [];
-  let total = 0;
-  let truncadoBytes = false;
-  try {
-    for (;;) {
-      const { done, value } = await lector.read();
-      if (done) break;
-      if (!value) continue;
-      if (total + value.byteLength > topeBytes) {
-        const queda = topeBytes - total;
-        if (queda > 0) trozos.push(value.subarray(0, queda));
-        truncadoBytes = true;
-        await lector.cancel().catch(() => undefined);
-        break;
+/**
+ * Abre una peticion HTTP(S) GET fijando el `lookup` a la IP ya validada.
+ * Con `http.request`/`https.request` y la URL original, Node mantiene la cabecera
+ * `Host`, el SNI (`servername`) y la verificacion del certificado TLS contra el
+ * dominio real, pero el socket TCP conecta exclusivamente a `ip.address` sin
+ * volver a consultar el DNS del sistema (`agent: false` evita reutilizar sockets).
+ */
+function peticionConIpFijada(url: URL, ip: IpResuelta, signal: AbortSignal): Promise<http.IncomingMessage> {
+  return new Promise<http.IncomingMessage>((resolver, rechazar) => {
+    const lookupFijado: NonNullable<http.RequestOptions["lookup"]> = (_host, opts, cb) => {
+      if (typeof opts === "function") {
+        (opts as (err: NodeJS.ErrnoException | null, address: string, family: number) => void)(
+          null,
+          ip.address,
+          ip.family,
+        );
+        return;
       }
-      trozos.push(value);
-      total += value.byteLength;
+      if (opts && opts.all) {
+        (cb as (err: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void)(null, [
+          { address: ip.address, family: ip.family },
+        ]);
+        return;
+      }
+      (cb as (err: NodeJS.ErrnoException | null, address: string, family: number) => void)(
+        null,
+        ip.address,
+        ip.family,
+      );
+    };
+
+    const opciones: http.RequestOptions = {
+      method: "GET",
+      agent: false,
+      signal,
+      lookup: lookupFijado,
+      headers: {
+        "user-agent": "escuadron/0.1 (lectura de documentacion)",
+        accept: "text/markdown, text/plain, text/html;q=0.9, application/json;q=0.8",
+        "accept-encoding": "gzip, deflate, br",
+      },
+    };
+    const req = url.protocol === "https:" ? https.request(url, opciones) : http.request(url, opciones);
+    req.once("response", (res) => resolver(res));
+    // `.on` (no `.once`) para absorber errores tardios tras `abort` sin disparar unhandled 'error'.
+    req.on("error", (err) => rechazar(err));
+    req.end();
+  });
+}
+
+function leerCuerpoConTope(
+  respuesta: http.IncomingMessage,
+  topeBytes: number,
+  signal: AbortSignal,
+): Promise<{ texto: string; truncadoBytes: boolean }> {
+  return new Promise((resolver, rechazar) => {
+    const codif = String(respuesta.headers["content-encoding"] ?? "").split(",")[0]?.trim().toLowerCase() ?? "";
+    let origen: Readable = respuesta;
+    let descompresor: Transform | null = null;
+    if (codif === "gzip" || codif === "x-gzip") {
+      descompresor = createGunzip();
+      origen = respuesta.pipe(descompresor);
+    } else if (codif === "deflate") {
+      descompresor = createInflate();
+      origen = respuesta.pipe(descompresor);
+    } else if (codif === "br") {
+      descompresor = createBrotliDecompress();
+      origen = respuesta.pipe(descompresor);
     }
-  } finally {
-    lector.releaseLock();
-  }
-  return { texto: Buffer.concat(trozos).toString("utf8"), truncadoBytes };
+
+    const trozos: Buffer[] = [];
+    let total = 0;
+    let crudos = 0;
+    let terminado = false;
+
+    const limpiar = (): void => {
+      signal.removeEventListener("abort", alCortar);
+    };
+    const acabar = (truncadoBytes: boolean): void => {
+      if (terminado) return;
+      terminado = true;
+      limpiar();
+      if (truncadoBytes) {
+        if (descompresor !== null) descompresor.destroy();
+        respuesta.destroy();
+      }
+      resolver({ texto: Buffer.concat(trozos).toString("utf8"), truncadoBytes });
+    };
+    const fallar = (err: Error): void => {
+      if (terminado) return;
+      terminado = true;
+      limpiar();
+      if (descompresor !== null) descompresor.destroy();
+      respuesta.destroy();
+      rechazar(err);
+    };
+    const alCortar = (): void => fallar(new Error("Operacion cancelada."));
+
+    if (signal.aborted) {
+      alCortar();
+      return;
+    }
+    signal.addEventListener("abort", alCortar, { once: true });
+
+    // Tope sobre bytes crudos ademas de los descomprimidos para cortar respuestas gigantes/zip-bombs.
+    if (descompresor !== null) {
+      respuesta.on("data", (chunk: Buffer | string) => {
+        if (terminado) return;
+        crudos += typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.byteLength;
+        if (crudos > topeBytes) acabar(true);
+      });
+      respuesta.on("error", (err) => fallar(err));
+    }
+
+    origen.on("data", (chunk: Buffer | string) => {
+      if (terminado) return;
+      const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+      if (total + buf.byteLength > topeBytes) {
+        const queda = topeBytes - total;
+        if (queda > 0) trozos.push(buf.subarray(0, queda));
+        acabar(true);
+        return;
+      }
+      trozos.push(buf);
+      total += buf.byteLength;
+    });
+    origen.on("end", () => acabar(false));
+    origen.on("error", (err) => fallar(err));
+  });
 }
 
 interface EntradaCacheWeb {
@@ -437,21 +565,26 @@ export interface OpcionesLeerUrl {
   corte?: AbortSignal;
   /** Solo para pruebas contra 127.0.0.1: nunca expuesto al esquema del modelo. */
   permitirPrivadas?: boolean;
+  /** Resolucion DNS inyectable para pruebas deterministas de rebinding/TOCTOU. */
+  resolverDns?: ResolverDns;
 }
 
 /**
- * Descarga una URL publica con GET, convierte HTML a texto limpio, cachea brevemente
- * por URL, permite busqueda interna (`buscar`) o paginacion (`desde`), y envuelve
- * siempre en marco de contenido web externo + `avisoSiDaOrdenes`.
+ * Descarga una URL publica con GET fijando la IP validada, convierte HTML a texto
+ * limpio, cachea brevemente por URL, permite busqueda interna (`buscar`) o paginacion
+ * (`desde`), y envuelve siempre en marco de contenido web externo + `avisoSiDaOrdenes`.
  */
 export async function leerUrl(urlCruda: string, opciones: OpcionesLeerUrl = {}): Promise<Resultado> {
   const corte = opciones.corte;
   if (corte?.aborted) throw new Error("Interrumpido por el usuario.");
 
   const permitirPrivadas = opciones.permitirPrivadas === true;
-  let inicial: { url: URL; dominio: string };
+  let inicial: { url: URL; dominio: string; ip: IpResuelta };
   try {
-    inicial = await validarUrlPublica(urlCruda, { permitirPrivadas });
+    inicial = await validarUrlPublica(urlCruda, {
+      permitirPrivadas,
+      ...(opciones.resolverDns ? { resolverDns: opciones.resolverDns } : {}),
+    });
   } catch (error) {
     return fallido(`ERROR: ${(error as Error).message}`);
   }
@@ -472,21 +605,18 @@ export async function leerUrl(urlCruda: string, opciones: OpcionesLeerUrl = {}):
 
     try {
       let actual = inicial.url;
-      let respuesta: Response | null = null;
+      let ipActual = inicial.ip;
+      let respuesta: http.IncomingMessage | null = null;
 
       for (let salto = 0; salto <= MAX_REDIRECCIONES; salto++) {
-        respuesta = await fetch(actual, {
-          method: "GET",
-          redirect: "manual",
-          signal: control.signal,
-          headers: {
-            "user-agent": "escuadron/0.1 (lectura de documentacion)",
-            accept: "text/markdown, text/plain, text/html;q=0.9, application/json;q=0.8",
-          },
-        });
-        if (respuesta.status >= 300 && respuesta.status < 400) {
-          const loc = respuesta.headers.get("location");
-          if (!loc) return fallido(`ERROR: redireccion ${respuesta.status} sin cabecera Location en ${actual.href}.`);
+        respuesta = await peticionConIpFijada(actual, ipActual, control.signal);
+        const estado = respuesta.statusCode ?? 0;
+        if (estado >= 300 && estado < 400) {
+          const locCruda = respuesta.headers["location"];
+          const loc = Array.isArray(locCruda) ? locCruda[0] : locCruda;
+          respuesta.resume();
+          respuesta.destroy();
+          if (!loc) return fallido(`ERROR: redireccion ${estado} sin cabecera Location en ${actual.href}.`);
           if (salto === MAX_REDIRECCIONES) {
             return fallido(`ERROR: demasiadas redirecciones (mas de ${MAX_REDIRECCIONES}) desde ${inicial.url.href}.`);
           }
@@ -496,33 +626,47 @@ export async function leerUrl(urlCruda: string, opciones: OpcionesLeerUrl = {}):
           } catch {
             return fallido(`ERROR: redireccion invalida ("${loc}") desde ${actual.href}.`);
           }
-          const validado = await validarUrlPublica(destino.href, { permitirPrivadas });
-          if (validado.dominio !== inicial.dominio) {
+          // Comprobar dominio ANTES de resolver DNS para no filtrar consultas a dominios no aprobados.
+          const analizadoDestino = analizarUrl(destino.href);
+          if (analizadoDestino.dominio !== inicial.dominio) {
             return fallido(
-              `ERROR: ${actual.href} redirige a otro dominio (${validado.url.href}), que no fue aprobado. ` +
+              `ERROR: ${actual.href} redirige a otro dominio (${analizadoDestino.url.href}), que no fue aprobado. ` +
                 `Si necesitas leer esa pagina, llama a \`leer_url\` con esa URL exacta para pedir permiso.`,
             );
           }
+          const validado = await validarUrlPublica(destino.href, {
+            permitirPrivadas,
+            ...(opciones.resolverDns ? { resolverDns: opciones.resolverDns } : {}),
+          });
           actual = validado.url;
+          ipActual = validado.ip;
           continue;
         }
         break;
       }
 
       if (respuesta === null) return fallido("ERROR: no se obtuvo respuesta HTTP.");
-      if (!respuesta.ok) {
-        return fallido(`ERROR: HTTP ${respuesta.status} ${respuesta.statusText} al leer ${actual.href}.`);
+      const estadoFinal = respuesta.statusCode ?? 0;
+      if (estadoFinal < 200 || estadoFinal >= 300) {
+        respuesta.resume();
+        respuesta.destroy();
+        return fallido(
+          `ERROR: HTTP ${estadoFinal} ${respuesta.statusMessage ?? ""} al leer ${actual.href}.`.replace(/\s+al leer/, " al leer"),
+        );
       }
 
-      const tipo = respuesta.headers.get("content-type") ?? "";
+      const tipoCrudo = respuesta.headers["content-type"];
+      const tipo = Array.isArray(tipoCrudo) ? (tipoCrudo[0] ?? "") : (tipoCrudo ?? "");
       if (!esContentTypeTextual(tipo)) {
+        respuesta.resume();
+        respuesta.destroy();
         return fallido(
           `ERROR: ${actual.href} devolvio contenido binario o no textual (${tipo}). ` +
             `\`leer_url\` solo lee paginas HTML, Markdown, texto plano o JSON.`,
         );
       }
 
-      const { texto: crudo, truncadoBytes } = await leerCuerpoConTope(respuesta, TOPE_BYTES_WEB);
+      const { texto: crudo, truncadoBytes } = await leerCuerpoConTope(respuesta, TOPE_BYTES_WEB, control.signal);
       const esHtml = /text\/html|application\/xhtml\+xml/i.test(tipo) || (!tipo && /<html\b|<!doctype\s+html/i.test(crudo.slice(0, 512)));
       const limpio = esHtml ? htmlATexto(crudo) : limpiarControles(crudo).trim();
 

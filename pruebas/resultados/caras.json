@@ -226,10 +226,10 @@
     "texto": "falló",
     "salida": "falla"
    },
-   "cuerpo": "ERROR: 'docker' no esta permitido. Programas: cat, dir, fd, git, grep, head, jq, ls, node, npm, npx, pip, py, pytest, python, python3, rg, sort, tail, tsc, uniq, vitest, wc, where, which; y del propio shell: cd, pwd, echo, export, unset, true, false, sleep, jobs, kill, wait."
+   "cuerpo": "ERROR: 'docker' no esta permitido. Programas: cat, dir, fd, git, grep, head, jq, ls, node, npm, pip, py, pytest, python, python3, rg, sort, tail, tsc, uniq, vitest, wc, where, which; y del propio shell: cd, pwd, echo, export, unset, true, false, sleep, jobs, kill, wait."
   },
   "terminal": {
-   "texto": "ERROR: 'docker' no esta permitido. Programas: cat, dir, fd, git, grep, head, jq, ls, node, npm, npx, pip, py, pytest, python, python3, rg, sort, tail, tsc, uniq, vitest, wc, where, which; y del propio shell: cd, pwd, echo, export, unset, true, false, sleep, jobs, kill, wait.",
+   "texto": "ERROR: 'docker' no esta permitido. Programas: cat, dir, fd, git, grep, head, jq, ls, node, npm, pip, py, pytest, python, python3, rg, sort, tail, tsc, uniq, vitest, wc, where, which; y del propio shell: cd, pwd, echo, export, unset, true, false, sleep, jobs, kill, wait.",
    "notas": []
   }
  },

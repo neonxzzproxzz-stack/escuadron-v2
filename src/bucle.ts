@@ -869,10 +869,19 @@ export class Conversacion implements Motor {
     return this.fuenteDeSkills.leer(sArgs.nombre);
   }
 
+  /**
+   * Relee `escuadron.json` desde disco (rapido si no existe) para que cambios
+   * hechos por el usuario a mitad de sesion o turno se obedezcan en el acto.
+   */
+  private reglasActuales(): Reglas {
+    const reglas = leerReglas(this.caja.raiz);
+    this.reglas = reglas;
+    return reglas;
+  }
+
   /** Ejecuta el subagente de investigacion aislado `explorar` con control de corte y validacion. */
   private async correrExplorar(
     crudos: Record<string, unknown>,
-    reglas: Reglas,
     contador: Contador,
     senal?: AbortSignal,
   ): Promise<Resultado | null> {
@@ -898,7 +907,7 @@ export class Conversacion implements Motor {
         pregunta: eArgs.pregunta,
         ...(eArgs.enfoque !== undefined ? { enfoque: eArgs.enfoque } : {}),
         ...(eArgs.profundidad !== undefined ? { profundidad: eArgs.profundidad } : {}),
-        reglas,
+        reglas: () => this.reglasActuales(),
         mapa: this.mapa,
         ...(senal ? { senal } : {}),
         contador,
@@ -921,11 +930,9 @@ export class Conversacion implements Motor {
       notasNuevas = leerNotas(this.caja.raiz);
       this.notas = paraElSistema(notasNuevas);
     }
-    // Las reglas del usuario van por el mismo camino y con el mismo criterio:
-    // una vez por conversacion, y si el archivo no esta o no se puede leer se
-    // sigue sin ellas en vez de tumbar el turno.
-    if (this.reglas === null) this.reglas = leerReglas(this.caja.raiz);
-    const reglas = this.reglas;
+    // Las reglas de `escuadron.json` se releen al empezar cada turno y antes de
+    // cada herramienta: si el usuario edita el archivo en disco, se obedece al acto.
+    const reglas = this.reglasActuales();
 
     // Como las notas: una vez por conversacion y al cambiar de modelo, y se dice.
     if (this.fuenteDeOficio && this.oficioDe !== this.modelo) {
@@ -1487,9 +1494,10 @@ export class Conversacion implements Motor {
 
         // Tanda contigua de 2+ herramientas de solo lectura: arrancan a la vez y sus
         // eventos y respuestas salen en el orden original, siempre `herramienta` -> `resultado`.
+        const reglasVigentes = this.reglasActuales();
         const tanda: LecturaLista[] = [];
         for (let fin = indice; fin < llamadas.length; fin++) {
-          const lista = lecturaEnParalelo(llamadas[fin]!, this.caja, reglas);
+          const lista = lecturaEnParalelo(llamadas[fin]!, this.caja, reglasVigentes);
           if (lista === null) break;
           tanda.push(lista);
         }
@@ -1497,7 +1505,7 @@ export class Conversacion implements Motor {
           alEvento({ tipo: "herramienta", paso, ...tanda[0]!.fila });
           const promesas: Array<Promise<Resultado | null>> = tanda.map((item) =>
             item.nombre === "explorar"
-              ? this.correrExplorar(item.args, reglas, contador, opciones.senal)
+              ? this.correrExplorar(item.args, contador, opciones.senal)
               : ejecutarHerramienta(this.caja, item.nombre, item.args, opciones.senal),
           );
           let interrumpida = false;
@@ -1649,7 +1657,7 @@ export class Conversacion implements Motor {
         const fila = { nombre, pista, ...descripcionDe(nombre, crudos) };
 
         // Puertas previas en orden inmutable: argsRotos -> modo plan -> reglas del proyecto (`deny`).
-        const previa = comprobarPuertasPrevias({ nombre, argsRotos, soloPlan: enModoPlan, reglas, crudos });
+        const previa = comprobarPuertasPrevias({ nombre, argsRotos, soloPlan: enModoPlan, reglas: this.reglasActuales(), crudos });
         if (previa.accion === "negar") {
           alEvento(
             previa.pistaEspecial !== undefined
@@ -1775,7 +1783,7 @@ export class Conversacion implements Motor {
 
         if (nombre === "explorar") {
           alEvento({ tipo: "herramienta", paso, ...fila });
-          const resExplorar = await this.correrExplorar(crudos, reglas, contador, opciones.senal);
+          const resExplorar = await this.correrExplorar(crudos, contador, opciones.senal);
           if (resExplorar === null || cortado()) break;
           alEvento({
             tipo: "resultado",

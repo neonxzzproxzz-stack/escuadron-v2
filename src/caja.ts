@@ -49,9 +49,15 @@ import { carpetasDeProgramasDeUnix, comoLanzar, nombreDelPrograma, nuloDeWindows
 import { Ejecutor, INTERNOS, PLAZO_MAXIMO, Rechazo, type Preparado } from "./ejecutor.js";
 import { bien, conMas, fallido, resultado, type Resultado } from "./resultado.js";
 import { rutaParaElModelo, type OpcionesDeSalidas } from "./salidas.js";
-import { analizar, expandir, literal, programasDe, type Linea } from "./shell.js";
+import { analizar, expandir, literal, type Comando, type Linea } from "./shell.js";
 import { MARCA, banderaQueApaga, entornoDeJaula } from "./jaula.js";
 import { banderaQueLanza, banderasFijas } from "./buscadores.js";
+import {
+  estaAprobadoPorSubcomando,
+  subcomandoDinamicoConVariable,
+  subcomandoQuePidePermiso,
+  tieneSubcomandoControlado,
+} from "./subcomandos.js";
 
 export { TOPE_SALIDA_COMANDO, PLAZO_MAXIMO, Tuberia, matarArbol } from "./ejecutor.js";
 export const ESPERA_COMANDO = 120_000; // ms
@@ -124,11 +130,14 @@ export function clavesQuitadas(entorno: NodeJS.ProcessEnv = process.env): string
  * `fd`, corre `fdfind`, su nombre en Debian y Ubuntu (ver `preparar`).
  */
 export const PERMITIDOS = new Set([
-  "node", "npm", "npx", "tsc", "vitest",
+  "node", "npm", "tsc", "vitest",
   "python", "python3", "py", "pytest", "pip",
   "git", "ls", "dir", "cat", "where", "which",
   "grep", "head", "tail", "wc", "sort", "uniq", "jq", "rg", "fd",
 ]);
+// `npx` salio de la lista blanca silenciosa (Hallazgo #1): descarga y ejecuta paquetes
+// arbitrarios; ahora pide confirmacion explicita como cualquier programa externo.
+// `git`, `npm` y `pip` siguen aqui solo para sus subcomandos seguros (`src/subcomandos.ts`).
 // `type` estuvo aqui y se quito. [medido] Al probar los 17 nombres uno a uno
 // era el unico que fallaba por NO EXISTIR en disco, no por no estar instalado:
 // es un builtin de `cmd.exe`, asi que solo correria con shell -- y aqui no hay
@@ -363,6 +372,7 @@ export class Caja {
     this.shell = new Ejecutor({
       raiz: this.raiz,
       noPermitido: (programa, aprobados) => this.noPermitido(programa, aprobados),
+      noPermitidoComando: (comando, aprobados) => this.noPermitidoComando(comando, aprobados),
       preparar: (argv, dir, entorno, aprobados) => this.preparar(argv, dir, entorno, aprobados),
       carpeta: (ruta, desde) => this.carpetaDeCd(ruta, desde),
       abrir: (ruta, desde, modo) => this.abrirRedireccion(ruta, desde, modo),
@@ -1528,21 +1538,48 @@ export class Caja {
     } catch {
       return null;
     }
-    const fuera = new Map<string, string>();
+    const comandosDeLinea = linea.flatMap((c) => c.tuberias.flatMap((t) => t.comandos));
+    const fuera = new Map<string, { escrito: string; nombreBase: string }>();
     let guardable = true;
-    for (const escrito of programasDe(linea)) {
-      if (INTERNOS.has(escrito)) continue;
+    for (const cmd of comandosDeLinea) {
+      const primera = cmd.palabras[0];
+      if (!primera) continue;
+      const escrito = literal(primera);
+      if (escrito === null || INTERNOS.has(escrito)) continue;
       const nombre = nombreDelPrograma(escrito);
-      if (PERMITIDOS.has(nombre)) continue;
-      if (/[\\/]/.test(escrito)) guardable = false;
-      if (!fuera.has(nombre)) fuera.set(nombre, escrito);
+      if (!PERMITIDOS.has(nombre)) {
+        if (/[\\/]/.test(escrito)) guardable = false;
+        if (!fuera.has(nombre)) fuera.set(nombre, { escrito, nombreBase: nombre });
+        continue;
+      }
+      if (!tieneSubcomandoControlado(nombre)) continue;
+      const palabrasArgs = cmd.palabras.slice(1).map((p) => ({
+        literal: literal(p),
+        tieneVariable: p.trozos.some((t) => t.tipo === "variable"),
+      }));
+      const dinamico = subcomandoDinamicoConVariable(nombre, palabrasArgs);
+      if (dinamico !== null) {
+        guardable = false;
+        if (!fuera.has(dinamico)) fuera.set(dinamico, { escrito, nombreBase: nombre });
+        continue;
+      }
+      const argumentos = cmd.palabras.slice(1).flatMap((p) =>
+        p.trozos.some((t) => t.tipo === "variable") ? [] : expandir(p, () => undefined, desde),
+      );
+      const clave = subcomandoQuePidePermiso(nombre, argumentos);
+      if (clave !== null) {
+        // Un subcomando restringido (`git push`, `npm install`, `pip install`...) nunca es
+        // guardable en permisos.json: exige confirmacion explicita cada vez.
+        guardable = false;
+        if (!fuera.has(clave)) fuera.set(clave, { escrito, nombreBase: nombre });
+      }
     }
     if (!fuera.size) return null;
 
     // Con los comodines expandidos, como al correr (`--allow-fs-write=*` no casa
     // con nada y se queda como esta); lo que lleve una variable no se sabe hasta
     // entonces, y alli lo mira `preparar`.
-    for (const comandoDeLinea of linea.flatMap((c) => c.tuberias.flatMap((t) => t.comandos))) {
+    for (const comandoDeLinea of comandosDeLinea) {
       const nombre = comandoDeLinea.palabras[0] ? nombreDelPrograma(literal(comandoDeLinea.palabras[0]) ?? "") : "";
       if (!PERMITIDOS.has(nombre)) continue;
       if (comandoDeLinea.palabras.some((p) => p.trozos.some((t) => t.tipo === "variable"))) continue;
@@ -1552,14 +1589,15 @@ export class Caja {
     }
 
     const bines = this.binesDelProyecto(desde);
-    for (const [nombre, escrito] of fuera) {
-      const resuelto = resolverEjecutable(escrito, bines, desde);
+    for (const [, { escrito, nombreBase }] of fuera) {
+      const extra = PERMITIDOS.has(nombreBase) ? carpetasDeProgramasDeUnix(nombreBase) : [];
+      const resuelto = resolverEjecutable(escrito, [...bines, ...extra], desde);
       if (!resuelto) {
         if (/[\\/]/.test(escrito)) continue;
-        return { error: `'${nombre}' no esta instalado en esta maquina (no esta en el PATH), asi que no hay nada ` +
+        return { error: `'${nombreBase}' no esta instalado en esta maquina (no esta en el PATH), asi que no hay nada ` +
           "que pedirle al usuario. Si el trabajo lo necesita, diselo en tu resumen." };
       }
-      if (!comoLanzar(resuelto)) return { error: sinShell(nombre, resuelto) };
+      if (!comoLanzar(resuelto)) return { error: sinShell(nombreBase, resuelto) };
     }
     return { programas: [...fuera.keys()], guardable };
   }
@@ -1593,6 +1631,21 @@ export class Caja {
     if (PERMITIDOS.has(nombre) || aprobados.has(nombre)) return null;
     return `'${nombre}' no esta permitido. Programas: ${[...PERMITIDOS].sort().join(", ")}; y del propio ` +
       `shell: ${[...INTERNOS].join(", ")}.`;
+  }
+
+  /** Comprueba antes de arrancar la linea si un subcomando literal requiere permiso explicito. */
+  private noPermitidoComando(comando: Comando, aprobados: ReadonlySet<string>): string | null {
+    const primera = comando.palabras[0];
+    if (!primera) return null;
+    const escrito = literal(primera);
+    if (escrito === null || INTERNOS.has(escrito)) return null;
+    const nombre = nombreDelPrograma(escrito);
+    if (!PERMITIDOS.has(nombre) || !tieneSubcomandoControlado(nombre)) return null;
+    if (comando.palabras.some((p) => p.trozos.some((t) => t.tipo === "variable"))) return null;
+    const argumentos = comando.palabras.slice(1).flatMap((p) => expandir(p, () => undefined, this.shell.dir));
+    const clave = subcomandoQuePidePermiso(nombre, argumentos);
+    if (clave === null || estaAprobadoPorSubcomando(nombre, clave, aprobados)) return null;
+    return `'${clave}' requiere permiso explicito del usuario (no corre sin preguntar).`;
   }
 
   /** La carpeta de un `cd`, o null si no existe. Fuera de la caja no se va. */
@@ -1666,6 +1719,11 @@ export class Caja {
     const porque = this.noPermitido(argv[0]!, aprobados);
     if (porque) throw new Rechazo(porque);
     if (!PERMITIDOS.has(ejecutable)) return this.prepararDeFuera(argv, donde, entornoDeLinea);
+    // Subcomandos restringidos (tambien tras expandir variables como `SUB=push && git $SUB`).
+    const claveSub = subcomandoQuePidePermiso(ejecutable, argv.slice(1));
+    if (claveSub !== null && !estaAprobadoPorSubcomando(ejecutable, claveSub, aprobados)) {
+      throw new Rechazo(`'${claveSub}' requiere permiso explicito del usuario (no corre sin preguntar).`);
+    }
     // Antes de buscarlo: la bandera es el error aunque no este instalado.
     const lanza = banderaQueLanza(ejecutable, argv.slice(1));
     if (lanza) throw new Rechazo(lanza);
@@ -1753,11 +1811,7 @@ export class Caja {
             `\n(Aviso: no pude preparar la caja de python, asi que esto ha corrido SIN ella: podia ` +
             `escribir fuera de ${this.raiz}. Diselo al usuario.)`;
         }
-        // Lo que baja `npx` cuando no hay compilador no es el compilador, y su error no
-        // dice que hacer. Con el compilador en el proyecto, un fallo son sus errores.
-        const sinCompilador = ejecutable === "npx" && codigo !== 0 && pideElCompilador(argumentos) &&
-          !resolverEjecutable("tsc", bines, donde);
-        return porLaCaja + (sinCompilador ? pistaDelCompilador() : "");
+        return porLaCaja;
       },
     };
   }
@@ -1798,24 +1852,33 @@ export class Caja {
    */
   private prepararDeFuera(argv: string[], donde: string, entorno: NodeJS.ProcessEnv): Preparado {
     const ejecutable = nombreDelPrograma(argv[0]!);
-    const resuelto = resolverEjecutable(argv[0]!, this.binesDelProyecto(donde), donde);
+    const bines = this.binesDelProyecto(donde);
+    const resuelto = resolverEjecutable(argv[0]!, bines, donde);
     if (!resuelto) throw new Rechazo(`'${ejecutable}' no esta instalado en esta maquina.`);
     const lanzamiento = comoLanzar(resuelto);
     if (!lanzamiento) throw new Rechazo(sinShell(ejecutable, resuelto));
+    const argumentos = argv.slice(1);
     return {
       programa: lanzamiento.programa,
       // Solo aqui, en lo aprobado de fuera de la lista: lo de la lista sigue igual.
-      args: [...lanzamiento.previos, ...nuloDeWindows(argv.slice(1), resuelto)],
+      args: [...lanzamiento.previos, ...nuloDeWindows(argumentos, resuelto)],
       entorno,
       // [usuario, 02-11] `PGPASSWORD`, `MYSQL_PWD` o `AWS_SECRET_ACCESS_KEY` no le
       // llegan, y el error del programa ("password authentication failed") no dice
       // por que. Solo al fallar: en cada llamada seria ruido. Los nombres, no los valores.
       nota: (codigo) => {
         const quitadas = clavesQuitadas();
-        if (codigo === 0 || !quitadas.length) return "";
-        const vistas = quitadas.slice(0, 10).join(", ") + (quitadas.length > 10 ? ` y ${quitadas.length - 10} mas` : "");
-        return `\n(A '${ejecutable}' no le llegan las variables del entorno con claves: ${vistas}. Si ha fallado ` +
-          "por eso --una contrasena, un token--, no la escribas en la linea ni busques otra via: diselo al usuario.)";
+        const porClaves =
+          codigo === 0 || !quitadas.length
+            ? ""
+            : `\n(A '${ejecutable}' no le llegan las variables del entorno con claves: ` +
+              `${quitadas.slice(0, 10).join(", ") + (quitadas.length > 10 ? ` y ${quitadas.length - 10} mas` : "")}. Si ha fallado ` +
+              "por eso --una contrasena, un token--, no la escribas en la linea ni busques otra via: diselo al usuario.)";
+        // Lo que baja `npx` cuando no hay compilador no es el compilador, y su error no
+        // dice que hacer. Con el compilador en el proyecto, un fallo son sus errores.
+        const sinCompilador = ejecutable === "npx" && codigo !== 0 && pideElCompilador(argumentos) &&
+          !resolverEjecutable("tsc", bines, donde);
+        return porClaves + (sinCompilador ? pistaDelCompilador() : "");
       },
     };
   }

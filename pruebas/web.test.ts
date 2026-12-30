@@ -12,6 +12,7 @@ import type { AddressInfo } from "node:net";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { Conversacion } from "../src/bucle.js";
@@ -288,3 +289,117 @@ describe("leer_url en el bucle: permisos por dominio y deny", () => {
     expect(resCon[1]!.texto).toContain("no ha dado permiso");
   });
 });
+
+describe("fijado de IP validada contra TOCTOU de DNS (Hallazgo #6)", () => {
+  it("validarUrlPublica devuelve la IP validada y rechaza dominios con mezcla de IP publica y privada", async () => {
+    const ok = await validarUrlPublica("https://docs.example.test/guia", {
+      resolverDns: async () => [{ address: "93.184.216.34", family: 4 }],
+    });
+    expect(ok.ip).toEqual({ address: "93.184.216.34", family: 4 });
+
+    await expect(
+      validarUrlPublica("https://mixto.example.test/guia", {
+        resolverDns: async () => [
+          { address: "93.184.216.34", family: 4 },
+          { address: "127.0.0.1", family: 4 },
+        ],
+      }),
+    ).rejects.toThrow(/privada|local/i);
+  });
+
+  it("conecta a la IP validada sin segunda resolucion DNS y conserva la cabecera Host original", async () => {
+    let hostRecibido = "";
+    const base = await servidorMock((req, res) => {
+      hostRecibido = req.headers.host ?? "";
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      res.end("Contenido desde IP fijada.");
+    });
+    const puerto = new URL(base).port;
+
+    let llamadasDns = 0;
+    const resolverDns = async (): Promise<Array<{ address: string; family: number }>> => {
+      llamadasDns++;
+      if (llamadasDns === 1) return [{ address: "127.0.0.1", family: 4 }];
+      throw new Error("TOCTOU: se intento resolver DNS una segunda vez");
+    };
+
+    // `rebinding.invalid` no existe en el DNS del sistema: solo puede conectar si usa la IP fijada.
+    const res = await leerUrl(`http://rebinding.invalid:${puerto}/doc`, {
+      permitirPrivadas: true,
+      resolverDns,
+    });
+    expect(res.datos.fallo).toBe(false);
+    expect(res.texto).toContain("Contenido desde IP fijada.");
+    expect(hostRecibido).toBe(`rebinding.invalid:${puerto}`);
+    expect(llamadasDns).toBe(1);
+  });
+
+  it("en redireccion al mismo dominio revalida DNS en el segundo salto y no sufre TOCTOU", async () => {
+    const hosts: string[] = [];
+    const base = await servidorMock((req, res) => {
+      hosts.push(req.headers.host ?? "");
+      if (req.url === "/uno") {
+        res.writeHead(302, { location: "/dos" });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      res.end("Destino final tras salto.");
+    });
+    const puerto = new URL(base).port;
+
+    let llamadasDns = 0;
+    const resolverDns = async (): Promise<Array<{ address: string; family: number }>> => {
+      llamadasDns++;
+      return [{ address: "127.0.0.1", family: 4 }];
+    };
+
+    const res = await leerUrl(`http://salto.invalid:${puerto}/uno`, {
+      permitirPrivadas: true,
+      resolverDns,
+    });
+    expect(res.datos.fallo).toBe(false);
+    expect(res.texto).toContain("Destino final tras salto.");
+    expect(hosts).toEqual([`salto.invalid:${puerto}`, `salto.invalid:${puerto}`]);
+    // Exactamente 1 resolucion por salto (2 saltos = 2 resoluciones, nunca 4).
+    expect(llamadasDns).toBe(2);
+  });
+
+  it("ante DNS rebinding a 127.0.0.1 en un segundo resolve, nunca conecta a la IP privada", async () => {
+    let tocoTrampa = false;
+    const base = await servidorMock((_req, res) => {
+      tocoTrampa = true;
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("SECRETO_INTERNO");
+    });
+    const puerto = new URL(base).port;
+
+    let llamadasDns = 0;
+    const resolverDns = async (): Promise<Array<{ address: string; family: number }>> => {
+      llamadasDns++;
+      // 1.a resolucion: IP publica TEST-NET-2 no enrutable; 2.a: 127.0.0.1 (rebinding).
+      return llamadasDns === 1
+        ? [{ address: "198.51.100.1", family: 4 }]
+        : [{ address: "127.0.0.1", family: 4 }];
+    };
+
+    const res = await leerUrl(`http://rebinding.invalid:${puerto}/admin`, {
+      plazoMs: 500,
+      resolverDns,
+    });
+    expect(res.datos.fallo).toBe(true);
+    expect(tocoTrampa).toBe(false);
+    expect(llamadasDns).toBe(1);
+  });
+
+  it("descomprime respuestas gzip limpiamente sobre la conexion con IP fijada", async () => {
+    const base = await servidorMock((_req, res) => {
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "content-encoding": "gzip" });
+      res.end(gzipSync(Buffer.from("Texto comprimido con gzip.", "utf8")));
+    });
+    const res = await leerUrl(`${base}/gz`, { permitirPrivadas: true });
+    expect(res.datos.fallo).toBe(false);
+    expect(res.texto).toContain("Texto comprimido con gzip.");
+  });
+});
+

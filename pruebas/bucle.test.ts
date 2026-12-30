@@ -378,6 +378,55 @@ describe("reglas de permiso del proyecto", () => {
 
     expect(archivos()).toContain("igual.txt");
   });
+
+  it("relee escuadron.json cuando cambia en disco entre turnos y a mitad de turno (Hallazgo #4)", async () => {
+    const conv = new Conversacion(banco.caja, new ModeloDeMentira().pedir, "(de mentira)");
+
+    // Turno 1: sin escuadron.json -> puede escribir `protegido.txt`.
+    const m1 = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "protegido.txt", contenido: "v1\n" })]),
+      contesta("", [llamada("terminar", { resumen: "Escrito v1." })]),
+    );
+    (conv as unknown as { pedir: typeof m1.pedir }).pedir = m1.pedir;
+    await conv.turno("escribe protegido.txt");
+    expect(existsSync(path.join(banco.carpeta, "protegido.txt"))).toBe(true);
+
+    // El usuario edita escuadron.json entre turnos para prohibir escribir `protegido.txt` y listar `vendor/*`.
+    reglas({ permisos: { deny: ["escribir_archivo(protegido.txt)", "listar(vendor/*)"] } });
+    const ev2: Evento[] = [];
+    const m2 = new ModeloDeMentira(
+      contesta("", [
+        llamada("escribir_archivo", { ruta: "protegido.txt", contenido: "v2\n" }),
+        llamada("listar", { carpeta: "vendor" }),
+      ]),
+      contesta("", [llamada("terminar", { resumen: "Bloqueado." })]),
+    );
+    (conv as unknown as { pedir: typeof m2.pedir }).pedir = m2.pedir;
+    await conv.turno("toca protegido y lista vendor", { alEvento: (e) => ev2.push(e) });
+
+    const res2 = deTipo(ev2, "resultado");
+    expect(res2.find((r) => r.nombre === "escribir_archivo")?.texto).toContain("escuadron.json");
+    expect(res2.find((r) => r.nombre === "listar")?.texto).toContain("escuadron.json");
+    expect(readFileSync(path.join(banco.carpeta, "protegido.txt"), "utf8")).toBe("v1\n");
+
+    // Tambien a mitad de un mismo turno (entre pasos): nueva regla en disco bloquea el paso siguiente.
+    const ev3: Evento[] = [];
+    let paso = 0;
+    const pedirDinamico = async (): Promise<ReturnType<typeof contesta>> => {
+      paso++;
+      if (paso === 1) {
+        return contesta("", [llamada("listar", { carpeta: "." })]);
+      }
+      if (paso === 2) {
+        reglas({ permisos: { deny: ["buscar(secretos/*)"] } });
+        return contesta("", [llamada("buscar", { patron: "clave", en: "secretos/*" })]);
+      }
+      return contesta("", [llamada("terminar", { resumen: "Bloqueado a mitad." })]);
+    };
+    (conv as unknown as { pedir: typeof pedirDinamico }).pedir = pedirDinamico;
+    await conv.turno("lista y busca", { alEvento: (e) => ev3.push(e) });
+    expect(deTipo(ev3, "resultado").find((r) => r.nombre === "buscar")?.texto).toContain("escuadron.json");
+  });
 });
 
 describe("como casa una regla de permiso", () => {
@@ -421,6 +470,34 @@ describe("como casa una regla de permiso", () => {
     expect(reglaQueBloquea(reglas, "mover", { origen: "protegido/a.txt", destino: "libre/a.txt" })).toBeTruthy();
     expect(reglaQueBloquea(reglas, "mover", { origen: "libre/a.txt", destino: "protegido/a.txt" })).toBeTruthy();
     expect(reglaQueBloquea(reglas, "mover", { origen: "libre/a.txt", destino: "otro/a.txt" })).toBe(null);
+  });
+
+  it("`listar` cubre `carpeta` y `patron`, `buscar` cubre `patron` y `en`, y `explorar` cubre `enfoque` (Hallazgo #4)", () => {
+    const denyListar = con("listar(vendor/*)");
+    expect(reglaQueBloquea(denyListar, "listar", { carpeta: "vendor" })).toBe("listar(vendor/*)");
+    expect(reglaQueBloquea(denyListar, "listar", { carpeta: "./vendor" })).toBe("listar(vendor/*)");
+    expect(reglaQueBloquea(denyListar, "listar", { carpeta: "vendor\\sub" })).toBe("listar(vendor/*)");
+    expect(reglaQueBloquea(denyListar, "listar", { patron: "vendor/*.js" })).toBe("listar(vendor/*)");
+    expect(reglaQueBloquea(denyListar, "listar", { carpeta: "src" })).toBe(null);
+
+    const denyListarPatron = con("listar(*.key)");
+    expect(reglaQueBloquea(denyListarPatron, "listar", { carpeta: "src", patron: "*.key" })).toBe("listar(*.key)");
+    expect(reglaQueBloquea(denyListarPatron, "listar", { carpeta: "src", patron: "*.ts" })).toBe(null);
+
+    const denyBuscarEn = con("buscar(secretos/*)");
+    expect(reglaQueBloquea(denyBuscarEn, "buscar", { patron: "token", en: "secretos/*" })).toBe("buscar(secretos/*)");
+    expect(reglaQueBloquea(denyBuscarEn, "buscar", { patron: "token", en: "secretos" })).toBe("buscar(secretos/*)");
+    expect(reglaQueBloquea(denyBuscarEn, "buscar", { patron: "token", en: "secretos\\a.ts" })).toBe("buscar(secretos/*)");
+    expect(reglaQueBloquea(denyBuscarEn, "buscar", { patron: "token", en: "src/*" })).toBe(null);
+
+    const denyBuscarPatron = con("buscar(*PASSWORD*)");
+    expect(reglaQueBloquea(denyBuscarPatron, "buscar", { patron: "DB_PASSWORD" })).toBe("buscar(*PASSWORD*)");
+    expect(reglaQueBloquea(denyBuscarPatron, "buscar", { patron: "saludar" })).toBe(null);
+
+    const denyExplorar = con("explorar(secretos/*)");
+    expect(reglaQueBloquea(denyExplorar, "explorar", { pregunta: "mira", enfoque: "secretos" })).toBe("explorar(secretos/*)");
+    expect(reglaQueBloquea(denyExplorar, "explorar", { pregunta: "mira", enfoque: "secretos/auth.ts" })).toBe("explorar(secretos/*)");
+    expect(reglaQueBloquea(denyExplorar, "explorar", { pregunta: "mira", enfoque: "src" })).toBe(null);
   });
 
   it("una ruta con barras de Windows casa igual", () => {
@@ -2205,6 +2282,119 @@ describe("que cuenta como verificar", () => {
     expect(frenos).toHaveLength(1);
     expect(frenos[0]?.texto).toContain("a.js");
     expect(frenos[0]?.texto).toContain("no lo has ejecutado");
+  }, 30_000);
+
+  it("no acepta --version/--help de npm, tsc, vitest, pytest ni otras herramientas como verificacion (Hallazgo #3)", () => {
+    for (const linea of [
+      "npm --version",
+      "npm -v",
+      "npm --help",
+      "npm -h",
+      "npm help",
+      "npm help test",
+      "npm version",
+      "npm ls",
+      "npm list",
+      "tsc --version",
+      "tsc -v",
+      "tsc --help",
+      "tsc -h",
+      "vitest --version",
+      "vitest --help",
+      "pytest --version",
+      "pytest -V",
+      "pytest --help",
+      "npx --version",
+      "npx tsc --version",
+      "eslint --version",
+      "docker --help",
+    ]) {
+      expect(verificaAlgo(linea), linea).toBe(false);
+    }
+    // Control: ejecucion real sigue verificando.
+    for (const linea of ["tsc", "tsc --noEmit", "npm test", "npm run todo", "vitest run", "pytest"]) {
+      expect(verificaAlgo(linea), linea).toBe(true);
+    }
+  });
+
+  it("no acepta node -e / node -p / python -c triviales como verificacion, pero si los que cargan o prueban codigo (Hallazgo #3)", () => {
+    for (const linea of [
+      'node -e ""',
+      'node -e "   "',
+      'node -e "1"',
+      'node -e "process.exit(0)"',
+      'node -e "process.exit()"',
+      'node -e "process.exitCode = 0"',
+      'node -e "console.log(\'ok\')"',
+      'node -p "1 + 1"',
+      'node -p "process.version"',
+      'node --eval "/* ok */"',
+      'python -c ""',
+      'python -c "pass"',
+      'python -c "..."',
+      'python -c "1"',
+      'python -c "print(\'ok\')"',
+      'python -c "exit(0)"',
+      'python -c "quit()"',
+      'python -c "import sys; sys.exit(0)"',
+      'python3 -Bc "pass"',
+      'py -3 -c "print(1)"',
+    ]) {
+      expect(verificaAlgo(linea), linea).toBe(false);
+    }
+    for (const linea of [
+      'node -e "require(\'./a\')"',
+      'node -e "import(\'./a.mjs\').then(m => console.log(m.ok()))"',
+      'node -e "fetch(\'http://127.0.0.1:8080/\')"',
+      'node -r ./a.js -e "console.log(1)"',
+      'python -c "import app; assert app.ok()"',
+      'python -c "from app import suma; assert suma(1, 2) == 3"',
+      'python -c "open(\'salida.txt\').read()"',
+      'node -e "process.exit(0)" && node a.js',
+    ]) {
+      expect(verificaAlgo(linea), linea).toBe(true);
+    }
+  });
+
+  it("un `node -e \"process.exit(0)\"` con codigo 0 no abre el freno de `terminar` (Hallazgo #3)", async () => {
+    const modelo = new ModeloDeMentira(
+      contesta("", [llamada("escribir_archivo", { ruta: "a.js", contenido: 'throw new Error("roto");\n' })]),
+      contesta("", [llamada("correr", { comando: 'node -e "process.exit(0)"' })]),
+      contesta("", [llamada("terminar", { resumen: "Hecho." })]),
+      contesta("", [llamada("terminar", { resumen: "Hecho." })]),
+    );
+    await banco.turno("escribe a.js", modelo, 10);
+
+    const frenos = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar");
+    expect(frenos).toHaveLength(1);
+    expect(frenos[0]?.texto).toContain("a.js");
+  }, 30_000);
+
+  it("`mover` y `borrar` de archivos de codigo entran en sinVerificar y frenan `terminar` sin ejecutar (Hallazgo #3)", async () => {
+    writeFileSync(path.join(banco.carpeta, "viejo.js"), "export const x = 1;\n", "utf8");
+    writeFileSync(path.join(banco.carpeta, "sobra.ts"), "export const y = 2;\n", "utf8");
+
+    const mMover = new ModeloDeMentira(
+      contesta("", [llamada("mover", { origen: "viejo.js", destino: "nuevo.js" })]),
+      contesta("", [llamada("terminar", { resumen: "Movido." })]),
+      contesta("", [llamada("correr", { comando: "node nuevo.js" })]),
+      contesta("", [llamada("terminar", { resumen: "Movido y probado." })]),
+    );
+    await banco.turno("mueve viejo.js", mMover, 10);
+    const frenosMover = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar" && e.datos.fallo);
+    expect(frenosMover).toHaveLength(1);
+    expect(frenosMover[0]?.texto).toContain("nuevo.js");
+
+    banco.eventos.length = 0;
+    const mBorrar = new ModeloDeMentira(
+      contesta("", [llamada("borrar", { ruta: "sobra.ts" })]),
+      contesta("", [llamada("terminar", { resumen: "Borrado." })]),
+      contesta("", [llamada("terminar", { resumen: "Borrado sin correr." })]),
+    );
+    await banco.turno("borra sobra.ts", mBorrar, 10);
+    const frenosBorrar = deTipo(banco.eventos, "resultado").filter((e) => e.nombre === "terminar" && e.datos.fallo);
+    expect(frenosBorrar).toHaveLength(1);
+    expect(frenosBorrar[0]?.texto).toContain("sobra.ts");
   }, 30_000);
 
   it("chequeos solo de sintaxis (node -c/--check, python -m py_compile/compileall) no verifican", () => {
