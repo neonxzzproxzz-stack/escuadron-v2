@@ -39,6 +39,7 @@ export const VERBOS: Record<string, Conjugacion> = {
   leer_url: { haciendo: "Consultando", hecho: "Consultado", fallido: "Consultar" },
   explorar: { haciendo: "Explorando", hecho: "Explorado", fallido: "Explorar" },
   leer_skill: { haciendo: "Cargando skill", hecho: "Cargado skill", fallido: "Cargar skill" },
+  ver_pagina: { haciendo: "Viendo", hecho: "Visto", fallido: "Ver" },
   // Solo sale cuando el bucle lo frena (`frenoSinCorrer`): siempre fallido.
   terminar: { haciendo: "Terminando", hecho: "Terminado", fallido: "Terminar" },
 };
@@ -277,6 +278,7 @@ type Hecho =
   | { es: "analisis"; n: number }
   | { es: "exploraciones"; n: number }
   | { es: "paginas"; urls: string[] }
+  | { es: "vistasPagina"; destinos: string[] }
   | { es: "memoria"; modificada: boolean }
   | { es: "skills"; nombres: string[] }
   | { es: "escritos"; archivos: Map<string, { nuevo: boolean; anadidas: number; quitadas: number }> }
@@ -337,6 +339,9 @@ export function resumenDeRacha(piezas: PiezaDeRacha[]): { tramos: TramoDeResumen
         break;
       case "leer_url":
         sinRepetir(de("paginas", () => ({ es: "paginas", urls: [] })).urls, p.pista);
+        break;
+      case "ver_pagina":
+        sinRepetir(de("vistasPagina", () => ({ es: "vistasPagina", destinos: [] })).destinos, p.pista.replace(/\s*\([^)]*\)$/, "").trim() || p.pista);
         break;
       case "memoria": {
         const mem = de("memoria", () => ({ es: "memoria", modificada: false }));
@@ -459,6 +464,12 @@ function fraseDe(hecho: Hecho): TramoDeResumen[][] {
         hecho.urls.length === 1
           ? [texto(`consultó ${dominioDe(hecho.urls[0]!)}`)]
           : [texto(`consultó ${hecho.urls.length} páginas`)],
+      ];
+    case "vistasPagina":
+      return [
+        hecho.destinos.length === 1
+          ? [texto(`inspeccionó ${hecho.destinos[0]!}`)]
+          : [texto(`inspeccionó ${hecho.destinos.length} páginas`)],
       ];
     case "memoria":
       return [[texto(hecho.modificada ? "actualizó la memoria" : "consultó la memoria")]];

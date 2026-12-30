@@ -119,10 +119,11 @@ export async function correrEnCopia(tarea: TareaDelBanco, o: OpcionesDeCorrida):
   const turnosNorm = tarea.turnos.map((entrada) => opcionesDe(entrada, tarea.maxPasos));
   const arranque = Date.now();
   const caja = new Caja(dir, { salidas: { carpeta: salidas } });
+  let conversacion: Conversacion | null = null;
   try {
     cpSync(tarea.carpeta, dir, { recursive: true });
     const texto = o.oficio ? textoParaElSistema(o.oficio) : "";
-    const conversacion = new Conversacion(caja, o.pedir, o.modelo, new Puntos(dir, { almacenes: o.almacenes }), () =>
+    conversacion = new Conversacion(caja, o.pedir, o.modelo, new Puntos(dir, { almacenes: o.almacenes }), () =>
       texto ? { texto, aviso: "" } : null,
     );
     for (const [indice, turno] of turnosNorm.entries()) {
@@ -178,6 +179,7 @@ export async function correrEnCopia(tarea: TareaDelBanco, o: OpcionesDeCorrida):
     // el hilo para que llegue el cierre: la corrida entera caia con EPERM [medido, prueba en
     // rojo, 01-11]. Una copia que aun asi no se deja borrar se queda en el temporal.
     await caja.pararSegundoPlano();
+    conversacion?.cerrar();
     caja.cerrarVision();
     await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).catch(() => {});
     await rm(salidas, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).catch(() => {});

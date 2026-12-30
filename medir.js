@@ -88,10 +88,11 @@ async function unaCorrida(tarea, pedir, almacenes, oficio) {
   const arranque = Date.now();
   let cerro = true;
   const caja = new Caja(dir);
+  let conversacion = null;
   try {
     // Con red, como la CLI: un banco que mide otra configuracion que la que
     // usa la gente mide otra cosa.
-    const conversacion = new Conversacion(caja, conMarca(pedir), "banco", new Puntos(dir, { almacenes }), oficio);
+    conversacion = new Conversacion(caja, conMarca(pedir), "banco", new Puntos(dir, { almacenes }), oficio);
     const turnosNorm = tarea.turnos.map((entrada) => normalizarTurno(entrada, tarea.maxPasos));
     for (const [indice, turno] of turnosNorm.entries()) {
       const resumen = await conversacion.turno(turno.texto, {
@@ -138,8 +139,9 @@ async function unaCorrida(tarea, pedir, almacenes, oficio) {
         : m.falloDelApi ? m.falloDelApi.texto.slice(0, 90) : veredicto.motivo.slice(0, 90),
     };
   } finally {
-    // Tambien si acabo por un error: Vision y lo de `&` muertos y esperados, y despues el borrado
+    // Tambien si acabo por un error: navegador, Vision y lo de `&` muertos y esperados, y despues el borrado
     // con reintentos, como en `correrEnCopia`: en Windows no se borra una carpeta con un proceso dentro.
+    conversacion?.cerrar();
     caja.cerrarVision();
     await caja.pararSegundoPlano();
     await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).catch(() => {});

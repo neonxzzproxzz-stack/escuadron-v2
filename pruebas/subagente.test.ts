@@ -227,7 +227,8 @@ describe("subagente de investigacion aislado (`explorar`)", () => {
       picoParalelo = Math.max(picoParalelo, enVuelo);
       await new Promise((r) => setTimeout(r, 25));
       enVuelo--;
-      const userMsg = mensajes.find((m) => m.role === "user")?.content ?? "";
+      const userContent = mensajes.find((m) => m.role === "user")?.content;
+      const userMsg = typeof userContent === "string" ? userContent : "";
       return contesta(userMsg.includes("alpha") ? "alpha en a.ts:1" : "beta en b.ts:1");
     };
 
@@ -434,11 +435,11 @@ describe("subagente de investigacion aislado (`explorar`)", () => {
         ]);
       }
       if (paso === 3) {
-        avisoConNovedad = mensajes.some((m) => m.role === "user" && /sintetiz/i.test(m.content));
+        avisoConNovedad = mensajes.some((m) => m.role === "user" && typeof m.content === "string" && /sintetiz/i.test(m.content));
         // Ahora repite SOLO a.txt sin ninguna novedad -> debe inyectar aviso de sintetizar.
         return contesta("", [llamada("leer_archivo", { ruta: "a.txt" })]);
       }
-      avisoAlRepetir = mensajes.some((m) => m.role === "user" && /sintetiz/i.test(m.content));
+      avisoAlRepetir = mensajes.some((m) => m.role === "user" && typeof m.content === "string" && /sintetiz/i.test(m.content));
       return contesta("Resumen: a.txt tiene A y b.txt tiene B.");
     };
 

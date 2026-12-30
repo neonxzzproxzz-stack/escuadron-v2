@@ -27,7 +27,13 @@ import {
   rutasEnCola,
   vistaParaElModelo,
 } from "../compactar.js";
-import type { EstadoDeCompactacion, EstadoEfimeroDelTurno, PresupuestoDeContexto, UsoEntradaObservado } from "../compactar.js";
+import type {
+  EstadoDeCompactacion,
+  EstadoEfimeroDelTurno,
+  MensajeSaliente,
+  PresupuestoDeContexto,
+  UsoEntradaObservado,
+} from "../compactar.js";
 import type { AlEvento } from "../eventos.js";
 import type { NombreDeHerramienta } from "../herramientas.js";
 import { buscarFronteraDeCola, encogerResultadosViejos, tamano } from "../historial.js";
@@ -64,7 +70,7 @@ export interface Respuesta {
  * le promete al modelo depende de eso (`esquemaParaElModelo`).
  */
 export type Pedir = (
-  mensajes: Mensaje[],
+  mensajes: MensajeSaliente[],
   contexto: {
     paso: number;
     alEvento: AlEvento;

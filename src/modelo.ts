@@ -31,7 +31,9 @@
 import OpenAI, { APIConnectionError, APIError } from "openai";
 
 import type { Pedir, Respuesta } from "./bucle.js";
-import type { LlamadaDeHerramienta } from "./historial.js";
+import { textoPrevioDeMultipart } from "./compactar.js";
+import type { MensajeSaliente } from "./compactar.js";
+import type { LlamadaDeHerramienta, Mensaje } from "./historial.js";
 import { esquemaParaElModelo } from "./herramientas.js";
 import { deLaRespuesta } from "./uso.js";
 import type { Uso } from "./uso.js";
@@ -442,6 +444,69 @@ export function rechazaElTope(error: unknown): boolean {
   return /max_tokens/i.test(error.message) && !/unsupported parameter/i.test(error.message);
 }
 
+const ESTADOS_DE_IMAGEN = new Set([400, 415, 422]);
+const PATRON_RECHAZA_IMAGENES =
+  /image_url|multimodal|\bvision\b|image\s+input|does not support image|images? (?:are|is) not supported|content.*array|expected.*string/i;
+
+/**
+ * Si el proveedor rechazo los bloques `image_url` porque el modelo no soporta
+ * entradas visuales. Se evalua SIEMPRE detras de `esContextoLleno`: un 400/413
+ * por exceso de contexto no significa falta de vision.
+ */
+export function rechazaImagenes(error: unknown): boolean {
+  if (esContextoLleno(error)) return false;
+  if (error instanceof APIError) {
+    // Un error emitido dentro del stream SSE (p. ej. vLLM/NVIDIA) llega como APIError con status undefined.
+    if (error.status !== undefined && !ESTADOS_DE_IMAGEN.has(error.status)) return false;
+  } else if (!(error instanceof Error)) {
+    return false;
+  }
+  const mensaje = error instanceof Error ? error.message : "";
+  return PATRON_RECHAZA_IMAGENES.test(mensaje);
+}
+
+function esMensajeMultipart(m: MensajeSaliente): m is Extract<MensajeSaliente, { content: readonly unknown[] }> {
+  return m.role === "user" && Array.isArray(m.content);
+}
+
+/** Si algun mensaje saliente lleva contenido multipart con bloques `image_url`. */
+export function tieneImagenes(mensajes: readonly MensajeSaliente[]): boolean {
+  return mensajes.some((m) => esMensajeMultipart(m) && m.content.some((b) => b.type === "image_url"));
+}
+
+/**
+ * Despoja los bloques `image_url` de los mensajes salientes para reintentar en
+ * solo texto: si el `user` final tenia texto previo fusionado (`delBucle`), lo
+ * restaura como `{ role: "user", content: textoPrevio }`; si era solo el
+ * envoltorio de capturas, lo elimina entero para no dejar un `user` huerfano.
+ */
+export function quitarImagenesDeMensajes(mensajes: readonly MensajeSaliente[]): {
+  mensajes: Mensaje[];
+  quitadas: boolean;
+} {
+  const limpios: Mensaje[] = [];
+  let quitadas = false;
+  for (const m of mensajes) {
+    if (esMensajeMultipart(m)) {
+      quitadas = true;
+      const previo = textoPrevioDeMultipart(m);
+      if (previo === null) continue;
+      if (typeof previo === "string") {
+        limpios.push({ role: "user", content: previo });
+        continue;
+      }
+      const textos = m.content
+        .filter((b): b is { type: "text"; text: string } => b.type === "text" && b.text.trim() !== "")
+        .map((b) => b.text)
+        .join("\n\n");
+      if (textos) limpios.push({ role: "user", content: textos });
+      continue;
+    }
+    limpios.push(m);
+  }
+  return { mensajes: limpios, quitadas };
+}
+
 /**
  * Cuanto pide esperar el proveedor antes de volver a intentarlo, en ms, o null
  * si no lo dice o dice algo que no se entiende.
@@ -675,6 +740,8 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
   // apagada para el resto del proceso: volver a pedirlo en cada paso seria un
   // 400 por paso.
   let pedirUso = true;
+  // Se apaga sola si este modelo rechaza bloques `image_url`, degradando a solo texto.
+  let soportaImagenes = true;
 
   return async (mensajes, { paso, alEvento, senal: corte, conPermiso, herramientas: soloEstas }) => {
     let herramientas: ReturnType<typeof esquemaParaElModelo> | null;
@@ -705,6 +772,8 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
       }
     }
     const conPlazo = despachador ? await despachador : null;
+    let mensajesEnvio: MensajeSaliente[] = soportaImagenes ? mensajes : quitarImagenesDeMensajes(mensajes).mensajes;
+    let reintentoSinImagenes = false;
     let intentos = 0;
     /** Lo esperado entre reintentos en ESTE paso. Ver `ESPERA_MAX_POR_PASO`. */
     let esperado = 0;
@@ -772,7 +841,7 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
         const flujo = await cliente.chat.completions.create(
           {
             model: opciones.modelo,
-            messages: mensajes as never,
+            messages: mensajesEnvio as never,
             ...(herramientas === null ? {} : { tools: herramientas as never, tool_choice: "auto" as const }),
             temperature: opciones.temperatura ?? 0.4,
             max_tokens: maxTokens,
@@ -842,6 +911,19 @@ export function crearPedir(opciones: OpcionesDeModelo): Pedir {
           alEvento({
             tipo: "aviso",
             texto: "este proveedor no acepta `stream_options`: se sigue, pero sin contar tokens",
+          });
+          continue;
+        }
+        // Si el modelo no acepta entradas visuales, degradar limpiamente a solo texto
+        // una unica vez (sin apagar la vision ante un 400 de contexto lleno).
+        if (!emitido && !reintentoSinImagenes && tieneImagenes(mensajesEnvio) && rechazaImagenes(error)) {
+          soportaImagenes = false;
+          reintentoSinImagenes = true;
+          mensajesEnvio = quitarImagenesDeMensajes(mensajesEnvio).mensajes;
+          alEvento({
+            tipo: "aviso",
+            texto:
+              `el modelo \`${opciones.modelo}\` no acepta imagenes: se reintenta este paso solo con el informe textual`,
           });
           continue;
         }

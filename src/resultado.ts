@@ -60,17 +60,55 @@ export const bien = (texto: string): Resultado => resultado(false, [{ es: "texto
 /** Un resultado de un solo texto, que fallo: los `ERROR` de cada herramienta. */
 export const fallido = (texto: string): Resultado => resultado(true, [{ es: "texto", texto }]);
 
+/** Una captura visual efimera adjunta en memoria a un resultado de `ver_pagina`. */
+export interface ImagenDePagina {
+  readonly vista: string;
+  readonly ancho: number;
+  readonly alto: number;
+  readonly mimeType: "image/jpeg";
+  readonly base64: string;
+}
+
+/**
+ * Capturas efimeras pegadas en memoria por identidad de objeto (`Resultado` o
+ * mensaje `tool`): nunca entran en `content`, `tamano()`, `hilos.json` ni `repasar()`.
+ */
+const imagenesDeResultado = new WeakMap<object, readonly ImagenDePagina[]>();
+
+/** Adjunta capturas efimeras a un `Resultado` sin alterar su texto ni sus tramos. */
+export function conImagenes(base: Resultado, imagenes: readonly ImagenDePagina[]): Resultado {
+  const copia: Resultado = { texto: base.texto, datos: base.datos };
+  if (imagenes.length > 0) {
+    imagenesDeResultado.set(
+      copia,
+      imagenes.map((img) => ({ ...img })),
+    );
+  }
+  return copia;
+}
+
+/** Las capturas efimeras adjuntas a un `Resultado` o a su mensaje `tool`, o `[]` si no lleva. */
+export function imagenesDe(objeto: Resultado | Extract<Mensaje, { role: "tool" }>): readonly ImagenDePagina[] {
+  return imagenesDeResultado.get(objeto) ?? [];
+}
+
 /** El mismo resultado con mas piezas al final, y sus datos con `extra` encima. */
 export function conMas(base: Resultado, piezas: readonly Pieza[], extra: Extra = {}): Resultado {
-  return resultado(base.datos.fallo, [...piezasDe(base.texto, base.datos.tramos), ...piezas], {
+  const nuevo = resultado(base.datos.fallo, [...piezasDe(base.texto, base.datos.tramos), ...piezas], {
     ...sinTramos(base.datos),
     ...extra,
   });
+  const imgs = imagenesDeResultado.get(base);
+  if (imgs && imgs.length > 0) imagenesDeResultado.set(nuevo, imgs);
+  return nuevo;
 }
 
 /** El mismo resultado con piezas delante. */
 export function conDelante(piezas: readonly Pieza[], base: Resultado): Resultado {
-  return resultado(base.datos.fallo, [...piezas, ...piezasDe(base.texto, base.datos.tramos)], sinTramos(base.datos));
+  const nuevo = resultado(base.datos.fallo, [...piezas, ...piezasDe(base.texto, base.datos.tramos)], sinTramos(base.datos));
+  const imgs = imagenesDeResultado.get(base);
+  if (imgs && imgs.length > 0) imagenesDeResultado.set(nuevo, imgs);
+  return nuevo;
 }
 
 function sinTramos(datos: DatosDeResultado): Extra {
@@ -139,7 +177,10 @@ export function ponerDatos(mensaje: DeHerramienta, datos: DatosDeResultado): Res
 
 /** El mensaje `tool` de una llamada, con su resultado: el texto para el modelo y sus datos pegados. */
 export function mensajeDeResultado(id: string, de: Resultado): ResultadoEnHistorial {
-  return ponerDatos({ role: "tool", tool_call_id: id, content: de.texto }, de.datos);
+  const mensaje = ponerDatos({ role: "tool", tool_call_id: id, content: de.texto }, de.datos);
+  const imgs = imagenesDeResultado.get(de);
+  if (imgs && imgs.length > 0) imagenesDeResultado.set(mensaje, imgs);
+  return mensaje;
 }
 
 /** Los datos de un mensaje `tool`, o lanza: leerlos de uno que no los tiene es un fallo del codigo. */

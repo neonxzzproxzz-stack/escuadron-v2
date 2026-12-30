@@ -35,7 +35,7 @@ import { esquemaParaElModelo } from "../src/herramientas.js";
 import { reglaQueBloquea } from "../src/permisos.js";
 import type { Pedir, PeticionDePermiso, Respuesta } from "../src/bucle.js";
 import type { Evento } from "../src/eventos.js";
-import type { Mensaje } from "../src/historial.js";
+import type { Mensaje, MensajeSaliente } from "../src/historial.js";
 import { delBucle, loEscribioElBucle, mensajeDe, marcasRotas } from "../src/marcas.js";
 import { almacenDeMemoria } from "../src/memoria.js";
 
@@ -2499,7 +2499,7 @@ describe("que cuenta como verificar", () => {
   it("leer la salida guardada en un turno de verdad no le pregunta nada a nadie (paso A)", async () => {
     // Sin nadie que conteste (el banco), lo de fuera de la carpeta se rechaza: la salida
     // propia no es «de fuera» para esto, o el modelo no podria leerla nunca alli.
-    const respuestas: Array<(mensajes: Mensaje[]) => Respuesta> = [
+    const respuestas: Array<(mensajes: MensajeSaliente[]) => Respuesta> = [
       () => contesta("", [llamada("correr", { comando: `node -e "console.log('q'.repeat(7000))"` })]),
       (mensajes) => {
         const ultimo = mensajes.filter((m) => m.role === "tool").at(-1);
@@ -4460,7 +4460,7 @@ describe("auto-compactacion iterativa y recuperacion ante contexto lleno", () =>
     process.env["ESCUADRON_CONTEXTO"] = "16000";
     try {
       const senalesVistas: Array<AbortSignal | undefined> = [];
-      const peticiones: Mensaje[][] = [];
+      const peticiones: MensajeSaliente[][] = [];
       let pasoMock = 0;
 
       const pedir: Pedir = async (mensajes, ctx) => {
@@ -4529,7 +4529,11 @@ describe("auto-compactacion iterativa y recuperacion ante contexto lleno", () =>
       // 5. La vista tras compactar lleva el bloque verificado por la maquina y es valida.
       const vistaCompactada = peticiones[3]!;
       expect(historialRoto(vistaCompactada)).toBe("");
-      expect(vistaCompactada.some((m) => m.role === "user" && m.content.includes("Estado verificado por la máquina"))).toBe(true);
+      expect(
+        vistaCompactada.some(
+          (m) => m.role === "user" && typeof m.content === "string" && m.content.includes("Estado verificado por la máquina"),
+        ),
+      ).toBe(true);
       // 6. `viejo.txt` se olvido de `Caja.leidos`, asi que sobrescribirlo fue rechazado.
       const resultadoEscribir = deTipo(banco.eventos, "resultado").find((r) => r.nombre === "escribir_archivo");
       expect(resultadoEscribir?.datos.fallo).toBe(true);
@@ -4551,7 +4555,7 @@ describe("auto-compactacion iterativa y recuperacion ante contexto lleno", () =>
 
     let llamadasAlModelo = 0;
     let disparo400 = false;
-    const peticiones: Mensaje[][] = [];
+    const peticiones: MensajeSaliente[][] = [];
     const pedir: Pedir = async (mensajes) => {
       peticiones.push(structuredClone(mensajes));
       llamadasAlModelo++;
@@ -4611,7 +4615,7 @@ describe("auto-compactacion iterativa y recuperacion ante contexto lleno", () =>
     process.env["ESCUADRON_CONTEXTO"] = "16000";
     try {
       let llamadasAlModelo = 0;
-      const peticiones: Mensaje[][] = [];
+      const peticiones: MensajeSaliente[][] = [];
       const pedir: Pedir = async (mensajes) => {
         peticiones.push(structuredClone(mensajes));
         llamadasAlModelo++;
@@ -4638,7 +4642,7 @@ describe("auto-compactacion iterativa y recuperacion ante contexto lleno", () =>
       expect(salida).toBe("Listo con resumen mecanico.");
       // `borrar` nunca se ejecuto: grande.txt sigue en disco!
       expect(existsSync(path.join(banco.carpeta, "grande.txt"))).toBe(true);
-      expect(peticiones[2]!.some((m) => m.role === "user" && m.content.includes("grande.txt"))).toBe(true);
+      expect(peticiones[2]!.some((m) => m.role === "user" && typeof m.content === "string" && m.content.includes("grande.txt"))).toBe(true);
       invariantes(conversacion);
     } finally {
       if (envAntes === undefined) delete process.env["ESCUADRON_CONTEXTO"];
@@ -4717,7 +4721,7 @@ describe("auto-compactacion iterativa y recuperacion ante contexto lleno", () =>
     const envAntes = process.env["ESCUADRON_CONTEXTO"];
     process.env["ESCUADRON_CONTEXTO"] = "16000";
     try {
-      const peticiones: Mensaje[][] = [];
+      const peticiones: MensajeSaliente[][] = [];
       let pasoMock = 0;
       const pedir: Pedir = async (mensajes) => {
         peticiones.push(structuredClone(mensajes));
@@ -4781,7 +4785,8 @@ describe("auto-compactacion iterativa y recuperacion ante contexto lleno", () =>
       let llamadasDeResumen = 0;
       let pasosNormales = 0;
       const pedir: Pedir = async (mensajes) => {
-        if (mensajes.at(-1)?.content?.includes("COMPACTACIÓN DE CONTEXTO")) {
+        const ultimoContenido = mensajes.at(-1)?.content;
+        if (typeof ultimoContenido === "string" && ultimoContenido.includes("COMPACTACIÓN DE CONTEXTO")) {
           llamadasDeResumen++;
           // Devuelve un resumen enorme (~7k chars) que NO ahorra 2.000 chars frente a los ~7.5k compactables.
           return {
@@ -4988,7 +4993,7 @@ describe("Pilar 1: prefijo inmutable KV-Cache y estado dinamico en el borde del 
       writeFileSync(path.join(banco.carpeta, "b.txt"), "corto\n");
 
       let pasoMock = 0;
-      const vistas: Mensaje[][] = [];
+      const vistas: MensajeSaliente[][] = [];
       const pedir: Pedir = async (mensajes) => {
         vistas.push(structuredClone(mensajes));
         pasoMock++;

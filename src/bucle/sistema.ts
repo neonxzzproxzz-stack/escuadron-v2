@@ -19,6 +19,7 @@ import type { Parte } from "../marcas.js";
 import { NOMBRE_REGLAS } from "../permisos.js";
 import type { Reglas } from "../permisos.js";
 import { explorarApagado } from "../subagente.js";
+import { navegadorApagado } from "../navegador/ver-pagina.js";
 import { visionApagada } from "../vision/vision.js";
 
 export const MAX_PASOS = 24;
@@ -47,6 +48,7 @@ Como trabajas:
 - Para cambiar un archivo que YA existe usas \`editar_archivo\`, nunca \`escribir_archivo\`. En \`editar_archivo\`, \`viejo\` es el texto EXACTO del archivo, con su indentacion. Si aparece mas de una vez, no se cambia nada: anade lineas de alrededor hasta que sea unico.
 - Antes de escribir, piensa que puede entrar mal: la lista vacia, el cero, el archivo que no esta. Codigo que solo aguanta el caso bonito no esta terminado.
 - Despues de escribir codigo, lo EJECUTAS. Un cambio sin correr no esta terminado, y \`terminar\` te lo devuelve si no has ejecutado nada.
+- Cuando construyas o cambies una pagina web, landing o UI (HTML/CSS/JS), revisala en navegador real con \`ver_pagina\` antes de cerrar para comprobar el aspecto visual, consola, red y overflow en escritorio y movil.
 - Si falla, lees el error entero y arreglas la causa, no el sintoma.
 - Los cambios que no dependen unos de otros van en la MISMA respuesta: todas sus \`editar_archivo\` juntas, que cuestan un solo paso. Despues compruebas corriendo.
 
@@ -58,16 +60,22 @@ Cuando el trabajo este hecho y verificado corriendo, llamas a \`terminar\` con u
 
 /**
  * `SISTEMA`, sin las lineas de herramientas apagadas por variables de entorno
- * (`ESCUADRON_SIN_VISION=1`, `ESCUADRON_SIN_EXPLORAR=1`): una herramienta que
- * no se ofrece no se nombra, o el modelo gasta pasos pidiendola. Se busca por
- * su nombre y no por el texto entero, para que cambiar la frase no la deje colgada.
+ * (`ESCUADRON_SIN_VISION=1`, `ESCUADRON_SIN_EXPLORAR=1`, `ESCUADRON_SIN_NAVEGADOR=1`):
+ * una herramienta que no se ofrece no se nombra, o el modelo gasta pasos pidiendola.
+ * Se busca por su nombre y no por el texto entero, para que cambiar la frase no la deje colgada.
  */
 export function sistemaBase(): string {
   const sinVision = visionApagada();
   const sinExplorar = explorarApagado();
-  if (!sinVision && !sinExplorar) return SISTEMA;
+  const sinNavegador = navegadorApagado();
+  if (!sinVision && !sinExplorar && !sinNavegador) return SISTEMA;
   return SISTEMA.split("\n")
-    .filter((linea) => (!sinVision || !linea.includes("`ver_codigo`")) && (!sinExplorar || !linea.includes("`explorar`")))
+    .filter(
+      (linea) =>
+        (!sinVision || !linea.includes("`ver_codigo`")) &&
+        (!sinExplorar || !linea.includes("`explorar`")) &&
+        (!sinNavegador || !linea.includes("`ver_pagina`")),
+    )
     .join("\n");
 }
 
@@ -278,6 +286,14 @@ export function normalizarPlan(crudos: unknown): PasoDelPlan[] | null {
 
 /** Lo que se ensena junto al nombre de una herramienta: su ruta, su comando o su patron. */
 export function pistaDe(crudos: Record<string, unknown>, nombre?: string): string {
+  if (nombre === "ver_pagina") {
+    const destino = String(crudos["ruta"] ?? crudos["url"] ?? "").trim();
+    const vistasCrudas = Array.isArray(crudos["vistas"])
+      ? crudos["vistas"].filter((v): v is string => typeof v === "string" && v.trim() !== "")
+      : [];
+    const vistas = vistasCrudas.length > 0 ? vistasCrudas : ["escritorio", "movil"];
+    return destino ? `${destino} (${vistas.join(", ")})` : `(${vistas.join(", ")})`;
+  }
   const objeto = String(
     nombre === "leer_archivo"
       ? (crudos["ruta"] ?? crudos["simbolo"] ?? "")

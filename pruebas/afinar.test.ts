@@ -472,7 +472,7 @@ describe("correrEnCopia, con una tarea de verdad y sin API", () => {
       }),
     ]);
     /** El pid que imprimio el trabajo, del resultado de `correr` que ve el modelo. */
-    const pidDe = (mensajes: Mensaje[]): number => {
+    const pidDe = (mensajes: readonly { content?: unknown }[]): number => {
       const texto = mensajes.map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
       const hallado = /pid=(\d+)/.exec(texto);
       if (!hallado) throw new Error(`el trabajo no dijo su pid:\n${texto.slice(-2000)}`);

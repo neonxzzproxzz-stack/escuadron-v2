@@ -716,7 +716,7 @@ async function main(): Promise<number> {
     // sin `terminar` dejo trabajo a medias y quien lo llame tiene que saberlo.
     return resumen === null ? 1 : 0;
   } finally {
-    caja.cerrarVision();
+    conversacion.cerrar();
   }
 }
 

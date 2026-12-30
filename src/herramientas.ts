@@ -33,6 +33,7 @@ import type { Fallo } from "./vision/lenguaje.js";
 import { avisoApagado, QUE_VER, visionApagada, type QueVer } from "./vision/vision.js";
 import { PROFUNDIDADES_EXPLORAR, explorarApagado } from "./subagente.js";
 import { skillsApagadas } from "./skills.js";
+import { VISTAS_PAGINA, navegadorApagado } from "./navegador/ver-pagina.js";
 import { TOPE_CARACTERES_WEB, webApagada } from "./web.js";
 
 export interface Herramienta {
@@ -756,6 +757,64 @@ export const HERRAMIENTAS = {
     soloLee: true,
   },
 
+  ver_pagina: {
+    descripcion:
+      "Abre una pagina local en un navegador headless real (Chromium/Edge) para inspeccionar su aspecto visual " +
+      "(capturas JPEG), errores de consola/excepciones JS, fallos de red y auditoria de layout (overflow horizontal, " +
+      "imagenes rotas, meta viewport, controles sin etiqueta y textos truncados).\n" +
+      "Pasa EXACTAMENTE uno de `ruta` (archivo HTML relativo dentro del proyecto, servido al vuelo sin levantar " +
+      "servidor con `correr`) o `url` (servidor local http://localhost:<puerto>/..., http://127.0.0.1:<puerto>/... " +
+      "o http://[::1]:<puerto>/...). Para sitios publicos de internet usa `leer_url`.\n" +
+      "Por defecto revisa `[\"escritorio\", \"movil\"]` above-the-fold con `prefers-reduced-motion: reduce`. " +
+      "Usa `captura: false` para comprobar solo consola/red/DOM sin gastar tokens de vision, y `pagina_completa: true` " +
+      "para capturar hasta 2400 px de alto sin deformar bloques `100vh`.",
+    args: z
+      .object({
+        url: z
+          .string()
+          .optional()
+          .describe("URL local http://localhost:<puerto>/..., http://127.0.0.1:<puerto>/... o http://[::1]:<puerto>/..."),
+        ruta: z
+          .string()
+          .optional()
+          .describe('ruta relativa dentro de la carpeta de trabajo (ej. "index.html" o "dist/index.html")'),
+        vistas: z
+          .array(z.enum(VISTAS_PAGINA))
+          .min(1)
+          .max(3)
+          .optional()
+          .describe('por defecto ["escritorio", "movil"]'),
+        captura: z
+          .boolean()
+          .optional()
+          .describe("true para adjuntar capturas JPEG (por defecto true); false corre solo consola/red/DOM sin gastar vision"),
+        pagina_completa: z
+          .boolean()
+          .optional()
+          .describe("true para capturar hasta 2400 px de alto sin alterar 100vh (por defecto false: solo above-the-fold)"),
+        esperar_ms: z
+          .number()
+          .int()
+          .min(0)
+          .max(3000)
+          .optional()
+          .describe("espera adicional tras load+fonts en ms (0-3000, por defecto 0)"),
+      })
+      .superRefine((a, ctx) => {
+        const tieneUrl = Boolean(a.url?.trim());
+        const tieneRuta = Boolean(a.ruta?.trim());
+        if (tieneUrl === tieneRuta) {
+          ctx.addIssue({
+            code: "custom",
+            path: [],
+            message:
+              "Pasa exactamente uno de `url` (servidor local) o `ruta` (archivo HTML dentro del proyecto), nunca ambos ni ninguno.",
+          });
+        }
+      }),
+    soloLee: true,
+  },
+
   terminar: {
     descripcion:
       "Llama a esto cuando el trabajo este hecho y VERIFICADO corriendo. Si escribiste " +
@@ -788,6 +847,7 @@ export function nombresParaElModelo(): NombreDeHerramienta[] {
     if (n === "leer_url" && webApagada()) return false;
     if (n === "explorar" && explorarApagado()) return false;
     if (n === "leer_skill" && skillsApagadas()) return false;
+    if (n === "ver_pagina" && navegadorApagado()) return false;
     return true;
   });
 }
@@ -866,7 +926,8 @@ export async function ejecutarHerramienta(
   /** Para tandas con 2+ ediciones al mismo archivo: baseline `antes` capturado una sola vez. */
   baselines?: BaselinesDeTanda,
 ): Promise<Resultado> {
-  const apagada = nombre === "ver_codigo" && visionApagada();
+  const apagada =
+    (nombre === "ver_codigo" && visionApagada()) || (nombre === "ver_pagina" && navegadorApagado());
   const herramienta = apagada ? undefined : (HERRAMIENTAS[nombre as NombreDeHerramienta] as Herramienta | undefined);
   if (!herramienta) {
     // Inventarse un nombre plausible (`crear_carpeta`, `renombrar`) es de los

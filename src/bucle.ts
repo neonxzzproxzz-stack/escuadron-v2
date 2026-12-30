@@ -22,6 +22,7 @@ import {
   TOPE_RESUMEN,
   compactacionApagada,
   excedePresupuesto,
+  proyectarImagenes,
   vistaParaElModelo,
 } from "./compactar.js";
 import type { EstadoDeCompactacion, EstadoEfimeroDelTurno } from "./compactar.js";
@@ -63,6 +64,9 @@ import {
   detectarVerificacionDelProyecto,
   sinRastrearEnGit,
 } from "./verificacion.js";
+import { SesionBrowser } from "./navegador/sesion-browser.js";
+import { navegadorApagado, verPagina } from "./navegador/ver-pagina.js";
+import type { ArgumentosVerPagina } from "./navegador/ver-pagina.js";
 import { analizarUrl, leerUrl, webApagada } from "./web.js";
 
 import {
@@ -420,6 +424,9 @@ export class Conversacion implements Motor {
     charsAlRechazarProactivo: null,
   };
 
+  /** Navegador headless caliente bajo demanda para `ver_pagina`, cerrado con la conversacion. */
+  private sesionBrowser: SesionBrowser | null;
+
   constructor(
     readonly caja: Caja,
     private pedir: Pedir,
@@ -436,13 +443,21 @@ export class Conversacion implements Motor {
     private readonly almacenDeMemoria: AlmacenDeMemoria | null = null,
     /** De donde salen los skills locales del usuario. Sin esto no se lee disco (pruebas/banco aislados). */
     private readonly fuenteDeSkills: FuenteDeSkills | null = null,
+    /** Sesion de navegador inyectable para pruebas; por defecto se crea perezosamente en la 1.a llamada a `ver_pagina`. */
+    sesionBrowser: SesionBrowser | null = null,
   ) {
+    this.sesionBrowser = sesionBrowser;
     this.mensajes = [{ role: "system", content: sistemaBase() }];
     // La app tiene una caja por carpeta y una conversacion nueva cada vez: lo que
     // dejo en segundo plano la anterior, y su `cd`, no son de esta. Ni lo que la
     // persona dejo tocar fuera «sin volver a preguntar»: era para aquella.
     caja.reiniciarShell();
     caja.olvidarAprobadas();
+  }
+
+  private obtenerSesionBrowser(): SesionBrowser {
+    this.sesionBrowser ??= new SesionBrowser();
+    return this.sesionBrowser;
   }
 
   private get empezada(): boolean {
@@ -515,6 +530,8 @@ export class Conversacion implements Motor {
   cerrar(): void {
     this.caja.reiniciarShell();
     this.caja.cerrarVision();
+    this.sesionBrowser?.cerrar();
+    this.sesionBrowser = null;
   }
 
   /** Por que no se puede volver a ese punto ahora, o "" si se puede. */
@@ -1311,7 +1328,8 @@ export class Conversacion implements Motor {
       for (;;) {
         enCurso.pidiendo = true;
         try {
-          respuesta = await this.pedir(paraElModelo, {
+          const proyectada = proyectarImagenes(paraElModelo);
+          respuesta = await this.pedir(proyectada.mensajes, {
             paso,
             alEvento: conArchivoNuevo,
             conPermiso,
@@ -1320,7 +1338,14 @@ export class Conversacion implements Motor {
           // `null` no es cero: es "el proveedor no lo dijo", y el contador lo
           // apunta como hueco en vez de sumarle un 0 que parece un dato.
           contador.anadir(respuesta.uso ?? null);
-          if (respuesta.uso !== null && respuesta.uso !== undefined && respuesta.uso.entrada > 0) {
+          // No contaminar `ultimoUsoEntrada` con el pico puntual de tokens visuales:
+          // en el paso siguiente las capturas ya no viajan.
+          if (
+            !proyectada.conImagenes &&
+            respuesta.uso !== null &&
+            respuesta.uso !== undefined &&
+            respuesta.uso.entrada > 0
+          ) {
             this.contexto.ultimoUsoEntrada = { tokens: respuesta.uso.entrada, charsVista: tamano(paraElModelo) };
           }
           break;
@@ -1789,6 +1814,60 @@ export class Conversacion implements Motor {
             pista,
             fallo: resWeb.datos.fallo,
             salida: resWeb.texto,
+            mutacionExitosa: false,
+          });
+          continue;
+        }
+
+        if (nombre === "ver_pagina") {
+          if (navegadorApagado()) {
+            alEvento({ tipo: "herramienta", paso, ...fila });
+            negar("ERROR: la inspeccion visual (`ver_pagina`) esta desactivada en esta sesion.");
+            continue;
+          }
+          const revisado = HERRAMIENTAS.ver_pagina.args.safeParse(args);
+          if (!revisado.success) {
+            const fallos = revisado.error.issues
+              .map((i) => `${i.path.join(".") || "(raiz)"}: ${i.message}`)
+              .join("; ");
+            alEvento({ tipo: "herramienta", paso, ...fila });
+            negar(`ERROR: los argumentos de 'ver_pagina' no valen -- ${fallos}.`);
+            continue;
+          }
+          const vArgs = revisado.data as ArgumentosVerPagina;
+          alEvento({ tipo: "herramienta", paso, ...fila });
+          let resPagina: Resultado;
+          let excepcionesJs = 0;
+          try {
+            const salidaPagina = await verPagina(vArgs, {
+              raiz: this.caja.raiz,
+              sesion: this.obtenerSesionBrowser(),
+              reglas: () => this.reglasActuales(),
+              ...(opciones.senal ? { corte: opciones.senal } : {}),
+            });
+            resPagina = salidaPagina.resultado;
+            excepcionesJs = salidaPagina.excepcionesJs;
+          } catch (error) {
+            if (cortado()) break;
+            resPagina = fallido(`ERROR en 'ver_pagina': ${(error as Error).message}`);
+          }
+          alEvento({
+            tipo: "resultado",
+            paso,
+            nombre,
+            texto: resPagina.texto,
+            datos: resPagina.datos,
+          });
+          registrarEfectoDeVerificacion(estadoCierre, nombre, crudos, resPagina.datos, {
+            verificoPagina: !resPagina.datos.fallo && excepcionesJs === 0,
+          });
+          responder(llamada.id, resPagina);
+          llamadasDelPaso.push({
+            nombre,
+            args: llamada.function.arguments,
+            pista,
+            fallo: resPagina.datos.fallo,
+            salida: resPagina.texto,
             mutacionExitosa: false,
           });
           continue;

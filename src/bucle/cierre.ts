@@ -1099,6 +1099,12 @@ export function avisosDeCierre(estado: EstadoDeCierre, basuraNueva: () => string
   return avisos;
 }
 
+const EXTENSIONES_JS_TS = new Set([".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"]);
+
+function esJsOTs(ruta: string): boolean {
+  return EXTENSIONES_JS_TS.has(path.extname(ruta).toLowerCase());
+}
+
 /**
  * Actualiza el estado de verificacion tras ejecutar una herramienta del turno.
  * Un comando de mirar (`echo`, `ls`) no verifica nada: darlo por bueno abriria
@@ -1109,6 +1115,7 @@ export function registrarEfectoDeVerificacion(
   nombre: string,
   crudos: Record<string, unknown>,
   datos: DatosDeResultado,
+  opciones: { verificoPagina?: boolean } = {},
 ): void {
   const enSegundoPlano = datos.correr?.segundoPlano === true;
   const comando = String(crudos["comando"] ?? "");
@@ -1122,6 +1129,15 @@ export function registrarEfectoDeVerificacion(
   ) {
     // Cualquier herramienta que pueda tocar el disco invalida la foto cacheada de basura git.
     estado.basuraPendiente = null;
+  }
+  if (nombre === "ver_pagina") {
+    // Una inspeccion en navegador real sin fallo ni excepciones JS verifica el JS/TS web
+    // sin obligar al modelo a correr `node app.js` sobre codigo de navegador.
+    if (!datos.fallo && opciones.verificoPagina === true) {
+      estado.sinVerificar = estado.sinVerificar.filter((archivo) => !esJsOTs(archivo));
+      estado.ultimoSoloSintaxis = null;
+    }
+    return;
   }
   if (nombre === "correr") {
     const clase = clasificarVerificacion(comando);

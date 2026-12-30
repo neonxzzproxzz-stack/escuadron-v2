@@ -18,7 +18,7 @@ import type { Caja } from "../src/caja.js";
 import { Conversacion } from "../src/bucle.js";
 import type { EstadoDeConversacion, Pedir, Respuesta } from "../src/bucle.js";
 import { LIMITE_HISTORIAL, tamano } from "../src/historial.js";
-import type { LlamadaDeHerramienta, Mensaje } from "../src/historial.js";
+import type { LlamadaDeHerramienta, MensajeSaliente } from "../src/historial.js";
 
 /** Una llamada con id fijo: con el aleatorio de `banco.ts`, lo enviado cambiaria en cada corrida. */
 function llamadaFija(id: string, nombre: string, args: unknown): LlamadaDeHerramienta {
@@ -26,7 +26,7 @@ function llamadaFija(id: string, nombre: string, args: unknown): LlamadaDeHerram
 }
 
 /** Lo que hace el guion en una vuelta: contestar, o algo que lanza (un fallo, un corte). */
-type Vuelta = Respuesta | ((mensajes: Mensaje[]) => Respuesta);
+type Vuelta = Respuesta | ((mensajes: MensajeSaliente[]) => Respuesta);
 
 /** Lo que vio el proveedor en cada peticion, como JSON: es lo que va en `messages`. */
 export interface Recorrido {

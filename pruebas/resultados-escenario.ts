@@ -26,7 +26,7 @@ import { Conversacion } from "../src/bucle.js";
 import type { EstadoDeConversacion, Pedir, Respuesta } from "../src/bucle.js";
 import type { Caja } from "../src/caja.js";
 import type { Evento } from "../src/eventos.js";
-import type { LlamadaDeHerramienta, Mensaje } from "../src/historial.js";
+import type { LlamadaDeHerramienta, MensajeSaliente } from "../src/historial.js";
 
 /** Una llamada con id fijo: con el aleatorio de `banco.ts`, lo enviado cambiaria en cada corrida. */
 function fija(id: string, nombre: string, args: unknown): LlamadaDeHerramienta {
@@ -34,7 +34,7 @@ function fija(id: string, nombre: string, args: unknown): LlamadaDeHerramienta {
 }
 
 /** Lo que hace el guion en una vuelta: contestar, o algo que hacer antes (cortar el turno). */
-type Vuelta = Respuesta | ((mensajes: Mensaje[]) => Respuesta);
+type Vuelta = Respuesta | ((mensajes: MensajeSaliente[]) => Respuesta);
 
 const vuelta = (...llamadas: LlamadaDeHerramienta[]): Respuesta => ({ texto: "", llamadas });
 
@@ -54,7 +54,13 @@ export async function recorrer(caja: Caja): Promise<Recorrido> {
   // Las referencias congeladas de `pruebas/resultados/` son de 73404b1 (antes de
   // las herramientas de Fase 3 y 4); apagar estas solo durante el recorrido conserva
   // identico el catalogo que lista el error de `crear_carpeta`.
-  const banderasFase3 = ["ESCUADRON_SIN_MEMORIA", "ESCUADRON_SIN_WEB", "ESCUADRON_SIN_EXPLORAR", "ESCUADRON_SIN_SKILLS"] as const;
+  const banderasFase3 = [
+    "ESCUADRON_SIN_MEMORIA",
+    "ESCUADRON_SIN_WEB",
+    "ESCUADRON_SIN_EXPLORAR",
+    "ESCUADRON_SIN_SKILLS",
+    "ESCUADRON_SIN_NAVEGADOR",
+  ] as const;
   const antes = banderasFase3.map((k) => [k, process.env[k]] as const);
   for (const k of banderasFase3) process.env[k] = "1";
   try {

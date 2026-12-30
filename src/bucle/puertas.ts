@@ -245,6 +245,7 @@ export function lecturaEnParalelo(llamada: LlamadaDeHerramienta, caja: Caja, reg
     nombre === "memoria" ||
     nombre === "leer_url" ||
     nombre === "leer_skill" ||
+    nombre === "ver_pagina" ||
     !soloLee(nombre)
   ) {
     return null;

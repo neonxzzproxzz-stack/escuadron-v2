@@ -48,32 +48,13 @@ import {
 } from "./recuerdo.js";
 import { anadirAlRegistro, lineaDeRegistro, rutaDelRegistro } from "./registro.js";
 import { arrancarServidor } from "./servidor.js";
+import { buscarNavegador } from "./navegador/buscar.js";
 import { mostrarCarpeta, puedeMostrarCarpetas } from "./mostrar-carpeta.js";
 import { elegirCarpetaEnWindows } from "./selector-carpeta.js";
 import { Sesion } from "./sesion.js";
 import { crearPedirPorModelo } from "./topes.js";
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
-
-/**
- * Edge viene con Windows 10 y 11, pero no siempre en el mismo sitio. Con
- * `--navegador` vale cualquier Chromium (Chrome, Brave): todos entienden `--app`.
- */
-function buscarNavegador(pedido: string | undefined): string | null {
-  if (pedido) return existsSync(pedido) ? pedido : resolverEjecutable(pedido);
-  const candidatos =
-    process.platform === "win32"
-      ? [process.env["ProgramFiles(x86)"], process.env["ProgramFiles"], process.env["LOCALAPPDATA"]]
-          .filter((base): base is string => Boolean(base))
-          .map((base) => path.join(base, "Microsoft", "Edge", "Application", "msedge.exe"))
-      : [];
-  for (const candidato of candidatos) if (existsSync(candidato)) return candidato;
-  for (const nombre of ["microsoft-edge", "google-chrome", "chromium", "chromium-browser"]) {
-    const encontrado = resolverEjecutable(nombre);
-    if (encontrado) return encontrado;
-  }
-  return null;
-}
 
 /**
  * Un perfil propio para la ventana, al lado de los hilos y los puntos: sin el,

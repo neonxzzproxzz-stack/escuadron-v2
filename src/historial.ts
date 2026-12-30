@@ -23,6 +23,20 @@ export type Mensaje =
   | { role: "assistant"; content: string | null; tool_calls?: LlamadaDeHerramienta[] }
   | { role: "tool"; tool_call_id: string; content: string };
 
+/** Bloque multimodal de un mensaje saliente hacia la API (nunca guardado en el historial). */
+export type BloqueDeContenido =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string; detail?: "low" | "high" | "auto" } };
+
+/** Mensaje `user` efimero con capturas visuales adjuntas para la peticion al modelo. */
+export interface MensajeMultipart {
+  role: "user";
+  content: BloqueDeContenido[];
+}
+
+/** Mensaje que acepta `Pedir`: historial de texto + posible mensaje `user` multipart efimero. */
+export type MensajeSaliente = Mensaje | MensajeMultipart;
+
 /**
  * Presupuesto de historial en caracteres. Por encima de esto se hace sitio: el
  * modelo tiene un techo de contexto y un hilo largo lo revienta.
@@ -52,7 +66,7 @@ export const RESTO_DE_RESULTADO = 400;
  */
 export const RECIENTES_INTOCABLES = 6;
 
-export function tamano(mensajes: Mensaje[]): number {
+export function tamano(mensajes: readonly MensajeSaliente[]): number {
   let total = 0;
   for (const mensaje of mensajes) total += JSON.stringify(mensaje).length;
   return total;
@@ -65,7 +79,7 @@ export function tamano(mensajes: Mensaje[]): number {
  * que escribimos nosotros, no de lo que llega de fuera. En el v1 cazo un fallo
  * que jamas se vio en produccion, y esa es exactamente su utilidad.
  */
-export function historialRoto(mensajes: Mensaje[]): string {
+export function historialRoto(mensajes: readonly MensajeSaliente[]): string {
   let esperando: string[] = [];
 
   for (const mensaje of mensajes) {
