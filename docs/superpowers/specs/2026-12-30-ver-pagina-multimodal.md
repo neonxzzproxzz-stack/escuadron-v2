@@ -26,6 +26,7 @@
   - `escritorio`: `1280 × 800`, `deviceScaleFactor: 1`, `mobile: false`
   - `movil`: `390 × 844`, `deviceScaleFactor: 1`, `mobile: true`
   - `tablet` (opcional si el modelo la pide): `768 × 1024`, `deviceScaleFactor: 1`, `mobile: true`
+- **Animaciones deterministas:** antes de navegar se activa `Emulation.setEmulatedMedia({ features: [{ name: "prefers-reduced-motion", value: "reduce" }] })` para evitar que animaciones de entrada (`fade-in` / transiciones con `opacity: 0`) dejen secciones a medio pintar o en blanco en la captura.
 - **Espera determinista sin `networkidle` ciego:** `Page.loadEventFired` + `document.fonts.ready` (con techo de 500 ms para no bloquearse por fuentes externas caídas) + `esperar_ms` opcional (0–3.000 ms) + doble `requestAnimationFrame`.
 - **Reinicio de scroll entre vistas:** `window.scrollTo(0, 0)` antes de cada auditoría y captura.
 - **Captura `pagina_completa: true` sin romper `100vh` / `min-h-screen`:** nunca se aumenta el `height` del viewport a `2400` (eso estiraría los bloques `100vh` generando huecos falsos). Se mantiene el viewport real y se invoca `Page.captureScreenshot` con `captureBeyondViewport: true` y `clip: { x: 0, y: 0, width, height: Math.min(scrollHeight, 2400), scale: 1 }`.
@@ -147,7 +148,7 @@ ver_pagina: {
 - `src/navegador/sesion-browser.ts` — Gestor del proceso headless caliente: arranque con `--remote-debugging-port=0`, captura del `ws://` por `stderr`, perfil temporal en `os.tmpdir()` con limpieza tolerante a `EBUSY`, timer de inactividad de 90 s (`.unref()`), contextos aislados (`createBrowserContext`/`disposeBrowserContext`), recuperación si el proceso muere, `cerrar()` con `matarArbol()` y hook global `process.on("exit")`.
 - `src/navegador/servidor-estatico.ts` — Servidor HTTP efímero en `127.0.0.1:0` confinado estrictamente a `caja.raiz`, bloqueando `.git/`, `esSecreto()` y `deny` (`ver_pagina` + `leer_archivo`), con MIME types completos y `Cache-Control: no-store`.
 - `src/navegador/auditoria.ts` — Script JS puro inyectado vía `Runtime.evaluate` (overflow horizontal, imágenes rotas, meta viewport, `h1`, controles sin etiqueta accesible, truncados) + formateador compacto del informe con topes en los 3 ejes.
-- `src/navegador/ver-pagina.ts` — Orquestador de `ver_pagina`, validación de origen local, política CDP de red, captura multi-viewport en caliente (`captureBeyondViewport` + `clip` en `pagina_completa`), toggle `ESCUADRON_SIN_NAVEGADOR=1` (`navegadorApagado()`).
+- `src/navegador/ver-pagina.ts` — Orquestador de `ver_pagina`, validación de origen local, política CDP de red, emulación `prefers-reduced-motion: reduce`, captura multi-viewport en caliente (`captureBeyondViewport` + `clip` en `pagina_completa`), toggle `ESCUADRON_SIN_NAVEGADOR=1` (`navegadorApagado()`).
 
 ### Archivos existentes con cambios acotados
 - `src/app.ts` — Importar `buscarNavegador` desde `src/navegador/buscar.ts`.
